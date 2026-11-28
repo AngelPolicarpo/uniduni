@@ -457,11 +457,22 @@ function podeAbrirExternamente(url: string): boolean {
 }
 
 // --- Criação do utilityProcess com dois canais (§3.1) -----------------------------
+/**
+ * O ambiente do núcleo. `P2P_DATA_DIR` é sempre o `userData` do app. `P2P_CORE_DIST` é
+ * botão de desenvolvimento (§27.2, "só fora do pacote"): no pacote, o núcleo é sempre o que
+ * veio nele, e uma variável de ambiente não pode trocá-lo por outro código.
+ */
+function ambienteDoNucleo(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, P2P_DATA_DIR: app.getPath('userData') };
+  if (app.isPackaged) delete env.P2P_CORE_DIST;
+  return env;
+}
+
 function spawnUtility(): void {
   const utilityPath = path.join(__dirname, '../utility/index.js');
   const child = utilityProcess.fork(utilityPath, [], {
     serviceName: 'comunidade-nucleo',
-    env: { ...process.env, P2P_DATA_DIR: app.getPath('userData') },
+    env: ambienteDoNucleo(),
   });
   utility = child;
 
@@ -557,8 +568,9 @@ function spawnUtility(): void {
     } else if (msg.q === 'dialogOpenAttachment' && msg.id !== undefined && typeof msg.communityId === 'string') {
       // §13.3 — ticket de anexo: diálogo aqui, caminho nunca cruza o IPC-R.
       // P2P_PICK_FILE (smoke/CI): o main substitui o diálogo por um caminho fixo —
-      // decisão DELE, nunca do renderer; o ticket nasce do mesmo jeito.
-      const fixo = process.env.P2P_PICK_FILE;
+      // decisão DELE, nunca do renderer; o ticket nasce do mesmo jeito. Só fora do pacote
+      // (§27.2): no produto, o arquivo é sempre o que a pessoa escolheu na caixa do sistema.
+      const fixo = app.isPackaged ? undefined : process.env.P2P_PICK_FILE;
       if (fixo !== undefined && fixo !== '') {
         try {
           const sizeBytes = fs.statSync(fixo).size;
@@ -823,9 +835,12 @@ function createWindow(): void {
     path.join(__dirname, '../renderer/index.html'), // empacotado (electron-builder)
   ];
   const rendererPath = candidatos.find((c) => fs.existsSync(c));
-  if (process.env.P2P_RENDERER_URL !== undefined) {
-    console.log(`[main] renderer: ${process.env.P2P_RENDERER_URL} (P2P_RENDERER_URL)`);
-    void mainWindow.loadURL(process.env.P2P_RENDERER_URL);
+  // P2P_RENDERER_URL (dev server do Vite) só vale fora do pacote (§27.2): no produto, a
+  // janela com o preload nunca carrega uma origem que uma variável de ambiente escolheu.
+  const urlDeDesenvolvimento = app.isPackaged ? undefined : process.env.P2P_RENDERER_URL;
+  if (urlDeDesenvolvimento !== undefined) {
+    console.log(`[main] renderer: ${urlDeDesenvolvimento} (P2P_RENDERER_URL)`);
+    void mainWindow.loadURL(urlDeDesenvolvimento);
   } else if (rendererPath !== undefined) {
     console.log(`[main] renderer: ${rendererPath}`);
     void mainWindow.loadFile(rendererPath);

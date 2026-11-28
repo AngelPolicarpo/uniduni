@@ -91,7 +91,7 @@ const nucleos = {};
 function nucleo(nome) {
   const child = utilityProcess.fork(UTILITY, [], {
     serviceName: `smoke-voz-${nome}`,
-    env: { ...process.env, P2P_DATA_DIR: path.join(DATA_DIR, nome), P2P_DHT_BOOTSTRAP: bootstrap },
+    env: { ...process.env, P2P_DATA_DIR: path.join(DATA_DIR, nome), P2P_BOOTSTRAP: bootstrap },
   });
   const ipcM = new MessageChannelMain();
   const ipcR = new MessageChannelMain();

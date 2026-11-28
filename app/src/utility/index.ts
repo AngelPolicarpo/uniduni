@@ -102,7 +102,7 @@ function caminhoCoreDist(): string {
 async function loadCore(): Promise<Record<string, unknown>> {
   const raiz = caminhoCoreDist();
   const sub = fs.existsSync(path.join(raiz, 'composition/boot.js')) ? '' : 'src/';
-  const [boot, ipcMain, keystoreMod, identidadeMod, manifestMod, viewMod, swarmMod, hyperswarmMod, transporteMod, wipeMod, identityL0Mod, corestoreMod] = await Promise.all([
+  const [boot, ipcMain, keystoreMod, identidadeMod, manifestMod, viewMod, swarmMod, hyperswarmMod, transporteMod, wipeMod, identityL0Mod, corestoreMod, foldBuildIdMod] = await Promise.all([
     import(path.join(raiz, `${sub}composition/boot.js`)),
     import(path.join(raiz, `${sub}l3/ipcMain/index.js`)),
     import(path.join(raiz, `${sub}l0/keystore/index.js`)),
@@ -117,6 +117,8 @@ async function loadCore(): Promise<Record<string, unknown>> {
     // §5.2/§17.3 — a derivação de 'ns/hostturn/1' é do núcleo (o node:crypto do Electron
     // não tem blake2b512; achado do smoke de §59).
     import(path.join(raiz, `${sub}l0/corestore/index.js`)),
+    // §10.6 — o hash do binário do `fold`, calculado sobre o L1 deste mesmo build.
+    import(path.join(raiz, `${sub}composition/foldBuildId.js`)),
   ]);
   return {
     ...(boot as object),
@@ -131,6 +133,7 @@ async function loadCore(): Promise<Record<string, unknown>> {
     ...(wipeMod as object),
     ...(identityL0Mod as object),
     ...(corestoreMod as object),
+    ...(foldBuildIdMod as object),
   };
 }
 
@@ -172,11 +175,12 @@ function log(msg: string): void {
 }
 
 /**
- * `P2P_DHT_BOOTSTRAP="host:port[,host:port]"` — bootstrap DHT explícito (rede local de
- * teste). Ausente, o Hyperswarm usa os servidores públicos de §14.1.
+ * §27.2 `P2P_BOOTSTRAP="host:port[,host:port]"` — bootstrap DHT explícito (rede local de
+ * teste), **só env/flag**. Ausente, o Hyperswarm usa os servidores públicos de §14.1. Até
+ * 2026-11-28 o nome lido aqui era `P2P_DHT_BOOTSTRAP`, que §27.2 não declara.
  */
 function bootstrapDoAmbiente(): Array<{ host: string; port: number }> | undefined {
-  const bruto = process.env.P2P_DHT_BOOTSTRAP;
+  const bruto = process.env.P2P_BOOTSTRAP;
   if (bruto === undefined || bruto.trim() === '') return undefined;
   const lista = bruto
     .split(',')
@@ -398,7 +402,7 @@ async function boot(): Promise<void> {
       const rec = (manager as { record: { displayName: string; avatarColor: number } | null }).record;
       return rec === null ? null : { displayName: rec.displayName, avatarColor: rec.avatarColor };
     },
-    foldBuildId: process.env.P2P_BUILD_ID ?? 'comunidade-app',
+    foldBuildId: (core.calcularFoldBuildId as () => string)(),
     ipcPort: portaR as PortaMensagem,
     epoch,
     tokenVerifier: {
