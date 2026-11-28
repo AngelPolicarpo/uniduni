@@ -5,13 +5,13 @@
 > **individual** dos 195 achados das cinco auditorias, os riscos aceitos, o que permanece
 > `REQUIRES POC`, e o veredito final.
 >
-> **Data-base:** 2026-08-15 · **Emenda pós-G4:** 2026-08-17 · **Base:** `parecer-consolidado-do-architecture-review-board.md`
+> **Data-base:** 2026-08-15 · **Emenda pós-G4:** 2026-08-17 · **Base:** `historico/parecer-consolidado-do-architecture-review-board.md`
 > (`NOT APPROVED`) e os blockers B1–B10.
 >
 > **Documentos produzidos:** `backend-v2.md` (spec normativa), `adr-v2.md` (28 ADRs),
 > `plano-de-validacao-experimental-v2.md` (13 gates), `deltas-ux-v2.md` (29 deltas).
 >
-> **Documentos preservados como história, sem precedência nenhuma:** `backend.md`,
+> **Documentos preservados como história, sem precedência nenhuma** (em `docs/historico/`): `backend.md`,
 > `auditoria-adversarial.md`, `auditoria-sistemas-distribuidos.md`,
 > `dry-run-implementacao.md`, `threat-model-seguranca.md`,
 > `rastreabilidade-ux-backend.md`, `relatorio-auditoria-adr.md`,
@@ -801,7 +801,7 @@ sem execução **não** é suficiente.
 | `deltas-ux-v2.md` | 29 mudanças de produto e a resolução dos 117 comportamentos | **1ª** para produto onde altera `frontend.md` |
 | `resolucao-arquitetural-v2.md` | Este documento: mudanças, disposição dos 195 achados, riscos, veredito | Prestação de contas |
 | `frontend.md` | Spec de UX/UI, válida no que os deltas não tocam | 3ª |
-| `backend.md` e as cinco auditorias | **História.** Preservados, sem precedência | — |
+| `historico/backend.md` e as cinco auditorias (`docs/historico/`) | **História.** Preservados, sem precedência | — |
 
 ---
 

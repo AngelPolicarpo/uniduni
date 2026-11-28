@@ -9,7 +9,8 @@
 > lockfile, carga, injeção de falha e limiar **previamente definidos**. "O pacote documenta
 > essa API", "o teste local passou" ou "parece funcionar" **não são evidência**.
 >
-> **Nenhum gate foi executado.** Este é o plano, não o resultado. A fase dependente de um
+> **Este é o plano, não o resultado** — os artefatos dos gates estão em `poc/**/out/`, e o
+> estado das fases em `backend-v2.md` §29. A fase dependente de um
 > gate **não pode começar** antes do artefato do gate existir.
 >
 > **Artefato obrigatório de todo gate:** código mínimo do harness, lockfile, configuração,

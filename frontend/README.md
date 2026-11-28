@@ -1,32 +1,29 @@
-# React + TypeScript + Vite
+# `frontend/` — o renderer
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Renderer de produto do Uniduni: Vite + React + TypeScript + Tailwind + Zustand. Não é mock —
+todo dado de domínio vem do núcleo (`core/`) pela IPC-R, e a mídia P2P (malha de voz, estrela
+de tela, câmera e as chamadas de conversa direta) é WebRTC daqui. Quem o carrega é o shell
+Electron de `app/`.
 
-Currently, two official plugins are available:
+## Comandos
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm run dev            # servidor do Vite; no app, aponte com P2P_RENDERER_URL=http://localhost:5173
+npm run build          # checagem de maiúsculas + tsc -b (typecheck da árvore inteira) + vite build
+npm run lint           # oxlint
+npm test               # Vitest; o teste de contrato importa core/dist, então compile o core antes
+npm run test:contrato  # compila o core/ e roda só src/live/__testes__/contrato.test.ts
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Onde fica o quê
+
+- `src/ipc/` — cliente da IPC-R (`client.ts`, `api.ts`, `dto.ts`).
+- `src/live/` — sincronização com o núcleo (`sincronizacao.ts`, `adaptadores.ts`) e a mídia
+  (`voz.ts`, `tela.ts`, `camera.ts`, `dm*.ts`, `sons.ts`).
+- `src/store/` — stores Zustand.
+- `src/features/`, `src/components/`, `src/routes/` — telas e componentes.
+- `src/mocks/dataset.ts` — apesar do nome, sem fixture: o catálogo de permissões, o host do
+  link de convite e a normalização do código colado.
+
+A especificação de UX é `docs/frontend.md`, corrigida por `docs/deltas-ux-v2.md`. As regras do
+repositório estão no `CLAUDE.md` da raiz.

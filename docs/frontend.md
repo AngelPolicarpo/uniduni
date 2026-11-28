@@ -1,4 +1,4 @@
-# Especificação de UX/UI — Uniduni (Frontend Mockado)
+# Especificação de UX/UI — Uniduni
 
 > ## ⚠️ CORRIGIDA POR `docs/deltas-ux-v2.md`
 >
@@ -13,7 +13,7 @@
 
 ---
 
-> Fonte de verdade para a implementação do frontend mockado. Cobre arquitetura de informação, navegação, design system, especificação tela-a-tela, fluxos, estados, formulários, responsividade e edge cases. Não contém código — apenas decisões prescritivas de produto e interface.
+> Fonte de verdade para a implementação do frontend. Cobre arquitetura de informação, navegação, design system, especificação tela-a-tela, fluxos, estados, formulários, responsividade e edge cases. Não contém código — apenas decisões prescritivas de produto e interface.
 
 ## 0. Contexto
 
@@ -30,7 +30,7 @@
 > - **A camada P2P existe, e parte dela é do renderer.** Voz em malha e tela em estrela são
 >   WebRTC dentro do frontend (`frontend/src/live/voz.ts`, `tela.ts`, `camera.ts`); a
 >   descoberta e a replicação são do núcleo (`core/src/l0/swarm/`, com `Hyperswarm` real).
->   `backend/` continua vazio e não vai receber nada — ver `backend/README.md`.
+>   `backend/` não existe mais: foi removido em 2026-09-07 (`a7638cc`).
 > - **A plataforma-alvo é Electron, não browser** — isto corrige a premissa 1 abaixo. Ver
 >   `CLAUDE.md` e `docs/backend-v2.md` §3.1. As limitações que esta spec declara por causa do
 >   browser foram resolvidas no shell: o diálogo de saída de §18.7 (`app/src/main`, com o

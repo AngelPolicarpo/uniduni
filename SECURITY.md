@@ -2,8 +2,8 @@
 
 ## Versões suportadas
 
-O projeto ainda não tem release estável (todos os pacotes estão em `0.0.0`). Reporte
-vulnerabilidades contra o branch de desenvolvimento ativo, `feat/arquitetura-v2`.
+Só a última release publicada (a mais recente em **Releases** no GitHub) é suportada.
+Reporte vulnerabilidades contra ela.
 
 ## Reportando uma vulnerabilidade
 

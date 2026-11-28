@@ -12,9 +12,8 @@ Todas as fases do v1 estão implementadas (`docs/backend-v2.md` §29, emenda de 
 - `app/`: shell Electron (main + `utilityProcess` + preload). É quem instancia o núcleo e liga o swarm à DHT.
 - `frontend/`: Vite + React + TypeScript + Tailwind + Zustand. **Renderer de produto, não mock**: todo o dado de domínio vem do núcleo pela IPC-R (`src/live/sincronizacao.ts`, `src/live/adaptadores.ts`), e a **mídia P2P mora aqui** — malha de voz (`src/live/voz.ts`), estrela de tela (`src/live/tela.ts`), câmera e DM em WebRTC. O retorno sonoro é `src/live/sons.ts` sobre `src/assets/sons/`, normativo em `frontend.md` §10 3.1a. `src/mocks/dataset.ts` sobreviveu ao nome: não tem fixture, só o catálogo de permissões de §10, o host do link de convite e a normalização do código colado.
 - `poc/`: harnesses descartáveis usados para produzir evidência dos gates. Reaproveite decisões e evidências, não o código.
-- `docs/`: arquitetura v2, ADRs, plano de validação e auditorias.
+- `docs/`: arquitetura v2, ADRs e plano de validação. `docs/historico/` guarda a v1 (`backend.md`) e as auditorias.
 - `docs/backlog.md`: o que está aberto hoje. `docs/sequenciamento-pos-fase-0.md` é o histórico das fatias — o backlog diz o estado, o sequenciamento diz como se chegou nele.
-- `backend/`: remanescente do layout antigo; o núcleo não fica aqui.
 - `graphify-out/`: grafo derivado do repositório; não é versionado.
 
 ## Source of truth
@@ -28,7 +27,7 @@ Quando houver conflito, a precedência normativa é:
 5. `docs/frontend.md`
 6. `docs/resolucao-arquitetural-v2.md`
 
-Os documentos históricos (`docs/backend.md`, auditorias e pareceres) não têm precedência.
+Os documentos históricos (`docs/historico/`: `backend.md`, auditorias e pareceres) não têm precedência.
 
 Os `poc/**/REPORT.md` não são normativos, mas devem ser consultados antes de reabrir decisões já validadas experimentalmente.
 
@@ -65,10 +64,14 @@ npm run dev
 npm run build
 npm run lint
 npm test
+npm run test:contrato
 ```
 
-`npm test` roda o Vitest (adicionado em 2026-08-23, §58). A cobertura existente é a do
-cliente de IPC-R em `src/ipc/`; os componentes ainda não têm teste. `npm run build` e
+`npm test` roda o Vitest (adicionado em 2026-08-23, §58). A cobertura existente é a de
+`src/live/`, `src/store/` e `src/ipc/`, mais lógica de `src/features/` e `src/components/`;
+nenhuma tela tem teste de render (B20). `src/live/__testes__/contrato.test.ts` testa o cliente
+contra o roteador real do núcleo e importa `core/dist`, então `npm test` exige o núcleo
+compilado; `npm run test:contrato` compila o `core/` e roda só esse teste. `npm run build` e
 `npm run lint` continuam obrigatórios — o build é quem typecheca a árvore inteira.
 
 ### Core
@@ -82,7 +85,7 @@ npm run typecheck
 
 `npm run build` inclui a barreira de camadas definida pela arquitetura.
 
-`npm run addons` exige Docker e deve ser executado no ambiente de build com glibc 2.31. Não compile esses nativos no host atual e assuma compatibilidade com o piso do v1.
+Não há script de build dos addons nativos: o empacotamento usa os `prebuilds/` que vêm nos pacotes (`npm ci --ignore-scripts`, `.github/workflows/build.yml`), e o repositório não tem `build/Dockerfile` nem `build/build-addons.sh` — a garantia reproduzível do piso de glibc 2.31 não existe aqui (`docs/sequenciamento-pos-fase-0.md` §123.2 item 3). Não compile esses nativos no host atual e assuma compatibilidade com o piso do v1.
 
 ### App (shell Electron)
 
@@ -95,6 +98,7 @@ xvfb-run -a npm run smoke:captura
 xvfb-run -a npm run smoke:clipboard
 xvfb-run -a npm run smoke:deeplink
 xvfb-run -a npm run smoke:atualizacao
+xvfb-run -a npm run smoke:token
 xvfb-run -a npm run smoke:voz
 xvfb-run -a npm run smoke:tela
 ```
@@ -126,6 +130,12 @@ Rode-o ao encostar no parse do main, no preload ou em `frontend/src/live/deeplin
 `smoke:atualizacao` (§25.7, T-42) exercita a ponte de IPC e o ciclo de vida do `autoUpdater`
 contra o preload real: versão, status, verificação e a integração do `aplicarAtualizacao` com o
 draining gracioso de §3.3. Rode-o ao encostar em `app/src/main/atualizacao.ts` ou nos canais de update.
+
+`smoke:token` (§15.3) fala com o `utilityProcess` real como o main fala e mede a emissão do
+`authToken` da confirmação nativa pela IPC-M. Se o pedido sai pelo canal errado, o token morre
+em timeout e todo comando `main-confirmed` vira morto-vivo, com a UI dizendo só "a resposta
+demorou". Exige `npm run build` em `app/` e o build do `core/`. Rode-o ao encostar no diálogo
+de confirmação do main ou no caminho IPC-M.
 
 `smoke:tela` (§17.2) sobe UMA janela com duas `RTCPeerConnection` reais e os quatro
 m-lines de §17.2, e mede o ciclo **parar → recomeçar** de uma apresentação. Não há produto
@@ -162,7 +172,7 @@ graphify path "<A>" "<B>"
 graphify explain "<conceito>"
 ```
 
-A busca é literal em relação ao vocabulário do grafo. Quando necessário, consulte `graphify-out/.vocab.txt` e use os termos existentes. Prefira consultas curtas e específicas; use `--budget N` para ampliar o contexto.
+A busca é literal em relação ao vocabulário do grafo. Quando necessário, use `graphify explain "<termo>"` e os hubs de `graphify-out/GRAPH_REPORT.md` para achar os termos existentes. Prefira consultas curtas e específicas; use `--budget N` para ampliar o contexto.
 
 Use o resultado para decidir quais arquivos realmente precisam ser lidos. Em seguida, abra esses arquivos diretamente para confirmar detalhes.
 

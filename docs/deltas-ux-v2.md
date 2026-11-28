@@ -8,7 +8,7 @@
 > **Precedência.** Onde este documento e `docs/frontend.md` discordarem, **este vence**.
 > `docs/frontend.md` continua válido em tudo que não está aqui.
 >
-> **Comparação com v1.** A §25 de `docs/backend.md` (v1) listava 12 deltas. A auditoria de
+> **Comparação com v1.** A §25 de `docs/historico/backend.md` (v1) listava 12 deltas. A auditoria de
 > rastreabilidade mostrou que sobravam 21 divergências das classes `CONTRADICTORY` e
 > `MISSING` sem delta correspondente. Este documento tem **30 deltas** e cobre todas.
 >

@@ -25,6 +25,7 @@ cd frontend
 npm run build        # inclui o typecheck da árvore inteira
 npm run lint
 npm test
+npm run test:contrato  # compila o core e roda só o teste de contrato
 
 # app
 cd app
@@ -33,14 +34,19 @@ npm run typecheck
 xvfb-run -a npm run smoke:fechamento   # ao encostar em app/src/main, app/src/preload ou no guarda de saída do renderer
 xvfb-run -a npm run smoke:captura      # ao encostar no caminho de captura de tela
 xvfb-run -a npm run smoke:voz          # ao encostar em frontend/src/live/voz.ts, sincronizacao.ts, ou mídia do núcleo
+xvfb-run -a npm run smoke:clipboard    # ao encostar no handler de permissão ou em frontend/src/lib/copiar.ts
+xvfb-run -a npm run smoke:deeplink     # ao encostar no parse do main, no preload ou em frontend/src/live/deeplink.ts
+xvfb-run -a npm run smoke:atualizacao  # ao encostar em app/src/main/atualizacao.ts ou nos canais de update
+xvfb-run -a npm run smoke:token        # ao encostar no diálogo de confirmação do main ou no caminho IPC-M
+xvfb-run -a npm run smoke:tela         # ao encostar no ciclo de apresentação de frontend/src/live/tela.ts
 ```
 
 Depois de qualquer alteração, rode primeiro a validação mais específica ao que você mudou;
 em seguida, a validação completa do pacote afetado.
 
-`core/npm run addons` exige Docker e o ambiente de build com glibc 2.31 — não rode no
-host de desenvolvimento e não assuma compatibilidade com o piso do v1 a partir de um build
-local.
+Não há script de build dos addons nativos: o empacotamento usa os `prebuilds/` dos pacotes,
+e o repositório não tem a montagem no piso de glibc 2.31 (`docs/backlog.md`, "Bloqueia
+release"). Não assuma compatibilidade com o piso do v1 a partir de um build local.
 
 ## Antes de alterar código
 

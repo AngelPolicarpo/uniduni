@@ -1,7 +1,7 @@
 # Especificação Técnica do Backend — Uniduni — **v2**
 
 > **Status normativo:** esta é a **única** fonte de verdade para a arquitetura e para a
-> implementação do backend. Ela **substitui integralmente** `docs/backend.md` (v1), que
+> implementação do backend. Ela **substitui integralmente** `docs/historico/backend.md` (v1), que
 > passa a ser documento histórico.
 >
 > **Data:** 2026-08-17 · **Versão de protocolo:** `opVersion = 3` (emenda de 2026-09-04, que
@@ -9,7 +9,7 @@
 > `opVersion = 1` o protocolo experimental anterior, sem migração de dado de produto)
 >
 > **Origem:** reescrita completa motivada pelo parecer `NOT APPROVED` do Architecture
-> Review Board (`parecer-consolidado-do-architecture-review-board.md`) e pelos blockers
+> Review Board (`historico/parecer-consolidado-do-architecture-review-board.md`) e pelos blockers
 > B1–B10 lá consolidados. A disposição individual de cada um dos 195 achados
 > (`F-01..F-50`, `DS-01..DS-31`, `DR-01..DR-51`, `T-01..T-48`, `RT-01..RT-15`) está em
 > `docs/resolucao-arquitetural-v2.md`.
@@ -50,7 +50,7 @@ de mídia, os jobs, a observabilidade e a configuração. Não cobre componentes
 5. **`CLAUDE.md`** — intenção de produto.
 6. **O código do frontend** — registro do que já foi validado na prática, **não** contrato.
 
-`docs/backend.md` (v1) e as cinco auditorias são **história**. Não têm precedência nenhuma
+`docs/historico/backend.md` (v1) e as cinco auditorias (`docs/historico/`) são **história**. Não têm precedência nenhuma
 e não devem ser citados como contrato.
 
 ### 0.3 O que "API" significa aqui
@@ -191,12 +191,12 @@ orientação:
 | **A13** | Fronteira da chave: geração e assinatura **só no núcleo**; `safeStorage` como oráculo de wrap/unwrap | Aceita |
 | **A14** | IPC com `epoch`, `subId`, `evSeq`, ack de janela, resync e classes de autorização de comando | Aceita |
 | **A15** | Caminho de anexo por **ticket emitido pelo main** após diálogo do SO; renderer nunca fornece caminho | Aceita |
-| **A16** | Electron + `utilityProcess` + `better-sqlite3`, com matriz de plataforma **fechada** e rebuild por alvo obrigatório | Aceita, **condicionada a G0** |
-| **A17** | Voz e câmera: WebRTC no renderer, com **STUN/TURN servidos pelo host da comunidade** | Aceita, **REQUIRES POC** (G7/G8) |
+| **A16** | Electron + `utilityProcess` + `better-sqlite3`, com matriz de plataforma **fechada** e rebuild por alvo obrigatório | Aceita — G0 aprovado nos dois alvos (`poc/poc-03-runtime`; limites em `G0-E1`) |
+| **A17** | Voz e câmera: WebRTC no renderer, com **STUN/TURN servidos pelo host da comunidade** | Aceita, implementada; G7/G8 `parcial` (§29) |
 | **A18** | ADR-06/07 de v1 (candidato ICE via DHT; UDX como fallback de voz) **revogadas** | Revogada |
 | **A19** | Compartilhamento de tela no v1 é **estrela WebRTC** | Aceita — o teto de 8 espectadores saiu em 2026-08-26 (§90); a topologia, que é o que A19 sustenta, continua |
 | **A20** | Árvore de multicast de tela **especificada e adiada** para além do v1, bloqueada por POC-09 | Adiada, **REQUIRES POC** |
-| **A21** | Relay voluntário retransmite **TURN/SRTP opaco**, com prova de posse, TTL e cota | Aceita, **REQUIRES POC** |
+| **A21** | Relay voluntário retransmite **TURN/SRTP opaco**, com prova de posse, TTL e cota | Aceita, implementada em parte; G7 `parcial`, endereço e credencial em aberto (`backlog.md` B30) |
 | **A22** | Autorização de mídia por **ticket assinado pelo host**; ban/kick revogam tickets | Aceita |
 | **A23** | Sucessão de host por **escrow de semente + migração para core novo** | Aceita |
 | **A24** | Backup/exportação de identidade protegida por frase secreta | Aceita — **muda a premissa 3 da UX** |
@@ -204,7 +204,7 @@ orientação:
 | **A26** | Tombstone continua sendo a semântica de deleção | Aceita (herda ADR-10) |
 | **A27** | Presença/digitando efêmeros, com agregação e assinatura por interesse | Aceita, **BENCHMARK REQUIRED** |
 | **A28** | Não-lidas e menções calculadas localmente, por watermark, com estado por canal **e por thread** | Aceita |
-| **A29** | **Conversa direta** entre identidades = par de logs de escritor único, sem host e sem outbox (§31) | Aceita, **REQUIRES POC** (G14) — **fase 11 do v1** |
+| **A29** | **Conversa direta** entre identidades = par de logs de escritor único, sem host e sem outbox (§31) | Aceita, implementada; G14 `parcial` (§31) — **fase 11 do v1** |
 
 ---
 
@@ -431,7 +431,9 @@ Regras normativas:
    (`requestSingleInstanceLock`); o lock de dado (§10.8) e o lock de instância são
    **checados na mesma ordem em todo caminho**: instância primeiro, dado depois.
 5. No Linux o handler só funciona com o app empacotado. Fora disso a rota é
-   inexistente e a UI oferece colar o código. `REQUIRES POC` — G0.
+   inexistente e a UI oferece colar o código. `REQUIRES POC` — G0. O gate saiu `APROVADO`
+   sem cobrir o handler do sistema numa sessão gráfica real (`G0-E1`): este item continua
+   sem evidência.
 
 **Emenda de 2026-09-03 (B64) — a rota de pessoa.** `u/<KEY64>` carrega a chave de
 identidade de §31.16.1 (64 hex, caixa tolerada, valor em minúsculas adiante). O main
@@ -541,6 +543,17 @@ L0  infra          identity · keystore · manifest(SQLite) · view(SQLite) · c
 | `rpcServer` / `rpcClient` | L3 | Transporte e tradução de erro | L2 | Conter regra de negócio |
 | `ipcRenderer` / `ipcMain` | L3 | Roteamento, autorização de comando, forma da fronteira | L2 | Conter regra de negócio |
 | `composition` | — | **Raiz de composição**: montar o grafo, escolher implementações, injetá-las e ligar os ciclos de vida (§3.3) | qualquer módulo | Decidir domínio; **ser importada por qualquer módulo de camada** |
+
+**Emenda de 2026-11-28 — `logger` e `metrics` moram na raiz de composição.** As duas linhas
+L0 da tabela descrevem um contrato (NDJSON com allowlist de §24.2; contadores e histogramas
+em memória), não um diretório. O registro central de §24.3 junta o estado de detentores
+espalhados por L1 e L2 e é o que `diagnostics` (L2) declara esperar de quem monta o grafo —
+um módulo L0 não pode importar os tipos de L2 que ele agrega. Por isso os dois são
+implementados em `src/composition/logger.ts`, e o que os módulos de camada recebem é uma
+porta injetada (`DiagnosticsMetricsPort`, por exemplo), nunca uma importação. Das duas linhas
+continuam valendo as dependências, a allowlist e a proibição de registrar conteúdo, segredo,
+caminho de arquivo do usuário ou material de chave. `mediaBridge` (L3) não existe no código:
+só serve à árvore adiada (§17.8).
 
 **Onde mora o `verify` de Ed25519 (fecha `A-06`).** Os estágios 1 e 4 de §8.2 exigem
 verificar assinatura, e o `fold` tem exatamente quatro dependências — nenhuma delas é
@@ -2498,6 +2511,12 @@ Regras:
 - `identity.wipe` só roda com (2) em mãos e usa a máquina de estados de §18.6.
 
 `REQUIRES POC` — G0/G10 (lock órfão, crash em cada etapa, `wipe`, deep link com app aberto).
+G0 e G10 saíram `APROVADO` nos dois alvos (`poc/poc-03-runtime`, `poc/poc-10-identity`) para
+o `wipe` retomado de cada etapa sob `SIGKILL`, dois launches concorrentes e o deep link com o
+app aberto pelo `second-instance`. O lock órfão que G10 mediu era o do harness, por PID; o do
+produto é `flock` (emenda de 2026-09-05 acima), e quem o cobre é o teste de exclusividade do
+núcleo com processos concorrentes, não o gate. Seguem sem evidência o handler de protocolo do
+sistema numa sessão gráfica real (`G0-E1`) e o crash do main.
 
 ---
 
@@ -3665,7 +3684,9 @@ O que isso obriga, e o que custava não estar escrito:
 
 **Convergência garantida:** depois de (d), o estado da UI é derivado só de queries, e as
 queries leem `view.db`, que é derivado do log. Três crashes seguidos convergem para o mesmo
-estado. `REQUIRES POC` — G6.
+estado. `REQUIRES POC` — G6. Aprovado em Node (`poc/poc-04-g6`, `G6-C4`: três crashes
+convergindo); o `full` empacotado, com `MessageChannelMain` nativo e `SIGKILL` real do
+`utilityProcess`, segue sem artefato (`G6-E1`).
 
 **Emenda de 2026-09-05 — a recarga do renderer entra por este mesmo ciclo, e por quê.**
 
@@ -7196,11 +7217,26 @@ com log `config.invalid{key, given, used}` e um aviso na UI de 3.1 (fecha `DR-51
 | `P2P_TURN_ALLOC_PER_MEMBER` | 2 | 1–8 | Alocações simultâneas por membro (§17.3) |
 | `TURN_PERMISSION_LIFETIME_MS` | 300 000 | — | **Constante de protocolo, não configuração** (RFC 5766 §9): vida de uma permissão de par, renovada por `CreatePermission`/`ChannelBind`. Está nesta tabela por vizinhança com os controles de §17.3; o valor é o da RFC e não se ajusta por ambiente |
 | `P2P_TURN_SESSION_MAX_BYTES` | 2 GiB | ≥ 64 MiB | Teto de bytes por sessão TURN (§17.3) |
+| `P2P_TURN_ANNOUNCE` | `0` | bool | Anunciar o `turn:` do host em `iceServers` (§17.3). Desligado até haver medida em rede real; `1` liga para quem for medir |
 | `P2P_RELAY_MAX_ALLOCS` | 4 | 1–32 | Alocações simultâneas aceitas por um voluntário (§17.7) |
 | `P2P_DM_MAX_CONVERSATIONS` | 500 | 1–5 000 | Conversas diretas em estado `accepted` por instalação (§31.18) |
 | `P2P_DM_PENDING_MAX` | 100 | 0–1 000 | Conversas em `pending-in` simultâneas (§31.9) |
 | `P2P_DM_PENDING_MAX_RECORDS` | 32 | 1–256 | Registros replicados de um par ainda não aceito (§31.9) |
 | `P2P_DM_STORAGE_WARN_BYTES` | 1 GiB | ≥ 16 MiB | Acima disso numa conversa, a UI avisa e oferece bloquear ou esquecer. **Não trunca** (§31.18) |
+
+**Emenda de 2026-11-28 — botões de desenvolvimento do shell.** Não são configuração
+operacional: valem **só fora do pacote** (`app.isPackaged` falso), e o produto empacotado os
+ignora. Estão aqui porque §27.3 exige que todo nome em `SCREAMING_SNAKE` do texto tenha casa
+nesta seção. `foldBuildId` **não** é configurável: é o hash do L1 compilado (§10.6), e a
+variável que o shell lia para isso até esta data saiu.
+
+| Variável | Efeito |
+|---|---|
+| `P2P_RENDERER_URL` | Carrega o renderer de uma URL (o servidor do Vite) em vez de `frontend/dist` |
+| `P2P_CORE_DIST` | Aponta o `utilityProcess` para outro build do núcleo |
+| `P2P_PICK_FILE` | Troca o diálogo de anexo por um caminho fixo (smoke/CI); o ticket de §13.3 nasce igual |
+| `P2P_FORCE_UPDATE_CHECK` | `1` faz a verificação real de atualização (§25.7) fora do pacote |
+| `P2P_MOCK_UPDATE` | `1` simula uma atualização disponível fora do pacote |
 
 ### 27.3 Valores derivados (emenda de 2026-08-26)
 
@@ -7358,7 +7394,10 @@ v1 estão implementadas. As fases **3**, **7**, **8** e **10** passaram a `valid
 **evidência de operador**: o produto empacotado para Windows e Linux foi exercitado com
 outros usuários, em uso normal (`sequenciamento-pos-fase-0.md` §123). Isso substitui, como
 condição de release, o rerun multicanal de `opVersion` que esta nota exigia da fase 3 e os
-`openCriteria` de G7/G8 que `backlog.md` B4 carregava.
+`openCriteria` de G7/G8 que `backlog.md` B4 carregava. Onde §17.3 e §17.7 citam `B4`, leia
+**a medida em rede real** (`tc/netem`, CGNAT real) que o item carregava: ela não foi feita
+(`sequenciamento-pos-fase-0.md` §123.2 item 1), e o que aquelas seções exigem dela continua
+valendo.
 
 **O que essa evidência não é, e a distinção é normativa.** Ela não é medida instrumentada:
 `tc/netem`, CGNAT real e as limitações de evidência de G4-E1/E2 **continuam sem medida**, e
@@ -7372,8 +7411,8 @@ por uso real em redes que funcionam. §123.2 registra o alcance exato.
 reusa o caminho de anexos da fase 6 (§31.14) e o de mídia das fases 7–8 (§31.15); o que
 **não** espera é o gate: `dmCodec` e `dmFold` são L1 puros, então **G14 pode ser
 executado a partir da fase 2**, e reprovar cedo é o que impede escrever as fases
-seguintes sobre um merge que não converge. O caminho de implementação está em
-`backlog.md` (B54..B62).
+seguintes sobre um merge que não converge. O caminho de implementação foi
+`backlog.md` B54..B62, fechados em `sequenciamento-pos-fase-0.md` §100..§109.
 
 Fases 2 e 3 juntas derrubam quase todas as fixtures. **A fase 10 é cortável do v1 sem
 quebrar o produto** — sem ela, a limitação L-15 vira "não há sucessão", o que precisa ser
@@ -7420,8 +7459,10 @@ constantes de protocolo × configuração.
 
 Contraparte normativa de **A29**. Fecha a forma que `backlog.md` **B23** registrava como
 aberta. **A conversa direta entra no v1 como a fase 11 de §29** — decisão do operador,
-2026-09-01. A implementação continua bloqueada até **G14** passar (§31.26), e o caminho
-está quebrado em itens ordenados em `backlog.md` (B54..B62).
+2026-09-01. A implementação foi feita com **G14** `parcial` — os cinco critérios de §31.26
+aprovados em Node, o Electron empacotado em `openCriteria` (`poc/poc-14-g14`) —, e o caminho
+estava quebrado em itens ordenados em `backlog.md` (B54..B62, fechados em
+`sequenciamento-pos-fase-0.md` §100..§109).
 
 Esta seção é **independente de §6–§19**: nada aqui pressupõe comunidade, canal, cargo,
 permissão, convite ou host. Onde ela reusa um mecanismo, cita a seção de origem e diz o que
@@ -8364,11 +8405,12 @@ desenho novo:
 | `dmTurnSecret` | §31.3, e o registro do escopo no serviço de §17.3 é o `conversationId` — a mesma substituição que §31.14 faz no escopo de blob |
 
 **O `REQUIRES POC` desta seção, relido.** G7 e G8 saíram `parcial`, e os `openCriteria` dos
-dois são exatamente o que **`backlog.md` B4** guarda do lado humano: Electron empacotado,
+dois são exatamente o que **`backlog.md` B4** guardava do lado humano até fechar em
+`sequenciamento-pos-fase-0.md` §123: Electron empacotado,
 `tc/netem`, CGNAT real, encoder de vídeo real, CPU em alvo dedicado. G14 saiu `parcial` com
 os cinco critérios aprovados. É o **mesmo veredito** sobre o qual §17 foi implementada — voz
 e tela de comunidade existem em produto desde §77–§98 —, e a consequência aqui é a mesma: o
-que este veredito trava é a **medida em rede real**, que continua sendo B4, não a existência
+que este veredito trava é a **medida em rede real**, que continua sem medida (`sequenciamento-pos-fase-0.md` §123.2), não a existência
 do caminho. A evidência de duas pontas disponível é o smoke de §98.
 
 **Duas consequências que a simetria custa, e que não são apagáveis:**

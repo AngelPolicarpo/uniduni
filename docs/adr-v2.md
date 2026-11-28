@@ -1,7 +1,7 @@
 # Registro de Decisões Arquiteturais — v2
 
 > **Status:** este registro **substitui integralmente** a tabela ADR-01..ADR-20 de
-> `docs/backend.md` §1 (v1). Nenhuma ADR de v1 permanece em vigor com a redação original.
+> `docs/historico/backend.md` §1 (v1). Nenhuma ADR de v1 permanece em vigor com a redação original.
 >
 > **Contraparte normativa:** `docs/backend-v2.md`. Onde uma ADR e a especificação
 > discordarem no conteúdo da decisão, a especificação vence e a ADR é bug.
@@ -462,7 +462,8 @@ dizia que ele protegia.
 **Consequências.** A afirmação "a chave nunca cruza fronteira" some e é substituída por uma
 descrição do que de fato acontece. **L-2** declara o que `safeStorage` não protege.
 
-**Status.** Aceita, **REQUIRES POC** (G10). **Fecha:** `T-03`, `T-21`, `DR-03`,
+**Status.** Aceita; **G10 aprovado** nos dois alvos (`poc/poc-10-identity`, 10/10; limites em
+`G0-E1`). **Fecha:** `T-03`, `T-21`, `DR-03`,
 qualifica `T-10`.
 
 ---
@@ -488,7 +489,8 @@ destrutivos a um renderer que a própria spec tratava como não confiável.
 - `dev.*` gated por **constante de build**, com eliminação de código morto — não
   `NODE_ENV`, que falha aberto.
 
-**Status.** Aceita, **REQUIRES POC** (G6). **Fecha:** `DR-05`, `DR-06`, `DR-07`, `DR-08`,
+**Status.** Aceita; **G6 aprovado** em Node (`poc/poc-04-g6`, 6/6); o `full` empacotado segue
+sem artefato (`G6-E1`). **Fecha:** `DR-05`, `DR-06`, `DR-07`, `DR-08`,
 `F-17`, `T-19`, `T-20`.
 
 ---
@@ -513,7 +515,7 @@ renderer, sempre**. O caminho nunca cruza o IPC-R, nem em erro, nem em log.
 **Contexto.** ADR-03 justificava a escolha dizendo que N-API torna o `.node` "ABI-estável
 entre Node e Electron". A documentação do Electron diz o contrário: módulos nativos
 precisam ser **recompilados para Electron**, e upgrades geralmente exigem novo rebuild
-(`relatorio-auditoria-adr.md` §3.3). ADR-04 e ADR-20 não tinham matriz de artefato nem
+(`historico/relatorio-auditoria-adr.md` §3.3). ADR-04 e ADR-20 não tinham matriz de artefato nem
 teste de crash. `DR-01`: o spike da fase 0 não tinha critério de aceite nem regra de
 decisão. `DR-02`: a migração web → Electron contradizia "não toca componente nenhum".
 
@@ -566,7 +568,10 @@ decisão. `DR-02`: a migração web → Electron contradizia "não toca componen
   roteamento (`MemoryRouter`), a CSP e o empacotamento mudam. Registrado em
   `deltas-ux-v2.md` U-25.
 
-**Status.** Aceita, **condicionada a G0**. **Fecha:** `F-22`, `DR-01`, `DR-02`, corrige a
+**Status.** Aceita; **G0 aprovado** nos dois alvos (`poc/poc-03-runtime`, 11/11). Sem
+evidência: o Linux numa sessão gráfica real (`G0-E1`) e o rebuild por versão de Electron no
+Windows, cujos addons vieram dos prebuilds do npm; a montagem no piso de glibc não está no
+repositório do produto (`sequenciamento-pos-fase-0.md` §123.2 item 3). **Fecha:** `F-22`, `DR-01`, `DR-02`, corrige a
 justificativa contradita da ADR-03.
 
 ---
@@ -605,7 +610,9 @@ STUN/TURN; nesse caso a voz depende dos voluntários (A21) e, sem voluntário, f
 centralização. *Manter UDX como fallback:* significa construir a pilha de mídia inteira.
 *Só candidatos host (sem STUN):* funciona em LAN e falha na maioria das redes reais.
 
-**Status.** Aceita, **REQUIRES POC** (G7/G8). **Fecha:** `F-19`, `F-20`, `T-11` para voz.
+**Status.** Aceita, implementada (fase 7). G7/G8 saíram `parcial`; a fase passou a `validada`
+por decisão do operador sobre uso real (`backend-v2.md` §29), que não é a evidência
+reproduzível do plano — `tc/netem` e CGNAT real seguem sem medida. **Fecha:** `F-19`, `F-20`, `T-11` para voz.
 
 ---
 
@@ -645,7 +652,8 @@ elegibilidade auto-declarada (`T-13`, `DR-44`). Nada disso foi medido (`F-42`).
 - **Teto de 200 espectadores sai do v1.** Isso é corte de escopo, registrado.
 - A UI mostra **quantos** assistem, sem denominador: não há vaga a disputar (emenda acima).
 
-**Status.** Aceita, **REQUIRES POC** (G8). **Fecha:** `F-08`, `F-18`, `RT-06`, `V-13`.
+**Status.** Aceita, implementada (fase 8). G8 saiu `parcial`; validada por decisão do operador
+(`backend-v2.md` §29), com os mesmos limites de A17. **Fecha:** `F-08`, `F-18`, `RT-06`, `V-13`.
 
 ---
 
@@ -676,7 +684,7 @@ audiência grande.
 ### A21 — Relay voluntário retransmite TURN/SRTP opaco
 
 **Contexto.** ADR-08 justificava confidencialidade dizendo que "o tráfego UDX é cifrado
-ponta a ponta". O README do UDX declara o contrário (`relatorio-auditoria-adr.md` §3.6,
+ponta a ponta". O README do UDX declara o contrário (`historico/relatorio-auditoria-adr.md` §3.6,
 `T-11`). Além disso, `relay.volunteer` não exigia prova de posse da `relayKey`, então
 qualquer membro redirecionava o tráfego da comunidade para um terceiro (`T-14`), e a chave
 ficava no log para sempre, sem TTL nem cota (`F-49`).
@@ -692,7 +700,8 @@ ficava no log para sempre, sem TTL nem cota (`F-49`).
 **L-14:** o voluntário observa **metadados** — com quem, quando, quanto. Está no texto de
 consentimento.
 
-**Status.** Aceita, **REQUIRES POC** (G7). **Fecha:** `T-14`, `F-49`, corrige a afirmação
+**Status.** Aceita, implementada em parte (fase 9). G7 saiu `parcial`, e o endereço e a
+credencial do voluntário seguem sem forma no protocolo (`backlog.md` B30). **Fecha:** `T-14`, `F-49`, corrige a afirmação
 falsa de confidencialidade da ADR-08.
 
 ---
@@ -753,7 +762,8 @@ membro (**R-28**, §18.8.1). *Alternativas descartadas:* desacoplar alvo da auto
 (a) de R-18, já que réplicas sem a origem não podem conferir o roster declarado; transplante
 dos envelopes originais — exige core multi-escritor, recusado por esta mesma ADR em L-15.
 
-**Status.** Aceita, **REQUIRES POC** (G12), emendada em 2026-08-22. **Fecha:** `T-43` na
+**Status.** Aceita, emendada em 2026-08-22, implementada (fase 10). G12 saiu `parcial`;
+validada por decisão do operador (`backend-v2.md` §29). **Fecha:** `T-43` na
 parte de continuidade.
 
 ---
@@ -888,7 +898,8 @@ convite, sem canal, sem cargo e sem moderação. A forma completa é `backend-v2
 
 **A conversa direta entra no v1** — decisão de escopo do operador, 2026-09-01 — como a
 **fase 11** de `backend-v2.md` §29, bloqueada por **G14** (POC-14 do plano de validação).
-O caminho de implementação está quebrado em itens ordenados em `backlog.md` (B54..B62).
+O caminho de implementação estava quebrado em itens ordenados em `backlog.md` (B54..B62),
+fechados em `sequenciamento-pos-fase-0.md` §100..§109.
 Nenhuma fase anterior depende dela: a fase 11 é a última porque **reusa** o caminho de
 anexos da fase 6 e o de mídia das fases 7–8, não porque alguma delas a espere.
 
@@ -971,7 +982,8 @@ As nove decisões de alto custo de mudança, cada uma com a razão:
   de uma comunidade é compartilhado. Aqui cada um escreve no próprio core e no próprio disco;
   uma cota custaria estado e determinismo sem fechar ameaça.
 
-**Status.** **Aceita, `REQUIRES POC` (G14) — fase 11 do v1.** A contraparte normativa é
+**Status.** **Aceita, implementada — fase 11 do v1.** G14 saiu `parcial`: os cinco critérios
+de §31.26 aprovados em Node, o Electron empacotado em `openCriteria` (`poc/poc-14-g14`). A contraparte normativa é
 `backend-v2.md` §31; o gate é POC-14 / G14 em
 `plano-de-validacao-experimental-v2.md`. **Não fecha nada** — a conversa direta não estava
 entre os 195 achados. Origem: validação em rede real de `sequenciamento-pos-fase-0.md` §72;
@@ -1036,11 +1048,13 @@ metadados de release no repositório público do GitHub (`AngelPolicarpo/uniduni
 | Status | ADRs |
 |---|---|
 | **Aceita, sem dependência experimental** | A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30** |
-| **Aceita, `REQUIRES POC`** | A13 (G10), A14 (G6), A16 (G0), A17 (G7/G8), A19 (G8), A21 (G7), A22 (G7), A23 (G12), **A29 (G14)** |
+| **Aceita, gate aprovado** | A13 (G10), A14 (G6, em Node), A16 (G0) |
+| **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A21 (G7, em parte — B30), A22 (G7), A23 (G12), **A29 (G14)** |
 | **Aceita, `BENCHMARK REQUIRED`** | A27 (G9) |
 | **Adiada, fora do v1** | A20 (G13) |
 | **Revogada** | A18 (registro da revogação de ADR-06 e ADR-07 de v1) |
 
-**Nenhuma ADR v2 está em estado `BLOCKER`.** As nove com `REQUIRES POC` têm o gate
-declarado, a hipótese escrita e a consequência objetiva de falha registrada em
-`plano-de-validacao-experimental-v2.md` — o que é diferente de "pendente".
+**Nenhuma ADR v2 está em estado `BLOCKER`.** As três com gate aprovado citam o artefato e o
+que ele não mediu. As seis com gate `parcial` foram implementadas por decisão do operador
+(`backend-v2.md` §29, emenda de 2026-09-04); o que o gate não mediu está no status de cada
+uma, e os artefatos em `poc/` não foram alterados.

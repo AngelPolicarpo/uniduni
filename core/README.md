@@ -12,8 +12,8 @@ Em **2026-08-20** a **fase 1 — fundação de fronteira** (§29, A16, §10.8) f
 neste pacote como base Node pura para o Electron (G0/G10): `config`, `clock`, `keystore`,
 `identity`, `ipcMain`/`ipcRenderer` com IPC-R (`epoch`/`subId`/`evSeq`/`ack`/`resync`) e
 IPC-M, classes de autorização, deep link, lock composto, export/import e wipe retomável.
-O que ainda falta para concluir a fase 3 está em `docs/sequenciamento-pos-fase-0.md` §20 e
-§21 (riscos residuais da fase 1).
+Hoje todas as fases do v1 estão implementadas (`backend-v2.md` §29, emenda de 2026-09-04);
+o que continua aberto está em `docs/backlog.md`.
 
 ## O que o pacote é, e o que ele ainda não é
 
@@ -25,20 +25,23 @@ implementam a fronteira de produto de §3.1 — `epoch`, `subId`, `evSeq`, ack d
 `MessageChannelMain` real, `safeStorage`, `dialog`, `shell.openPath`,
 `setDisplayMediaRequestHandler` e `requestSingleInstanceLock`) agora existe em `app/`
 (`app/src/main`, `app/src/utility`, `app/src/preload`) com os dois `MessageChannelMain`
-de §3.1, probe `--password-store` de A13(5)(6) e ciclo `boot`→`draining` de §3.3; a
-validação empacotada G0/G10/G6 ainda é pendente, por isso **nada em L1 importa de
+de §3.1, probe `--password-store` de A13(5)(6) e ciclo `boot`→`draining` de §3.3; os
+gates G0, G10 e G6 saíram `APROVADO` em `poc/`. **Nada em L1 importa de
 ninguém acima** (§4) continua valendo, e a barreira de camadas quebra o build se violada.
 
 ## Camadas (§4)
 
 ```
-src/l0/  infra      config clock logger metrics keystore identity manifest view corestore swarm
-src/l1/  domínio    errors opCodec idgen permissions fold projector
+src/l0/  infra      config clock keystore identity manifest view corestore swarm
+src/l1/  domínio    errors opCodec idgen permissions fold projector dmCodec dmFold dmProjector
 src/l2/  aplicação  communityHost communityClient outbox invites presence …
-src/l3/  fronteira  ipcRenderer ipcMain rpcServer rpcClient mediaBridge
+src/l3/  fronteira  ipcRenderer ipcMain rpcServer rpcClient
+src/composition/    raiz de composição, fora da pilha
 ```
 
-Um diretório por módulo, com o nome exato da tabela de §4. §4 manda que a violação de
+Um diretório por módulo, com o nome exato da tabela de §4 — exceto `logger` e `metrics`, que
+moram em `src/composition/logger.ts`, e `mediaBridge`, que é da árvore adiada (§17.8) e não
+existe. §4 manda que a violação de
 fronteira **quebre o build**, e ela quebra:
 
 ```bash
@@ -61,20 +64,35 @@ criar qualquer diretório novo sob `src/`: módulo fora da tabela é violação,
 | `identity` | L0 | **pronto na fase 1** — §5.1, §5.5, §6.1, A13, Ed25519 via `sodium-native`, XChaCha20-Poly1305 em repouso, Argon2id `MODERATE`, `computeHandle`, `export`/`import` com `identity-export/1`, `wipe` que zera `Buffer`; persiste em `manifest.secrets` (`data_key` + `identity_seed`) com `FULL` quando `ManifestDb` injetado (§10.2), fallback em arquivo para compatibilidade |
 | `manifest` | L0 | **pronto** — `manifest.db` com `FULL` (§10.4): `secrets` (§10.2), `communities`, `member_blobs_core`, `invite_secrets`, `local_*` (§6.15), `local_outbox`/`local_author_seq` escopados, `meta` com `manifest_schema_version`/`wipe_state`/`install_id`/`identity_public_key`; `wipe_state` gravado antes da etapa (§18.6) |
 | `view` | L0 | **pronto na fase 2** — `view.db`: schema de §10.3, `observed_ops`, PRAGMAs de §10.4, recria no bump de schema, dump ordenado de §28.4. Nenhuma regra de domínio (§4) |
-| `corestore` | L0 | **aberto na fase 3** — abre core por chave para leitura e expõe porta de append para o host; não decide o que appendar |
+| `corestore` | L0 | **implementado na fase 3** — abre core por chave para leitura e expõe porta de append para o host; não decide o que appendar |
 | `swarm` | L0 | **pronto na fase 4** — §14.1/§14.2/§14.3, `Swarm` com `allocateConnections` (40% ativa ≥8, 40% host `HOST_MAX_PEERS`, round-robin + anti-starvation `BG_ROTATION_MS`), `authorizeReplicationChannel` + `firewallShouldRejectConnection` (T-25, pré-membro exceto §12.3), `join`/`leave`/`getStats`/`degraded` |
 | `projector` | L1→L0 | **pronto** — inclui índice `observed_ops` somente para `APPLIED` |
-| `errors` | L1 | **pronto** — os 87 códigos de §20.2, com paridade contra o normativo |
+| `errors` | L1 | **pronto** — os 92 códigos de §20.2, com paridade contra o normativo |
 | `idgen` | L1 | **pronto** — §7.3 escopado, com determinismo por canal |
 | `permissions` | L1 | **pronto** — §9.1 a §9.3, incluindo a ordem de HOLE-16 e R-5/R-11/R-22 |
 | `opCodec` | L1 | **pronto** — §7.1, §7.2.1, forma canônica, hashes de §5.2 e os **38 `kind`s** de §7.4 com o registry de payload |
-| `fold` | L1 | **pronto** — §8 inteiro: `DecisionState` (§8.1), os 16 estágios de §8.2, as 27 regras `R-*`, os efeitos de §8.4 e os **38 `kind`s** |
+| `fold` | L1 | **pronto** — §8 inteiro: `DecisionState` (§8.1), os 16 estágios de §8.2, as 29 regras `R-*` vigentes (R-14 saiu em `opVersion = 3`), os efeitos de §8.4 e os **38 `kind`s** |
+| `dmCodec` | L1 | **implementado na fase 11** — encode/decode de `DmOp`/`DmEnvelope` por `DM_VERSION`, forma canônica, assinatura e AEAD sobre o material que ele mesmo constrói (§31.4) |
+| `dmFold` | L1 | **implementado na fase 11** — a interpretação normativa da conversa direta, pura e total (§31.7) |
+| `dmProjector` | L1→L0 | **implementado na fase 11** — persistência, reinterpretação e eventos da DM; irmão do `projector`, não extensão dele (§31.12, §31.13, §31.16.2) |
 | `ipcMain` | L3 | **pronto na fase 1** — §3.5, §10.8, §15.3, §15.7, `parseDeepLink` gramática fechada, `AuthTokenStore` de uso único com TTL 60 s, `ProcessLock` com `flock`/`LockFileEx` (`fs-native-extensions`, `O_RDWR\|O_CREAT`, `install_id`, `lock.stolen`) — fecha G10 §3.1.2 |
 | `ipcRenderer` | L3 | **pronto na fase 1** — §15.1, §15.2, A14, `IpcServer` com `epoch`/`subId`/`evSeq`, ack de janela 256, `evStale`/`resync`, classes `open`/`standard`/`main-confirmed`/`dev` (gateado por `P2P_BUILD_CHANNEL`), `IpcClient` com `handleCoreEpoch` (`E_CORE_RESTARTED`, descarta `subId`, `onCoreRestart`/`onStale`) para G6, `MemoryIpcPort` para teste sem Electron; `app/` provê `MessageChannelMain` real |
+| `rpcServer` | L3 | **implementado** — lado host do RPC P2P de §16; cada método é um handler que a composição registra, sem regra de negócio |
+| `rpcClient` | L3 | **implementado** — lado cliente do RPC P2P de §16; é a implementação da porta que a `outbox` declara |
 | `communityHost` | L2 | **implementado na fase 3** — admissão com DS provisório, um grupo em voo e append fora do lock |
 | `communityClient` | L2 | **pronto na fase 4** — §14.5 `computeReplicationState` + `lagOf`, `CommunityClient` com `watchdogTick` (`REPLICATION_WATCH_MS` 5 s, `REPLICATION_STALL_MS` 20 s, `HELLO_INTERVAL_MS` 30 s), `synced`/`catching-up`/`stalled`/`blocked`/`unauthorized`/`forked`, `markHello`/`markUnauthorized`/`markForked`, `allocationFor` via `swarm`, `computeUnreadForChannel` §6.15 |
 | `presence` | L2 | **pronto na fase 4** — §6.16/§17.6 `PresenceManager` com `PRESENCE_TTL` 45 s/`TYPING_TTL` 5 s, rate-limit 5 s presença /2 s typing por canal, `invisible` não publica, `subscribeChannel` por interesse, host agrega `presence.changed` delta a cada `PRESENCE_TICK_MS` 2 s, `typing.changed` só para assinantes, `tick` expira e emite |
 | `outbox` | L2 | **implementado na fase 3** — fila por canal, retry, recuperação de `sending` e reconciliação por `opId` |
+| `invites` | L2 | **implementado na fase 5** — convite delegado e consumo atômico (§12, A08, G3) |
+| `blobs` | L2 | **implementado na fase 6** — ownership, ticket, staging, download, GC e a barreira blob ↔ mensagem (§13, §22.4, A09, A15) |
+| `search` | L2 | **implementado na fase 6** — consulta FTS5 sobre `view.db` (§23); o índice é mantido pelo `projector` |
+| `voiceCoordinator` | L2 | **implementado na fase 7** — roster de voz, tickets de sessão e revogação (§17.4, A22) |
+| `shareStar` | L2 | **implementado na fase 8** — sessão de tela em estrela, autorização, qualidade por espectador e saúde (§17.5, A19) |
+| `relay` | L2 | **implementado em parte na fase 9** — consentimento, chave derivada, prova de posse, TTL e cota do voluntário TURN (§17.7, A21); endereço e credencial seguem em aberto (`docs/backlog.md` B30) |
+| `succession` | L2 | **implementado na fase 10** — escrow da semente, detecção de inatividade e migração de comunidade (§18.8, A23) |
+| `directMessages` | L2 | **implementado na fase 11** — o serviço da conversa direta (§31) |
+| `diagnostics` | L2 | **implementado** — NAT, peers e snapshot de métricas servidos por `diag.*` (§15.4) |
+| `composition` | — | raiz de composição (§4, emenda de 2026-08-22): monta o grafo, injeta as portas e liga os ciclos de vida; abriga também `logger`/`metrics` (§4, emenda de 2026-11-28) e o `foldBuildId` de §10.6 |
 
 **Validação da fase 3:** os testes locais cobrem persistência/reabertura do manifesto, escopos
 independentes, reconciliação por identidade, recuperação de `sending`, append real em lote e
@@ -82,8 +100,8 @@ rollback de group commit. Isto ainda não é G4 do produto: RPC real, SIGKILL da
 queda de energia, Noise/HyperDHT e escala multicomunidade permanecem conforme `G4-E1` a
 `G4-E5` em `docs/sequenciamento-pos-fase-0.md` §20.6. **Fase 4 liberada em código em 2026-08-20:**
 `poc/poc-02-g2` (`G2` 9/9 `quick`+`full` Node) e `poc/poc-04-g6` (`G6` 6/6 `quick`+`full` Node)
-provam `manifest×view` e `epoch/subId/evSeq` — `G2-E1`/`G6-E1` escala/empacotado e `G0/G10`
-pack permanecem para `validada para release` (`docs/sequenciamento-pos-fase-0.md` §21.5).
+provam `manifest×view` e `epoch/subId/evSeq` — `G2-E1`/`G6-E1` escala/empacotado continuam sem
+medida (`docs/sequenciamento-pos-fase-0.md` §21.5); `G0` e `G10` saíram `APROVADO` empacotados.
 
 **Fase 4 — replicação e rede visível (§29, §14.2/§14.3/§14.5, §6.15, §6.16, §17.6). Gate
 G2+G6 → fase 4.** Implementada em código como módulos puros com relógio injetável e swarm
@@ -98,11 +116,11 @@ fachada; é ele que `app/src/utility/index.ts` liga em produção: `swarm` com e
 (`PRESENCE_TTL` 45 s/`TYPING_TTL` 5 s, rate-limit 5 s/2 s, `invisible` não publica,
 `subscribeChannel` por interesse, host agrega delta a cada `PRESENCE_TICK_MS` 2 s);
 `computeUnreadForChannel` §6.15 (watermark `lastReadSeq`, `pendingMentions` com
-`everyone`/cargo). Pendente para `validada para release`: `G2-E1` escala real
+`everyone`/cargo). Sem medida até hoje: `G2-E1` escala real
 (50 comunidades/5 000 msgs/500 blobs/4 GiB/3 SOs A03), `G6-E1` `full` empacotado
 (`MessageChannelMain` nativo, `contextIsolation`/`sandbox`, heap/v8, `SIGKILL`
-do `utilityProcess`), e `G0/G10` pack nos dois alvos (glibc ≥2.31 via container,
-rebuild por Electron) — ver `docs/sequenciamento-pos-fase-0.md` §21.5/§22. Benchmarks
+do `utilityProcess`); `G0`/`G10` saíram `APROVADO` empacotados nos dois alvos, e o release
+saiu por decisão do operador (§123) — ver `docs/sequenciamento-pos-fase-0.md` §21.5/§22. Benchmarks
 G9/B2/B4 continuam `BENCHMARK REQUIRED` antes de anunciar 340.
 
 **A fase 2 tem o `fold` completo.** O bloqueio normativo que faltava caiu: §27.1 passou a
@@ -144,6 +162,7 @@ O `fold` é um arquivo por responsabilidade, e cada um cita a seção que implem
 | `effects.ts` | §8.4 — o tipo `Effect` fechado e os 20 tipos de auditoria de §6.13 |
 | `constants.ts` | §27.1, §26.2, §6.4.2, §6.6 — nenhuma é configurável |
 | `rank.ts` | §6.4.1 — `midpoint`, renormalização e R-20 |
+| `links.ts` | §15.6.1 — extração de links do conteúdo, pura e total (fecha `DR-38`) |
 
 O layout de payload é guardado **na forma textual de §7.4** (`PAYLOAD_LAYOUT`), e tanto os
 tipos TypeScript quanto o encode/decode são derivados dele. Não há segunda transcrição a
@@ -151,14 +170,16 @@ manter em dia: mudar a linha muda o tipo, e o código que dependia do campo anti
 compilar.
 
 Os módulos puros mantêm vetores determinísticos fixos nos testes. Os vetores de identidade
-foram atualizados para `opVersion = 2` e `sequenceScope`; o harness de G1 continua sendo
+seguem o `OP_VERSION` corrente (3, desde 2026-09-04) e cobrem `sequenceScope`; o harness de G1 continua sendo
 evidência histórica do protocolo anterior, não uma fixture de compatibilidade.
 
 ## Testes
 
-`npm test` roda a suíte unitária, de projeção e de fronteira. **508 testes, 0 falha** em
-`core/dist/test/**/*.test.js`. Dez deles releem `docs/backend-v2.md` **em tempo de
-execução** — §20.2, §9.1, §7.4, §8.6, §8.0, §8.4, §10.3, §10.3.1, §10.4 e §27.2 — e comparam
+`npm test` roda a suíte unitária, de projeção e de fronteira. **1 327 testes, 0 falha** (medido em 2026-11-28) em
+`core/dist/test/**/*.test.js`. Oito arquivos de teste (`errors`, `payloads`, `fold-policy`,
+`fold-limits`, `permissions`, `rank`, `projector-parity` e `integracao`) releem
+`docs/backend-v2.md` **em tempo de execução** — entre outras, §20.2, §9.1, §7.4, §8.6, §8.0,
+§8.4, §10.3, §10.3.1, §10.4, §6.4.1 e §27.2 — e comparam
 campo a campo com o código: uma segunda transcrição que ninguém confere é como as treze
 contradições de 2026-08-16 apareceram. É também o que faz uma emenda revertida no documento
 quebrar a suíte antes de quebrar o produto.
@@ -244,7 +265,7 @@ teria transformado um defeito de desempenho numa divergência de interpretação
 Os quatro riscos de `docs/sequenciamento-pos-fase-0.md` §21.3 foram transcritos do normativo
 para código, seguindo `poc/poc-10-identity` e `poc/poc-03-runtime` como evidência (não cópia):
 
-- **Shell Electron empacotado.** `app/src/main/index.ts:1-260` (`main` com `requestSingleInstanceLock` + `second-instance` §10.8, `MessageChannelMain` duplo §3.1, probe `--password-store` A13(5)(6) antes do lock, `safeStorage` oráculo, `dialog`, `shell.openPath` allowlist, `setDisplayMediaRequestHandler`), `app/src/utility/index.ts:1-80` (`boot`→`wipe-resume`→`identity`→`view`→`ready` §3.3, `draining` com `wal_checkpoint`), `app/src/preload/index.ts:1-50` (`contextIsolation/sandbox`, `core-epoch`/`deeplink`). Pendente: pack `electron-builder` nos dois alvos e rerun G0/G10/G6.
+- **Shell Electron empacotado.** `app/src/main/index.ts` (`main` com `requestSingleInstanceLock` + `second-instance` §10.8, `MessageChannelMain` duplo §3.1, probe `--password-store` A13(5)(6) antes do lock, `safeStorage` oráculo, `dialog`, `shell.openPath` allowlist, `setDisplayMediaRequestHandler`), `app/src/utility/index.ts` (`boot`→`wipe-resume`→`identity`→`view`→`ready` §3.3, `draining` com `wal_checkpoint`), `app/src/preload/index.ts` (`contextIsolation/sandbox`, `core-epoch`/`deeplink`). Pendente: pack `electron-builder` nos dois alvos e rerun G0/G10/G6.
 - **`ProcessLock` com `flock`.** `core/src/l3/ipcMain/index.ts` `O_RDWR|O_CREAT` + `fs-native-extensions` `tryLock`/`unlock` (`LockFileEx` no Windows), `install_id` persistido, `ftruncate`/`fsync` só com lock, `lock.stolen` — fecha G10 §3.1.2 `EPERM: ftruncate` com `a+`.
   **Corrigido em 2026-09-05:** entre 2026-08-20 e esta data o `flock` **nunca rodou**. O
   módulo é ESM e carregava o addon com um `require()` nu, que nesse escopo lança
@@ -271,7 +292,7 @@ para código, seguindo `poc/poc-10-identity` e `poc/poc-03-runtime` como evidên
   `insecure-fallback` permanente numa máquina com chaveiro funcionando. Agora o switch viaja
   no argv do relaunch, o aprovado é persistido em `keystore-backend`, e o esgotamento é
   datado.
-- **IPC-M com dois canais.** `app/src/main/index.ts:90-130` cria `ipcM` (main↔utility) e `ipcRForUtility` (utility↔renderer) e cruza `port2`; `core/src/l0/keystore/index.ts:84-147` consome IPC-M.
+- **IPC-M com dois canais.** `app/src/main/index.ts` cria `ipcM` (main↔utility) e `ipcRForUtility` (utility↔renderer) e cruza `port2`; `core/src/l0/keystore/index.ts` (`IpcKeystoreOracle`) consome IPC-M.
 - **G6 crash/restart.** `core/src/l3/ipcRenderer/index.ts` `IpcClient.handleCoreEpoch` falha pendentes com `E_CORE_RESTARTED` (nunca reenvia — outbox §11.6), descarta `subId`, `onCoreRestart`/`onStale` para `resync`; `app/src/main/index.ts` `utility.on('exit')` `epoch++`, backoff `1s/4s/10s`, `childExits` e limite 3/60s §3.3.
   **Corrigido em 2026-09-05:** o backpressure de §15.1(4)(5) divergia em quatro pontos —
   `evStale` saía no instante em que a janela enchia (o `IPC_STALE_MS` era campo morto),
@@ -281,7 +302,7 @@ para código, seguindo `poc/poc-10-identity` e `poc/poc-03-runtime` como evidên
   configuração morta: o `IpcServer` nascia sem elas. Além disso, a porta IPC-R não era
   reentregue quando o renderer recarregava.
 
-Falta para release: pack nos dois alvos da matriz A16 (glibc ≥2.31 via container, rebuild por versão de Electron) e rerun `POC03_PROFILE=full`/`POC10_PROFILE=full` + G6 empacotado. `G4-E1` (queda energia sem `fsync` observado) permanece como piso conservador §10.7.1.
+O pack nos dois alvos fechou por evidência de operador (`docs/sequenciamento-pos-fase-0.md` §123: B1, B2), e G0 e G10 têm artefato `full` em `poc/`; a montagem reproduzível no piso de glibc 2.31 continua inexistente (§123.2 item 3), e o G6 de `poc/poc-04-g6` é Node, não empacotado. `G4-E1` (queda energia sem `fsync` observado) permanece como piso conservador §10.7.1.
 
 ## Regras que valem em todo arquivo daqui
 

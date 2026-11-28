@@ -3,7 +3,19 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-09-09 (§136). **§136** implementou o **retorno sonoro** do
+Não normativo. Atualizado em 2026-11-28 (auditoria da documentação, sem fatia no
+sequenciamento): **B71** e **B76** saíram, porque já estavam fechados no código — o
+"digitando…" de canal liga as três pontas desde `ee1bcc4` (§134), e a conversa direta
+responde, edita, apaga e reage desde `9d69a78`. **B80** entrou em 2026-09-10, com a 1.0.1.
+A mesma auditoria corrigiu três divergências entre `backend-v2.md` e o código e abriu duas
+lacunas. Corrigidas: o `foldBuildId` era a constante `'comunidade-app'` em toda versão, então
+nenhum snapshot era descartado numa atualização, contra §10.6 — passou a ser o hash do L1
+compilado (`core/src/composition/foldBuildId.ts`); o bootstrap da DHT era lido de
+`P2P_DHT_BOOTSTRAP`, que §27.2 chama de `P2P_BOOTSTRAP`; e os botões de desenvolvimento do
+shell (`P2P_RENDERER_URL`, `P2P_PICK_FILE`, `P2P_CORE_DIST`) valiam no app empacotado e
+agora valem só fora dele (§27.2, emenda de 2026-11-28). Abertas: **B81** e **B82**, abaixo.
+
+Atualizado antes em 2026-09-09 (§136). **§136** implementou o **retorno sonoro** do
 produto a partir dos seis arquivos entregues pelo operador: entrar e sair de canal de voz,
 alguém entrando e saindo da chamada, notificação de mensagem e a chamada de conversa direta
 tocando em laço. **Nada ficou em aberto**: o comportamento é normativo, e as duas emendas de
@@ -15,7 +27,8 @@ premissa 7 de `frontend.md` §0 foi emendada junto; a notificação nativa do SO
 agora por §25.4 regra 7. Medido no Electron real, com a `webPreferences` do produto sobre
 `file://`.
 
-Atualizado antes em 2026-09-08 (§135). **§135** foi a auditoria e correção do
+Atualizado antes em 2026-09-08 (`29f1022`, sem fatia no sequenciamento — o §135 de lá é a
+Fase 7). Foi a auditoria e correção do
 núcleo de Mensagens Diretas (DM — fase 4 de 12). Quatro defeitos corrigidos: (1) condição de
 corrida na gênese de DM (`#genese` atômica dentro do `#serializado` com factory lazy `(from) => ...`
 para impedir geração de `dm.hello` duplicado com `authorSeq = 1`); (2) alinhamento do código de erro
@@ -139,7 +152,7 @@ o microfone capta), §17.4 L-12 (o conselho tem um caminho, e ele é `voice.mute
 §17.5 (apresentar e parar são serializados entre si; e a fonte de sistema é reaproveitada na
 remontagem do grafo). Nenhum item desta lista fechou nem abriu por causa dela.
 Atualizado antes em 2026-09-05 (§129). **§129** foi a verificação do relatório de
-auditoria da **interface** da conversa direta (§127 foi o do núcleo dela): dos
+auditoria da **interface** da conversa direta (`aa1af58` foi o do núcleo dela): dos
 14 achados, doze confirmados, um refutado e um com o mecanismo certo e a causa errada. As
 **duas** lacunas de especificação eram reais e fecharam por emenda. Doze defeitos corrigidos —
 o mais grave sendo bloquear ou esquecer no meio de uma chamada, que deixava a captura acesa no
@@ -167,7 +180,7 @@ mecanismo e o custo). **B73 e B74 nasceram e fecharam na mesma fatia**, por deci
 operador: §15.3 vence §13.6 sobre `archive` (abrir compactado é permitido, atrás da caixa
 nativa — bloquear não removia o risco, mudava-o para "Mostrar na pasta" + duplo clique, que
 não tem confirmação nenhuma), e a UI passou a saber o que oferecer por um campo novo do
-núcleo (`revealMode`) em vez de uma terceira cópia da tabela de extensões. **§127** foi a verificação do relatório de
+núcleo (`revealMode`) em vez de uma terceira cópia da tabela de extensões. **`aa1af58`** (sem fatia no sequenciamento) foi a verificação do relatório de
 auditoria da conversa direta (`auditoria.md`): oito achados confirmados e
 corrigidos — um crítico (escritas concorrentes duplicavam `authorSeq` e invalidavam o próprio
 lado para sempre), dois altos, três médios e dois baixos — e sete emendas normativas: §31.10
@@ -179,12 +192,12 @@ fecha **emite**, com `reason:'handshake'`; a validação de 32 bytes do `coreKey
 §31.7.2 (`unknownKinds`/`unknownVersions` no `DmState`) e §31.16.2 (`hasIncoming` e
 `dm.partialInterpretation` são do `dmProjector`, por lote). Abriu **B72**, abaixo. As duas
 lacunas de especificação do relatório fecharam por emenda; a terceira já era **B66**.
-**§126** foi a verificação do relatório de
+**`074201f`** (sem fatia no sequenciamento) foi a verificação do relatório de
 fase 3 (replicação, presença e sucessão): sete defeitos corrigidos e quatro emendas
 normativas — §14.3 (a recusa de (1) é dita, e (4) cede sob o orçamento de §12.6), §14.5 (o
 host é `synced` sem `hello`, os três motivos de `stalled`, e quem decide a causa de
 `partial`), §17.6 (`invisible` não publica typing) e §18.4 (o segundo gatilho ganhou
-produtor). Fechou `RT-11`, que não tinha produtor nenhum. Abriu **B70** e **B71**, abaixo.
+produtor). Fechou `RT-11`, que não tinha produtor nenhum. Abriu **B70**, abaixo, e **B71**, que já fechou.
 **§125** foi a fase 2 do mapeamento de busca
 por bugs (fronteira de processo e gestão de segredo): onze defeitos corrigidos e quatro
 emendas normativas — §10.8 (sem `flock` não há etapa (2)), §15.3 (o diálogo nomeia a ação e o
@@ -256,14 +269,13 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | B67 | **§31.7.1 e §31.7.2 não carregam o que RD-1 e RD-5 exigem.** Dois campos faltam, e nos dois casos não há segunda leitura possível — B54 os acrescentou e documentou no ponto, como `communityInvalid` e `originFinalSeq` já haviam sido. (a) `DmContext` não tem as chaves dos dois cores de DM, e sem elas RD-1 não consegue verificar o `coreProof` (a chave do core não viaja no registro; ela é a do core que se está lendo, e o handshake de §31.8 já a carrega). (b) `SideState` só tem `lastTs`, e `clockSkewed` é definido sobre o `ts` do registro no índice `ack − 1` do **outro** lado — que na ordem canônica pode não ser o último interpretado; usar `lastTs` marcaria `clockSkewed` sem impossibilidade causal nenhuma | O aval para o texto: acrescentar os dois campos aos schemas de §31.7.1 e §31.7.2, ou dizer outra coisa. É emenda de duas linhas, não decisão de desenho | §31.7.1, §31.7.2, RD-1, RD-5, §31.6 |
 | B30 | **O voluntário de relay não tem endereço nem credencial no protocolo.** A parte implementável saiu em §95: consentimento persistido, kinds 60/61 no log, `DecisionState.relays` com entradas. O que sobra são **três decisões de protocolo**: §6.14 carrega chave/prazo/posse e nenhum endereço; §16.3 tem tabela fechada sem tópico de relay; e a credencial do TURN do host deriva do `hostTurnSecret`, que o voluntário não tem. "Seleção por menor RTT" pressupõe a lista de candidatos com endereço, que é o que falta | A forma dos três em §17.7/§16.3 — é superfície de protocolo, não detalhe de implementação. A **prova**, depois disso, continua dependendo de CGNAT real — que **§123 não mediu**, e que saiu da lista de bloqueios sem deixar de ser verdade (§123.2 item 1). **`B52` propõe uma resposta comum às três**, aproveitando a conexão UDX que já atravessa | §17.7, §6.14, §16.3, L-11, B52 |
 | B15 | Divergências de aparência: `hostStatus` 9×3, tombstone, `hiddenByBan`, `clockSkewed`, `createdAt`/`description` sem fonte | Qual é a fonte de cada um desses estados. Hoje a UI mostra o que o mock inventou, e escolher a fonte é decisão de produto | §60.5 |
-| B70 | **`blocked` e `forked` continuam sem produtor.** §14.5 declara os dois estados e o `communityClient` tem os marcadores (`markBlocked`, `markForked`), mas ninguém os chama: nada liga evento de conflito do Hypercore v10 a `forked`, e não existe critério de detecção de `gap` para `blocked`. `unauthorized` fechou em §126 (a recusa de §14.3(1) passou a viajar); estes dois não, e por razões diferentes — `forked` precisa saber qual evento do hypercore vale como conflito, e `blocked` precisa de um critério que §14.5 não dá ("o core anuncia comprimento maior do que o disponível em qualquer par" não diz como se observa isso nem por quanto tempo) | A forma dos dois critérios em §14.5 — é texto normativo, não detalhe de implementação | §126, §14.5, §5.5 L-4 |
-| B71 | **O "digitando…" está morto de ponta a ponta no renderer.** O núcleo serve os dois lados (§17.6: `presencePublish{typingChannelId}`, `subscribeChannel`, fan-out por assinatura) e o `TypingIndicator` existe na tela, mas o renderer **nunca assina** (`channelSubscribeTyping` só aparece no teste de contrato), **nunca publica** (não há comando de IPC-R que mande `typingChannelId`) e o `setTyping` do `messageStore` não tem chamador. Sem assinante, `#typingDeltaFor` devolve `null` e nada sai do host. A conversa direta (`dm.setTyping`) é outro caminho e está viva | A decisão de produto: o "digitando…" entra no v1 em canal de comunidade, ou o indicador sai da tela? Definido isso, ligar as três pontas é do agente | §126, §17.6, `frontend/src/features/channel/TypingIndicator.tsx` |
-| B72 | **`community.partialInterpretation` é um tópico morto — o gêmeo do que §127 acabou de ligar na DM.** §15.5 declara `{communityId, unknownKinds[], unknownVersions[]}` e §7.2 regra 5 manda ligar a marca, mas o `fold` da comunidade guarda só o booleano e ninguém emite o tópico. Na conversa direta isso foi corrigido em §127 (listas em `DmState`, evento por lote no `dmProjector`), e o desenho é transferível linha a linha. O que **não** é transferível é o snapshot: o `DecisionState` da comunidade é rematerializado de linhas de `view.db` (§8.1), e duas listas que não têm tabela voltariam vazias depois de um restart — o evento re-dispararia. É a mesma família de B44 e B49 (tópico declarado, sem produtor), mas aqui a decisão de conteúdo já existe | Onde as duas listas moram para sobreviver ao snapshot: coluna nova em `communities`, tabela própria, ou aceitar que o evento re-dispare depois de reprojeção. É §10.3 e §8.1, que são normativos | §127, §15.5, §7.2 regra 5, §31.7.2 |
+| B70 | **`blocked` e `forked` continuam sem produtor.** §14.5 declara os dois estados e o `communityClient` tem os marcadores (`markBlocked`, `markForked`), mas ninguém os chama: nada liga evento de conflito do Hypercore v10 a `forked`, e não existe critério de detecção de `gap` para `blocked`. `unauthorized` fechou em `074201f` (a recusa de §14.3(1) passou a viajar); estes dois não, e por razões diferentes — `forked` precisa saber qual evento do hypercore vale como conflito, e `blocked` precisa de um critério que §14.5 não dá ("o core anuncia comprimento maior do que o disponível em qualquer par" não diz como se observa isso nem por quanto tempo) | A forma dos dois critérios em §14.5 — é texto normativo, não detalhe de implementação | `074201f`, §14.5, §5.5 L-4 |
+| B72 | **`community.partialInterpretation` é um tópico morto — o gêmeo do que `aa1af58` acabou de ligar na DM.** §15.5 declara `{communityId, unknownKinds[], unknownVersions[]}` e §7.2 regra 5 manda ligar a marca, mas o `fold` da comunidade guarda só o booleano e ninguém emite o tópico. Na conversa direta isso foi corrigido em `aa1af58` (listas em `DmState`, evento por lote no `dmProjector`), e o desenho é transferível linha a linha. O que **não** é transferível é o snapshot: o `DecisionState` da comunidade é rematerializado de linhas de `view.db` (§8.1), e duas listas que não têm tabela voltariam vazias depois de um restart — o evento re-dispararia. É a mesma família de B44 e B49 (tópico declarado, sem produtor), mas aqui a decisão de conteúdo já existe | Onde as duas listas moram para sobreviver ao snapshot: coluna nova em `communities`, tabela própria, ou aceitar que o evento re-dispare depois de reprojeção. É §10.3 e §8.1, que são normativos | `aa1af58`, §15.5, §7.2 regra 5, §31.7.2 |
 | B77 | **O link de mensagem que o produto copia não casa a gramática de §3.5.** `MessageActions` e `ChannelContextMenu` copiavam `p2p.app/m/...` sem esquema e com payload quebrado para canais. **§133 e §135 consertaram a interface**: os botões agora geram URLs válidas com protocolo (`https://${INVITE_LINK_HOST}/m/:code`), e o link de canal aponta pra primeira mensagem não lida (§8, 1.1.1 e §4) ou se oculta se vazio. A rota interna `/m/:code` do `MemoryRouter` consome e posiciona perfeitamente. O que resta para fechamento definitivo de protocolo é o deep link nativo (`comunidadep2p://m/<MSGREF>`): o núcleo devolver o MSGREF de uma mensagem ou o protocolo aceitar a rota com a referência decodificável | A decisão de contrato: o núcleo passa a devolver o MSGREF de uma mensagem (campo novo em `query.message`/`query.messages` de §15.6, ou comando próprio em §15.4), ou §3.5 aceita o formato resolvido pelo renderer. Definido isso, alinhar a forma copiada é do agente | §135, §133.6, §132.10, §3.5, §15.6 |
 | B69 | **Thread cujo canal foi apagado continua listada.** §6.8 manda o `fold` marcar `rootDeleted` quando a **raiz é deletada**, e nada diz sobre a raiz ficar `orphaned` por `channel.delete`. Depois de §124 o `reply_count` cai (§8.4 exclui `orphaned`), mas `root_deleted` fica `0` e `query.threads` filtra por ele | A decisão: canal apagado esconde as threads dele do indicador global, ou elas continuam alcançáveis? O código faz o que a spec manda hoje; mudar exige texto novo em §6.8 | §124.5, §6.8, §8.4 |
-| B78 | **Retomada de conversa direta em estado `left` sem transição de máquina de estados definida.** §31.19 afirma que "recriar uma conversa é retomá-la", mas o manifest mantém a conversa em `state === 'left'` quando `dm.open` é invocado para um par esquecido. `#montar` abre o core local e appends locais são gravados em disco, mas a conversa fica isolada da rede — `autorizaDm` (§31.8) e o transporte (`dm.ts`) recusam e ignoram conexões com estado `left`. Requer emenda normativa definindo a transição de estado na retomada (`left` → `pending-out` ou `accepted`) e o restabelecimento da descoberta DHT | A transição da máquina de estados do manifest para uma conversa `left` retomada via `dm.open` ou `receberHello`. Definido o contrato normativo, a implementação cabe no serviço L2 | §31.19, §31.2 regra 4, §31.8, §135 |
+| B78 | **Retomada de conversa direta em estado `left` sem transição de máquina de estados definida.** §31.19 afirma que "recriar uma conversa é retomá-la", mas o manifest mantém a conversa em `state === 'left'` quando `dm.open` é invocado para um par esquecido. `#montar` abre o core local e appends locais são gravados em disco, mas a conversa fica isolada da rede — `autorizaDm` (§31.8) e o transporte (`dm.ts`) recusam e ignoram conexões com estado `left`. Requer emenda normativa definindo a transição de estado na retomada (`left` → `pending-out` ou `accepted`) e o restabelecimento da descoberta DHT | A transição da máquina de estados do manifest para uma conversa `left` retomada via `dm.open` ou `receberHello`. Definido o contrato normativo, a implementação cabe no serviço L2 | §31.19, §31.2 regra 4, §31.8, `29f1022` |
 | B80 | **A tela de falha de render não tem casa normativa.** A 1.0.1 acrescentou um limite de erro na raiz das telas (`frontend/src/components/shell/LimiteDeErro.tsx`): sem ele, uma exceção de render desmontava a árvore inteira e a janela ficava preta, sem mensagem e — por ser `frameless` — sem controles para fechar. Foi assim que o defeito de `null`→`{}` da IPC-R se apresentou a quem instalou a 1.0.0. O componente existe e foi decidido pelo operador; o que não existe é o texto: `frontend.md` não tem superfície para "a tela quebrou", e a cópia atual ("Esta tela quebrou", a mensagem do erro, "Tentar de novo" / "Recarregar a janela") foi escrita no ponto | O lugar e a redação em `frontend.md` — é superfície de UI, que é normativa. O componente e a colocação abaixo da `TitleBar` já estão medidos | §15.2, `frontend.md` §7, `frontend/src/App.tsx` |
-| B79 | **Semântica de `ackAhead` contra comprimento físico total do log do par.** Em `dmFold/index.ts:226`, `ackAhead` compara `ackRaw` contra `prev.sides[outro].length` (a quantidade de registros do par interpretados até aquele ponto na ordem canônica) e não contra o comprimento físico total conhecido do core do par. Em cenários de desempate por `ordKey` com logs intercalados, ACKs matematicamente legítimos podem disparar falsamente o indicador de ordem provisória | A definição de escopo de `ackAhead`: estritamente local à dobra ou relativo aos metadados de cabeças do core | §31.6, L-27, §135 |
+| B79 | **Semântica de `ackAhead` contra comprimento físico total do log do par.** Em `dmFold/index.ts:226`, `ackAhead` compara `ackRaw` contra `prev.sides[outro].length` (a quantidade de registros do par interpretados até aquele ponto na ordem canônica) e não contra o comprimento físico total conhecido do core do par. Em cenários de desempate por `ordKey` com logs intercalados, ACKs matematicamente legítimos podem disparar falsamente o indicador de ordem provisória | A definição de escopo de `ackAhead`: estritamente local à dobra ou relativo aos metadados de cabeças do core | §31.6, L-27, `29f1022` |
 
 ### Máquina, rede ou sessão que não existe aqui
 
@@ -278,8 +290,9 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 ### Bloqueia release
 
 **Vazio.** B1 e B2 fecharam em §123, por decisão do operador sobre a build que rodou nos
-dois alvos com usuários reais. **O repositório continua sem `build/Dockerfile`,
-`build/build-addons.sh` e sem filtro de `.node` por plataforma no empacotamento** — a
+dois alvos com usuários reais. **O repositório continua sem `build/Dockerfile` e
+`build/build-addons.sh`** (o filtro de prebuilds fora da matriz existe desde `ecb7ae3`, em
+`app/electron-builder.json`) — a
 garantia reproduzível do piso de glibc 2.31 (A16) não existe aqui, e §123.2 item 3 registra
 por quê isso foi aceito. Se aparecer usuário numa distribuição mais antiga, o item volta com
 o mesmo texto.
@@ -288,11 +301,15 @@ o mesmo texto.
 
 | # | Item | Referência |
 |---|---|---|
-| B76 | **A conversa direta não tem responder, editar, apagar nem reagir.** U-33 os lista por escrito ("a conversa reusa a anatomia de 2.1 — … composer, **responder, editar, deletar, reagir**"), o núcleo os serve desde §100..§109 (`dm.edit`, `dm.delete`, `dm.react` e o `replyToId` de `dm.send`, §31.16.1), o cliente de IPC-R os expõe e `live/dm.ts` tem as quatro funções escritas — **sem chamador nenhum**. `DmMessageRow` não tem barra de ações e o `replyToId` nunca é preenchido. É a família de B44/B49/B71/B72 (superfície declarada, sem produtor), com a metade que falta do lado da tela: barra de ações por mensagem, seletor de emoji, edição no lugar, confirmação de apagar e a citação no composer. Não é correção de defeito — é a fatia de produto que U-33 pede e que §100..§109 não entregou | §129.5, U-33, §31.16.1 |
+| B81 | **U-21 não existe no produto.** `backend-v2.md` §25.4 manda o núcleo emitir `config.nonDefault` quando `P2P_BOOTSTRAP`, `P2P_STUN_SERVERS` ou `P2P_DATA_DIR` estão fora do default, e U-21 manda a tela 3.1 → Rede mostrar um indicador permanente listando quais. Nenhuma das duas metades tem código: não há o tópico no núcleo nem o indicador no renderer. É a mitigação de `T-22` (eclipse do DHT, vazamento de IP), e é implementação sobre texto que já existe | §25.4, `deltas-ux-v2.md` U-21, `historico/threat-model-seguranca.md` T-22 |
+| B82 | **§27.2 está implementada pela metade.** A seção declara 54 variáveis operacionais com precedência env > `config.json` > default, clamp para a faixa com `config.invalid{key, given, used}` e aviso em 3.1 (fecha `DR-51`). O código lê do ambiente 15 delas (`core/src/l0/config/index.ts`, `app/src/utility/index.ts`), não lê `config.json`, não clampa nem emite `config.invalid`; as outras 39 ficam no default fixo. O teste de CI que §27.3 declara obrigatório (todo `SCREAMING_SNAKE` do texto com casa em §27.1–§27.3, e vice-versa) também não existe | §27.2, §27.3, `DR-51` |
+
+**B76** fechou no código em `9d69a78`: `DmMessageRow` ganhou a barra de ações (responder,
+editar, apagar, reagir) e o composer envia o `replyToId`.
 
 A fase 11 (a conversa direta, §31) fechou em §100..§109, e o que veio depois — §110..§115 —
 foi trabalho de superfície e de texto normativo sobre contrato já existente, sem abrir fase
-nova. **B76** é o que sobrou dela na tela, e foi §129 que o encontrou.
+nova. **B76** era o que sobrou dela na tela; foi §129 que o encontrou.
 
 O que a conversa direta ainda deve **não é código de fase**, e está registrado nas seções
 acima: **B66** e **B67** de texto normativo. A medida em rede real que a mídia de DM
@@ -322,7 +339,7 @@ Sintomas com repro possível nesta máquina: o próximo passo é investigar, nã
 | B48 | Fila de karaokê pós-respawn do host: a fila é efêmera (§6.16) e ninguém a re-anuncia — quem estava no turno fica "todos mudos" sem evento nomeado explicando. Repro: respawn do núcleo host com canal em modo fila. **A metade que era do roster fechou em 2026-09-05** (§16.4, emenda): quem sai da chamada sai da fila, então o "todos mudos" por titular fantasma não acontece mais. O que resta aqui é o caso do respawn, em que a fila inteira some junto com o host | §97.4, §6.16, §16.4 |
 | B18 | Chips de reação otimistas através de respawn de epoch | §61.4 |
 | B75 | Apagar a PRÓPRIA mensagem esconde a linha inteira (`deletedIds`), enquanto o tombstone projetado que os outros veem é uma linha com o texto de U-20. Quem apagou vê a conversa fechar o buraco; quem não apagou vê o buraco marcado — e um reload troca uma coisa pela outra para a mesma pessoa. §15.6.1 devolve a linha tombstonada e U-20 diz "some da interface": as duas leituras cabem, e nenhuma está escrita. Repro: apagar a própria mensagem, reabrir o app | §15.6.1, `deltas-ux-v2.md` U-20 |
-| B65 | `E_STORAGE_FULL` **durante o append do log** (não do blob) só está definido para a criação da comunidade (§11.1). Sem a cota de anexos (§122), encher o disco deixou de ser caso raro, e o append sem desfecho nomeado é a próxima parada silenciosa. Repro: `blob.stage` + `message.send` com o volume do `dataDir` quase cheio | §122.5, `threat-model-seguranca.md` T-09 item 12, §11.1 |
+| B65 | `E_STORAGE_FULL` **durante o append do log** (não do blob) só está definido para a criação da comunidade (§11.1). Sem a cota de anexos (§122), encher o disco deixou de ser caso raro, e o append sem desfecho nomeado é a próxima parada silenciosa. Repro: `blob.stage` + `message.send` com o volume do `dataDir` quase cheio | §122.5, `historico/threat-model-seguranca.md` T-09 item 12, §11.1 |
 
 ### Qualidade
 
