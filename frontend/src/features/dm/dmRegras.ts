@@ -37,7 +37,8 @@ export const TEXTO_ESQUECER_CONVERSA =
   "Isto apaga as mensagens desta conversa desta máquina e não pode ser desfeito. " +
   "Uma marca mínima da conversa permanece no disco — sem ela, escrever de novo para " +
   "esta pessoa corromperia a cópia que ela tem. Apagar tudo só é possível apagando a " +
-  "identidade.";
+  "identidade. Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta " +
+  "como pedido, sem as mensagens apagadas.";
 
 /**
  * **L-28**, superfície obrigatória. O bloqueio é silencioso por decisão de segurança

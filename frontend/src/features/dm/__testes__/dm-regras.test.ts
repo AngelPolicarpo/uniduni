@@ -218,6 +218,8 @@ describe("§31.24 — os textos obrigatórios", () => {
     // sobrevive para sempre (§31.19 r. 2), senão escrever de novo produziria fork.
     expect(TEXTO_ESQUECER_CONVERSA).toContain("permanece no disco");
     expect(TEXTO_ESQUECER_CONVERSA).toContain("não pode ser desfeito");
+    // §31.9 regra 9 (B78) — esquecer não bloqueia, e quem esquece precisa saber disso.
+    expect(TEXTO_ESQUECER_CONVERSA).toContain("volta como pedido");
   });
 
   it("L-28 — bloquear diz que o outro NÃO é avisado", () => {

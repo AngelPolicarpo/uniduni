@@ -636,7 +636,9 @@ export function queryReadPorts(deps: QueryReadDeps) {
         .prepare(
           'SELECT t.id AS threadId, t.root_message_id AS rootMessageId, t.channel_id AS channelId, m.seq AS raizSeq ' +
             'FROM threads t JOIN messages m ON m.community_id = t.community_id AND m.id = t.root_message_id ' +
-            `WHERE t.community_id = ? AND t.root_deleted = 0${filtroCanal} ORDER BY m.seq DESC, t.id ASC`,
+            // §6.8/§8.4.1 (emenda de 2026-11-28, B69): raiz órfã de canal apagado sai do
+            // indicador como raiz deletada sai — o canal não existe para onde levar.
+            `WHERE t.community_id = ? AND t.root_deleted = 0 AND m.orphaned = 0${filtroCanal} ORDER BY m.seq DESC, t.id ASC`,
         )
         .all(...params) as Array<{ threadId: string; rootMessageId: string; channelId: string; raizSeq: number }>;
       const pagina: Array<{
@@ -1347,11 +1349,13 @@ export function queryReadPorts(deps: QueryReadDeps) {
         | { seq: number }
         | undefined;
       if (observada === undefined) return { status: 'not-synced' as const, communityId };
-      const msg = view.prepare('SELECT id, channel_id AS channelId, deleted_at AS deletedAt FROM messages WHERE community_id = ? AND seq = ?').get(communityId, observada.seq) as
-        | { id: string; channelId: string; deletedAt: number | null }
+      const msg = view.prepare('SELECT id, channel_id AS channelId, deleted_at AS deletedAt, orphaned FROM messages WHERE community_id = ? AND seq = ?').get(communityId, observada.seq) as
+        | { id: string; channelId: string; deletedAt: number | null; orphaned: number }
         | undefined;
       if (msg === undefined) return { status: 'not-synced' as const, communityId };
-      if (msg.deletedAt !== null) return { status: 'deleted' as const };
+      // §15.6 (emenda de 2026-11-28, B69): mensagem de canal apagado também é `deleted` —
+      // `ok` mandava a tela abrir um canal que não existe.
+      if (msg.deletedAt !== null || Number(msg.orphaned) === 1) return { status: 'deleted' as const };
       return { status: 'ok' as const, communityId, channelId: msg.channelId, messageId: msg.id, seq: observada.seq };
     },
   };

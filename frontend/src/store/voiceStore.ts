@@ -333,14 +333,8 @@ interface VoiceState {
    * tirou do mudo.
    */
   cameraPendente: boolean;
-  /** §15.5 `voice.deviceError`/`RT-10` — por que a câmera não ligou, em português. */
+  /** §17.2 / `RT-10` — por que a câmera não ligou, em português, nomeado pela captura local. */
   erroDeCamera: string | null;
-  /**
-   * §15.5 `voice.deviceError`/`RT-10` — o problema de dispositivo que o NÚCLEO nomeou
-   * (e que esta captura local não viu). Separado de `erroDeCamera` porque aquele é o
-   * desfecho da ação de ligar a câmera; este chega de surpresa, a qualquer momento.
-   */
-  erroDeDispositivo: string | null;
   /**
    * Quantas vezes o conjunto de câmeras vivas mudou. Não é contador de nada que a UI mostre:
    * é o que diz ao tile "há um `MediaStream` novo em `live/cameraStreams`, vá buscar".
@@ -378,8 +372,6 @@ interface VoiceState {
   encerradaPeloHost: (motivo?: string) => void;
   /** A malha desistiu: prazo vencido sem par conectado, com o motivo já traduzido. */
   falhouAoConectar: (motivo: string) => void;
-  /** §15.5 `voice.deviceError` — o problema de dispositivo que o núcleo anunciou. */
-  registrarErroDeDispositivo: (motivo: string) => void;
   join: (channel: Channel, localId: string) => void;
   retryJoin: () => void;
   leave: () => void;
@@ -599,7 +591,6 @@ const IDLE = {
   cameraPendente: false,
   erroDeCamera: null,
   erroDeMicrofone: null as string | null,
-  erroDeDispositivo: null as string | null,
   cameraSeq: 0,
   telaSeq: 0,
   consentRequest: null,
@@ -740,7 +731,6 @@ export const useVoiceStore = create<VoiceState>()(
           cameraPendente: false,
           erroDeCamera: null,
           erroDeMicrofone: null,
-          erroDeDispositivo: null,
           musicaAtiva: false,
           musicaErro: null,
           fila: null,
@@ -920,9 +910,6 @@ export const useVoiceStore = create<VoiceState>()(
         })),
 
       falhouAoConectar: (motivo) => set({ stage: "failed", motivoDaFalha: motivo }),
-
-      /** §15.5 `voice.deviceError` — nomeia e mostra; quem limpa é a chamada nova. */
-      registrarErroDeDispositivo: (motivo) => set({ erroDeDispositivo: motivo }),
 
       encerradaPeloHost: (motivo) => {
         // §VOZ-12 — o hardware de câmera e tela não pode continuar ligado após encerramento

@@ -48,8 +48,15 @@ import {
   type DmKindName,
   type DmPayloadOf,
 } from '../l1/dmCodec/index.ts';
-import { ordSumOf, type DmOrigin, type DmState } from '../l1/dmFold/index.ts';
-import { DmProjector, type DmProjectedEvent } from '../l1/dmProjector/index.ts';
+import { emptyDmState, ordSumOf, type DmOrigin, type DmState } from '../l1/dmFold/index.ts';
+import {
+  DmProjector,
+  corteDoEstado,
+  estadoDoCorte,
+  lerCorte,
+  serializarCorte,
+  type DmProjectedEvent,
+} from '../l1/dmProjector/index.ts';
 import { dmEntityId } from '../l1/idgen/index.ts';
 import { DirectMessages, type DmEvent, type DmSyncState } from '../l2/directMessages/index.ts';
 import { startDmTransport, type DmTransport } from './dm.ts';
@@ -397,6 +404,39 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     return await emVoo.catch(() => null);
   };
 
+  /** O `DmState` que a projeção em `view.db` ainda guarda, para o corte sem projetor vivo. */
+  const estadoDaProjecao = (
+    id: { conversationId: string; conversationKey: Buffer; loKey: Buffer; hiKey: Buffer },
+    anterior: string | null,
+  ): DmState => {
+    const corteAnterior = lerCorte(anterior);
+    const estado =
+      corteAnterior !== null
+        ? estadoDoCorte(corteAnterior, id)
+        : emptyDmState(id.conversationKey, id.loKey, id.hiKey, id.conversationId);
+    const linhas = deps.view
+      .prepare(
+        'SELECT identity_key, display_name, avatar_color, core_key, length, invalid FROM dm_participants WHERE conversation_id = ?',
+      )
+      .all(id.conversationId) as Array<{
+      identity_key: Buffer;
+      display_name: string;
+      avatar_color: number;
+      core_key: Buffer | null;
+      length: number;
+      invalid: number;
+    }>;
+    for (const l of linhas) {
+      const lado = estado.sides[Buffer.from(l.identity_key).equals(id.loKey) ? 'lo' : 'hi'];
+      lado.displayName = l.display_name;
+      lado.avatarColor = Number(l.avatar_color);
+      if (l.core_key !== null) lado.coreKey = Buffer.from(l.core_key);
+      lado.invalid = Number(l.invalid) === 1;
+      lado.length = Math.max(lado.length, Number(l.length));
+    }
+    return estado;
+  };
+
   const montarProjetor = async (a: {
     conversationId: string;
     conversationKey: Buffer;
@@ -406,6 +446,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     hi: CoreHandle | null;
     loCoreKey?: Buffer;
     hiCoreKey?: Buffer;
+    /** §31.19 (B78) — o ponto de corte de uma conversa esquecida e retomada. */
+    corte?: string | null;
   }) => {
     // `directMessages` remonta a conversa a cada transição (aceite, desbloqueio, vínculo de
     // core) e descarta o `Runtime` anterior — a referência dele ao projetor velho vai junto.
@@ -422,6 +464,13 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     const peerKey = meuLado === 'lo' ? a.hiKey : a.loKey;
     const contentKey = chaveDeConteudo(a.conversationKey, peerKey);
     const selfCore = meuLado === 'lo' ? a.lo : a.hi;
+    const corte = lerCorte(a.corte);
+    const identidadeDaConversa = {
+      conversationId: a.conversationId,
+      conversationKey: a.conversationKey,
+      loKey: a.loKey,
+      hiKey: a.hiKey,
+    };
     const projetor = new DmProjector(
       deps.view,
       { lo: a.lo, hi: a.hi },
@@ -440,6 +489,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         now,
         onEvent: eventosDoProjetor(a.conversationId),
         onPanic: (ordSum, kind) => deps.onEvent('dmFold.panic', { conversationId: a.conversationId, ordSum, kind }),
+        ...(corte !== null ? { base: () => estadoDoCorte(corte, identidadeDaConversa) } : {}),
       },
     );
     const vivo: Vivo = {
@@ -509,6 +559,17 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     },
     projetor: {
       montar: montarProjetor,
+      /**
+       * §31.19 regra 2 (B78) — o ponto de corte, tirado **antes** de a projeção sair. O estado
+       * vivo é a fonte; sem projetor montado (uma conversa bloqueada, depois de reiniciar), o
+       * que sobra dele está em `dm_participants` — nome, cor, chave do core e validade de cada
+       * lado —, por cima do corte anterior, quando a conversa já tinha sido esquecida antes.
+       */
+      corte: (a) => {
+        const id = { conversationId: a.conversationId, conversationKey: a.conversationKey, loKey: a.loKey, hiKey: a.hiKey };
+        const vivo = vivos.get(a.conversationId);
+        return serializarCorte(corteDoEstado(vivo?.projetor.state ?? estadoDaProjecao(id, a.anterior), a.marcas));
+      },
       limpar: (conversationId) => {
         const v = vivos.get(conversationId);
         v?.projetor.stop();

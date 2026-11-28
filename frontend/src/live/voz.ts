@@ -2260,7 +2260,8 @@ function codigoDe(e: unknown): string {
 
 /**
  * O motivo, em português, de um microfone que não ligou — §20.1 ("o texto em português é do
- * renderer") com o vocabulário de `RT-10`/`E_DEVICE_BLOCKED` (§15.5 `voice.deviceError`).
+ * renderer") com o vocabulário de `RT-10`/`E_DEVICE_BLOCKED`, nomeado aqui e não pelo núcleo
+ * (§17.2 — local, sem evento; `voice.deviceError` saiu de §15.5 em 2026-11-28).
  *
  * É o espelho de `motivoDoErroDeCamera` (`live/camera.ts`): a captura do MIC acontece em
  * `entrar`, depois do `voice.join` ACEITO — e o erro que ela lança precisa de um desfecho

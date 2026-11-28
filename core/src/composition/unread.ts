@@ -143,12 +143,17 @@ export class UnreadTracker {
     this.#cargos.set(communityId, assinatura);
   }
 
+  // §8.4.1 (emenda de 2026-11-28, B69): mensagem `orphaned` não conta, nem no canal nem na
+  // thread. Sem isto, apagar um canal com não-lidas deixava o contador dele — e o agregado de
+  // `query.communities`, que soma as linhas — preso num número que ninguém consegue zerar. A
+  // linha do canal apagado continua no escopo (`listReadStates`), então a recontagem seguinte
+  // a leva a zero, inclusive numa instalação que já tinha o número errado.
   #recontarCanal(communityId: string, channelId: string, eu: string, meusCargos: ReadonlySet<string>): void {
     const anterior = this.#deps.manifest.getReadState(communityId, channelId);
     const linhas = this.#deps.view
       .prepare(
         'SELECT seq, mentions, mention_everyone_effective AS everyoneEfetivo FROM messages ' +
-          'WHERE community_id = ? AND channel_id = ? AND seq > ? AND lower(hex(author_key)) <> ? AND deleted_at IS NULL AND hidden_by_ban = 0 ORDER BY seq ASC',
+          'WHERE community_id = ? AND channel_id = ? AND seq > ? AND lower(hex(author_key)) <> ? AND deleted_at IS NULL AND hidden_by_ban = 0 AND orphaned = 0 ORDER BY seq ASC',
       )
       .all(communityId, channelId, anterior.lastReadSeq, eu) as Array<{ seq: number; mentions: unknown; everyoneEfetivo: number }>;
     let pendingMentions = 0;
@@ -182,7 +187,7 @@ export class UnreadTracker {
     const total = (
       this.#deps.view
         .prepare(
-          'SELECT COUNT(*) AS n FROM messages WHERE community_id = ? AND thread_id = ? AND seq > ? AND lower(hex(author_key)) <> ? AND deleted_at IS NULL AND hidden_by_ban = 0',
+          'SELECT COUNT(*) AS n FROM messages WHERE community_id = ? AND thread_id = ? AND seq > ? AND lower(hex(author_key)) <> ? AND deleted_at IS NULL AND hidden_by_ban = 0 AND orphaned = 0',
         )
         .get(communityId, threadId, anterior.lastReadSeq, eu) as { n: number }
     ).n;

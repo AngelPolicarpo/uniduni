@@ -36,8 +36,11 @@ export type CoreHandle = {
    * §14.2 — pede a faixa inteira do log em background. O hypercore é esparso: replicar o
    * canal não baixa bloco nenhum, e o projector pararia no primeiro buraco (§10.5 passo 6)
    * esperando um `append` que nunca viria. Opcional pelo mesmo motivo que `replicate`.
+   *
+   * `start` (default 0) é de onde pedir: uma conversa direta esquecida e retomada pede só a
+   * partir da marca de esquecimento (§31.19 regra 1).
    */
-  download?(): void;
+  download?(start?: number): void;
   /**
    * §13.4 — pede uma faixa de blocos e resolve quando ela chega (replicação real). É a
    * forma que o download de anexos usa sobre o core de blobs do autor. Opcional como as
@@ -103,8 +106,8 @@ class CoreHandleImpl implements WritableCoreHandle {
     this.#core.replicate(mux);
   }
 
-  download(): void {
-    this.#core.download({ start: 0, end: -1, linear: true });
+  download(start = 0): void {
+    this.#core.download({ start, end: -1, linear: true });
   }
 
   async downloadRange(startBlock: number, endBlock: number): Promise<void> {

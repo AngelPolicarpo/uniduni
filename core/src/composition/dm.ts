@@ -181,6 +181,11 @@ type Canal = {
   readonly client: RpcClient;
   /** `true` depois de um `dmHello` bem-sucedido em qualquer direção. */
   apresentado: boolean;
+  /**
+   * §31.19 (B78) — o canal nasceu com a conversa já esquecida: é o cabo por onde quem foi
+   * esquecido volta a falar, e não o que servia a conversa antes. Só o segundo é fechado.
+   */
+  readonly abertoEmLeft: boolean;
 };
 
 /**
@@ -273,12 +278,19 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
         deps.swarm.joinPeer(peerKeyHex);
         continue;
       }
-      if (row.state === 'pending-in') {
+      if (row.state === 'pending-in' || row.state === 'left') {
+        // `left` (B78) tem a mesma forma: não procuro quem esqueci, mas não derrubo o cabo
+        // por onde ele pode voltar a falar — é por ele que a conversa volta como pedido.
         // Não procuro, mas também **não derrubo**: o cabo por onde o pedido chegou é o
         // mesmo por onde §31.9 baixa os `P2P_DM_PENDING_MAX_RECORDS` que dão ao pedido uma
         // primeira mensagem para mostrar. Fechá-lo aqui apagaria o pedido do olho de quem
         // ainda vai decidir sobre ele.
         deps.swarm.leavePeer(peerKeyHex);
+        // §31.19 (B78) — o canal que servia a conversa **antes** de esquecer sai: por ele a
+        // replicação pedida antes continuaria trazendo blocos de uma conversa que a pessoa
+        // mandou apagar desta máquina. O que nasceu depois, para o par voltar a falar, fica.
+        const canal = canais.get(row.conversation_id);
+        if (row.state === 'left' && canal !== undefined && !canal.abertoEmLeft) fecharCanal(row.conversation_id);
         continue;
       }
       // `blocked` é **silencioso**: recuso o canal e paro de conectar, e o bloqueado vê o
@@ -492,15 +504,19 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     ligar(meu, () => {});
     ligar(dele, () => {
       if (dele === null) return;
+      // §31.19 regra 1 (B78) — abaixo da marca de esquecimento, nada volta: nem à projeção,
+      // nem ao disco. Pedir os blocos dali traria de volta exatamente o que a pessoa mandou
+      // apagar desta máquina.
+      const marca = row.forgotten_peer_length ?? 0;
       if (row.state === 'pending-in') {
         // §31.9 — em `pending-in` a replicação é **limitada**: no máximo
         // `P2P_DM_PENDING_MAX_RECORDS` registros do core dele. Um pedido não aceito não paga
         // o disco de uma conversa inteira.
-        void dele.downloadRange?.(0, P2P_DM_PENDING_MAX_RECORDS - 1);
+        void dele.downloadRange?.(marca, marca + P2P_DM_PENDING_MAX_RECORDS - 1);
         return;
       }
       // §14.2 — replicar o canal não baixa bloco nenhum por si só.
-      dele.download?.();
+      dele.download?.(marca);
     });
 
     emitir('dm.sync', { conversationId, state: 'catching-up', lag: 0 });
@@ -525,8 +541,11 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     if (canais.has(conversationId)) return;
 
     const row = deps.dm.conversa(conversationId);
-    // §31.9 regra 2 — bloqueado: recuso o canal e não conecto, **silenciosamente**.
-    if (row?.state === 'blocked' || row?.state === 'left') return;
+    // §31.9 regra 2 — bloqueado: recuso o canal e não conecto, **silenciosamente**. `left`
+    // **não** entra aqui (emenda de 2026-11-28, B78): esquecer não é bloquear, e quem foi
+    // esquecido e escreve de novo chega como pedido (`receberHello`), pagando o teto do
+    // desconhecido abaixo.
+    if (row?.state === 'blocked') return;
 
     // §31.18 — a coluna que se aplica, escolhida por conexão. Um par que nunca falou comigo
     // paga o teto do desconhecido, mesmo que já tenha um pedido pendente aqui.
@@ -534,6 +553,7 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     const maxFrameBytes = parAceito ? RPC_FRAME_MAX_BYTES_DM_ACCEPTED : RPC_FRAME_MAX_BYTES.dm;
     const limitador = parAceito ? limiteAceito : limiteDesconhecido;
 
+    let canalCriado: Canal | undefined;
     const transport = protomuxChannelTransport(mux(conn.stream as unknown as object) as never, {
       protocol: 'dm',
       // A chave do canal é o `conversationId`: dois canais `p2p-dm/1` na mesma conexão são
@@ -542,6 +562,12 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       id: Buffer.from(conversationId, 'hex'),
       maxFrameBytes,
       onClose: () => {
+        // O fechamento chega depois, assíncrono: se um canal novo da mesma conversa já
+        // ocupou o lugar (o `refresh` fecha e reavalia no mesmo passo), não é este que sai,
+        // e o estado da conversa já é o do canal novo.
+        const atual = canais.get(conversationId);
+        if (atual !== undefined && atual !== canalCriado) return;
+        const fechadoPeloOutroLado = atual === canalCriado;
         canais.delete(conversationId);
         typingDoPar.delete(conversationId);
         // §31.15 — a chamada do par morre com o cabo. `dm.callState{on:false}` sai porque a
@@ -550,6 +576,14 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
         if (chamadaDoPar.delete(conversationId)) {
           avisarChamada(conversationId, conn.remotePublicKeyHex, false);
         }
+        // O canal fechou e a conexão não: o outro lado o fechou de propósito (esquecer,
+        // bloquear, desbloquear). Os dois lados só se reencontram se os dois reabrirem — o
+        // `p2p-dm/1` é aberto pelos dois, sem quem aceite —, e sem esta reavaliação quem não
+        // fechou ficava sem canal até a conexão cair. Quem fechou por bloqueio não reabre
+        // (`avaliar` recusa `blocked`), e o canal deste lado fica esperando, que é o que
+        // qualquer reconexão com um bloqueador já produz.
+        const stream = conn.stream as unknown as { destroyed?: boolean };
+        if (fechadoPeloOutroLado && !parado && stream.destroyed !== true) setImmediate(() => avaliar(conn));
       },
     });
     if (transport === null) return;
@@ -643,7 +677,9 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       server,
       client,
       apresentado: false,
+      abertoEmLeft: row?.state === 'left',
     };
+    canalCriado = canal;
     canais.set(conversationId, canal);
     void chamarHello(canal);
   };

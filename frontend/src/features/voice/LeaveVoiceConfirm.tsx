@@ -15,7 +15,7 @@ export function LeaveVoiceConfirm({ guard }: { guard: LeaveVoiceGuard }) {
       <div className="flex flex-col gap-4">
         <p className="text-body text-text-secondary">
           Você está compartilhando sua tela. Sair também encerra o
-          compartilhamento?
+          compartilhamento.
         </p>
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="secondary" onClick={guard.cancel}>

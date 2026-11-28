@@ -1572,17 +1572,6 @@ function configurarVoz(): void {
     useVoiceStore.getState().encerradaPeloHost(motivoDaChamada(razao));
   });
 
-  // §15.5 `voice.deviceError`/`RT-10` — o núcleo nomeou um problema de dispositivo que este
-  // renderer não viu pela própria captura. Hoje não há produtor no núcleo (a captura é do
-  // renderer, B49), mas o assinante é o que torna o tópico vivo quando existir.
-  cliente.subscribe("voice.deviceError", (d) => {
-    const dado = d as { kind?: string; code?: string };
-    console.log("[voz] erro de dispositivo do núcleo:", dado.kind, dado.code);
-    useVoiceStore.getState().registrarErroDeDispositivo(
-      dado.kind === "camera" ? "A câmera foi bloqueada pelo sistema." : "O microfone foi bloqueado pelo sistema.",
-    );
-  });
-
   // §15.5 `relay.consentRequested` — requisição de consentimento voluntário de relay (§17.7).
   cliente.subscribe("relay.consentRequested", (d) => {
     const dado = d as { communityId?: string; reason?: string };

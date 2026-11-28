@@ -21,8 +21,6 @@ export function VoiceCallBanners({
   // O microfone sumiu e a chamada segue em somente-escuta: aviso, não falha.
   // `degraded` de propósito — `failed` é para o que encerra, e isto não encerra.
   const erroDeMicrofone = useVoiceStore((state) => state.erroDeMicrofone);
-  // §15.5 `voice.deviceError`/`RT-10` — o problema de dispositivo que o NÚCLEO anunciou.
-  const erroDeDispositivo = useVoiceStore((state) => state.erroDeDispositivo);
   const retryJoin = useVoiceStore((state) => state.retryJoin);
 
   return (
@@ -42,7 +40,7 @@ export function VoiceCallBanners({
       )}
 
       {/*
-        §15.5 `voice.deviceError`/`RT-10` — a câmera que o sistema negou tem motivo, e ele
+        §17.2 / `RT-10` — a câmera que o sistema negou tem motivo, e ele
         muda o que fazer: autorizar, escolher outra, ou fechar o outro aplicativo. Uma
         frase genérica mandaria procurar defeito no lugar errado.
       */}
@@ -55,12 +53,6 @@ export function VoiceCallBanners({
       {erroDeMicrofone !== null && (
         <StatusBanner tone="degraded" inset>
           {erroDeMicrofone} Troque de microfone nas configurações para voltar a falar.
-        </StatusBanner>
-      )}
-
-      {erroDeDispositivo !== null && (
-        <StatusBanner tone="failed" inset>
-          {erroDeDispositivo}
         </StatusBanner>
       )}
 

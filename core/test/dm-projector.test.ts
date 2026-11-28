@@ -20,7 +20,13 @@ import { describe, it } from 'node:test';
 
 import { dmDumpHash, dmDumpText, openViewDb } from '../src/l0/view/index.ts';
 import { dmFoldLogs, dmFoldRecord, type DmState } from '../src/l1/dmFold/index.ts';
-import { DmProjector } from '../src/l1/dmProjector/index.ts';
+import {
+  DmProjector,
+  corteDoEstado,
+  estadoDoCorte,
+  lerCorte,
+  serializarCorte,
+} from '../src/l1/dmProjector/index.ts';
 import { loadDmSnapshot } from '../src/l1/dmProjector/snapshot.ts';
 
 import { dmHello, dmRecord, dmWorld, type DmWorld } from './helpers/dm.ts';
@@ -582,5 +588,91 @@ describe('§31.7.1 — a rede de segurança do dmFold, vista do projetor', () =>
     } finally {
       fechar(h, ref);
     }
+  });
+});
+
+// ─── §31.19 (B78) — retomar do ponto de corte ─────────────────────────────────────────
+
+describe('§31.19 regra 1/2 — o projetor retoma do corte, sem os blocos esquecidos (B78)', () => {
+  /**
+   * Antes do esquecimento: `lo` escreveu duas mensagens sem ter visto nada de `hi`, e `hi`
+   * respondeu já tendo visto as três de `lo`. Depois: os blocos abaixo das marcas são
+   * buracos (o `core.clear` de §31.19), e `lo` escreve de novo tendo visto só o `dm.hello`
+   * de `hi` — um registro que, na ordem canônica, empata com a resposta esquecida de `hi` e
+   * a precede pelo desempate de chave (§31.6).
+   */
+  function antesEDepois(w: DmWorld) {
+    const lo = [
+      dmHello(w, w.lo),
+      dmRecord(w, w.lo, { kind: 'dm.message', authorSeq: 2, ack: 0, payload: { content: 'esquecida 1' } }),
+      dmRecord(w, w.lo, { kind: 'dm.message', authorSeq: 3, ack: 0, payload: { content: 'esquecida 2' } }),
+    ];
+    const hi = [
+      dmHello(w, w.hi),
+      dmRecord(w, w.hi, { kind: 'dm.message', authorSeq: 2, ack: 3, payload: { content: 'resposta esquecida' } }),
+    ];
+    const nova = dmRecord(w, w.lo, { kind: 'dm.message', authorSeq: 4, ack: 1, payload: { content: 'depois do corte' } });
+    return { lo, hi, nova };
+  }
+
+  // O prazo não é folga: sem o piso de `#lastRefOf`, este caso reinterpreta para sempre, e um
+  // teste que trava não diz o que quebrou.
+  it('um registro que cairia entre os esquecidos é projetado, sem reinterpretação em laço', { timeout: 15_000 }, async () => {
+    const w = dmWorld();
+    const { lo, hi, nova } = antesEDepois(w);
+
+    // O estado no esquecimento, interpretado de verdade.
+    const antes = harness(w);
+    const p1 = projetor(antes);
+    antes.cores.lo.push(...lo);
+    antes.cores.hi.push(...hi);
+    await p1.boot();
+    assert.equal(p1.state.sides.lo.length, 3);
+    assert.equal(p1.state.sides.hi.length, 2);
+    const corte = lerCorte(serializarCorte(corteDoEstado(p1.state, { lo: 3, hi: 2 })));
+    assert.notEqual(corte, null, 'o corte sobrevive à ida e volta pelo texto');
+    antes.close();
+
+    // Depois: os blocos esquecidos não existem mais nesta máquina.
+    const depois = harness(w);
+    depois.cores.lo.push(null, null, null);
+    depois.cores.hi.push(null, null);
+    const p2 = projetor(depois, { base: () => estadoDoCorte(corte!, w.ctx) });
+    await p2.boot();
+    p2.start();
+    depois.cores.lo.push(nova);
+    await p2.catchUp();
+
+    const conteudos = (
+      depois.view.prepare('SELECT content FROM dm_messages WHERE conversation_id = ?').all(w.conversationId) as Array<{
+        content: string | null;
+      }>
+    ).map((r) => r.content);
+    assert.deepEqual(conteudos, ['depois do corte'], 'só o que veio depois do corte é projetado');
+    assert.equal(
+      depois.eventos.some((e) => e.topic === 'dm.reordered'),
+      false,
+      'nada anterior ao corte é fronteira de inserção retroativa (§31.13)',
+    );
+    assert.equal(p2.state.sides.lo.length, 4);
+    // Os participantes já são conhecidos pelo corte: o nome do par não some na retomada.
+    const nomes = depois.view
+      .prepare('SELECT display_name FROM dm_participants WHERE conversation_id = ? ORDER BY display_name')
+      .all(w.conversationId) as Array<{ display_name: string }>;
+    assert.equal(nomes.length, 2);
+    assert.ok(nomes.every((n) => n.display_name.length > 0));
+    p2.stop();
+    depois.close();
+  });
+
+  it('corte ilegível ou de outra versão é ausente, nunca um estado inventado', () => {
+    assert.equal(lerCorte(null), null);
+    assert.equal(lerCorte('não é json'), null);
+    assert.equal(lerCorte(JSON.stringify({ v: 2 })), null);
+    const w = dmWorld();
+    const bom = JSON.parse(serializarCorte(corteDoEstado(w.state(), { lo: 1, hi: 1 }))) as Record<string, unknown>;
+    assert.notEqual(lerCorte(JSON.stringify(bom)), null);
+    const semLado = { ...bom, sides: { lo: (bom['sides'] as Record<string, unknown>)['lo'] } };
+    assert.equal(lerCorte(JSON.stringify(semLado)), null);
   });
 });

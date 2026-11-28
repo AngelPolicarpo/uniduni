@@ -1033,6 +1033,12 @@ log:      sent(seq) ──edit──▶ sent(edited) ──delete──▶ delet
 Uma thread por raiz. Deletar a raiz **não** deleta as respostas; a thread deixa de ser
 alcançável pelo indicador e o `fold` marca `rootDeleted = true`.
 
+**Emenda de 2026-11-28 (B69) — thread de canal apagado.** Thread cuja raiz ficou `orphaned`
+por `channel.delete` (§8.4.1) também sai do indicador, e as respostas dela deixam de contar
+como não lidas. Não há `rootDeleted` aqui — a raiz não foi apagada, e o `fold` não muda: a
+regra é das leituras (`query.thread.unread`, a recontagem de §6.15), que já conhecem
+`orphaned`.
+
 ### 6.9 Reaction
 
 PK `(communityId, messageId, emoji, identityKey)`. `emoji` = 1–8 code points, ≤ 32 bytes.
@@ -1922,7 +1928,7 @@ Em v1 uma referência inconsistente lançava e parava a comunidade. Em v2 cada c
 | Situação | Resolução determinística |
 |---|---|
 | `message.send` para canal que o `DS` não conhece ou que está deletado | `REJECTED` no estágio 14 — nunca chega ao efeito |
-| Canal deletado **depois** de mensagens existentes | As mensagens ficam com `orphaned = 1`, saem das listagens e da FTS, **não são apagadas** e voltam se o canal for restaurado (não existe restauração no v1, então na prática é permanente) |
+| Canal deletado **depois** de mensagens existentes | As mensagens ficam com `orphaned = 1`, saem das listagens, da FTS, **do indicador de threads (§6.8) e das contagens de não lidas** — de canal, de thread e o agregado de `query.communities` (§6.15) —, **não são apagadas** e voltam se o canal for restaurado (não existe restauração no v1, então na prática é permanente). `query.resolveMessageLink` responde `deleted` para elas (§15.6). **Emenda de 2026-11-28 (B69):** antes dela as contagens seguiam somando o canal apagado, e o link respondia `ok` com o `channelId` de um canal que não existe |
 | `role.delete` com o cargo referenciado em `channel.readOnlyForRoleIds` | O `fold` remove o id de todas as listas, no mesmo registro (R-10 análogo) |
 | `role.delete` com membros | Membros mantidos; o id sai de `roleIds`; se o membro ficar sem cargo, recebe o base |
 | `member.setRoles` citando cargo inexistente/deletado | Ids desconhecidos são **descartados** do conjunto (não recusa a op inteira); se sobrar vazio, recebe o base |
@@ -4085,13 +4091,11 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `unread.changed` | `{communityId, channelId?, threadId?, unreadCount, pendingMentions}` | Recalculado |
 | `voice.occupancyChanged` | `{communityId, channelId, count, firstKeys[]}` | **Novo** — alimenta a sidebar (fecha `RT-05`) |
 | `voice.roster` | `{communityId, channelId, participants[]}` | Só a participantes |
-| `voice.meshChanged` | `{peerKey, status}` | Falha assimétrica |
 | `voice.failed` | `{reason, sessionId?}` | Falha total. **Emenda de 2026-08-26:** `reason` é o motivo da revogação que encerrou a sessão inteira (§17.4) — `channel-deleted`, `community-ended` — ou `host-unavailable`, quando quem perdeu a sessão foi o **próprio nó** por silêncio do host (§17.4). O tópico entrou na tabela fechada de §16.3, sem a qual ele não descia ao membro. `sessionId` não viaja no caso `host-unavailable`: quem o emite é o núcleo local, sobre uma sessão que já deixou de existir para ele |
 | `voice.revoked` | `{communityId, targetKey, sessionId}` | Moderação (§17.4) |
 | `voice.signal` | `{peerKey, ticketId, sdp?, ice?}` | Sinalização recebida |
 | `voice.tickets` | `{communityId, sessionId, tickets[], iceServers?}` | **Novo (2026-08-22)** — renovação de §17.4 na cadência `MEDIA_TICKET_TTL_MS/3`, empurrada pelo núcleo. **Emenda de 2026-08-30:** ganha `iceServers` **opcional** — a credencial TURN vence junto do ticket (§17.3) e não tem evento próprio, então a renovação embute o `voiceJoin` idempotente (§21.2) e traz a lista com a credencial recém-costurada. O renderer a aplica por `setConfiguration` nas conexões vivas — sem isto, chamada que dependia de relay morria no vencimento da credencial, com o `Allocate` novo a responder 401. Ausente = sem renovação a anunciar (a renovação de tickets falhou, ou a sessão não tem TURN anunciado) |
 | `voice.queueChanged` | `{communityId, channelId, open, items[{keyHex, queuedAt}], turn: {keyHex, endsAt} \| null}` | **Novo (2026-08-28)** — a fila de karaokê mudou (§16.4). A cada mudança, **e como instantâneo na conexão** de quem entra na comunidade (mesma regra de `voice.occupancyChanged`: fila é NÍVEL, não sequência) |
-| `voice.deviceError` | `{kind:'microphone'\|'camera', code}` | **Novo** — fecha `RT-10` |
 | `share.started` / `share.stopped` | `{sessionId, presenterKey, channelId}` | — |
 | `share.viewersChanged` | `{sessionId, viewerCount}` | — |
 | `share.health` | `{sessionId, viewers[{key, rttMs, lossPct, quality}]}` | **Só ao apresentador** (fecha `RT-08`) |
@@ -4104,6 +4108,17 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `blob.unavailable` | `{blobsCoreKey, blobId}` | Zero pares |
 | `attachment.corrupt` | `{blobsCoreKey, blobId, cause:'hash'\|'size'}` | Fecha `A-5` |
 | `config.nonDefault` | `{keys[]}` | Configuração de rede fora do default (§25.5) |
+
+**Emenda de 2026-11-28 — `voice.meshChanged` e `voice.deviceError` saem da tabela (B44, B49).**
+Os dois tópicos não tinham produtor, e nenhum dos dois tem o que produzir. `voice.meshChanged`
+é herança de v1: anunciava que um par caíra para o transporte UDX (ADR-07), caminho que A18
+revogou. Em v2 a mídia é do renderer (§17.2), que mede cada par pelo `connectionState` da
+própria `RTCPeerConnection` — e a falha assimétrica que a interface desenha é "sem conexão
+**com você**" (`frontend.md`, B7), que é o que essa medida local responde. `voice.deviceError`
+fechava `RT-10` supondo que o núcleo soubesse do dispositivo; quem captura é o renderer, e
+§17.2 (emendas de 2026-09-03 e 2026-09-06) já manda nomear a falha localmente, no vocabulário
+de `RT-10`, sem evento de §15.5 nem de §16.3. `E_DEVICE_BLOCKED` continua em §20.2 como esse
+vocabulário. Nenhum dos dois estava em §16.3: nada muda no fio.
 
 **Emenda de 2026-09-06 — os efêmeros de §17.6 são exceção declarada à regra 5 de §15.1.**
 
@@ -4286,6 +4301,11 @@ quem não pode postar.
 fica **ausente** nesse status: a op ainda não foi projetada nesta instalação, e ninguém —
 nem o log bruto dela, sem interpretação — sabe dizer em que canal cairia. O campo existe
 nos status que já conhecem a mensagem.
+
+**Emenda de 2026-11-28 (B69) — `deleted` cobre canal apagado.** O status `deleted` vale
+para a mensagem apagada **e** para a mensagem `orphaned` de canal apagado (§8.4.1): nos dois
+casos o destino não existe mais, e nenhum dos dois diz o motivo a quem só tem o link. A tela
+não escolhe entre eles (`frontend.md`, rota `/m/:code`).
 
 **Enforcement de leitura (fecha `DR-25`, `T-44`):** `query.auditLog`, `query.bans` e
 `query.timeouts` exigem a permissão e devolvem `E_PERMISSION_DENIED` sem ela. **A permissão
@@ -7010,7 +7030,7 @@ interface**, na superfície indicada.
 | **L-22** | Sair de uma comunidade tem efeito **local imediato**, mas o `member.leave` depende do host para chegar aos outros. Com o host permanentemente offline, os demais continuam vendo a pessoa no roster | §11.1 | Texto na confirmação de saída |
 | **L-23** | O **roster não migra** na sucessão: a continuação nasce só com o sucessor, os demais reentram por convite assinando o próprio `member.join`, e quem não reentrar não existe lá. Cargos são reatribuídos pelo sucessor conforme as reentradas chegam; bans migram (R-28) | §18.8.1 | Tela de sucessão (U-18): conjunto pendente e aviso de migração assíncrona |
 | **L-24** | **A chave pública de identidade é o nó na DHT**, e portanto é ao mesmo tempo o **endereço** de uma pessoa e o que denuncia que ela está online a quem já conhece o `discoveryKey` de uma comunidade dela. Não há diretório, não há busca e o rendezvous derivado de segredo compartilhado foi recusado (§31.8): para falar com alguém pela primeira vez é preciso já ter a chave dela, obtida por fora do produto. **Acrescentada em 2026-09-02 (§111): a limitação já era declarada e numerada em §14.3 desde sempre, e nunca tinha entrado nesta tabela** — a omissão tornava a regra de completude de `deltas-ux-v2.md` incapaz de detectar a falta da superfície correspondente | §14.3, §31.8 | Duas, e as duas obrigatórias: o aviso de metadado de presença (**U-27**), e a chave própria **inteira e copiável** mais o campo para colar a do outro (**U-33**, **U-34**) |
-| **L-25** | Uma **conversa direta nunca some por inteiro** do disco de quem participou dela: `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water` e os comprimentos de esquecimento — sem eles, escrever de novo produziria fork contra a cópia do par. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
+| **L-25** | Uma **conversa direta nunca some por inteiro** do disco de quem participou dela: `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water`, os comprimentos de esquecimento e o ponto de corte (§31.19 regra 2, emenda de 2026-11-28) — sem eles, escrever de novo produziria fork contra a cópia do par, e retomar a conversa traria de volta o que foi esquecido. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
 | **L-26** | **A entrega de uma DM exige as duas pontas online ao mesmo tempo**, em algum momento. Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a replicação | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que viu e posicionar as próprias mensagens fora da ordem causal; a outra vê isso **marcado** (`ackAhead`), não corrigido | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear uma conversa direta é silencioso e indistinguível de estar offline.** O bloqueado vê o `ack` parar de avançar, e nada mais. É deliberado: avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
@@ -7765,6 +7785,8 @@ type DmContext = {                 // argumento, nunca leitura de ambiente
   conversationId: string
   loKey: Key; hiKey: Key           // §31.2
   contentKey: Uint8Array           // §31.3 — fornecido pela raiz de composição
+  loCoreKey?: Key                  // RD-1 — chave pública do core de DM de lo
+  hiCoreKey?: Key                  // idem, de hi
 }
 
 type DmFoldResult = {
@@ -7777,6 +7799,7 @@ type DmFoldResult = {
   ordSum?: number                  // presente em APPLIED
   tsClamped?: boolean              // RD-5
   ackAhead?: boolean               // §31.6
+  clockSkewed?: boolean            // RD-5, §31.6
   effects: DmEffect[]
   next: DmState
 }
@@ -7789,6 +7812,17 @@ function dmFoldRecord(prev: DmState, rec: RawRecord,
 `contentKey` entra como **argumento**, pelo mesmo arranjo que §8.1 usa para o
 `MessageLookup`: a função continua sendo função dos seus argumentos, e quem a supre é a raiz
 de composição (§4). O `dmFold` não abre chaveiro, não lê banco e não conhece rede.
+
+**`loCoreKey` e `hiCoreKey` — emenda de 2026-11-28 (B67).** RD-1 confere o `coreProof` sobre
+`BLAKE2b('dm-core-possession/1' ‖ conversationId ‖ chaveDoCore)`, e a chave do core não viaja
+no registro: o `dm.hello` de §31.5 leva `peerKey`, que é a outra chave de **identidade** do
+par, não um core. Ela é a chave do core que se está lendo — quem lê o abriu, e só se abre um
+core conhecendo a chave, que o `dmHello` de §31.8 carrega —, então entra como `contentKey`
+entra: argumento suprido pela raiz de composição. Ausente, a prova daquele lado não é
+conferível e a gênese dele é recusada por RD-1 (`E_GENESIS_MISPLACED`, lado `invalid`): o
+`dmFold` não presume o que não pode verificar. Aceita a gênese, a chave passa a
+`SideState.coreKey`, e RD-6 a fixa. `clockSkewed` entra no `DmFoldResult` na mesma emenda: é a
+saída de RD-5, ao lado de `tsClamped` e `ackAhead`, e o schema não a listava.
 
 Os três desfechos, os significados e a regra de que **não existe um quarto** são os de §8.0 e
 §8.5, sem alteração. Uma exceção lançada de dentro do `dmFold` é bug de severidade máxima: o
@@ -7825,7 +7859,9 @@ type SideState = {
   length: number                    // registros interpretados daquele lado
   lastAuthorSeq: number
   lastAck: number                   // RD-4
-  lastTs: number                    // RD-5
+  lastTs: number                    // RD-5 — o clamp; não serve para clockSkewed
+  tsWindow: number[]                // §31.6 — ts clampados deste lado, por índice
+  tsWindowBase: number              // o índice a que tsWindow[0] corresponde
   invalid: boolean                  // gênese fora de RD-1; absorvente, POR LADO
 }
 ```
@@ -7848,6 +7884,18 @@ appenda valores distintos no próprio log para fazer o `DmState` crescer sem lim
 primeiros 8 distintos, em ordem de log, é determinístico e suficiente para a UI dizer o que a
 conversa não soube ler. As listas entram no snapshot de §31.12 como o resto do estado.
 
+**`tsWindow` e `tsWindowBase` — emenda de 2026-11-28 (B67).** `clockSkewed` (§31.6, RD-5)
+compara o `ts` do registro com o do registro mais recente que ele reconhece por `ack` — o do
+**outro** lado, no índice `ack − 1`. `lastTs` não responde a isso: é o `ts` do último registro
+interpretado daquele lado, que na ordem canônica pode estar num índice maior que `ack − 1`, e
+usá-lo marcaria `clockSkewed` sem impossibilidade causal nenhuma. A janela é podada pelo `ack`
+do outro lado: como os `ack` de um log não decrescem (RD-4), nada abaixo de `ack − 1` volta a
+ser consultado. O tamanho dela é o **atraso de reconhecimento** — quantos registros deste lado
+o outro ainda não reconheceu: poucas posições numa conversa com resposta, e crescendo com os
+registros de um lado que escreve e nunca é respondido. Um `ack` que aponta para fora da janela
+— só acontece com `ack` mentiroso — não marca nada. As duas entram no snapshot de §31.12 como o
+resto do estado.
+
 #### 31.7.3 Pipeline de admissão (ordem fixa, determinística)
 
 Roda idêntico nos dois lados, para todo registro, sempre.
@@ -7869,7 +7917,7 @@ Roda idêntico nos dois lados, para todo registro, sempre.
 | 12 | Emissão de efeitos e avanço do `DmState` | `APPLIED` |
 
 Em **todos** os desfechos o estágio final atualiza `interpretedOrdSum`, `sides[origin].length`,
-`lastAuthorSeq`, `lastAck` e `lastTs`. Um registro recusado **queima** o número, pela mesma
+`lastAuthorSeq`, `lastAck`, `lastTs` e `tsWindow` (emenda de 2026-11-28, B67). Um registro recusado **queima** o número, pela mesma
 razão de §7.5: sem isso, uma recusa devolveria a posição e o índice do core deixaria de casar
 com `authorSeq`.
 
@@ -8063,7 +8111,7 @@ resolvido pela forma do canal pré-membro de §12.3, aplicada a contato não sol
 | `pending-in` | Um par com quem eu não tinha conversa abriu comigo | Replico **no máximo** `P2P_DM_PENDING_MAX_RECORDS` registros do core dele; **não crio meu core**; a UI mostra como pedido |
 | `accepted` | Eu aceitei | `dm.hello` é escrito no índice 0 do meu core, criando-o; replicação plena nos dois sentidos |
 | `blocked` | Eu bloqueei | Recuso o canal e não conecto. **Silenciosamente** |
-| `left` | Esqueci localmente (§31.19) | Blocos limpos, projeção removida, marcas de esquecimento preservadas |
+| `left` | Esqueci localmente (§31.19) | Blocos limpos, projeção removida, marcas de esquecimento e ponto de corte preservados. **Não** recuso o canal — esquecer não é bloquear — e não procuro o par. Sai por `dm.open` (regra 8) ou pelo `dm.hello` do par (regra 9) |
 
 Regras normativas:
 
@@ -8103,6 +8151,19 @@ Regras normativas:
    em que os dois já consentiram. O estado continua **derivado**, na mesma disciplina do
    desbloqueio: `accepted_at` gravado é o que faz `dm.unblock` devolver a conversa a
    `accepted`.
+8. **Reabrir uma conversa esquecida é retomá-la** (emenda de 2026-11-28, B78; §31.2 regra 4).
+   `dm.open` sobre `left` devolve a conversa ao estado **derivado**, como o desbloqueio:
+   `accepted` se `accepted_at` está gravado; `accepted` também se eu esqueci um pedido sem
+   aceitar (`self_high_water = 0` e `peer_core_key` conhecido) — abrir é o consentimento, como
+   abrir sobre `pending-in`; `pending-out` no resto, de onde a regra 7 a tira quando o
+   `dm.hello` do par chegar. Vale o teto de `P2P_DM_MAX_CONVERSATIONS`. O `dm.hello` só é
+   escrito se o meu core ainda estiver vazio.
+9. **Quem foi esquecido e escreve de novo é um pedido** (emenda de 2026-11-28, B78). O
+   `dmHello` do par sobre uma conversa `left` a leva a `pending-in`, com `accepted_at` limpo:
+   esquecer tirou a conversa da lista por decisão minha, e ela não ressuscita sozinha — aceitar
+   de novo é o ato (regra 1). Valem a política de contato (regra 5) e o teto de pendentes
+   (regra 4), como num primeiro contato. Antes desta emenda o canal era recusado em silêncio,
+   e esquecer funcionava como um bloqueio que a pessoa não pediu.
 
 ### 31.10 Caminho de escrita — não há outbox
 
@@ -8716,11 +8777,37 @@ Regras normativas:
 1. `dm.forget` grava `forgotten_self_length = core.length próprio` e
    `forgotten_peer_length = core.length do par`. Registros com índice **menor** que esses
    nunca voltam a ser projetados. É isso que impede a conversa de "voltar" ao primeiro
-   recontato.
+   recontato. **Emenda de 2026-11-28 (B78):** e nunca voltam ao **disco** — a replicação de
+   uma conversa retomada pede os blocos do par só a partir de `forgotten_peer_length`, e o
+   canal que servia a conversa antes do esquecimento é fechado, porque o download pedido por
+   ele seguiria trazendo blocos dela. Até esta emenda as marcas eram gravadas e nada as lia.
 2. A linha de `dm_conversations` sobrevive a `dm.forget` **para sempre**, reduzida a
    `conversation_id`, `peer_key`, `self_core_key`, `self_high_water`, os dois
-   `forgotten_*_length` e `state = 'left'`. É o mínimo indispensável para não forkar, e está
-   declarado em **L-25**.
+   `forgotten_*_length`, o **ponto de corte** (`forget_cut`) e `state = 'left'`. É o mínimo
+   indispensável para não forkar e para retomar sem o esquecido, e está declarado em
+   **L-25**.
+
+   **O ponto de corte — emenda de 2026-11-28 (B78).** Retomar a conversa (§31.9 regras 8 e 9)
+   exige que a interpretação recomece **nas marcas**: reinterpretar do índice 0 precisaria dos
+   blocos apagados, que voltariam ao disco se o par ainda os tivesse, e travariam o projetor
+   no primeiro buraco se não tivesse. O corte é a parte **escalar** do `DmState` (§31.7.2) no
+   esquecimento: por lado, `length` levado à marca, `lastAuthorSeq`, `lastAck`, `lastTs`,
+   `invalid`, `coreKey`, `displayName`, `avatarColor` e `blobsCoreKey`; da conversa,
+   `interpretedOrdSum`, `dmVersionSeen`, `partialInterpretation` e as duas listas de
+   desconhecidos. **Não** leva `messages` — as mensagens esquecidas são exatamente o que não
+   sobrevive — nem `tsWindow`, que recomeça vazia na marca. Sem projetor vivo no esquecimento
+   (conversa bloqueada, depois de reiniciar), o corte sai de `dm_participants` sobre o corte
+   anterior, se houver. Consequências, todas determinísticas para esta instalação:
+
+   - a projeção de uma conversa retomada parte do corte, nunca do estado vazio, em toda
+     montagem e em toda reinterpretação de §31.13;
+   - nada abaixo do corte é fronteira de inserção retroativa (§31.13): um registro novo que,
+     na ordem canônica, cairia entre os esquecidos é projetado como o primeiro depois do
+     corte — o que ele precederia não existe mais aqui;
+   - uma referência a mensagem esquecida (resposta, reação, edição, apagamento) é referência
+     a alvo que esta instalação não conhece, com o desfecho de qualquer alvo inexistente. A
+     réplica do par, que não esqueceu, a aplica: a divergência é a consequência declarada de
+     esquecer localmente, a mesma que a regra 1 já implicava.
 3. `retain_until` = `now + REMOVED_RETENTION_DAYS` governa a limpeza dos blobs, exatamente
    como §18.4.
 4. **Não há retenção de material criptográfico**: `dmContentKey` é derivada por uso e nunca
@@ -8841,7 +8928,7 @@ As cinco entram na lista consolidada de §25.8, que se declara **completa e fech
 
 | # | Limitação | Onde | Superfície de UI obrigatória |
 |---|---|---|---|
-| **L-25** | **Uma conversa direta nunca some por inteiro do disco de quem participou dela.** `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water` e os comprimentos de esquecimento — sem eles, escrever de novo produziria fork contra a cópia do par. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
+| **L-25** | **Uma conversa direta nunca some por inteiro do disco de quem participou dela.** `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water`, os comprimentos de esquecimento e o ponto de corte (§31.19 regra 2, emenda de 2026-11-28) — sem eles, escrever de novo produziria fork contra a cópia do par, e retomar a conversa traria de volta o que foi esquecido. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
 | **L-26** | **A entrega exige as duas pontas online ao mesmo tempo, em algum momento.** Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a **replicação**. Uma mensagem para alguém que nunca mais aparece nunca chega | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é um acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que realmente viu e posicionar as próprias mensagens fora da ordem causal. A outra vê isso **marcado** (`ackAhead`), não corrigido — não há terceiro a enganar, e recusar daria a um contador quebrado o poder de parar a conversa | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear é silencioso e indistinguível de estar offline.** O bloqueado vê o mesmo que veria se você estivesse desligado: o `ack` dele não avança. É deliberado — avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |

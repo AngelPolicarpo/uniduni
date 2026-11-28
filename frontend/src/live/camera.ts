@@ -52,7 +52,8 @@ export interface EventosDaCamera {
 
 /**
  * O motivo, em português, de uma câmera que não ligou — §20.1 ("o texto em português é do
- * renderer") com o vocabulário de `RT-10`/`E_DEVICE_BLOCKED` (§15.5 `voice.deviceError`).
+ * renderer") com o vocabulário de `RT-10`/`E_DEVICE_BLOCKED`, nomeado aqui e não pelo núcleo
+ * (§17.2 — local, sem evento; `voice.deviceError` saiu de §15.5 em 2026-11-28).
  *
  * Os nomes vêm do `DOMException` do padrão de mídia, e cada um pede uma ação diferente de
  * quem está do lado de cá: autorizar, escolher outra câmera, ou fechar o outro aplicativo.

@@ -735,6 +735,99 @@ describe('§31.16.1/§31.19 — `dm.forget` é main-confirmed e a linha sobreviv
   });
 });
 
+// ─── §31.19 — esquecer não é bloquear: a conversa retoma, sem o que foi esquecido (B78) ──
+
+/** Os textos que `n` projetou nesta conversa — o que a tela mostraria. */
+function textos(n: No, id: string): string[] {
+  return (
+    n.view.prepare('SELECT content FROM dm_messages WHERE conversation_id = ? ORDER BY ord_sum').all(id) as Array<{
+      content: string | null;
+    }>
+  ).map((r) => r.content ?? '');
+}
+
+/** `alice` abre, `bob` aceita, e cada um escreve uma mensagem que o outro projeta. */
+async function conversaViva(a: No, b: No, id: string): Promise<void> {
+  ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+  a.dm.transport.refresh();
+  b.dm.transport.refresh();
+  await conectar(a, b);
+  await ate(() => b.manifest.getDmConversation(id) !== null, 'o pedido não chegou');
+  ok(await b.request('dm.accept', { conversationId: id }));
+  b.dm.transport.refresh();
+  await conectar(a, b);
+  await ate(() => a.manifest.getDmConversation(id)?.state === 'accepted', '`alice` não viu o aceite');
+  ok(await a.request('dm.send', { conversationId: id, content: 'antes, de alice' }));
+  ok(await b.request('dm.send', { conversationId: id, content: 'antes, de bob' }));
+  await ate(() => textos(a, id).length === 2 && textos(b, id).length === 2, 'a conversa não chegou aos dois');
+}
+
+describe('§31.19/§31.9 — esquecer não é bloquear: a conversa retoma sem o esquecido (B78)', () => {
+  it('o par escreve de novo: a conversa volta como pedido, e o esquecido não volta', async () => {
+    const a = await no('alice');
+    const b = await no('bob');
+    const id = idEntre(a, b);
+    try {
+      await conversaViva(a, b, id);
+      ok(await a.request('dm.forget', { conversationId: id }));
+      assert.deepEqual(textos(a, id), []);
+      const corte = a.manifest.getDmConversation(id)?.forget_cut ?? null;
+      assert.notEqual(corte, null, 'esquecer grava o ponto de corte (§31.19 regra 2)');
+
+      ok(await b.request('dm.send', { conversationId: id, content: 'depois, de bob' }));
+      a.dm.transport.refresh();
+      b.dm.transport.refresh();
+      await conectar(a, b);
+
+      // §31.9 — quem foi esquecido e escreve de novo é um **pedido**, não uma conversa que
+      // ressuscita sozinha na lista; antes desta emenda o canal era recusado em silêncio.
+      await ate(() => a.manifest.getDmConversation(id)?.state === 'pending-in', 'a mensagem nova não virou pedido');
+      await ate(() => textos(a, id).includes('depois, de bob'), 'o pedido não mostra a mensagem nova');
+      assert.deepEqual(textos(a, id), ['depois, de bob'], 'nada anterior ao esquecimento volta (§31.19 regra 1)');
+
+      ok(await a.request('dm.accept', { conversationId: id }));
+      a.dm.transport.refresh();
+      await conectar(a, b);
+      ok(await a.request('dm.send', { conversationId: id, content: 'resposta de alice' }));
+      await ate(() => textos(b, id).includes('resposta de alice'), 'a resposta não chegou a `bob`');
+      await ate(() => textos(a, id).includes('resposta de alice'), '`alice` não projetou a própria resposta');
+      assert.deepEqual(textos(a, id), ['depois, de bob', 'resposta de alice'], 'o esquecido continua fora');
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+
+  it('reabrir retoma de onde parou: escreve, projeta, entrega — e o esquecido não volta', async () => {
+    const a = await no('alice');
+    const b = await no('bob');
+    const id = idEntre(a, b);
+    try {
+      await conversaViva(a, b, id);
+      ok(await a.request('dm.forget', { conversationId: id }));
+
+      // `alice` já tinha aceitado (o `dm.hello` de `bob` chegou): reabrir volta a `accepted`,
+      // derivado como o desbloqueio, e não fica preso em `left` isolado da rede.
+      const reaberta = ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+      assert.equal(reaberta['state'], 'accepted');
+      ok(await a.request('dm.send', { conversationId: id, content: 'de volta' }));
+      await ate(() => textos(a, id).includes('de volta'), 'a mensagem nova ficou presa: o projetor não andou');
+
+      a.dm.transport.refresh();
+      b.dm.transport.refresh();
+      await conectar(a, b);
+      await ate(() => textos(b, id).includes('de volta'), 'a mensagem nova não chegou a `bob`');
+      ok(await b.request('dm.send', { conversationId: id, content: 'bem-vinda' }));
+      await ate(() => textos(a, id).includes('bem-vinda'), '`alice` não recebeu a resposta');
+      assert.deepEqual(textos(a, id), ['de volta', 'bem-vinda'], 'nada anterior ao esquecimento volta');
+      assert.equal(textos(b, id).length, 4, 'o lado que não esqueceu continua com tudo');
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+});
+
 // ─── §31.15 — mídia numa conversa direta, sobre o cabo de verdade (B62 / §109) ─────────
 
 describe('§31.15 — SDP e ICE viajam pelo próprio `p2p-dm/1`, sem host e sem ticket', () => {

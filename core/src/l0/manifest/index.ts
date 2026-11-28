@@ -70,6 +70,8 @@ export type DmConversationInput = {
   readonly forgottenPeerLength?: number | null;
   readonly removedAt?: number | null;
   readonly retainUntil?: number | null;
+  /** §31.19 regra 2 (emenda de 2026-11-28, B78) — o ponto de corte, opaco aqui (L1 o define). */
+  readonly forgetCut?: string | null;
 };
 
 export type DmConversationRow = {
@@ -87,6 +89,7 @@ export type DmConversationRow = {
   readonly forgotten_peer_length: number | null;
   readonly removed_at: number | null;
   readonly retain_until: number | null;
+  readonly forget_cut: string | null;
 };
 
 export type DmReadStateRow = {
@@ -272,7 +275,8 @@ CREATE TABLE IF NOT EXISTS dm_conversations (
   forgotten_self_length INT,
   forgotten_peer_length INT,
   removed_at INT,
-  retain_until INT
+  retain_until INT,
+  forget_cut TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_dm_conv_peer ON dm_conversations(peer_key);
 CREATE INDEX IF NOT EXISTS idx_dm_conv_state ON dm_conversations(state);
@@ -335,6 +339,11 @@ export class ManifestDb {
     // §13.5/§22.4 — a faixa de blocos que o stage escreveu no core do autor; é o que deixa
     // o `core.clear` do GC preciso (anexos vivos no mesmo core não são tocados).
     addStagingCol('blob_ranges', 'TEXT');
+    // §31.19 regra 2 (emenda de 2026-11-28, B78) — o ponto de corte de uma conversa esquecida.
+    // Coluna anulável, acrescentada como as de staging: um binário mais velho a ignora, então
+    // não há bump de versão que o impeça de abrir este banco.
+    const dmConvCols = new Set((this.#db.pragma('table_info(dm_conversations)') as Array<{ name: string }>).map((c) => c.name));
+    if (!dmConvCols.has('forget_cut')) this.#db.exec('ALTER TABLE dm_conversations ADD COLUMN forget_cut TEXT');
     const version = this.metaGet('manifest_schema_version');
     if (version !== null && Number(version) > Number(MANIFEST_SCHEMA_VERSION)) {
       throw Object.assign(new Error('manifest schema is ahead of this binary'), { code: 'E_SCHEMA_AHEAD' });
@@ -999,8 +1008,8 @@ export class ManifestDb {
       .prepare(
         'INSERT INTO dm_conversations(conversation_id, peer_key, self_core_key, self_core_seed_enc, ' +
           'peer_core_key, state, created_at, accepted_at, blocked_at, self_high_water, ' +
-          'forgotten_self_length, forgotten_peer_length, removed_at, retain_until) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+          'forgotten_self_length, forgotten_peer_length, removed_at, retain_until, forget_cut) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
           'ON CONFLICT(conversation_id) DO UPDATE SET peer_key = excluded.peer_key, ' +
           'self_core_key = excluded.self_core_key, self_core_seed_enc = excluded.self_core_seed_enc, ' +
           'peer_core_key = excluded.peer_core_key, state = excluded.state, ' +
@@ -1008,7 +1017,8 @@ export class ManifestDb {
           'self_high_water = excluded.self_high_water, ' +
           'forgotten_self_length = excluded.forgotten_self_length, ' +
           'forgotten_peer_length = excluded.forgotten_peer_length, ' +
-          'removed_at = excluded.removed_at, retain_until = excluded.retain_until',
+          'removed_at = excluded.removed_at, retain_until = excluded.retain_until, ' +
+          'forget_cut = excluded.forget_cut',
       )
       .run(
         row.conversationId,
@@ -1025,6 +1035,7 @@ export class ManifestDb {
         row.forgottenPeerLength ?? null,
         row.removedAt ?? null,
         row.retainUntil ?? null,
+        row.forgetCut ?? null,
       );
   }
 

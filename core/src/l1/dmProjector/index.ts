@@ -156,6 +156,13 @@ export type DmProjectorOptions = {
    * vem do `DmFoldResult` e é `null` quando a exceção veio antes do decode do cabeçalho.
    */
   readonly onPanic?: (ordSum: number, kind: number | null) => void;
+  /**
+   * §31.19 (emenda de 2026-11-28, B78) — o estado de onde a interpretação parte quando a
+   * conversa foi esquecida e retomada: o ponto de corte (`corte.ts`). Ausente, é o estado
+   * vazio de sempre. É uma fábrica, e não um valor, porque cada reinterpretação precisa de
+   * um estado novo — o `dmFold` é copy-on-write, mas o projetor substitui `#state` inteiro.
+   */
+  readonly base?: () => DmState;
 };
 
 /** Os dois cores da conversa. `null` enquanto aquele lado não existir (§31.9, `pending-in`). */
@@ -168,7 +175,16 @@ export class DmProjector {
   readonly #cores: DmCores;
   readonly #ctx: DmContext;
   readonly #conversationId: string;
-  readonly #opts: Required<DmProjectorOptions>;
+  readonly #opts: Required<Omit<DmProjectorOptions, 'base'>>;
+  /** §31.19 — de onde a interpretação parte. Sem corte, o estado vazio. */
+  readonly #estadoInicial: () => DmState;
+  /**
+   * §31.19 — o comprimento de cada lado no corte. Nada abaixo dele é registro interpretado
+   * por esta instalação, e por isso nada abaixo dele serve de fronteira para §31.13: um
+   * registro novo que, na ordem canônica, cairia entre os esquecidos não é inserção
+   * retroativa — o que ele precederia não existe mais aqui.
+   */
+  readonly #piso: Readonly<Record<DmOrigin, number>>;
   readonly #stmt: DmStmtCache = newDmStmtCache();
   readonly metrics: DmFoldMetrics = newDmMetrics();
   #state: DmState;
@@ -183,7 +199,10 @@ export class DmProjector {
     this.#cores = cores;
     this.#ctx = ctx;
     this.#conversationId = ctx.conversationId;
-    this.#state = emptyDmState(ctx.conversationKey, ctx.loKey, ctx.hiKey, ctx.conversationId);
+    this.#estadoInicial =
+      opts.base ?? (() => emptyDmState(ctx.conversationKey, ctx.loKey, ctx.hiKey, ctx.conversationId));
+    this.#state = this.#estadoInicial();
+    this.#piso = { lo: this.#state.sides.lo.length, hi: this.#state.sides.hi.length };
     this.#opts = {
       batch: opts.batch ?? DM_PROJECTOR_BATCH,
       snapshotInterval: opts.snapshotInterval ?? DM_SNAPSHOT_INTERVAL,
@@ -278,13 +297,12 @@ export class DmProjector {
    */
   async reproject(): Promise<void> {
     this.#view.purgeConversationData(this.#conversationId);
-    this.#state = emptyDmState(
-      this.#ctx.conversationKey,
-      this.#ctx.loKey,
-      this.#ctx.hiKey,
-      this.#ctx.conversationId,
-    );
+    this.#state = this.#estadoInicial();
     this.#sinceSnapshot = 0;
+    // §31.19 — partindo de um corte, os participantes já são conhecidos antes de qualquer
+    // registro novo: sem esta escrita, uma conversa retomada sem mensagem nova mostraria o
+    // par sem nome até a primeira chegar.
+    if (this.#piso.lo > 0 || this.#piso.hi > 0) this.#view.transaction(() => this.#writeSides(this.#state));
     await this.#run();
   }
 
@@ -315,7 +333,7 @@ export class DmProjector {
    */
   #lastRefOf(state: DmState, o: DmOrigin): DmOrdRef | null {
     const side = state.sides[o];
-    if (side.length === 0) return null;
+    if (side.length <= this.#piso[o]) return null;
     return { origin: o, index: side.length - 1, ordSum: ordSumOf(side.length - 1, side.lastAck) };
   }
 
@@ -452,14 +470,7 @@ export class DmProjector {
       }
     });
 
-    this.#state =
-      base ??
-      emptyDmState(
-        this.#ctx.conversationKey,
-        this.#ctx.loKey,
-        this.#ctx.hiKey,
-        this.#ctx.conversationId,
-      );
+    this.#state = base ?? this.#estadoInicial();
     this.#sinceSnapshot = 0;
     // §31.13 passo 3 — reinterpreta dali até as duas cabeças, em lotes.
     await this.#run();
@@ -666,6 +677,15 @@ export class DmProjector {
   }
 }
 
+export {
+  corteDoEstado,
+  estadoDoCorte,
+  lerCorte,
+  serializarCorte,
+  DM_CORTE_VERSAO,
+  type DmCorte,
+  type DmIdentidadeDaConversa,
+} from './corte.ts';
 export {
   DM_PROJECTOR_BATCH,
   DM_REJECTED_LOG_MAX,

@@ -174,9 +174,24 @@ export type DmProjetorPort = {
     readonly hi: CoreHandle | null;
     readonly loCoreKey?: Buffer;
     readonly hiCoreKey?: Buffer;
+    /** §31.19 (B78) — o ponto de corte gravado; opaco aqui, porque o `DmState` é de L1. */
+    readonly corte?: string | null;
   }): Promise<DmProjetorLike>;
   /** §31.19 — apaga a projeção daquela conversa. Escrita em `view.db` é sempre do projetor. */
   limpar?(conversationId: string): void;
+  /**
+   * §31.19 regra 2 (B78) — o ponto de corte nas marcas, serializado. Tirado **antes** de
+   * `limpar`, enquanto a projeção ainda existe. `anterior` é o corte de um esquecimento
+   * anterior da mesma conversa, quando houver.
+   */
+  corte?(a: {
+    readonly conversationId: string;
+    readonly conversationKey: Buffer;
+    readonly loKey: Buffer;
+    readonly hiKey: Buffer;
+    readonly marcas: { readonly lo: number; readonly hi: number };
+    readonly anterior: string | null;
+  }): string;
 };
 
 export type DirectMessagesOptions = {
@@ -325,6 +340,8 @@ export class DirectMessages {
       hi: meu ? rt.peerCore : rt.core,
       ...(meuCore === null ? {} : meu ? { loCoreKey: meuCore } : { hiCoreKey: meuCore }),
       ...(dele === null ? {} : meu ? { hiCoreKey: dele } : { loCoreKey: dele }),
+      // §31.19 (B78) — conversa esquecida e retomada parte do corte, nunca do índice 0.
+      corte: this.#manifest.getDmConversation(conversationId)?.forget_cut ?? null,
     });
     await proj.boot();
     proj.start();
@@ -522,6 +539,7 @@ export class DirectMessages {
     const existente = this.#manifest.getDmConversation(conversationId);
     if (existente !== null) {
       if (existente.state === 'blocked') return falha('E_DM_BLOCKED');
+      if (existente.state === 'left') return await this.#retomar(existente);
       if (existente.state === 'pending-in') {
         // Os dois abriram ao mesmo tempo: abrir é aceitar o que já chegou.
         const r = await this.aceitar(conversationId);
@@ -557,6 +575,41 @@ export class DirectMessages {
     await this.#genese(conversationId, rt);
     this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
     return { ok: true, conversationId, state: 'pending-out' };
+  }
+
+  /**
+   * §31.2 regra 4 e §31.9 (emenda de 2026-11-28, B78) — reabrir uma conversa esquecida é
+   * **retomá-la**, e o estado de volta é derivado, como no desbloqueio: quem já tinha aceitado
+   * volta a `accepted`; quem esqueceu um pedido sem aceitar está aceitando agora (abrir é o
+   * consentimento, como em `pending-in` acima); o resto — eu abri e o outro nunca aceitou —
+   * volta a `pending-out`, e sai dele sozinho quando o `dm.hello` do par chegar (regra 7).
+   *
+   * As marcas e o corte ficam: é deles que a projeção parte, e nada abaixo delas volta
+   * (§31.19 regra 1). O `dm.hello` só é escrito se o meu core ainda estiver vazio.
+   */
+  async #retomar(
+    row: DmConversationRow,
+  ): Promise<{ readonly ok: true; readonly conversationId: string; readonly state: DmConversationState } | DmFalha> {
+    if (this.#contar(['accepted', 'pending-out']) >= this.#maxConversations) {
+      return falha('E_LIMIT_EXCEEDED', { limit: this.#maxConversations });
+    }
+    const conversationId = row.conversation_id;
+    const pedidoNaoAceito = row.self_high_water === 0 && row.peer_core_key !== null;
+    const state: DmConversationState = row.accepted_at !== null || pedidoNaoAceito ? 'accepted' : 'pending-out';
+    this.#gravar(row, {
+      state,
+      acceptedAt: state === 'accepted' ? (row.accepted_at ?? this.#now()) : row.accepted_at,
+      removedAt: null,
+      retainUntil: null,
+    });
+    const atual = this.#manifest.getDmConversation(conversationId);
+    /* c8 ignore next */
+    if (atual === null) return falha('E_NOT_FOUND');
+    this.#rt.delete(conversationId);
+    const rt = await this.#montar(atual);
+    await this.#genese(conversationId, rt);
+    this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
+    return { ok: true, conversationId, state };
   }
 
   /**
@@ -665,6 +718,18 @@ export class DirectMessages {
 
     const selfLength = rt?.core?.length ?? row.forgotten_self_length ?? row.self_high_water;
     const peerLength = rt?.peerCore?.length ?? row.forgotten_peer_length ?? 0;
+    // §31.19 regra 2 (B78) — o ponto de corte, **antes** de a projeção e os blocos saírem:
+    // é dele que uma retomada parte, porque os blocos abaixo das marcas não voltam.
+    const meu = Buffer.compare(this.#identity.publicKey, row.peer_key) < 0;
+    const corte =
+      this.#projetor?.corte?.({
+        conversationId,
+        conversationKey: Buffer.from(conversationId, 'hex'),
+        loKey: meu ? this.#identity.publicKey : row.peer_key,
+        hiKey: meu ? row.peer_key : this.#identity.publicKey,
+        marcas: meu ? { lo: selfLength, hi: peerLength } : { lo: peerLength, hi: selfLength },
+        anterior: row.forget_cut,
+      }) ?? row.forget_cut;
     if (this.#cores.limpar !== undefined) {
       if (rt?.core != null) await this.#cores.limpar({ conversationId, core: rt.core });
       if (rt?.peerCore != null) await this.#cores.limpar({ conversationId, core: rt.peerCore });
@@ -685,6 +750,7 @@ export class DirectMessages {
       peerCoreKey: row.peer_core_key,
       acceptedAt: row.accepted_at,
       blockedAt: row.blocked_at,
+      forgetCut: corte,
     });
     this.#rt.delete(conversationId);
     this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
@@ -751,6 +817,35 @@ export class DirectMessages {
       // da já vinculada é recusado, **nunca aceito e nunca sobrescrito**.
       if (existente.peer_core_key !== null && !existente.peer_core_key.equals(a.coreKey)) {
         return falha('E_DM_CORE_MISMATCH');
+      }
+      // §31.9 (emenda de 2026-11-28, B78) — quem foi esquecido e escreve de novo é um
+      // **pedido**: esquecer tirou a conversa da lista por decisão minha, e ela não ressuscita
+      // sozinha nela. Esquecer também não é bloquear (§31.19): o canal não é recusado. Valem a
+      // política de contato e o teto de pendentes, como num primeiro contato, e o consentimento
+      // anterior não é herdado — aceitar de novo é o ato.
+      if (existente.state === 'left') {
+        if (this.contactPolicy() === 'shared-community') {
+          if (this.#compartilhaComunidade === null || !this.#compartilhaComunidade(par)) {
+            return falha('E_DM_NOT_AUTHORIZED');
+          }
+        }
+        if (this.#contar(['pending-in']) >= this.#pendingMax) {
+          return falha('E_LIMIT_EXCEEDED', { limit: this.#pendingMax });
+        }
+        this.#gravar(existente, {
+          state: 'pending-in',
+          peerCoreKey: existente.peer_core_key ?? a.coreKey,
+          acceptedAt: null,
+          removedAt: null,
+          retainUntil: null,
+        });
+        const atual = this.#manifest.getDmConversation(a.conversationId);
+        /* c8 ignore next */
+        if (atual === null) return falha('E_NOT_FOUND');
+        this.#rt.delete(a.conversationId);
+        await this.#montar(atual);
+        this.#emitir('dm.requested', { conversationId: a.conversationId, peerKey: par });
+        return { ok: true, state: 'pending-in', selfCoreKey: null };
       }
       const vinculando = existente.peer_core_key === null;
       // §31.9 (emenda de 2026-09-05) — `pending-out` quer dizer "o outro ainda não aceitou", e
@@ -886,6 +981,7 @@ export class DirectMessages {
       forgottenPeerLength?: number | null;
       removedAt?: number | null;
       retainUntil?: number | null;
+      forgetCut?: string | null;
     },
   ): void {
     this.#manifest.upsertDmConversation({
@@ -909,6 +1005,7 @@ export class DirectMessages {
           : row.forgotten_peer_length,
       removedAt: patch.removedAt !== undefined ? patch.removedAt : row.removed_at,
       retainUntil: patch.retainUntil !== undefined ? patch.retainUntil : row.retain_until,
+      forgetCut: patch.forgetCut !== undefined ? patch.forgetCut : row.forget_cut,
     });
   }
 

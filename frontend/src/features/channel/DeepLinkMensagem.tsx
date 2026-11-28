@@ -102,7 +102,9 @@ export function DeepLinkMensagem() {
       <Modal open onClose={fechar} title="Esta mensagem não existe mais" size="sm">
         <div className="flex flex-col gap-6">
           <p className="text-body text-text-secondary">
-            Quem escreveu apagou a mensagem para todo mundo.
+            {/* `deleted` cobre a mensagem apagada (pelo autor ou pela moderação) e a de
+                canal apagado (§15.6, emenda de 2026-11-28): a frase não pode escolher um. */}
+            A mensagem foi apagada, ou o canal em que ela estava.
           </p>
           <div className="flex justify-end">
             <Button onClick={fechar}>Fechar</Button>

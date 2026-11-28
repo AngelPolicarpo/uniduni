@@ -22,6 +22,7 @@ import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
+import { CHANNEL_TYPE } from '../src/l1/fold/index.ts';
 import { tempDir } from './helpers/composition.ts';
 import { keypairFromSeed } from './helpers/world.ts';
 
@@ -337,6 +338,52 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       await r.request('thread.markRead', { communityId, threadId: threadUm });
       const depois = (await r.request('query.thread.unread', { communityId, channelId: defaultChannelId })).data as typeof lido;
       assert.deepEqual(depois.items, []);
+    } finally {
+      await r.close();
+    }
+  });
+
+  it('canal apagado não deixa resto: thread, não-lidas e link saem juntos (§8.4.1, B69)', async () => {
+    const r = await rig('naolidas-canal-apagado');
+    try {
+      const { communityId, defaultChannelId } = await r.comunidadeNova();
+      const categoria = (await r.estrutura(communityId)).categories[0]!;
+      const canal = (await r.enviar(communityId, 'channel.create', { categoryId: categoria.id, type: CHANNEL_TYPE.text, name: 'efemero' }))[
+        'channelId'
+      ] as string;
+
+      // Uma thread com resposta alheia e uma mensagem alheia solta, os dois no canal efêmero.
+      const raizEnvio = await r.enviar(communityId, 'message.send', { channelId: canal, content: 'raiz', mentions: [] });
+      const raiz = r.ultimaMensagem(communityId, canal);
+      await r.enviar(communityId, 'thread.create', { rootMessageId: raiz.id });
+      const thread = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()][0]!;
+      await r.enviar(communityId, 'message.send', { channelId: canal, content: 'resposta alheia', mentions: [], threadId: thread });
+      r.disfarcado(r.ultimaMensagem(communityId, canal).id, { authorKey: chaveEstranha(41) });
+      await r.enviar(communityId, 'message.send', { channelId: canal, content: 'alheia no canal', mentions: [] });
+      r.disfarcado(r.ultimaMensagem(communityId, canal).id, { authorKey: chaveEstranha(42) });
+      // Escrita em outro canal: é o lote projetado que dispara a recontagem (§6.15).
+      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'gatilho', mentions: [] });
+
+      const threadsGlobais = async () =>
+        ((await r.request('query.thread.unread', { communityId })).data as { items: Array<{ threadId: string }> }).items.map((i) => i.threadId);
+      const agregado = async () => ((await r.request('query.communities', {})).data as Array<{ unread: { count: number } }>)[0]!.unread.count;
+      const ref = Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(raizEnvio['opId'] as string, 'hex')]).toString('base64url');
+
+      // O cenário é real antes do delete — sem isto, o "depois" provaria nada.
+      assert.deepEqual(await threadsGlobais(), [thread]);
+      assert.equal(await agregado(), 2, 'a resposta na thread e a mensagem solta, as duas alheias');
+      assert.equal(((await r.request('query.resolveMessageLink', { ref })).data as { status: string }).status, 'ok');
+
+      await r.enviar(communityId, 'channel.delete', { channelId: canal });
+
+      assert.deepEqual(await threadsGlobais(), [], 'a thread de canal apagado sai do indicador global');
+      assert.equal(await agregado(), 0, 'o agregado da comunidade não soma não-lidas que ninguém consegue zerar');
+      assert.equal(r.manifest.getThreadReadState(communityId, thread).unreadCount, 0, 'nem o contador da thread fica preso');
+      assert.deepEqual(
+        (await r.request('query.resolveMessageLink', { ref })).data,
+        { status: 'deleted' },
+        'link de mensagem de canal apagado é `deleted`, não `ok` para um canal que não existe',
+      );
     } finally {
       await r.close();
     }
