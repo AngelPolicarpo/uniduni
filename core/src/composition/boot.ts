@@ -2672,6 +2672,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // aqui, e a exceção é declarada em vez de acidental.
       blobs: {
         anexar: async (conversationId, seed) => {
+          // Síncrono, antes do `await`: o escopo vale desde a montagem da conversa (B66).
+          blobs.marcarEscopoDm(conversationId);
           const writer = await blobCorePorts(coresDir).openWriter(seed);
           blobs.attachLocalCore(conversationId, writer, { escopo: 'dm' });
           return writer.key;

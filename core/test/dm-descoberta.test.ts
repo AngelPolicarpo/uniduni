@@ -24,7 +24,9 @@ import { Swarm } from '../src/l0/swarm/index.ts';
 import { HyperswarmBackend } from '../src/l0/swarm/hyperswarm.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
+import { startCommunityTransport } from '../src/composition/transport.ts';
 import { dmConversationKey } from '../src/l1/dmCodec/index.ts';
+import { discoveryKeyHexForBlobsCoreKey } from '../src/l2/blobs/index.ts';
 import { tempDir } from './helpers/composition.ts';
 import { T0, keypairFromSeed } from './helpers/world.ts';
 
@@ -35,6 +37,8 @@ type Bootstrap = ReadonlyArray<{ readonly host: string; readonly port: number }>
 type No = {
   readonly runtime: CoreRuntime;
   readonly dir: string;
+  readonly swarm: Swarm;
+  request(cmd: string, arg: unknown): Promise<{ ok: boolean; data: unknown; code: string | null }>;
   close(): Promise<void>;
 };
 
@@ -44,11 +48,13 @@ async function no(opts: {
   readonly bootstrap: Bootstrap;
   readonly identity: { publicKey: Buffer; secretKey: Buffer };
   readonly displayName: string;
+  /** O diálogo nativo do main (§13.3/§15.7). Só quem anexa precisa dele. */
+  readonly pickFile?: (communityId: string) => { readonly path: string; readonly sizeBytes: number } | null;
 }): Promise<No> {
   const dir = tempDir(opts.rotulo);
   const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
   const view = openViewDb(path.join(dir, 'view.db'));
-  const [coreSide] = MemoryIpcPort.createPair();
+  const [coreSide, rendererSide] = MemoryIpcPort.createPair();
 
   const backend = new HyperswarmBackend({ bootstrap: opts.bootstrap, keyPair: opts.identity });
   const swarm = new Swarm({ backend });
@@ -66,16 +72,38 @@ async function no(opts: {
     epoch: 1,
     tokenVerifier: { consume: () => true },
     hostTurnSecret: () => Buffer.alloc(32, 7),
+    ...(opts.pickFile !== undefined ? { pickFile: opts.pickFile } : {}),
     logger: undefined,
     now: () => T0 + 5_000,
     schedule: () => 0,
     cancel: () => {},
   });
 
+  // O transporte de §16.1 roda em todo nó de produto, com ou sem comunidade: é ele que, a cada
+  // conexão do swarm — inclusive a da conversa —, liga os cores de blobs conhecidos ao mux
+  // (`serveMux`). Sem ele nenhum anexo replica, em conversa ou em comunidade.
+  const transport = startCommunityTransport({ runtime, swarm });
+  await transport.flush();
+
+  let proximo = 0;
+  async function request(cmd: string, arg: unknown): Promise<{ ok: boolean; data: unknown; code: string | null }> {
+    const id = ++proximo;
+    const resposta = new Promise<{ ok: boolean; data: unknown; code: string | null }>((resolve) => {
+      rendererSide.onMessage((frame) => {
+        if (frame.t === 'res' && frame.id === id) resolve({ ok: frame.ok, data: frame.data, code: frame.err?.code ?? null });
+      });
+    });
+    rendererSide.postMessage({ t: 'req', epoch: 1, id, cmd, arg, authToken: 'ok' });
+    return await resposta;
+  }
+
   return {
     runtime,
     dir,
+    swarm,
+    request,
     async close() {
+      await transport.stop();
       await runtime.close();
       view.close();
       await backend.destroy();
@@ -99,10 +127,14 @@ describe('§31.8 — descoberta na DHT real, sem comunidade nenhuma', { timeout:
 
   let testnet: Awaited<ReturnType<typeof createTestnet>> | null = null;
   const abertos: No[] = [];
+  const dirFixture = tempDir('dm-anexo-fixture');
+  const fixture = { caminho: path.join(dirFixture, 'planta.pdf'), conteudo: Buffer.alloc(70_000, 9) };
+  fs.writeFileSync(fixture.caminho, fixture.conteudo);
 
   after(async () => {
     for (const n of abertos.reverse()) await n.close();
     await testnet?.destroy();
+    fs.rmSync(dirFixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 
   it('a primeira mensagem chega a quem nunca teve conversa nenhuma', async () => {
@@ -112,7 +144,13 @@ describe('§31.8 — descoberta na DHT real, sem comunidade nenhuma', { timeout:
     // é o estado em que o anúncio condicionado o tornava invisível.
     const bob = await no({ rotulo: 'dm-bob', bootstrap: testnet.bootstrap, identity: bea, displayName: 'Bea' });
     abertos.push(bob);
-    const alice = await no({ rotulo: 'dm-alice', bootstrap: testnet.bootstrap, identity: ana, displayName: 'Ana' });
+    const alice = await no({
+      rotulo: 'dm-alice',
+      bootstrap: testnet.bootstrap,
+      identity: ana,
+      displayName: 'Ana',
+      pickFile: () => ({ path: fixture.caminho, sizeBytes: fixture.conteudo.byteLength }),
+    });
     abertos.push(alice);
 
     assert.notEqual(alice.runtime.dm, null, 'o subsistema de §31 não subiu com identidade');
@@ -162,5 +200,44 @@ describe('§31.8 — descoberta na DHT real, sem comunidade nenhuma', { timeout:
       const { messages } = alice.runtime.dm!.queries.messages({ conversationId });
       return messages.some((m) => m.content === 'recebi, sim');
     }, 'a resposta de Bea não chegou a Ana');
+  });
+  it('o anexo chega pela conexão da conversa, sem anunciar nem procurar na DHT (§31.14, B66)', async () => {
+    // RD-11 não é verificável no `fold`: nada declara a chave do core de blobs do par. O que
+    // fecha o dano é o transporte — na conversa, o core de blobs não entra no tópico de
+    // descoberta, nem de quem escreve nem de quem baixa. Um anexo apontado para um core que
+    // um terceiro vigia não faz mais o clique em "baixar" procurar na DHT por ele.
+    const bob = abertos[0]!;
+    const alice = abertos[1]!;
+    const conversationId = dmConversationKey(ana.publicKey, bea.publicKey)!.toString('hex');
+
+    const ticket = await alice.request('file.pickForAttachment', { communityId: conversationId });
+    assert.ok(ticket.ok, `pick recusou: ${JSON.stringify(ticket)}`);
+    const staged = await alice.request('blob.stage', { ticketId: (ticket.data as { ticketId: string }).ticketId });
+    assert.ok(staged.ok, `stage recusou: ${JSON.stringify(staged)}`);
+    const anexo = staged.data as { blobsCoreKey: string; blobId: { byteOffset: number; blockOffset: number; blockLength: number; byteLength: number }; hash: string };
+    const enviado = await alice.request('dm.send', { conversationId, content: 'segue a planta', attachment: staged.data, clientRef: 'r-anexo' });
+    assert.ok(enviado.ok, `dm.send recusou: ${JSON.stringify(enviado)}`);
+
+    const topico = discoveryKeyHexForBlobsCoreKey(Buffer.from(anexo.blobsCoreKey, 'hex'));
+    assert.equal(alice.swarm.isJoined(topico), false, 'o core de blobs da conversa foi anunciado na DHT');
+
+    await ate(() => {
+      const { messages } = bob.runtime.dm!.queries.messages({ conversationId });
+      return messages.some((m) => m.content === 'segue a planta');
+    }, 'a mensagem com anexo não chegou a Bea');
+
+    const blobIdHex = anexo.hash.slice(0, 32);
+    const pedido = await bob.request('blob.download', { communityId: conversationId, blobsCoreKey: anexo.blobsCoreKey, blobId: anexo.blobId });
+    assert.ok(pedido.ok, `blob.download recusou: ${JSON.stringify(pedido)}`);
+    assert.equal(bob.swarm.isJoined(topico), false, 'o download de anexo de conversa procurou na DHT');
+
+    await ate(
+      () => bob.runtime.blobs.getDownloadState(anexo.blobsCoreKey, blobIdHex) === 'downloaded',
+      `o download não completou (estado: ${String(bob.runtime.blobs.getDownloadState(anexo.blobsCoreKey, blobIdHex))})`,
+    );
+    const linha = bob.runtime.blobs.cache.get(Buffer.from(anexo.blobsCoreKey, 'hex'), blobIdHex);
+    assert.ok(linha?.path, 'o cache não registrou o arquivo');
+    assert.ok(fs.readFileSync(linha.path!).equals(fixture.conteudo), 'os bytes chegados divergem do original');
+    assert.equal(bob.swarm.isJoined(topico), false);
   });
 });

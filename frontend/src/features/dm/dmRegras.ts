@@ -207,6 +207,10 @@ export type MarcaDeMensagem = {
  * pode declarar um `ack` maior do que o que viu. A outra vê isso **marcado**, nunca
  * corrigido e nunca escondido: não há terceiro a enganar numa dupla, e recusar o registro
  * daria a um contador quebrado o poder de parar a conversa (§31.6).
+ *
+ * A marca acende também, legitimamente, enquanto as mensagens que o autor diz ter visto ainda
+ * não chegaram aqui — e some quando elas chegam (§31.13). As duas causas são indistinguíveis
+ * naquele instante, e a frase não acusa o autor (emenda de 2026-11-30, B79).
  */
 export function marcasDaMensagem(
   mensagem: Pick<DmMessageDto, "ackAhead" | "clockSkewed">,
@@ -217,8 +221,8 @@ export function marcasDaMensagem(
       id: "ordem-provisoria",
       rotulo: "ordem provisória",
       detalhe:
-        "A posição desta mensagem foi declarada por quem a escreveu e não é confirmada " +
-        "pela ordem da conversa.",
+        "Quem escreveu diz ter visto mensagens que ainda não chegaram aqui. A posição é " +
+        "provisória até elas chegarem — ou fica assim, se elas não existirem.",
     });
   }
   if (mensagem.clockSkewed) {

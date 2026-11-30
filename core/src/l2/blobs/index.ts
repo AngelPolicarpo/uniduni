@@ -885,15 +885,12 @@ export class BlobManager {
     this.#cores.set(keyHex, { port: writer, announce: true, topicHex, communityId });
     // §14.1 — quem tem o core anuncia. Client aqui seria pedir o que já se tem.
     //
-    // §31.14 — o tópico é o MESMO `BLAKE2b('blob-discovery/1' ‖ blobsCoreKey)` de §13.4, e
-    // continua não revelando a conversa nem o par: a chave é derivada do `identitySeed` de
-    // quem escreve (§31.3). O `kind` também é o mesmo, e isso não é preguiça — §31.14
-    // classifica o core de blobs de DM como "core de blobs por autor, **reutilizado**",
-    // que é exatamente o que `member-blobs` nomeia. O que muda é o `communityId`, que sai
-    // `null`: o campo já é anulável e é o lugar certo para dizer "este não pertence a
-    // comunidade nenhuma". Inventar um `kind` novo em L0 mexeria no vocabulário declarado
-    // de §14.1 para não dizer nada que este `null` não diga.
-    if (!this.swarm.isJoined(topicHex)) {
+    // §31.14 (emenda de 2026-11-30, B66) — **na conversa direta, não.** Os bytes de um anexo
+    // de DM viajam só pela conexão autenticada com o par, a mesma do `p2p-dm/1` (o mux dela
+    // já serve todo core conhecido, `serveMux`). Numa dupla, só o autor tem o core: anunciá-lo
+    // na DHT não ajudava ninguém a achá-lo, e expunha o IP de quem anuncia a quem procurasse
+    // a chave. É a mesma escolha de §31.15 para a mídia — fechada por transporte.
+    if (!dm && !this.swarm.isJoined(topicHex)) {
       this.swarm.join(
         topicHex,
         { topicHex, kind: 'member-blobs', communityId: dm ? null : communityId },
@@ -901,6 +898,15 @@ export class BlobManager {
       );
     }
     this.#replicarEmTodos(keyHex);
+  }
+
+  /**
+   * §31.14 (emenda de 2026-11-30, B66) — marca o id como conversa direta **antes** de o core
+   * local dela abrir. A abertura é assíncrona, e um download pedido nessa janela seria
+   * tratado como de comunidade — com a busca na DHT que a conversa não faz.
+   */
+  marcarEscopoDm(conversationId: string): void {
+    this.#escoposDm.add(conversationId);
   }
 
   async detachLocalCore(communityId: string): Promise<void> {
@@ -911,7 +917,8 @@ export class BlobManager {
     const keyHex = writer.key.toString('hex');
     const registro = this.#cores.get(keyHex);
     this.#cores.delete(keyHex);
-    if (registro !== undefined) this.swarm.leave(registro.topicHex);
+    // O core de DM nunca entrou no tópico (§31.14, emenda de 2026-11-30).
+    if (registro !== undefined && this.swarm.isJoined(registro.topicHex)) this.swarm.leave(registro.topicHex);
     // A desinscrição acima é síncrona de propósito: quem chamar de novo não reabre nada. O
     // fechamento é o que demora, e fica visível para `close()` até terminar.
     const fechando = writer.close().catch(() => {});
@@ -1340,9 +1347,18 @@ export class BlobManager {
     this.#cancelados.delete(`${blobsCoreKey.toString('hex')}/${blobIdHex}`);
     this.cache.upsert({ blobsCoreKey, blobIdHex, state: 'queued', declaredSize, bytesDownloaded: 0 });
 
-    // swarm.join(discoveryKey) se ainda não estiver — §14.1
+    // swarm.join(discoveryKey) se ainda não estiver — §14.1.
+    //
+    // §31.14 / RD-11 (emenda de 2026-11-30, B66) — **anexo de conversa direta não procura na
+    // DHT.** A chave vem do registro do par, e o `fold` não tem como provar que ela é dele
+    // (RD-11): procurá-la deixava um par mal-intencionado apontar o anexo para um core que um
+    // terceiro vigia, e o clique em "baixar" expunha o IP de quem baixa a esse terceiro. Sem a
+    // DHT, o core é pedido só às conexões já abertas — e o autor de verdade está numa delas, a
+    // da conversa. Uma chave arbitrária vira, no máximo, um download que não acontece; o
+    // conteúdo continua conferido pelo `hash` (§13.4).
     const topicHex = discoveryKeyHexForBlobsCoreKey(blobsCoreKey);
-    if (!this.swarm.isJoined(topicHex)) {
+    const daConversa = opts.communityId !== undefined && this.#escoposDm.has(opts.communityId);
+    if (!daConversa && !this.swarm.isJoined(topicHex)) {
       this.swarm.join(topicHex, { topicHex, kind: 'member-blobs', communityId: null });
     }
     this.cache.setState(blobsCoreKey, blobIdHex, 'downloading', { bytesDownloaded: 0 });

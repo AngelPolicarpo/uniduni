@@ -64,23 +64,16 @@ export type DmSideState = {
   /** RD-1 — gênese fora da forma. **Absorvente, POR LADO**: o outro lado segue legível. */
   invalid: boolean;
   /**
-   * RD-11 — o core de blobs de DM daquele lado.
+   * RD-11 — o core de blobs de DM daquele lado: o **primeiro** anexo do lado o vincula, e
+   * todo anexo posterior daquele lado precisa repetir a mesma chave (§31.7.4, emenda de
+   * 2026-11-30, B66).
    *
-   * **Acréscimo ao schema de §31.7.2, e uma lacuna de especificação registrada.** RD-11 manda
-   * conferir que o `blobsCoreKey` de um anexo é "o core de blobs de DM do autor daquela
-   * mensagem", mas `dmBlobsSeed = BLAKE2b('ns/dmblobs/1' ‖ identitySeed ‖ conversationId)`
-   * (§31.3) só é derivável por quem tem o `identitySeed`, e nada declara a chave resultante:
-   * ela não está no `dm.hello` de §31.5, não está no `dmHello` de §31.8 e não há um sétimo
-   * `kind` (o catálogo é fechado). Como está escrita, a regra é verificável só sobre o
-   * próprio lado — o que a tornaria assimétrica e faria as duas réplicas divergirem, contra
-   * §31.1.
-   *
-   * O que este campo implementa é a única forma determinística e simétrica disponível sem
-   * mudar o fio: o **primeiro** anexo de um lado vincula a chave, e todo anexo posterior
-   * daquele lado precisa repetir a mesma. Isso fecha o caso de um par apontar cada anexo para
-   * um core diferente, e **não** fecha o caso que RD-11 nomeia — o primeiro anexo ainda pode
-   * apontar para um core arbitrário. Fechá-lo exige texto normativo (a chave declarada no
-   * `dm.hello`, o que é mudança de `DM_VERSION`). Registrado em `docs/backlog.md`.
+   * É a forma verificável da regra. `dmBlobsSeed` (§31.3) só é derivável por quem tem o
+   * `identitySeed`, e nada declara a chave resultante no fio; conferir só o próprio lado
+   * tornaria a regra assimétrica e as duas réplicas divergiriam, contra §31.1. O que o primeiro
+   * anexo ainda pode fazer — apontar para um core arbitrário — fecha no transporte, não aqui:
+   * anexo de conversa não é anunciado nem procurado na DHT (§31.14), então a chave arbitrária
+   * vira, no máximo, um download que não acontece.
    */
   blobsCoreKey?: Buffer;
   /**

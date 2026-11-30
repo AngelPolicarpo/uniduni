@@ -36,6 +36,21 @@ reiniciar —; a reserva de `authorSeq` fica acima do log; e o boot tira da fila
 anterior selou, que de outro modo deixaria o aplicativo recém-atualizado somente-leitura. Muda o
 L1 (estado e snapshot), então a próxima atualização reprojeta. Emendas em §7.1, §7.2 regra 5,
 §8.1, §10.2, §11.1, §15.5, §16.3 e L-22, em U-29 e em `frontend.md` §9 2.1.
+Ainda no mesmo dia, **B66** e **B79** fecharam. **B66**: a RD-11 não era verificável no `fold`
+(nada declara no fio a chave do core de blobs do par), e o dano que ela nomeia era maior do que
+parecia: baixar um anexo de conversa entrava no tópico da DHT da chave apontada, e um par podia
+fazer o clique em "baixar" entregar o IP de quem baixa a um terceiro que vigiasse aquela chave.
+Fechou no transporte, sem versão nova: numa conversa o core de blobs não é anunciado nem
+procurado na DHT, e os bytes andam só pelas conexões já abertas — a do par serve todo core
+conhecido. A RD-11 ficou na forma verificável (o primeiro anexo de cada lado vincula a chave), e
+um teste com dois núcleos reais prova que o anexo chega sem DHT. Declarar a chave no `dm.hello`
+foi descartado: exigiria `DM_VERSION = 2` e só protegeria conversas novas. **B79** não era
+defeito: verificado por teste, um `ack` legítimo nunca acende `ackAhead` com os dois logs — pela
+causalidade de §31.6, o que ele reconhece vem antes na ordem canônica —, e comparar com o
+comprimento físico do core faria duas réplicas divergirem. A marca só acende, legitimamente,
+enquanto o reconhecido não replicou, e a reinterpretação de §31.13 a apaga. Ficaram a emenda de
+§31.6, quatro testes que fixam a semântica e a frase da marca, que acusava o autor também nesse
+caso. Emendas em RD-11, §31.14, §31.6 e na marca de ordem provisória de `deltas-ux-v2.md`.
 
 Atualizado antes em 2026-11-28 (auditoria da documentação, sem fatia no
 sequenciamento): **B71** e **B76** saíram, porque já estavam fechados no código — o
@@ -106,7 +121,7 @@ emenda 2026-09-05); (3) `dm.activate` agora executa `catchUp()` do projetor ao f
 processando blocos acumulados em background; e (4) higiene criptográfica em `dmRuntime.close()`
 com zeramento do buffer de `contentKey` retido. Duas lacunas de especificação registradas: **B78**
 (transição de máquina de estados para retomar conversa em estado `left`, fechado em 2026-11-28) e **B79** (semântica de
-`ackAhead` relativo à dobra vs comprimento total do log).
+`ackAhead` relativo à dobra vs comprimento total do log, fechado em 2026-11-30).
 
 Atualizado antes em 2026-09-06 (§134). **§134** foi a verificação de um relatório
 consolidado de bugs do renderer e da integração com o núcleo — 19 achados e 4 lacunas de
@@ -260,7 +275,7 @@ recusada, **em qualquer alvo**, e o alvo inexistente é `E_NOT_FOUND`), §6.9 (o
 fecha **emite**, com `reason:'handshake'`; a validação de 32 bytes do `coreKey` é simétrica),
 §31.7.2 (`unknownKinds`/`unknownVersions` no `DmState`) e §31.16.2 (`hasIncoming` e
 `dm.partialInterpretation` são do `dmProjector`, por lote). Abriu **B72** (fechado em 2026-11-30). As duas
-lacunas de especificação do relatório fecharam por emenda; a terceira já era **B66**.
+lacunas de especificação do relatório fecharam por emenda; a terceira já era **B66** (fechado em 2026-11-30).
 **`074201f`** (sem fatia no sequenciamento) foi a verificação do relatório de
 fase 3 (replicação, presença e sucessão): sete defeitos corrigidos e quatro emendas
 normativas — §14.3 (a recusa de (1) é dita, e (4) cede sob o orçamento de §12.6), §14.5 (o
@@ -332,12 +347,10 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | B37 | **Transmissões simultâneas sem teto.** O canal aceita várias telas (§87.4) e o custo é de quem assiste — download e decodificação multiplicam. Limite de máquina, não de protocolo; §17.5 é silenciosa e um número inventado seria medida que ninguém tomou | A medida em máquinas reais e, depois dela, a política. O agente monta o cenário; o número não sai de dentro do repositório | §87.5, §17.5 |
 | B52 | **TURN sobre a conexão UDX que já atravessa — a resposta comum às três lacunas de B30.** O produto já mantém, entre cada membro e o host, um canal autenticado que atravessa NAT e CGNAT (é por ele que passa a sinalização de voz); §17.3 o ignora e pede ao renderer que abra um caminho novo pela via que não funciona. A proposta: TURN em `127.0.0.1` servido pelo núcleo local, encapsulado na UDX até o host. Endereço e credencial **deixam de existir** como problema, e o RTT para seleção já é observado. Custa um salto a mais, e faz o núcleo encaminhar ciphertext — o que muda o sentido de uma frase de §17.2 ("o núcleo nunca vê mídia"), embora não a propriedade (DTLS-SRTP segue ponta a ponta) | O aval para mexer em §17.2/§17.7 e a decisão sobre o custo do salto. A proposta está escrita e argumentada; falta ser decidida | §99, §17.7, B30 |
 | B51 | **O serviço STUN/TURN do host é IPv4-only, e IPv6 é a travessia de CGNAT que não custa servidor.** `xorAddress` escreve família `0x01` fixa, o decodificador recusa `0x02`, o parser faz `split('.')` e a socket relayada abre `udp4`. A restrição não nasce ali: o endereço público vem de `dht.host`/`dht.port` do `hyperdht`, que é IPv4. Um par IPv6↔IPv6 já fecha sem nada disso — o que não existe é o host **servindo** em IPv6, e o Brasil passou de 50% de adoção | A decisão de escopo. **Verificado em §99**: `dht-rpc` fixa `family: 4` em `localIP()` e em `lookup()`, então servir em IPv6 exige mexer no transporte upstream — não é correção neste repositório | §99.5, L-15, §17.3 |
-| B66 | **RD-11 não é verificável como está escrita.** A regra manda o `dmFold` conferir que o `blobsCoreKey` de um anexo é "o core de blobs de DM do **autor** daquela mensagem", mas `dmBlobsSeed = BLAKE2b('ns/dmblobs/1' ‖ identitySeed ‖ conversationId)` (§31.3) só é derivável por quem tem o `identitySeed`, e a chave resultante **não é declarada em lugar nenhum**: não está no payload de `dm.hello` (§31.5), não está no `dmHello` de §31.8, e o catálogo de 6 `kind`s é fechado. Verificar só sobre o próprio lado tornaria a regra assimétrica e faria as duas réplicas divergirem, contra §31.1. B54 implementa o que é determinístico e simétrico sem mudar o fio — o **primeiro** anexo de um lado vincula a chave e os seguintes precisam repetir —, o que fecha "cada anexo aponta para um core diferente" e **não** fecha o caso que RD-11 nomeia. **§108 acrescentou a metade da escrita**, que é total: `dm.send` recusa com `E_VALIDATION` um anexo cujo `blobsCoreKey` não seja o core de blobs desta conversa. O que sobra é só a leitura do **primeiro** anexo do par | A forma da declaração: um campo `key blobsCoreKey` em `dm.hello` (mudança de `DM_VERSION`) ou outra âncora. Definido isso, a implementação é do agente e cabe em duas linhas do handler | §31.7.4 RD-11, §31.14, §31.5, `core/src/l1/dmFold/state.ts` |
 | B30 | **O voluntário de relay não tem endereço nem credencial no protocolo.** A parte implementável saiu em §95: consentimento persistido, kinds 60/61 no log, `DecisionState.relays` com entradas. O que sobra são **três decisões de protocolo**: §6.14 carrega chave/prazo/posse e nenhum endereço; §16.3 tem tabela fechada sem tópico de relay; e a credencial do TURN do host deriva do `hostTurnSecret`, que o voluntário não tem. "Seleção por menor RTT" pressupõe a lista de candidatos com endereço, que é o que falta | A forma dos três em §17.7/§16.3 — é superfície de protocolo, não detalhe de implementação. A **prova**, depois disso, continua dependendo de CGNAT real — que **§123 não mediu**, e que saiu da lista de bloqueios sem deixar de ser verdade (§123.2 item 1). **`B52` propõe uma resposta comum às três**, aproveitando a conexão UDX que já atravessa | §17.7, §6.14, §16.3, L-11, B52 |
 | B15 | Divergências de aparência: `hostStatus` 9×3, `hiddenByBan`, `clockSkewed`, `createdAt`/`description` sem fonte | Qual é a fonte de cada um desses estados. Hoje a UI mostra o que o mock inventou, e escolher a fonte é decisão de produto | §60.5 |
 | B70 | **`blocked` e `forked` continuam sem produtor.** §14.5 declara os dois estados e o `communityClient` tem os marcadores (`markBlocked`, `markForked`), mas ninguém os chama: nada liga evento de conflito do Hypercore v10 a `forked`, e não existe critério de detecção de `gap` para `blocked`. `unauthorized` fechou em `074201f` (a recusa de §14.3(1) passou a viajar); estes dois não, e por razões diferentes — `forked` precisa saber qual evento do hypercore vale como conflito, e `blocked` precisa de um critério que §14.5 não dá ("o core anuncia comprimento maior do que o disponível em qualquer par" não diz como se observa isso nem por quanto tempo) | A forma dos dois critérios em §14.5 — é texto normativo, não detalhe de implementação | `074201f`, §14.5, §5.5 L-4 |
 | B77 | **O link de mensagem que o produto copia não casa a gramática de §3.5.** `MessageActions` e `ChannelContextMenu` copiavam `p2p.app/m/...` sem esquema e com payload quebrado para canais. **§133 e §135 consertaram a interface**: os botões agora geram URLs válidas com protocolo (`https://${INVITE_LINK_HOST}/m/:code`), e o link de canal aponta pra primeira mensagem não lida (§8, 1.1.1 e §4) ou se oculta se vazio. A rota interna `/m/:code` do `MemoryRouter` consome e posiciona perfeitamente. O que resta para fechamento definitivo de protocolo é o deep link nativo (`comunidadep2p://m/<MSGREF>`): o núcleo devolver o MSGREF de uma mensagem ou o protocolo aceitar a rota com a referência decodificável | A decisão de contrato: o núcleo passa a devolver o MSGREF de uma mensagem (campo novo em `query.message`/`query.messages` de §15.6, ou comando próprio em §15.4), ou §3.5 aceita o formato resolvido pelo renderer. Definido isso, alinhar a forma copiada é do agente | §135, §133.6, §132.10, §3.5, §15.6 |
-| B79 | **Semântica de `ackAhead` contra comprimento físico total do log do par.** Em `dmFold/index.ts:226`, `ackAhead` compara `ackRaw` contra `prev.sides[outro].length` (a quantidade de registros do par interpretados até aquele ponto na ordem canônica) e não contra o comprimento físico total conhecido do core do par. Em cenários de desempate por `ordKey` com logs intercalados, ACKs matematicamente legítimos podem disparar falsamente o indicador de ordem provisória | A definição de escopo de `ackAhead`: estritamente local à dobra ou relativo aos metadados de cabeças do core | §31.6, L-27, `29f1022` |
 
 ### Máquina, rede ou sessão que não existe aqui
 
@@ -373,8 +386,8 @@ A fase 11 (a conversa direta, §31) fechou em §100..§109, e o que veio depois 
 foi trabalho de superfície e de texto normativo sobre contrato já existente, sem abrir fase
 nova. **B76** era o que sobrou dela na tela; foi §129 que o encontrou.
 
-O que a conversa direta ainda deve **não é código de fase**, e está registrado nas seções
-acima: **B66** de texto normativo (**B67** fechou por emenda em 2026-11-28). A medida em
+O que a conversa direta ainda deve **não é código de fase**: **B66** e **B67**, os dois de texto
+normativo, fecharam (B67 por emenda em 2026-11-28, B66 em 2026-11-30). A medida em
 rede real que a mídia de DM acrescentou saiu da lista com **B4** em §123 — o caminho relayado
 da chamada de DM continua sem sair de loopback, e isso está declarado em §123.2 em vez de aqui. **B63** (navegação e
 mudo por conversa) fechou em §121; **B64** (deep link de pessoa) fechou em §118.

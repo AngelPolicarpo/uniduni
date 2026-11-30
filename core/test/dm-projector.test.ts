@@ -676,3 +676,68 @@ describe('§31.19 regra 1/2 — o projetor retoma do corte, sem os blocos esquec
     assert.equal(lerCorte(JSON.stringify(semLado)), null);
   });
 });
+
+describe('§31.6 / L-27 — `ackAhead` é relativo à ordem canônica, e só marca o que é provisório (B79)', () => {
+  // A dúvida do B79 era se "o comprimento conhecido do log do par" devia ser o comprimento
+  // físico do core em vez do que a dobra já interpretou. Não: um `ack` k legítimo garante,
+  // pela causalidade de §31.6, que os registros 0..k−1 do par vêm ANTES na ordem canônica —
+  // logo já foram interpretados quando este chega. E o comprimento físico depende do estado
+  // da replicação, que não é entrada do `fold`: duas réplicas do mesmo par de logs
+  // divergiriam (§31.1). Estes quatro casos fixam a semântica.
+  const marcas = (lo: Buffer[], hi: Buffer[], w: DmWorld): Array<boolean | null> =>
+    dmFoldLogs(w.state(), lo, hi, w.ctx).results.map((r) => (r as { ackAhead?: boolean }).ackAhead ?? null);
+
+  function corpusReconhece(w: DmWorld, ack: number): { lo: Buffer[]; hi: Buffer[] } {
+    const lo = [dmHello(w, w.lo), dmRecord(w, w.lo, { kind: 'dm.message', authorSeq: 2, ack: 0, payload: { content: 'lo-1' } })];
+    const hi = [dmHello(w, w.hi), dmRecord(w, w.hi, { kind: 'dm.message', authorSeq: 2, ack, payload: { content: 'hi-1' } })];
+    return { lo, hi };
+  }
+
+  it('ack legítimo, com os dois logs: nenhuma marca', () => {
+    const w = dmWorld();
+    const { lo, hi } = corpusReconhece(w, 2);
+    assert.deepEqual(marcas(lo, hi, w), [null, null, null, null]);
+  });
+
+  it('ack mentiroso: marcado, com os dois logs inteiros', () => {
+    const w = dmWorld();
+    const { lo, hi } = corpusReconhece(w, 9);
+    assert.equal(marcas(lo, hi, w).filter((m) => m === true).length, 1);
+  });
+
+  it('escrita concorrente com empate de ordSum: nenhum falso positivo', () => {
+    const w = dmWorld();
+    const lo = [dmHello(w, w.lo), dmRecord(w, w.lo, { kind: 'dm.message', authorSeq: 2, ack: 1, payload: { content: 'lo' } })];
+    const hi = [dmHello(w, w.hi), dmRecord(w, w.hi, { kind: 'dm.message', authorSeq: 2, ack: 1, payload: { content: 'hi' } })];
+    assert.deepEqual(marcas(lo, hi, w), [null, null, null, null]);
+  });
+
+  it('antes de o reconhecido chegar a marca acende, e a reinterpretação de §31.13 a apaga', async () => {
+    const w = dmWorld();
+    const { lo, hi } = corpusReconhece(w, 2);
+    const h = harness(w);
+    try {
+      const ler = (): Array<{ content: string; ack_ahead: number }> =>
+        h.view
+          .prepare('SELECT content, ack_ahead FROM dm_messages WHERE conversation_id = ? ORDER BY ord_sum')
+          .all(w.conversationId) as Array<{ content: string; ack_ahead: number }>;
+      h.cores.hi.push(...hi);
+      const p = projetor(h);
+      await p.boot();
+      p.start();
+      // `hi-1` diz ter visto dois registros de `lo` que ainda não estão aqui: a posição dele
+      // é provisória de fato, e a marca diz isso.
+      assert.deepEqual(ler(), [{ content: 'hi-1', ack_ahead: 1 }]);
+
+      h.cores.lo.push(...lo);
+      await p.catchUp();
+      // Eles chegaram, entraram antes (`ordSum` menor) e a reinterpretação recalculou a marca.
+      assert.deepEqual(ler(), [
+        { content: 'lo-1', ack_ahead: 0 },
+        { content: 'hi-1', ack_ahead: 0 },
+      ]);
+    } finally {
+      h.close();
+    }
+  });
+});

@@ -7849,6 +7849,24 @@ que quiserem uma para a outra: não há terceiro a enganar. O registro cujo `ack
 comprimento conhecido do log do par é marcado `ackAhead = true`, a UI mostra a conversa como
 ordem provisória naquela faixa, e nada mais. Declarado em **L-27**.
 
+**Emenda de 2026-11-30 (B79) — "comprimento conhecido" é o que a dobra já interpretou.** O
+comprimento contra o qual o `ack` é comparado é o número de registros do par que **precedem
+este na ordem canônica** — `sides[par].length` no `DmState` no momento em que o registro é
+interpretado —, e não o comprimento físico do core do par. Duas razões:
+
+1. **Não há falso positivo.** Um `ack` k legítimo garante, pela propriedade 2 acima, que os
+   registros 0..k−1 do par têm `ordSum` menor que o deste: o último deles reconhecia no máximo
+   os registros do autor anteriores a este. Logo já foram interpretados quando este chega,
+   inclusive com desempate por chave entre escritas concorrentes.
+2. **O comprimento físico não é entrada do `fold`.** Ele depende do estado da replicação;
+   usá-lo faria duas réplicas do mesmo par de logs divergirem, contra §31.1.
+
+A marca acende legitimamente num caso só, além do `ack` mentiroso: enquanto os registros que o
+autor reconhece ainda não replicaram aqui. A posição é então provisória de fato, e quando eles
+chegam, entram antes (`ordSum` menor) e a reinterpretação de §31.13 recalcula a marca. Por
+isso a UI não atribui a marca a mentira: as duas causas são indistinguíveis naquele instante
+(`deltas-ux-v2.md`, marca de ordem provisória).
+
 ### 31.7 O `dmFold`
 
 #### 31.7.1 Assinatura e desfechos
@@ -8019,7 +8037,7 @@ que escalar.
 | **RD-8** | **Alvo existente e vivo.** `dm.edit`, `dm.react{present:true}` e `replyToId` exigem mensagem existente e não deletada **na ordem canônica corrente**. `dm.delete` de já deletada é `APPLIED` idempotente sem efeito; `dm.react{present:false}` nunca é recusada | `dm.edit`, `dm.react`, `dm.message` | `E_NOT_FOUND` / `E_MESSAGE_DELETED` |
 | **RD-9** | Máx. `MAX_REACTION_EMOJIS` (20) emojis distintos por mensagem; `present:true` que estoure é recusada | `dm.react` | `E_REACTION_LIMIT` |
 | **RD-10** | **Último a escrever vence, por `ordKey`.** `dm.profile`, `dm.edit` e `dm.react` convergem pelo maior `ordKey`, nunca por `ts`. É a mesma semântica de "maior `seq` vence" de §7.5, com a ordem de §31.6 no lugar do `seq` | `dm.profile`, `dm.edit`, `dm.react` | — (efeito) |
-| **RD-11** | **Anexo é do autor.** O `blobsCoreKey` de um `attachment` precisa ser o core de blobs de DM do **autor daquela mensagem** (§31.14). Apontar para outro core é `REJECTED` — sem isso, uma parte faria a outra buscar bytes num core arbitrário | `dm.message` | `E_VALIDATION.attachment` |
+| **RD-11** | **Anexo é do autor.** O `blobsCoreKey` de um `attachment` precisa ser o core de blobs de DM do **autor daquela mensagem** (§31.14). Apontar para outro core é `REJECTED` — sem isso, uma parte faria a outra buscar bytes num core arbitrário. **Emenda de 2026-11-30 (B66):** como escrita, a regra não era verificável — `dmBlobsSeed` (§31.3) só é derivável por quem tem o `identitySeed`, e nada declara a chave no fio. A forma normativa é a verificável e simétrica: o **primeiro** anexo de cada lado vincula o core daquele lado, e todo anexo posterior do mesmo lado precisa repetir a chave. O que o primeiro anexo ainda poderia fazer — apontar para um core arbitrário — fecha no transporte (§31.14, emenda de 2026-11-30): anexo de conversa não é anunciado nem procurado na DHT | `dm.message` | `E_VALIDATION.attachment` |
 
 **Resolução determinística de referência quebrada** — a política que substitui "reducer que
 lança", pela mesma disciplina de §8.4.1:
@@ -8502,11 +8520,31 @@ Reuso integral de §13, com uma derivação trocada e uma regra a mais.
 | Barreira blob ↔ mensagem (§13.7) | **Reutilizada sem alteração**: o blob primeiro, a mensagem depois; o autor mantém os blocos enquanto a mensagem viver |
 | Abertura, tipo e quarentena (§13.6) | **Reutilizados sem alteração**, inclusive a allowlist de extensões e a regra de renderização inline só de imagem |
 | Cota `ATTACHMENT_QUOTA_PER_MEMBER` (R-14) | **Não existe mais em lugar nenhum.** Esta linha registrava que a conversa direta era a exceção; desde a emenda de 2026-09-04 (§13.8, `opVersion = 3`) a comunidade também não tem cota, e a assimetria que a linha explicava desapareceu. O teto de `sizeBytes` de §6.10 continua fechando "declara 1 KB, entrega 8 GB", aqui e lá |
-| **RD-11** | **Regra a mais**: o `blobsCoreKey` de um anexo precisa ser o core de blobs de DM do autor daquela mensagem. Sem ela, uma parte faria a outra buscar bytes num core arbitrário |
+| **RD-11** | **Regra a mais**: o `blobsCoreKey` de um anexo precisa ser o core de blobs de DM do autor daquela mensagem. Sem ela, uma parte faria a outra buscar bytes num core arbitrário. Forma verificável na emenda de 2026-11-30 (§31.7.4) |
 
 O tópico de descoberta de blobs continua sendo `BLAKE2b('blob-discovery/1' ‖ blobsCoreKey)`;
 ele não revela a conversa nem o par, porque a chave é derivada do `identitySeed` de quem
 escreve.
+
+**Emenda de 2026-11-30 (B66) — numa conversa, os bytes só andam pela conexão do par.** O core
+de blobs de DM **não** entra no tópico de descoberta: quem escreve não o anuncia, e quem baixa
+não o procura. O download pede o core às conexões já abertas, e o mux da conexão `p2p-dm/1`
+serve todo core conhecido (§13.4, §14.1) — o autor está nela. Três razões, e a primeira basta:
+
+1. **Fecha o que RD-11 não consegue fechar no `fold`.** A chave do anexo vem do registro do
+   par, e o `fold` não tem como provar que ela é dele. Procurá-la na DHT deixava um par
+   apontar o anexo para um core que um terceiro vigia, e o clique em "baixar" entregava o IP
+   de quem baixa a esse terceiro. Sem a DHT, uma chave arbitrária vira, no máximo, um download
+   que não acontece; o conteúdo continua conferido pelo `hash` (§13.4). É a escolha de §31.15
+   para a mídia: fechada por transporte, não por assinatura.
+2. **Não custa disponibilidade.** Numa dupla, só o autor tem o core: a DHT não achava mais
+   ninguém. Com o autor offline, não havia de quem baixar antes, e não há agora.
+3. **É o princípio da própria tabela acima**: escopo de replicação = escopo de
+   confidencialidade. Anunciar o core expunha o IP de quem anuncia a quem soubesse a chave.
+
+A alternativa — declarar a chave no `dm.hello` — fecharia RD-11 ao pé da letra só para
+conversas novas (o `hello` é o índice 0) e exigiria `DM_VERSION = 2`, forçando atualização de
+todos para continuar conversando com quem atualizou. Foi descartada por isso.
 
 ### 31.15 Mídia numa conversa direta
 

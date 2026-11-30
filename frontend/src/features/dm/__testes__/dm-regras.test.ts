@@ -156,7 +156,10 @@ describe("L-27 — a ordem provisória é marcada, nunca corrigida", () => {
   it("`ackAhead` vira marca com explicação, e não some da lista", () => {
     const marcas = marcasDaMensagem(msg({ ackAhead: true }));
     expect(marcas.map((m) => m.id)).toEqual(["ordem-provisoria"]);
-    expect(marcas[0].detalhe).toContain("não é confirmada");
+    // B79 — a marca também acende quando só falta chegar mensagem, e some quando ela chega
+    // (§31.13); a frase cobre os dois casos e não acusa o autor.
+    expect(marcas[0].detalhe).toContain("ainda não chegaram aqui");
+    expect(marcas[0].detalhe).not.toContain("declarada por quem");
   });
 
   it("`clockSkewed` é uma marca à parte — são dois fatos diferentes", () => {
