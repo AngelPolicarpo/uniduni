@@ -767,6 +767,10 @@ export function assinarSincronizacao(): void {
   // é o que traz `removedReason`/`retainUntil` e faz a tela de U-16 aparecer; sem isto o
   // renderer só descobriria a remoção no próximo boot.
   cliente.subscribe("community.accessRevoked", () => void sincronizarComunidades());
+  // §15.5 / §7.2 regra 5 (emenda de 2026-11-30, B72) — a réplica acabou de ver registro de
+  // uma versão mais nova: a lista traz `partialInterpretation`, e o canal troca o composer
+  // pelo aviso de atualizar.
+  cliente.subscribe("community.partialInterpretation", () => void sincronizarComunidades());
   cliente.subscribe("community.changed", () => {
     void sincronizarComunidades();
     recarregarAtiva();

@@ -52,6 +52,11 @@ export function serializeDs(s: DecisionState): Buffer {
     interpretedSeq: s.interpretedSeq,
     opVersionSeen: s.opVersionSeen,
     partialInterpretation: s.partialInterpretation,
+    // §7.2 regra 5 (emenda de 2026-11-30, B72) — as listas vão no blob como o resto do `DS`:
+    // fora dele, o primeiro boot que herdasse snapshot as perderia e o evento voltaria a
+    // disparar sobre o que a réplica já sabia.
+    unknownKinds: [...s.unknownKinds],
+    unknownVersions: [...s.unknownVersions],
     communityInvalid: s.communityInvalid,
     lastHostTs: s.lastHostTs,
     community: {
@@ -152,6 +157,8 @@ export function deserializeDs(blob: Buffer): DecisionState {
   s.interpretedSeq = o['interpretedSeq'] as number;
   s.opVersionSeen = o['opVersionSeen'] as number;
   s.partialInterpretation = o['partialInterpretation'] as boolean;
+  s.unknownKinds = [...(o['unknownKinds'] as number[])];
+  s.unknownVersions = [...(o['unknownVersions'] as number[])];
   s.communityInvalid = o['communityInvalid'] as boolean;
   s.lastHostTs = o['lastHostTs'] as number;
   const c = o['community'] as Record<string, unknown>;

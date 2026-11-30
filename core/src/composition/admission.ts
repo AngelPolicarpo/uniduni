@@ -365,6 +365,12 @@ export class AdmissionService {
     // do log pelo gancho `onOpen` e a replicação segue o caminho de §45.
     const coreKey = Buffer.from(resp['coreKey'], 'hex');
     const blobsKey = Buffer.from(resp['blobsKey'], 'hex');
+    // §11.1 (emenda de 2026-11-30, B72) — voltar a entrar substitui a saída que ainda não tinha
+    // chegado: a comunidade em segundo plano fecha (e o `member.leave` da fila é cancelado)
+    // antes de reabrir pelo caminho normal. Sem isto ela seria aberta duas vezes.
+    if (this.#deps.runtime.client.isLeaving(resp['communityId'])) {
+      this.#deps.runtime.encerrarSaida(resp['communityId'], { cancelarFila: true });
+    }
     this.#deps.manifest.upsertCommunity({
       communityId: resp['communityId'],
       coreKey,

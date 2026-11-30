@@ -39,6 +39,8 @@ const FRASES: Record<string, string> = {
   E_NOT_FOUND: "Não encontrado.",
   E_CORE_RESTARTED: "O núcleo reiniciou. Tente de novo.",
   E_TIMEOUT: "A resposta demorou demais. Tente de novo.",
+  // §7.2 regra 5 — a comunidade tem registro de versão mais nova; escrever espera a atualização.
+  E_VERSION_UNSUPPORTED: "Seu aplicativo está desatualizado para esta comunidade. Atualize para escrever aqui.",
 };
 
 export function motivoDaRecusa(code: string): string {

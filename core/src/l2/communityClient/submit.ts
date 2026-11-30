@@ -116,6 +116,13 @@ export interface WriteStatePort {
     }
   >;
   readonly interpretedSeq: number;
+  /** §7.2 regra 5 — registro de versão ou `kind` desconhecido: a escrita local fica bloqueada. */
+  readonly partialInterpretation: boolean;
+  /**
+   * §7.1 item 2 — o maior `authorSeq` observado no log por `(autor, escopo)`, na chave
+   * `${authorHex}\u0000${sequenceScopeKey}` do `fold` (`authorSequenceKey`).
+   */
+  readonly lastAuthorSeq: ReadonlyMap<string, number>;
 }
 
 /** Tetos de §8.6 e de R-14/R-15 usados pela validação advisória — constantes injetadas. */
@@ -392,6 +399,15 @@ export function prepareSubmission(args: {
   const kindNumber = codec.kindNumber(input.kindName);
   if (kindNumber === null) return { ok: false, code: 'E_UNKNOWN_KIND' };
 
+  // §7.2 regra 5 — a réplica viu registro que este binário não sabe ler, e não escreve: ela
+  // validaria contra um estado que não leu inteiro. Antes a regra não tinha produtor deste
+  // lado, e a op saía para morrer na fila como `client-outdated`. A exceção é sair (emenda de
+  // 2026-11-30, B72): sair não depende do estado que falta, e prender a pessoa na comunidade
+  // até atualizar seria pior. A saída fica pendente até haver host compatível (§11.1).
+  if (state.partialInterpretation && input.kindName !== MEMBER_LEAVE_KIND) {
+    return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
+  }
+
   // Caminho certo para o domínio certo (§11.1): mensagem enfileira; estrutura/moderação/
   // comunidade/convite é síncrona. `member.leave` (exceção) não passa daqui nesta fase.
   if (sync === queueableKinds.has(input.kindName)) {
@@ -417,7 +433,16 @@ export function prepareSubmission(args: {
   if (violation !== null) return { ok: false, ...violation };
 
   // §19.3 passo 2 — consome `authorSeq` ANTES de montar/assinar a Op.
-  const authorSeq = binding.outbox.nextAuthorSeq(opScopeKey(scope));
+  //
+  // §7.1 item 2 — o número é `max(local, lastAuthorSeq observado no log) + 1`, e a reserva o
+  // aplica aqui, onde o log já está lido (emenda de 2026-11-30, B72). Sem o piso, o contador
+  // local ficava atrás do log sempre que um número era consumido fora desta ponte: o
+  // `member.join` do convite sai com `authorSeq` 1 direto do resgate, e a primeira op seguinte
+  // da pessoa no escopo da comunidade — a saída, a troca de perfil — saía também com 1. O host
+  // respondia `E_DUPLICATE`, que a fila trata como já aplicada, e a op sumia em silêncio.
+  const scopeKey = opScopeKey(scope);
+  const observado = state.lastAuthorSeq.get(`${authorKeyHex}\u0000${scopeKey}`) ?? 0;
+  const authorSeq = binding.outbox.nextAuthorSeq(scopeKey, observado);
   const sealed = codec.sealOp({
     opVersion,
     communityId: communityKey,

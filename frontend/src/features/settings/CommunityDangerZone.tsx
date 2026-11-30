@@ -114,8 +114,17 @@ export function CommunityDangerZone({
               Você deixa de receber as mensagens de {community.name} e some da
               lista de membros. Voltar exige um convite novo.
             </p>
-            {/* U-29 — texto obrigatório: a saída é local na hora, o aviso é assíncrono. */}
-            {semHost && (
+            {/* U-29 — texto obrigatório: a saída é local na hora, o aviso é assíncrono. O
+                aplicativo desatualizado (§7.2 regra 5) também não entrega: o host só aceita a
+                versão dele, e a saída fica pendente até a próxima abertura já atualizada
+                (§11.1, emenda de 2026-11-30). */}
+            {community.partialInterpretation === true ? (
+              <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
+                Você vai sair agora neste computador. Como este aplicativo está
+                desatualizado para esta comunidade, as outras pessoas só vão ver sua
+                saída depois que você atualizar e abrir o aplicativo de novo.
+              </p>
+            ) : semHost && (
               <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
                 Você vai sair agora neste computador. Como quem hospeda está
                 offline, as outras pessoas só vão ver sua saída quando ela voltar.

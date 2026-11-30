@@ -13,7 +13,7 @@ import { describe, it } from 'node:test';
 
 import { MEDIA_TICKET_TTL_MS } from '../src/l1/fold/index.ts';
 import { permissionNumber } from '../src/l1/permissions/index.ts';
-import { OP_VERSION } from '../src/l1/opCodec/index.ts';
+import { KINDS, OP_VERSION } from '../src/l1/opCodec/index.ts';
 import { deriveCommunityKeyPairs, type CoreHandle } from '../src/l0/corestore/index.ts';
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
@@ -508,14 +508,27 @@ describe('§44 boot — as portas de §35.2/§37.2 no roteador de §15.4', () =>
     }
   });
 
-  it('community.leave sai localmente e a comunidade deixa de estar aberta (§11.1 exceção)', async () => {
+  it('community.leave sai localmente e a saída fica pendente até chegar ao host (§11.1, emenda de 2026-11-30)', async () => {
+    // Antes a comunidade fechava neste passo, e o `member.leave` enfileirado nunca saía: a
+    // fila deixava o laço de envio e o boot não reabre comunidade deixada. A saída local
+    // continua imediata — fora do recorte de escrita, fora de `query.communities` —, mas a
+    // comunidade segue aberta em segundo plano até a réplica ver a própria saída.
     const rig = await bootRig({ hosted: false });
     try {
       const res = await rig.request('community.leave', { communityId: rig.communityId });
       assert.ok(res.ok, JSON.stringify(res));
-      assert.equal(rig.runtime.get(rig.communityId), undefined);
-      const row = rig.manifest.getCommunity(rig.communityId) as { left_at: number | null };
+      const row = rig.manifest.getCommunity(rig.communityId) as { left_at: number | null; leave_pending: number };
       assert.notEqual(row.left_at, null);
+      assert.equal(row.leave_pending, 1);
+      assert.notEqual(rig.runtime.get(rig.communityId), undefined, 'fechar aqui é o que impedia a entrega');
+      assert.equal(rig.runtime.client.isLeaving(rig.communityId), true);
+      assert.equal(rig.runtime.client.writeStateFor(rig.communityId), null);
+      const fila = rig.manifest.all(rig.communityId).filter((l) => l.state === 'queued');
+      assert.deepEqual(fila.map((l) => l.kind), [KINDS['member.leave']]);
+      // A pessoa não escreve mais ali: o comando nem chega à ponte.
+      const depois = await rig.request('community.leave', { communityId: rig.communityId });
+      assert.equal(depois.ok, false);
+      assert.equal(depois.code, 'E_NOT_FOUND');
     } finally {
       await rig.cleanup();
     }

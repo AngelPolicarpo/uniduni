@@ -16,6 +16,26 @@ um aviso. Apagar a própria mensagem passou a pedir confirmação: a dispensa de
 reversibilidade que só existia no mock (A26). O modal, o mesmo para a própria e a de outro
 autor, finalmente diz a nota de U-20 — ele ainda dizia o texto que U-20 substituiu. Emendas em
 U-20, `backend-v2.md` §15.6.1 e `frontend.md` §9 2.1, §9 2.2 (regras 2 e 3) e §15.
+No mesmo dia, **B72** fechou, e a pergunta dele partia de uma premissa errada: as listas de
+`community.partialInterpretation` não precisavam de tabela, porque o snapshot de §10.6 guarda o
+`DecisionState` inteiro menos as mensagens. Elas entraram no estado e no snapshot, e o projetor
+emite o evento por lote. A investigação achou a regra 5 de §7.2 sem produtor também nos outros
+dois lados — a escrita não era bloqueada e nenhuma tela dizia "atualize" —, e os dois foram
+ligados: a ponte de submissão recusa com `E_VERSION_UNSUPPORTED` (menos a saída), e o canal
+ganhou faixa e aviso, com a thread e o menu da mensagem acompanhando — antes eles só sabiam do
+cargo, e ofereciam escrita também em comunidade encerrada ou de que a pessoa foi removida. Decidir a exceção da saída levou a um defeito maior, medido com dois
+núcleos reais: **sair de uma comunidade nunca chegava aos outros**, nem com o host online. A
+comunidade fechava no mesmo passo que enfileirava o `member.leave`, e a op ficava na fila para
+sempre. Consertar isso expôs mais dois: o `member.join` do convite consome o `authorSeq` 1 fora
+da ponte, e a primeira op seguinte no escopo da comunidade — a saída, a primeira troca de perfil
+— saía com o mesmo número e sumia como duplicata (§7.1 item 2 mandava reconciliar com o log, e
+ninguém reconciliava); e o host, ao recusar quem acabou de sair, disparava o caminho de remoção
+de §18.4, que devolveria a comunidade ao rail como "acesso revogado". Agora a saída fica
+pendente, com a comunidade aberta em segundo plano, até ser entregue — inclusive depois de
+reiniciar —; a reserva de `authorSeq` fica acima do log; e o boot tira da fila o que uma versão
+anterior selou, que de outro modo deixaria o aplicativo recém-atualizado somente-leitura. Muda o
+L1 (estado e snapshot), então a próxima atualização reprojeta. Emendas em §7.1, §7.2 regra 5,
+§8.1, §10.2, §11.1, §15.5, §16.3 e L-22, em U-29 e em `frontend.md` §9 2.1.
 
 Atualizado antes em 2026-11-28 (auditoria da documentação, sem fatia no
 sequenciamento): **B71** e **B76** saíram, porque já estavam fechados no código — o
@@ -239,7 +259,7 @@ recusada, **em qualquer alvo**, e o alvo inexistente é `E_NOT_FOUND`), §6.9 (o
 (`pending-out` vira `accepted` quando o `dm.hello` do par chega), §31.13 (o handshake que não
 fecha **emite**, com `reason:'handshake'`; a validação de 32 bytes do `coreKey` é simétrica),
 §31.7.2 (`unknownKinds`/`unknownVersions` no `DmState`) e §31.16.2 (`hasIncoming` e
-`dm.partialInterpretation` são do `dmProjector`, por lote). Abriu **B72**, abaixo. As duas
+`dm.partialInterpretation` são do `dmProjector`, por lote). Abriu **B72** (fechado em 2026-11-30). As duas
 lacunas de especificação do relatório fecharam por emenda; a terceira já era **B66**.
 **`074201f`** (sem fatia no sequenciamento) foi a verificação do relatório de
 fase 3 (replicação, presença e sucessão): sete defeitos corrigidos e quatro emendas
@@ -316,7 +336,6 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | B30 | **O voluntário de relay não tem endereço nem credencial no protocolo.** A parte implementável saiu em §95: consentimento persistido, kinds 60/61 no log, `DecisionState.relays` com entradas. O que sobra são **três decisões de protocolo**: §6.14 carrega chave/prazo/posse e nenhum endereço; §16.3 tem tabela fechada sem tópico de relay; e a credencial do TURN do host deriva do `hostTurnSecret`, que o voluntário não tem. "Seleção por menor RTT" pressupõe a lista de candidatos com endereço, que é o que falta | A forma dos três em §17.7/§16.3 — é superfície de protocolo, não detalhe de implementação. A **prova**, depois disso, continua dependendo de CGNAT real — que **§123 não mediu**, e que saiu da lista de bloqueios sem deixar de ser verdade (§123.2 item 1). **`B52` propõe uma resposta comum às três**, aproveitando a conexão UDX que já atravessa | §17.7, §6.14, §16.3, L-11, B52 |
 | B15 | Divergências de aparência: `hostStatus` 9×3, `hiddenByBan`, `clockSkewed`, `createdAt`/`description` sem fonte | Qual é a fonte de cada um desses estados. Hoje a UI mostra o que o mock inventou, e escolher a fonte é decisão de produto | §60.5 |
 | B70 | **`blocked` e `forked` continuam sem produtor.** §14.5 declara os dois estados e o `communityClient` tem os marcadores (`markBlocked`, `markForked`), mas ninguém os chama: nada liga evento de conflito do Hypercore v10 a `forked`, e não existe critério de detecção de `gap` para `blocked`. `unauthorized` fechou em `074201f` (a recusa de §14.3(1) passou a viajar); estes dois não, e por razões diferentes — `forked` precisa saber qual evento do hypercore vale como conflito, e `blocked` precisa de um critério que §14.5 não dá ("o core anuncia comprimento maior do que o disponível em qualquer par" não diz como se observa isso nem por quanto tempo) | A forma dos dois critérios em §14.5 — é texto normativo, não detalhe de implementação | `074201f`, §14.5, §5.5 L-4 |
-| B72 | **`community.partialInterpretation` é um tópico morto — o gêmeo do que `aa1af58` acabou de ligar na DM.** §15.5 declara `{communityId, unknownKinds[], unknownVersions[]}` e §7.2 regra 5 manda ligar a marca, mas o `fold` da comunidade guarda só o booleano e ninguém emite o tópico. Na conversa direta isso foi corrigido em `aa1af58` (listas em `DmState`, evento por lote no `dmProjector`), e o desenho é transferível linha a linha. O que **não** é transferível é o snapshot: o `DecisionState` da comunidade é rematerializado de linhas de `view.db` (§8.1), e duas listas que não têm tabela voltariam vazias depois de um restart — o evento re-dispararia. É a mesma família de B44 e B49 (tópico declarado, sem produtor — os dois fecharam por remoção em 2026-11-28), mas aqui o tópico tem o que produzir e a decisão de conteúdo já existe | Onde as duas listas moram para sobreviver ao snapshot: coluna nova em `communities`, tabela própria, ou aceitar que o evento re-dispare depois de reprojeção. É §10.3 e §8.1, que são normativos | `aa1af58`, §15.5, §7.2 regra 5, §31.7.2 |
 | B77 | **O link de mensagem que o produto copia não casa a gramática de §3.5.** `MessageActions` e `ChannelContextMenu` copiavam `p2p.app/m/...` sem esquema e com payload quebrado para canais. **§133 e §135 consertaram a interface**: os botões agora geram URLs válidas com protocolo (`https://${INVITE_LINK_HOST}/m/:code`), e o link de canal aponta pra primeira mensagem não lida (§8, 1.1.1 e §4) ou se oculta se vazio. A rota interna `/m/:code` do `MemoryRouter` consome e posiciona perfeitamente. O que resta para fechamento definitivo de protocolo é o deep link nativo (`comunidadep2p://m/<MSGREF>`): o núcleo devolver o MSGREF de uma mensagem ou o protocolo aceitar a rota com a referência decodificável | A decisão de contrato: o núcleo passa a devolver o MSGREF de uma mensagem (campo novo em `query.message`/`query.messages` de §15.6, ou comando próprio em §15.4), ou §3.5 aceita o formato resolvido pelo renderer. Definido isso, alinhar a forma copiada é do agente | §135, §133.6, §132.10, §3.5, §15.6 |
 | B79 | **Semântica de `ackAhead` contra comprimento físico total do log do par.** Em `dmFold/index.ts:226`, `ackAhead` compara `ackRaw` contra `prev.sides[outro].length` (a quantidade de registros do par interpretados até aquele ponto na ordem canônica) e não contra o comprimento físico total conhecido do core do par. Em cenários de desempate por `ordKey` com logs intercalados, ACKs matematicamente legítimos podem disparar falsamente o indicador de ordem provisória | A definição de escopo de `ackAhead`: estritamente local à dobra ou relativo aos metadados de cabeças do core | §31.6, L-27, `29f1022` |
 

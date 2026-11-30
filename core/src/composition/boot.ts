@@ -25,10 +25,11 @@ import {
   SPEECH_MODE,
   type DecisionState,
 } from '../l1/fold/index.ts';
-import { OP_VERSION } from '../l1/opCodec/index.ts';
+import { KINDS, OP_VERSION } from '../l1/opCodec/index.ts';
+import { girarSaidas, seladoPorOutraVersao } from './saidaPendente.ts';
 import { MANIFEST_SCHEMA_VERSION } from '../l0/manifest/index.ts';
 import { VIEW_SCHEMA_VERSION } from '../l0/view/index.ts';
-import { IDENTITY_UPDATE_KIND } from '../l2/communityClient/index.ts';
+import { IDENTITY_UPDATE_KIND, MEMBER_LEAVE_KIND } from '../l2/communityClient/index.ts';
 import { Projector } from '../l1/projector/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
@@ -205,6 +206,9 @@ export type CommunityRow = {
   readonly blobs_key: Buffer;
   readonly is_host: number;
   readonly left_at: number | null;
+  /** §11.1 (emenda de 2026-11-30, B72) — a saída ainda não chegou ao host. */
+  readonly leave_pending?: number;
+  readonly removed_reason?: string | null;
 };
 
 export type BootDeps = {
@@ -1218,6 +1222,51 @@ export class CoreRuntime {
   }
 
   /**
+   * §11.1 (emenda de 2026-11-30, B72) — fim da saída pendente: a marca sai do manifest e a
+   * comunidade deixa de estar aberta. Dois caminhos chegam aqui: a réplica viu a própria
+   * saída projetada (a entrega acabou), ou a pessoa voltou a entrar pelo convite, e a saída
+   * que não tinha chegado deixa de valer — o `member.leave` que ainda está na fila é
+   * cancelado, senão ele chegaria depois da entrada nova e a desfaria.
+   */
+  encerrarSaida(communityId: string, opts: { readonly cancelarFila: boolean }): void {
+    const c = this.#open.get(communityId);
+    if (opts.cancelarFila && c?.outbox != null) {
+      for (const linha of this.#deps.manifest.all(communityId)) {
+        if (linha.kind !== KINDS['member.leave']) continue;
+        if (linha.state === 'queued' || linha.state === 'failed') c.outbox.cancelQueued(linha.op_id);
+      }
+    }
+    this.#deps.manifest.clearLeavePending(communityId);
+    this.client.removeCommunity(communityId);
+    this.forget(communityId);
+  }
+
+  /**
+   * Um giro da saída pendente (§11.1, emenda de 2026-11-30): roda no laço de `outbox.flush`,
+   * antes do envio, sobre as comunidades em que a pessoa está saindo.
+   */
+  girarSaidas(): void {
+    const eu = this.#deps.identity()?.publicKey.toString('hex') ?? null;
+    if (eu === null) return;
+    const saindo = this.communities().filter((c) => this.client.isLeaving(c.communityId));
+    if (saindo.length === 0) return;
+    girarSaidas(
+      saindo.map((c) => ({
+        communityId: c.communityId,
+        estadoDoMembro: c.projector.ds.members.get(eu)?.state,
+        statusDoHost: this.hostStatus?.statusOf(c.communityId) ?? 'unknown',
+        filaDaComunidade: this.#deps.manifest.all(c.communityId),
+      })),
+      {
+        encerrar: (cid) => this.encerrarSaida(cid, { cancelarFila: false }),
+        enfileirar: (cid) => {
+          this.client.submitQueued(cid, { kindName: MEMBER_LEAVE_KIND, payload: {} });
+        },
+      },
+    );
+  }
+
+  /**
    * Abre uma comunidade pela linha de `manifest.communities` (§3.3 fases `open` +
    * `host-mode`) e devolve-a **sem registrá-la** — o chamador decide (`register`).
    *
@@ -1709,6 +1758,8 @@ export class CoreRuntime {
         now,
       });
       outbox.recoverOnBoot();
+      // §16.3 (emenda de 2026-11-30, B72) — o que outra versão selou não sai mais daqui.
+      outbox.discardForStaleVersion(seladoPorOutraVersao);
       this.client.addCommunity({ communityId, core, projector, outbox, isHosted: true, hostSubmit: localHostSubmitPort(admission) });
       // §12.2 passo 3 — entra/sai dos tópicos de convite conforme o DS projetado: convite
       // criado por qualquer membro chega pelo log e é anunciado daqui; revogado/expirado/
@@ -1752,6 +1803,10 @@ export class CoreRuntime {
       // §3.3 `reconcile` / §11.6: `sending` sem desfecho volta a `queued` no boot, sem
       // consumir tentativa. É o primeiro dos três gatilhos da reconciliação.
       outbox.recoverOnBoot();
+      // §16.3 (emenda de 2026-11-30, B72) — o que um binário de outra versão selou sai da
+      // fila AQUI, com motivo nomeado, em vez de ir ao host e voltar como
+      // `E_VERSION_UNSUPPORTED`, que marcaria a comunidade `incompatible` no aplicativo novo.
+      outbox.discardForStaleVersion(seladoPorOutraVersao);
       // §11.6/DS-31 — membro: mesmo gatilho pós-lote do braço do host. A réplica local
       // projetou o próprio append de outro nó; se um item MEU estava no lote, o desfecho
       // sai aqui, sem esperar o job.
@@ -1928,6 +1983,17 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // tinha de onde saber que a comunidade está em modo histórico.
       if (ev.topic === 'community.accessRevoked') {
         const cid = String(ev.data.communityId);
+        // §11.1 (emenda de 2026-11-30, B72) — quem está saindo e passa a ser recusado pelo host
+        // SAIU: a recusa é o host dizendo que a pessoa não é mais membro, e é o que acontece
+        // logo depois de o `member.leave` entrar no log (o host derruba a conexão antes de o
+        // ACK chegar). Tratar isto como remoção (§18.4) devolvia ao rail, em modo histórico e
+        // com "acesso revogado", a comunidade de que a pessoa acabou de sair por vontade
+        // própria. Encerra a saída, fora do passo do watchdog, e não avisa o renderer — para
+        // ele a comunidade já saiu.
+        if (client.isLeaving(cid)) {
+          setImmediate(() => runtime.encerrarSaida(cid, { cancelarFila: false }));
+          return;
+        }
         // O evento sai daqui pela chamada de `aplicarRemocaoPropria`, não pelo fan-out
         // abaixo: emitir os dois duplicaria `accessRevoked` no renderer.
         if (aplicarRemocaoPropria(removidoDeps(), { communityId: cid, causa: 'unauthorized' }) !== null) return;
@@ -2212,11 +2278,15 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   // (§10.5 passo 3). Enquanto o `wipe` estava lá dentro, cada comunidade aberta apagava a
   // projeção das anteriores — e o laço abaixo transformava isso em regra, não em acidente.
   if (deps.view.schemaVersionMismatch()) deps.view.wipe();
-  const rows = todasAsLinhas.filter((r) => r.left_at === null);
+  // §11.1 (emenda de 2026-11-30, B72) — a comunidade deixada cuja saída ainda não chegou ao
+  // host reabre em segundo plano, fora do recorte de escrita, só para entregá-la.
+  const saindo = (r: CommunityRow): boolean => r.left_at !== null && r.leave_pending === 1 && (r.removed_reason ?? null) === null;
+  const rows = todasAsLinhas.filter((r) => r.left_at === null || saindo(r));
   for (const row of rows) {
     // "Core ilegível → `degraded` só naquela comunidade; as outras seguem" (§3.3).
     try {
       runtime.register(await runtime.openCommunity(row));
+      if (saindo(row)) runtime.client.markLeaving(row.community_id);
     } catch (err) {
       fanout.emit({
         topic: 'host.statusChanged',
@@ -2367,6 +2437,9 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // vivo: submeter sem conexão não é tentativa real de entrega (§11.8), queimaria
       // tentativa/backoff e inflaria a fila do RpcClient sem destino.
       'outbox.flush': async () => {
+        // §11.1 (emenda de 2026-11-30, B72) — antes do envio: enfileira a saída pendente que
+        // tem host acessível e encerra a que a réplica já viu projetada.
+        runtime.girarSaidas();
         for (const c of runtime.communities()) {
           if (c.outbox === null) continue;
           if (!c.isHost) {
@@ -2772,6 +2845,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
                 ...(typeof a.avatarColor === 'number' ? { avatarColor: a.avatarColor } : {}),
               };
               for (const cid of abertas.keys()) {
+                // Quem saiu não manda mais o perfil para lá; e a comunidade em que esta réplica
+                // não escreve (§7.2 regra 5, emenda de 2026-11-30) fica de fora em vez de
+                // recusar a troca de nome em TODAS as outras.
+                if (client.isLeaving(cid) || client.writeStateFor(cid)?.partialInterpretation === true) continue;
                 const r = client.submitQueued(cid, { kindName: IDENTITY_UPDATE_KIND, payload });
                 if (!r.ok) return { ok: false as const, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
                 queued.push({ communityId: cid, opId: r.opId });
@@ -2860,11 +2937,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       cancelQueued: (opId) => outboxDe(deps.manifest, runtime, opId).cancelQueued(opId),
     },
     community: {
-      leave: (cid) => {
-        const r = leave(cid);
-        if (r.ok) runtime.forget(cid);
-        return r;
-      },
+      // §11.1 (emenda de 2026-11-30, B72) — a comunidade NÃO fecha aqui. Fechar no mesmo passo
+      // tirava a fila do laço de envio, e o `member.leave` nunca saía: ninguém via a saída. Ela
+      // fica "saindo" (fora do recorte de escrita) e o giro de `outbox.flush` a encerra quando
+      // a réplica vê a própria saída projetada.
+      leave: (cid) => leave(cid),
       create: async (input: CreateCommunityInput) => await createCommunity({ ...depsAdmissao, coresDir }, input),
       // §15.4 "Comunidade" — as três superfícies que faltavam: ativação (residência de
       // §8.1, escolha local), encerramento (⏱ main-confirmed, draining de §18.7) e

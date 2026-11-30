@@ -1346,6 +1346,13 @@ inclusive a gênese e a exceção `member.leave`, usam `community`. Escopo incom
    `(author, communityId, sequenceScope)`, mantido em `manifest.local_author_seq` e
    reconciliado no boot por escopo com `max(local, lastAuthorSeq observado no log) + 1`.
    Fecha `T-05`, `DS-03`, `DS-20`, `F-36` e elimina a janela de dedupe de 7 dias (§7.5).
+   **Emenda de 2026-11-30 (B72):** a reconciliação é aplicada **na reserva de cada número**,
+   não só no boot: a ponte de submissão lê o `lastAuthorSeq` do autor no `DecisionState` e
+   reserva `max(local, observado + 1)`. A reconciliação de boot não existia, e o caso que a
+   tornava necessária era o de todo membro: o `member.join` do convite (§12.4) consome o
+   `authorSeq` 1 fora da ponte, a primeira op seguinte no escopo da comunidade saía com 1, o
+   host respondia `E_DUPLICATE` — que a fila trata como já aplicada (§11.6) — e a op sumia em
+   silêncio. A saída da comunidade e a primeira troca de perfil se perdiam assim.
 3. **`hostTs` e `flags` são assinados pelo host.** Um host não pode reescrever carimbo nem
    `clockSkewed` sem que a assinatura falhe. Fecha `T-27`, `DS-13`.
 
@@ -1374,6 +1381,33 @@ Regras invioláveis:
    `partialInterpretation = true`: **as escritas locais naquela comunidade são bloqueadas**
    com `E_VERSION_UNSUPPORTED` e a UI exibe "seu cliente está desatualizado". Fecha `F-07`
    (o leitor tolerante deixa de destruir as propriedades) e `DS-25`.
+
+**Emenda de 2026-11-30 (B72) — a regra 5 ganha produtor dos três lados.** Nenhum dos três
+existia na comunidade: o `fold` ligava o booleano, mas a escrita não era bloqueada, a UI não
+dizia nada e `community.partialInterpretation` (§15.5) não era emitido. Fica decidido:
+
+- **O que a réplica guarda.** `unknownKinds` e `unknownVersions` entram no `DecisionState`
+  (§8.1): os `kind`s e as versões que esta réplica viu e não soube interpretar, ordenados,
+  sem repetir e com teto `MAX_UNKNOWN_TAGS = 8` — o mesmo da conversa direta (§31.7.2), pela
+  mesma razão: são diagnóstico, e quem bloqueia a escrita é o booleano, que não tem teto.
+  `E_MALFORMED` não entra: registro quebrado não é versão nova. As listas vão no snapshot de
+  §10.6 como o resto do estado; não há tabela.
+- **O evento.** `community.partialInterpretation` sai do `projector`, **por lote**, quando
+  uma das listas cresceu — o registro que liga a marca é `IGNORED`, e o `fold` só emite
+  efeito do que aplica. Um boot que herda snapshot não volta a disparar pelo que a réplica já
+  sabia; uma reprojeção dispara de novo, porque reaprende.
+- **A trava.** A ponte de submissão recusa com `E_VERSION_UNSUPPORTED` toda escrita local na
+  comunidade marcada, **exceto `member.leave`**: sair não depende do estado que falta, e
+  prender a pessoa na comunidade até atualizar seria pior. A saída fica pendente até haver
+  host compatível (§11.1, emenda de 2026-11-30). `identity.update` (§15.4) pula a comunidade
+  marcada em vez de recusar a troca de perfil em todas as outras.
+- **A tela.** `frontend.md` §9 2.1 (emenda de 2026-11-30): faixa nomeada no canal e o
+  compositor trocado pelo aviso de atualizar.
+
+Na prática a marca liga quando o host roda uma versão mais nova: ele só grava no log o que o
+binário dele aplica, e `isSupportedVersion` exige a versão exata. O `hello` de §16.3 marca o
+mesmo caso como `incompatible` quando há conexão; a trava é o que vale sem ela, e o que faz a
+recusa vir na hora, com nome, em vez de a op morrer depois na fila como `client-outdated`.
 
 **Forma canônica** (para `opId`): campos na ordem declarada, sem padding, campo opcional
 ausente não é escrito.
@@ -1604,6 +1638,8 @@ type DecisionState = {
   interpretedSeq: number            // −1 antes do primeiro registro
   opVersionSeen: number
   partialInterpretation: boolean
+  unknownKinds: number[]            // §7.2 regra 5 (emenda de 2026-11-30) — o conteúdo de
+  unknownVersions: number[]         // community.partialInterpretation; ordenados, teto 8
   communityInvalid: boolean         // gênese fora da forma de R-27; absorvente
   lastHostTs: number                // monotonicidade (R-1)
 
@@ -2218,7 +2254,7 @@ direta ao blocker B2.
 |---|---|---|
 | `meta` | `key TEXT PK`, `value TEXT` | `manifest_schema_version`, `identity_public_key`, `wipe_state`, `install_id` |
 | `secrets` | `name TEXT PK`, `ciphertext BLOB`, `nonce BLOB` | `data_key` (embrulhada por `safeStorage`), `identity_seed` (cifrada pela Data Key) |
-| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação** |
+| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT`, `leave_pending INT NOT NULL DEFAULT 0` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera |
 | `member_blobs_core` | `community_id TEXT PK`, `core_key BLOB`, `secret_seed_enc BLOB` | Core de blobs local por comunidade (§13.1); `secret_seed_enc` é cifra **empacotada** `nonce‖ciphertext‖tag` — a linha não tem coluna de nonce. **Emenda de 2026-08-22:** a linha é **derivada** (§13.1) — atalho e verificação cruzada, não fonte única; o boot a recria quando falta ou não decifra |
 | `local_author_seq` | `community_id TEXT`, `sequence_scope TEXT`, `next_author_seq INT NOT NULL` · **PK `(community_id, sequence_scope)`** | §7.5 |
 | `local_outbox` | §11.2 | — |
@@ -2554,6 +2590,33 @@ os demais membros vejam a saída. Se ele nunca for entregue (host que nunca volt
 outros continuam vendo a pessoa no roster — **LIMITAÇÃO DECLARADA (L-22)**, com o texto
 correspondente na confirmação de saída. Nenhuma outra op de estrutura, cargo, moderação,
 comunidade ou convite enfileira.
+
+**Emenda de 2026-11-30 (B72) — a saída é entregue.** O texto acima prometia a entrega, e o
+produto não a fazia: o mesmo passo que enfileirava o `member.leave` fechava a comunidade —
+rede desligada, fila fora do laço de envio —, e o boot não reabre comunidade deixada. A op
+ficava `queued` para sempre e ninguém via a saída, **com o host online o tempo todo** (medido
+com dois nós). Fica decidido:
+
+1. **Local e imediato, como antes.** `left_at` gravado, fila descartada, a comunidade fora de
+   `query.communities` e do recorte de escrita: comando nenhum da pessoa chega mais a ela.
+2. **Aberta em segundo plano até a entrega.** A comunidade continua aberta — replicação,
+   `hello`, fila — e `manifest.communities.leave_pending` (§10.2) marca a saída. O boot reabre
+   a comunidade com a marca, só para entregá-la. O `outbox.flush` de §22.1 enfileira de novo o
+   `member.leave` quando há host acessível e nenhuma saída viva na fila; é o que cobre a op que
+   uma versão anterior selou e §16.3 descartou.
+3. **O fim.** A saída encerra — marca zerada, comunidade fechada — no primeiro destes sinais:
+   a réplica projetou a pessoa fora; o host confirmou o append (ACK com `seq`); ou o host
+   passou a recusar a pessoa (`E_NOT_AUTHORIZED_FOR_COMMUNITY`, §14.3(1)). O terceiro é o caso
+   comum: o host derruba a conexão de quem não é mais membro, muitas vezes antes de o ACK
+   chegar, e a réplica não recebe mais o registro que mostraria a própria saída. **Essa recusa
+   não é remoção (§18.4)** para quem está saindo: tratá-la como remoção devolveria ao rail, em
+   modo histórico e com "acesso revogado", a comunidade de que a pessoa saiu por vontade própria.
+4. **Voltar a entrar substitui a saída pendente.** `invite.redeem` fecha a comunidade em
+   segundo plano e cancela o `member.leave` que ainda estiver na fila antes de reabrir.
+
+A limitação L-22 continua, e ganha o segundo caso: com o aplicativo desatualizado para aquela
+comunidade (§7.2 regra 5), o host não aceita a op, e a saída só chega depois de a pessoa
+atualizar e abrir o aplicativo de novo.
 
 **Emenda de 2026-08-23 — segunda exceção declarada: `identity.update`.** A tabela de
 §15.4 declara `identity.update` **A** ("uma op por comunidade", resposta
@@ -4070,7 +4133,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `community.replication` | `{communityId, state, lag, etaMs?, reason?}` | §14.5 |
 | `community.accessRevoked` | `{communityId, cause:'banned'\|'kicked'\|'unauthorized'}` | §14.3, §18.4 |
 | `community.forked` | `{communityId}` | §5.5 L-4 |
-| `community.partialInterpretation` | `{communityId, unknownKinds[], unknownVersions[]}` | §7.2 regra 5 |
+| `community.partialInterpretation` | `{communityId, unknownKinds[], unknownVersions[]}` | §7.2 regra 5. **Por lote e do `projector`** (emenda de 2026-11-30, B72): sai quando uma das listas de §8.1 cresceu no lote, com as listas inteiras |
 | `structure.changed` | `{communityId, channels[], categories[]}` | Qualquer op de estrutura |
 | `roles.changed` | `{communityId, roleIds[]}` | Qualquer op de cargo |
 | `members.changed` | `{communityId, identityKeys[]}` | Roster, cargos, apelido, ban, timeout |
@@ -4537,6 +4600,14 @@ pelo `quality` que `share.health` já carrega por espectador (§15.5, §17.5).
 `opVersion` incompatível → o cliente entra em **somente-leitura** naquela comunidade,
 emite `host.statusChanged{status:'incompatible'}`, e todo item de outbox daquela comunidade
 vira `dropped/client-outdated` (§11.6). Nunca envia op que o host não entende.
+
+**Emenda de 2026-11-30 (B72) — o que a versão anterior selou.** Uma atualização que muda a
+versão de protocolo encontra na fila ops seladas pelo binário anterior. Enviadas, o host as
+recusa com `E_VERSION_UNSUPPORTED`, e a recusa marca a comunidade `incompatible` até o
+processo seguinte — o aplicativo recém-atualizado ficava somente-leitura por causa de uma op
+velha. No boot, ao abrir a fila, todo item `queued`/`failed` selado em outra versão vira
+`dropped/client-outdated`, o mesmo desfecho que o `hello` incompatível daria; quem tem dono
+sela de novo (a saída pendente de §11.1 sela outra; a mensagem volta a ser enviável pela UI).
 
 ### 16.4 A fila de karaokê — turn-taking do modo fila (emenda de 2026-08-28)
 
@@ -7030,7 +7101,7 @@ interface**, na superfície indicada.
 | **L-19** | Sem canal de atualização automático, a janela de exposição depende do usuário | §25.7 | Aviso de versão nova (mitigado em 2026-09-07 via A30 / Sobre & Atualizações) |
 | **L-20** | `invisible` **não** entrega anonimato de rede: o endereço é anunciado no DHT e observável por quem participa dos mesmos tópicos. Ele entrega apenas invisibilidade **na interface** | §6.16, §25.1 | Texto no seletor de presença e em 3.1 → Rede |
 | **L-21** | Só material de chave é cifrado em repouso. `view.db`, `manifest.db` (exceto os campos de segredo) e o corestore ficam **em claro** no disco: conteúdo de mensagem, nomes e anexos são legíveis por qualquer processo do mesmo usuário e por quem tiver acesso físico ao disco | §10.1, §10.2 | Texto em 3.1 → Privacidade |
-| **L-22** | Sair de uma comunidade tem efeito **local imediato**, mas o `member.leave` depende do host para chegar aos outros. Com o host permanentemente offline, os demais continuam vendo a pessoa no roster | §11.1 | Texto na confirmação de saída |
+| **L-22** | Sair de uma comunidade tem efeito **local imediato**, mas o `member.leave` depende do host para chegar aos outros. Com o host permanentemente offline, os demais continuam vendo a pessoa no roster. **Emenda de 2026-11-30 (B72):** o mesmo vale enquanto o aplicativo estiver desatualizado para aquela comunidade (§7.2 regra 5) — a saída chega depois de atualizar e abrir de novo | §11.1 | Texto na confirmação de saída (U-29) |
 | **L-23** | O **roster não migra** na sucessão: a continuação nasce só com o sucessor, os demais reentram por convite assinando o próprio `member.join`, e quem não reentrar não existe lá. Cargos são reatribuídos pelo sucessor conforme as reentradas chegam; bans migram (R-28) | §18.8.1 | Tela de sucessão (U-18): conjunto pendente e aviso de migração assíncrona |
 | **L-24** | **A chave pública de identidade é o nó na DHT**, e portanto é ao mesmo tempo o **endereço** de uma pessoa e o que denuncia que ela está online a quem já conhece o `discoveryKey` de uma comunidade dela. Não há diretório, não há busca e o rendezvous derivado de segredo compartilhado foi recusado (§31.8): para falar com alguém pela primeira vez é preciso já ter a chave dela, obtida por fora do produto. **Acrescentada em 2026-09-02 (§111): a limitação já era declarada e numerada em §14.3 desde sempre, e nunca tinha entrado nesta tabela** — a omissão tornava a regra de completude de `deltas-ux-v2.md` incapaz de detectar a falta da superfície correspondente | §14.3, §31.8 | Duas, e as duas obrigatórias: o aviso de metadado de presença (**U-27**), e a chave própria **inteira e copiável** mais o campo para colar a do outro (**U-33**, **U-34**) |
 | **L-25** | Uma **conversa direta nunca some por inteiro** do disco de quem participou dela: `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water`, os comprimentos de esquecimento e o ponto de corte (§31.19 regra 2, emenda de 2026-11-28) — sem eles, escrever de novo produziria fork contra a cópia do par, e retomar a conversa traria de volta o que foi esquecido. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |

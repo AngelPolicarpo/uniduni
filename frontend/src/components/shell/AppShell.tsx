@@ -25,6 +25,7 @@ import { VoiceOverlay } from "../../features/voice/VoiceOverlay";
 import {
   selectChannel,
   selectCommunity,
+  selectEscritaSuspensa,
   selectIsChannelReadOnly,
   useActiveChannel,
   useCommunityStore,
@@ -70,8 +71,12 @@ export function AppShell() {
   const setMobilePane = useUiStore((state) => state.setMobilePane);
   const searchScope = useUiStore((state) => state.searchScope);
 
+  // A thread segue o canal: sem a suspensão (modo histórico, versão — B72) o composer dela
+  // ficava de pé onde o do canal já tinha saído.
   const activeChannelReadOnly = useCommunityStore((state) =>
-    activeChannel ? selectIsChannelReadOnly(state, activeChannel) : false,
+    activeChannel
+      ? selectEscritaSuspensa(state, activeChannel.communityId) !== null || selectIsChannelReadOnly(state, activeChannel)
+      : false,
   );
 
   const hostStatus = useHostStatus(activeCommunity);

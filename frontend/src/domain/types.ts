@@ -123,6 +123,11 @@ export interface Community {
    * modo histórico; ao contrário dele, **todo mundo** a vê assim, não só quem saiu.
    */
   endedAt?: number;
+  /**
+   * §7.2 regra 5 — a réplica viu registro de uma versão mais nova do protocolo, e esta
+   * instalação não escreve aqui até atualizar (o núcleo recusa com `E_VERSION_UNSUPPORTED`).
+   */
+  partialInterpretation?: boolean;
 }
 
 export interface Category {

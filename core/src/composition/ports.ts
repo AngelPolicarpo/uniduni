@@ -955,9 +955,15 @@ export function bridgeSubmitSyncPort(client: CommunityClient): SubmitSyncPort {
 
 /**
  * Orquestração de `community.leave` (§15.4, exceção única de §11.1). Efeito local
- * imediato — descarte da fila com motivo nomeado, `left_at`, saída do swarm — com o
- * kind `member.leave` enfileirado ANTES do descarte para os demais verem a saída (L-22).
- * O host não sai (`E_HOST_CANNOT_LEAVE`); o fold continua vinculante na admissão.
+ * imediato — descarte da fila com motivo nomeado, `left_at`, a comunidade fora do recorte de
+ * escrita — com o kind `member.leave` enfileirado ANTES do descarte para os demais verem a
+ * saída (L-22). O host não sai (`E_HOST_CANNOT_LEAVE`); o fold continua vinculante na admissão.
+ *
+ * **Emenda de 2026-11-30 (B72): a saída é entregue.** Antes, a comunidade era fechada no
+ * mesmo passo — rede desligada, fila fora do laço de envio, e o boot não reabre comunidade
+ * deixada —, e o `member.leave` ficava `queued` para sempre: ninguém via a saída, nem com o
+ * host online. Agora ela fica marcada como "saindo" (`markLeaving`) e pendente no manifest,
+ * aberta em segundo plano até a réplica ver a própria saída projetada (`saidaPendente.ts`).
  */
 export function communityLeavePort(opts: {
   client: CommunityClient;
@@ -984,7 +990,7 @@ export function communityLeavePort(opts: {
     if (!enfileirada.ok) return { ok: false, code: enfileirada.code };
     const droppedQueued = outbox.discardForLeave(enfileirada.opId);
     opts.manifest.markCommunityLeft(communityId, Date.now());
-    opts.client.removeCommunity(communityId);
+    opts.client.markLeaving(communityId);
     return { ok: true, opId: enfileirada.opId, droppedQueued };
   };
 }

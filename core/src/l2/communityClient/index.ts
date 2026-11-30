@@ -207,6 +207,12 @@ export class CommunityClient {
   readonly #onEvent: (ev: WatchdogEvent) => void;
   #signing: SubmissionSigning | undefined;
   readonly #communities = new Map<string, PerCommunity>();
+  /**
+   * §11.1 (emenda de 2026-11-30, B72) — comunidades que a pessoa deixou e cujo `member.leave`
+   * ainda não chegou ao host. Continuam aqui para a entrega (replicação, `hello`, fila), mas
+   * fora do recorte de escrita: comando nenhum da pessoa chega mais a elas.
+   */
+  readonly #saindo = new Set<string>();
   #watchTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: CommunityClientOptions) {
@@ -259,6 +265,16 @@ export class CommunityClient {
 
   removeCommunity(communityId: string): void {
     this.#communities.delete(communityId);
+    this.#saindo.delete(communityId);
+  }
+
+  /** §11.1 (emenda de 2026-11-30, B72) — a pessoa saiu; a entrega do `member.leave` segue. */
+  markLeaving(communityId: string): void {
+    if (this.#communities.has(communityId)) this.#saindo.add(communityId);
+  }
+
+  isLeaving(communityId: string): boolean {
+    return this.#saindo.has(communityId);
   }
 
   /** Chamado quando o host responde `hello` naquela comunidade (§14.5 synced). */
@@ -403,7 +419,8 @@ export class CommunityClient {
   /** Recorte estrutural do DS corrente — autorização de comando e leitura de estado. */
   writeStateFor(communityId: string): WriteStatePort | null {
     const entry = this.#communities.get(communityId);
-    if (entry === undefined) return null;
+    // Quem saiu não escreve mais aqui — a comunidade só continua aberta para entregar a saída.
+    if (entry === undefined || this.#saindo.has(communityId)) return null;
     return entry.handle.projector.ds;
   }
 
@@ -417,6 +434,8 @@ export class CommunityClient {
     const outbox = entry?.handle.outbox;
     const signing = this.#signing;
     if (entry === undefined) return { ok: false, code: 'E_NOT_FOUND' };
+    // A única op de quem saiu é a própria saída (§11.1, emenda de 2026-11-30).
+    if (this.#saindo.has(communityId) && input.kindName !== MEMBER_LEAVE_KIND) return { ok: false, code: 'E_NOT_FOUND' };
     if (outbox === undefined || signing === undefined) {
       return { ok: false, code: 'E_INTERNAL' }; // composição: comunidade de escrita sem fila é bug
     }
@@ -456,7 +475,7 @@ export class CommunityClient {
     const outbox = entry?.handle.outbox;
     const hostSubmit = entry?.handle.hostSubmit;
     const signing = this.#signing;
-    if (entry === undefined) return { ok: false, code: 'E_NOT_FOUND' };
+    if (entry === undefined || this.#saindo.has(communityId)) return { ok: false, code: 'E_NOT_FOUND' };
     if (outbox === undefined || signing === undefined) return { ok: false, code: 'E_INTERNAL' };
     if (hostSubmit === undefined) return { ok: false, code: 'E_HOST_UNAVAILABLE' };
     const prepared = prepareSubmission({

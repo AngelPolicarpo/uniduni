@@ -8,6 +8,7 @@ import { Composer } from "./Composer";
 import { ModoHistorico } from "../moderation/ModoHistorico";
 import { MessageList } from "./MessageList";
 import {
+  selectEscritaSuspensa,
   selectIsChannelReadOnly,
   useCommunityStore,
 } from "../../store/communityStore";
@@ -19,7 +20,19 @@ import type { Channel, Community, Message } from "../../domain/types";
  * não é Moderador+): o composer é substituído por este aviso, não fica
  * desabilitado nem some sem explicação.
  */
-function ReadOnlyNotice() {
+/** Por que o composer saiu do lugar — cada causa tem a sua frase. */
+type MotivoSomenteLeitura = "cargo" | "historico" | "desatualizado";
+
+const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
+  cargo: "Só moderadores podem postar aqui",
+  // O cabeçalho de U-16/U-17 logo acima diz por quê; aqui basta não prometer o que não há.
+  // Antes esta faixa dizia "Só moderadores podem postar aqui" também numa comunidade
+  // encerrada ou de que a pessoa foi removida, onde ninguém posta.
+  historico: "Não dá mais para escrever nesta comunidade",
+  desatualizado: "Escrever aqui está suspenso até você atualizar o aplicativo",
+};
+
+function ReadOnlyNotice({ motivo }: { motivo: MotivoSomenteLeitura }) {
   return (
     // `surface-elevated`, não `sidebar`: este aviso ocupa exatamente o lugar
     // do composer, que é elevado. Mais escuro que o conteúdo, o canal parecia
@@ -31,9 +44,7 @@ function ReadOnlyNotice() {
         aria-hidden="true"
         className="shrink-0 text-text-tertiary"
       />
-      <p className="text-body text-text-tertiary">
-        Só moderadores podem postar aqui
-      </p>
+      <p className="text-body text-text-tertiary">{TEXTO_SOMENTE_LEITURA[motivo]}</p>
     </div>
   );
 }
@@ -72,10 +83,15 @@ export function ChannelView({
   // por cargo: não há para quem mandar. Sem isto o composer continuava de pé numa
   // comunidade cujo host acabou de recusar esta identidade — ou numa encerrada, cujo log o
   // `fold` fechou —, enfileirando o que nunca sairia.
-  const removida = community.removedReason !== undefined || community.endedAt !== undefined;
-  const readOnly = useCommunityStore(
-    (state) => removida || selectIsChannelReadOnly(state, channel),
-  );
+  // §7.2 regra 5 — além do modo histórico, a réplica que viu registro que este aplicativo não
+  // sabe ler: o núcleo recusa a escrita (`E_VERSION_UNSUPPORTED`). Sem isto o composer ficava
+  // de pé e cada envio voltava recusado sem a pessoa saber que precisava atualizar.
+  const suspensa = useCommunityStore((state) => selectEscritaSuspensa(state, community.id));
+  const removida = suspensa === "historico";
+  const desatualizado = suspensa === "desatualizado";
+  const porCargo = useCommunityStore((state) => selectIsChannelReadOnly(state, channel));
+  const readOnly = suspensa !== null || porCargo;
+  const motivoSomenteLeitura: MotivoSomenteLeitura = suspensa ?? "cargo";
   const hostStatus = useHostStatus(community);
   const queuedCount = useQueuedCount(channel.id);
 
@@ -101,6 +117,15 @@ export function ChannelView({
           antes de dizer por quê. */}
       <ModoHistorico community={community} />
 
+      {/* §7.2 regra 5 (emenda de 2026-11-30, B72) — "seu cliente está desatualizado". */}
+      {desatualizado && (
+        <StatusBanner tone="degraded">
+          Seu aplicativo está desatualizado para esta comunidade: parte dela foi escrita por
+          uma versão mais nova do Uniduni e não pode ser lida aqui. Atualize para voltar a
+          escrever.
+        </StatusBanner>
+      )}
+
       {!removida && hostStatus === "offline" && (
         <StatusBanner tone="offline">
           {community.name} está offline — mostrando histórico salvo neste
@@ -124,7 +149,7 @@ export function ChannelView({
       <MessageList channel={channel} readOnly={readOnly} onReply={setReplyTo} />
 
       {readOnly ? (
-        <ReadOnlyNotice />
+        <ReadOnlyNotice motivo={motivoSomenteLeitura} />
       ) : (
         <Composer
           // Sem `key` próprio: trocar de canal já remonta este `ChannelView`

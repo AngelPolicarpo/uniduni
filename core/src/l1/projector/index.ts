@@ -51,7 +51,7 @@ import { loadSnapshot, saveSnapshot } from './snapshot.ts';
 
 /** Evento IPC (§15.5) — `communityId` sempre presente, acrescentado pelo projector. */
 export type ProjectedEvent = {
-  readonly topic: EventTopic | 'core.reprojecting';
+  readonly topic: EventTopic | 'core.reprojecting' | 'community.partialInterpretation';
   readonly data: Readonly<Record<string, unknown>>;
 };
 
@@ -322,6 +322,8 @@ export class Projector {
       // `working` avança registro a registro; `ds` só avança **depois** do commit do lote —
       // é o que mantém memória e `view.db` no mesmo prefixo quando o lote não completa.
       let working = ds;
+      /** O estado com que o lote começou — a base de comparação de `community.partialInterpretation`. */
+      const antes = ds;
 
       for (let seq = from; seq < to; seq++) {
         const raw = await this.#core.get(seq);
@@ -399,7 +401,27 @@ export class Projector {
       // o commit que grava `observed_ops` e esta emissão estão no MESMO passo síncrono, e a
       // reconciliação (§11.6), que é quem emite `message.accepted`, só pode rodar em um passo
       // posterior. Nenhuma reconciliação enxerga a op antes do evento do lote que a projetou.
-      if (events.length > 0) this.#opts.onEvent(coalesceBatch(events));
+      const lote = coalesceBatch(events);
+      // §15.5 / §7.2 regra 5 (emenda de 2026-11-30, B72) — `community.partialInterpretation`,
+      // **por lote**, e do projetor pela mesma razão da conversa direta (§31.16.2): o registro
+      // que liga a marca é `IGNORED` no estágio 2, e o `fold` só emite efeito do que aplica.
+      // O que se observa aqui é uma lista de §8.1 ter crescido — um lote com N registros do
+      // mesmo `kind` desconhecido é uma degradação, não N eventos. Sobre snapshot as listas
+      // já vêm cheias, e o evento não volta a disparar pelo que a réplica já sabia.
+      if (
+        ds.unknownKinds.length > antes.unknownKinds.length ||
+        ds.unknownVersions.length > antes.unknownVersions.length
+      ) {
+        lote.push({
+          topic: 'community.partialInterpretation',
+          data: {
+            communityId: this.#communityId,
+            unknownKinds: [...ds.unknownKinds],
+            unknownVersions: [...ds.unknownVersions],
+          },
+        });
+      }
+      if (lote.length > 0) this.#opts.onEvent(lote);
       if (opts.reprojecting && total >= this.#opts.reprojectProgressSeq) {
         this.#opts.onEvent([
           { topic: 'core.reprojecting', data: { communityId: this.#communityId, done: ds.interpretedSeq + 1, total } },

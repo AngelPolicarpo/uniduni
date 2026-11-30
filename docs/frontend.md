@@ -604,6 +604,13 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 3. **Quem apagou vê o mesmo, na hora.** A marca nasce do pedido; se o núcleo recusar, a linha volta ao que era com o aviso nomeado de §12, como toda escrita otimista.
 4. **A citação diz "Mensagem apagada".** A resposta a uma mensagem apagada mostra o autor citado e "Mensagem apagada" no lugar do trecho (§15.6.1, emenda de 2026-11-30). A citação vem do `replyTo` projetado, o que também a faz aparecer quando a citada está fora do trecho carregado.
 
+**Emenda de 2026-11-30 (B72) — aplicativo desatualizado para a comunidade.** `backend-v2.md` §7.2 regra 5 manda a UI dizer "seu cliente está desatualizado" e o núcleo recusar a escrita; nenhuma tela lia a marca, e o compositor ficava de pé com cada envio voltando recusado. Fica decidido:
+
+1. **Faixa no canal**, `StatusBanner` em tom degradado, abaixo do cabeçalho de modo histórico: "Seu aplicativo está desatualizado para esta comunidade: parte dela foi escrita por uma versão mais nova do Uniduni e não pode ser lida aqui. Atualize para voltar a escrever."
+2. **O compositor sai**, como no canal somente-leitura, e o aviso no lugar dele diz a causa: "Escrever aqui está suspenso até você atualizar o aplicativo". O aviso tem uma frase por causa — cargo ("Só moderadores podem postar aqui"), modo histórico ("Não dá mais para escrever nesta comunidade") e versão. Antes ele dizia "Só moderadores podem postar aqui" também numa comunidade encerrada ou de que a pessoa foi removida, onde ninguém posta.
+3. **A thread e o menu da mensagem seguem o canal.** Com a escrita suspensa — por versão ou por modo histórico —, o composer da thread (2.2) sai junto, e o menu da mensagem fica só com "Copiar link da mensagem". Antes os dois só sabiam do cargo, e ofereciam responder, reagir, fixar, editar e apagar numa comunidade em que o núcleo recusa tudo isso.
+4. **Sair continua possível** (`backend-v2.md` §7.2 regra 5 e §11.1, emendas de 2026-11-30), com o texto de U-29 para este caso.
+
 #### 2.1.1 Autocomplete de menção (@)
 
 **Quando aparece:** ao digitar `@` no composer (canal de texto 2.1 ou composer de thread 2.2), seguido opcionalmente de texto de filtro.

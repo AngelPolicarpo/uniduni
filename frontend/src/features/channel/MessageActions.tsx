@@ -18,7 +18,7 @@ import type { MenuItem } from "../../components/ui/Menu";
 import { Modal } from "../../components/ui/Modal";
 import { EmojiPicker } from "./EmojiPicker";
 import { ModerationDialog } from "../moderation/ModerationDialog";
-import { selectCanModerate, useCommunityStore, useFindMember, useHasPermission } from "../../store/communityStore";
+import { selectCanModerate, selectEscritaSuspensa, useCommunityStore, useFindMember, useHasPermission } from "../../store/communityStore";
 import { useMessageStore, useThreadForRoot } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
@@ -80,12 +80,15 @@ export function MessageActions({
     hidratarReacoes(message.channelId, message.id);
   }, [hidratarReacoes, message.channelId, message.id]);
 
-  const canReact = useHasPermission(communityId, "add_reactions") && !readOnly;
-  const canSend = useHasPermission(communityId, "send_messages") && !readOnly;
-  const canPin = useHasPermission(communityId, "pin_messages");
-  const canManage = useHasPermission(communityId, "manage_messages");
+  // Modo histórico ou versão mais nova (B72): o núcleo recusa toda escrita, de qualquer cargo.
+  // Sobra no menu só o que não escreve — copiar o link.
+  const suspensa = useCommunityStore((state) => selectEscritaSuspensa(state, communityId)) !== null;
+  const canReact = useHasPermission(communityId, "add_reactions") && !readOnly && !suspensa;
+  const canSend = useHasPermission(communityId, "send_messages") && !readOnly && !suspensa;
+  const canPin = useHasPermission(communityId, "pin_messages") && !suspensa;
+  const canManage = useHasPermission(communityId, "manage_messages") && !suspensa;
   // §11, D12: banir do próprio menu da mensagem, com permissão e hierarquia.
-  const canBan = useHasPermission(communityId, "ban_members");
+  const canBan = useHasPermission(communityId, "ban_members") && !suspensa;
   const canModerateAuthor = useCommunityStore((state) =>
     selectCanModerate(state, communityId, message.authorId),
   );
@@ -169,7 +172,7 @@ export function MessageActions({
       onSelect: () => setBanning(true),
     });
   }
-  if (isOwn || canManage) {
+  if ((isOwn && !suspensa) || canManage) {
     items.push({
       id: "delete",
       label: "Deletar mensagem",

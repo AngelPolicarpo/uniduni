@@ -59,6 +59,18 @@ export const MAX_ENVELOPE_BYTES = 32 * KiB;
 /** Teto absoluto, conferido no **estágio 0**, antes de qualquer decode ou Ed25519. */
 export const MAX_ENVELOPE_BYTES_ATTACHMENT = 64 * KiB;
 
+/**
+ * §7.2 regra 5 (emenda de 2026-11-30, B72) — quantos `kind` e quantas versões desconhecidas
+ * distintas a comunidade lembra para o payload de `community.partialInterpretation`.
+ *
+ * O mesmo teto da conversa direta (`DM_MAX_UNKNOWN_TAGS`), pela mesma razão: as listas são
+ * diagnóstico — quem bloqueia a escrita local é o booleano `partialInterpretation`, e ele não
+ * tem teto —, e um log que acumulasse valores distintos faria o `DecisionState` crescer sem
+ * limite. Guardar os primeiros 8 distintos é determinístico e basta para dizer o que esta
+ * réplica não soube ler.
+ */
+export const MAX_UNKNOWN_TAGS = 8;
+
 // ─── Cardinalidade (§26.2, R-26) ────────────────────────────────────────────────────────
 
 export const MAX_CHANNELS = 500;

@@ -430,6 +430,27 @@ export function selectCommunity(
   return state.remote.communities[communityId];
 }
 
+/**
+ * Por que esta instalação não escreve nesta comunidade, por cargo nenhum — ou `null`.
+ *
+ * - `historico`: modo histórico (§18.4 passo 5, U-16) ou comunidade encerrada (§18.5, U-17);
+ * - `desatualizado`: a réplica viu registro de uma versão mais nova (§7.2 regra 5).
+ *
+ * O núcleo recusa toda escrita nos dois casos. Um seletor só para o canal, a thread e o menu
+ * da mensagem concordarem: antes o canal sabia do modo histórico, e a thread e o menu, não —
+ * ofereciam responder, fixar e apagar, e cada clique voltava recusado (emenda de 2026-11-30,
+ * B72).
+ */
+export function selectEscritaSuspensa(
+  state: State,
+  communityId: string | null,
+): "historico" | "desatualizado" | null {
+  const c = selectCommunity(state, communityId);
+  if (c === undefined) return null;
+  if (c.removedReason !== undefined || c.endedAt !== undefined) return "historico";
+  return c.partialInterpretation === true ? "desatualizado" : null;
+}
+
 export function selectJoinedCommunities(state: State): Community[] {
   return state.joinedCommunityIds
     .map((id) => selectCommunity(state, id))

@@ -156,7 +156,8 @@ CREATE TABLE IF NOT EXISTS communities (
   left_at INTEGER,
   removed_reason TEXT,
   retain_until INTEGER,
-  origin_community_id TEXT
+  origin_community_id TEXT,
+  leave_pending INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS member_blobs_core (
@@ -344,6 +345,12 @@ export class ManifestDb {
     // não há bump de versão que o impeça de abrir este banco.
     const dmConvCols = new Set((this.#db.pragma('table_info(dm_conversations)') as Array<{ name: string }>).map((c) => c.name));
     if (!dmConvCols.has('forget_cut')) this.#db.exec('ALTER TABLE dm_conversations ADD COLUMN forget_cut TEXT');
+    // §11.1 (emenda de 2026-11-30, B72) — a saída que ainda não chegou ao host. Mesmo padrão:
+    // coluna com default, que um binário mais velho ignora.
+    const communityCols = new Set((this.#db.pragma('table_info(communities)') as Array<{ name: string }>).map((c) => c.name));
+    if (!communityCols.has('leave_pending')) {
+      this.#db.exec('ALTER TABLE communities ADD COLUMN leave_pending INTEGER NOT NULL DEFAULT 0');
+    }
     const version = this.metaGet('manifest_schema_version');
     if (version !== null && Number(version) > Number(MANIFEST_SCHEMA_VERSION)) {
       throw Object.assign(new Error('manifest schema is ahead of this binary'), { code: 'E_SCHEMA_AHEAD' });
@@ -374,12 +381,18 @@ export class ManifestDb {
       .run(communityId, sequenceScope, next);
   }
 
-  nextAuthorSeq(communityId: string, sequenceScope: string): number {
+  /**
+   * §7.1 item 2 — reserva o próximo `authorSeq` do escopo: `max(local, observado + 1)`, onde
+   * `observado` é o maior número deste autor já visto no log. O piso é o que mantém o contador
+   * à frente de todo número consumido fora da ponte de submissão (o `member.join` do convite,
+   * um manifest restaurado de backup).
+   */
+  nextAuthorSeq(communityId: string, sequenceScope: string, observado = 0): number {
     const tx = this.#db.transaction((cid: string, scope: string): number => {
       const row = this.#db
         .prepare('SELECT next_author_seq AS n FROM local_author_seq WHERE community_id = ? AND sequence_scope = ?')
         .get(cid, scope) as { n: number } | undefined;
-      const n = row?.n ?? 1;
+      const n = Math.max(row?.n ?? 1, observado + 1);
       this.#db
         .prepare(
           'INSERT INTO local_author_seq(community_id, sequence_scope, next_author_seq) VALUES (?, ?, ?) ' +
@@ -616,7 +629,7 @@ export class ManifestDb {
     this.#db
       .prepare(
         'INSERT INTO communities(community_id, core_key, blobs_key, community_seed_enc, community_seed_nonce, is_host, joined_at, left_at, removed_reason, retain_until, origin_community_id) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(community_id) DO UPDATE SET core_key = excluded.core_key, blobs_key = excluded.blobs_key, community_seed_enc = excluded.community_seed_enc, community_seed_nonce = excluded.community_seed_nonce, is_host = excluded.is_host, joined_at = excluded.joined_at, left_at = excluded.left_at, removed_reason = excluded.removed_reason, retain_until = excluded.retain_until, origin_community_id = excluded.origin_community_id',
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(community_id) DO UPDATE SET core_key = excluded.core_key, blobs_key = excluded.blobs_key, community_seed_enc = excluded.community_seed_enc, community_seed_nonce = excluded.community_seed_nonce, is_host = excluded.is_host, joined_at = excluded.joined_at, left_at = excluded.left_at, removed_reason = excluded.removed_reason, retain_until = excluded.retain_until, origin_community_id = excluded.origin_community_id, leave_pending = 0',
       )
       .run(
         row.communityId,
@@ -638,9 +651,19 @@ export class ManifestDb {
     return row ?? null;
   }
 
-  /** §11.1 exceção — saída local imediata: marca `left_at` na linha da comunidade. */
+  /**
+   * §11.1 exceção — saída local imediata: marca `left_at` na linha da comunidade **e** a
+   * saída como pendente (emenda de 2026-11-30, B72). A marca só sai quando a réplica vê o
+   * próprio `member.leave` projetado (`clearLeavePending`): até lá o boot reabre a comunidade
+   * em segundo plano para entregá-lo.
+   */
   markCommunityLeft(communityId: string, leftAt: number): void {
-    this.#db.prepare('UPDATE communities SET left_at = ? WHERE community_id = ?').run(leftAt, communityId);
+    this.#db.prepare('UPDATE communities SET left_at = ?, leave_pending = 1 WHERE community_id = ?').run(leftAt, communityId);
+  }
+
+  /** §11.1 (emenda de 2026-11-30, B72) — a saída chegou: nada mais a entregar. */
+  clearLeavePending(communityId: string): void {
+    this.#db.prepare('UPDATE communities SET leave_pending = 0 WHERE community_id = ?').run(communityId);
   }
 
   /**

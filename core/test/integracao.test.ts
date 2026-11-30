@@ -885,6 +885,62 @@ describe('rpc §16 — escrita ponta a ponta: outbox → rpc → host → répli
     }
   });
 
+  it('§7.2 regra 5 — réplica com registro de versão nova não escreve, mas consegue sair (emenda de 2026-11-30)', async () => {
+    // Antes a regra não tinha produtor deste lado: a op saía e morria na fila como
+    // `client-outdated`, sem a pessoa saber por quê.
+    const r = await submissionRig();
+    try {
+      const novo = makeRecord(r.g.world.core, {
+        kind: 'message.send',
+        author: r.ana,
+        authorSeq: 900,
+        hostTs: T0 + 400,
+        payload: { channelId: r.channelId, content: 'escrito por uma versão mais nova', mentions: [] },
+        v: OP_VERSION + 1,
+      });
+      await r.core.append([novo]);
+      await r.projector.catchUp();
+      assert.equal(r.projector.ds.partialInterpretation, true);
+      assert.deepEqual(r.projector.ds.unknownVersions, [OP_VERSION + 1]);
+
+      await assert.rejects(
+        r.ipc.request('message.send', { communityId: r.communityId, channelId: r.channelId, content: 'oi', mentions: [] }),
+        (e: NodeJS.ErrnoException) => e.code === 'E_VERSION_UNSUPPORTED',
+      );
+      // Sair não depende do estado que falta — e prender a pessoa até atualizar seria pior.
+      const saida = (await r.ipc.request('community.leave', { communityId: r.communityId })) as { leftLocally: boolean };
+      assert.equal(saida.leftLocally, true);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it('§7.1 item 2 — a reserva de `authorSeq` fica acima do log, mesmo com o contador local vazio', async () => {
+    // O contador local fica atrás do log sempre que um número é consumido fora da ponte: o
+    // `member.join` do convite sai com `authorSeq` 1 direto do resgate. Sem o piso, a primeira
+    // op seguinte no escopo da comunidade saía com 1, o host respondia `E_DUPLICATE` — que a
+    // fila trata como já aplicada — e a op sumia em silêncio. Era assim que a saída nunca
+    // chegava, e é por isso que este rig acertava o contador à mão antes de cada teste.
+    const r = await submissionRig();
+    try {
+      r.manifest.raw.prepare('DELETE FROM local_author_seq WHERE community_id = ?').run(r.communityId);
+      const anaHex = r.ana.publicKey.toString('hex');
+      const observado = r.projector.authorWatermark(r.ana.publicKey, 'community');
+      assert.ok(observado >= 1, 'o join da ana está no log');
+
+      const res = r.client.submitQueued(r.communityId, { kindName: 'identity.update', payload: { displayName: 'Ana Nova' } });
+      assert.ok(res.ok, JSON.stringify(res));
+      const linha = r.manifest.all(r.communityId).find((l) => l.op_id === res.opId);
+      assert.equal(linha?.author_seq, observado + 1);
+
+      await r.outbox.flush();
+      await r.projector.catchUp();
+      assert.equal(r.projector.ds.members.get(anaHex)?.displayName, 'Ana Nova');
+    } finally {
+      r.cleanup();
+    }
+  });
+
   it('query.community devolve o recorte de §15.6 com fonte real; sem origem replicada não há pendingReentry', async () => {
     const r = await submissionRig();
     try {

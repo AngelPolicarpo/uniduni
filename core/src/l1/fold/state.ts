@@ -10,6 +10,7 @@
 // compartilha tudo que não mudou.
 
 import {
+  MAX_UNKNOWN_TAGS,
   QUOTA_BYTES_PER_WINDOW,
   QUOTA_OPS_PER_WINDOW,
   QUOTA_WINDOW_SEQS,
@@ -225,6 +226,14 @@ export type DecisionState = {
   interpretedSeq: number;
   opVersionSeen: number;
   partialInterpretation: boolean;
+  /**
+   * §7.2 regra 5 (emenda de 2026-11-30, B72) — o **conteúdo** de
+   * `community.partialInterpretation`: os `kind` e as versões que esta réplica viu e não soube
+   * interpretar, ordenados e limitados a `MAX_UNKNOWN_TAGS`. Diagnóstico, nunca fluxo de
+   * controle: quem bloqueia a escrita é `partialInterpretation`.
+   */
+  unknownKinds: readonly number[];
+  unknownVersions: readonly number[];
   /** R-27: gênese fora da forma. **Absorvente** — a partir daí todo registro é `REJECTED`. */
   communityInvalid: boolean;
   /** Monotonicidade de R-1. */
@@ -263,6 +272,8 @@ export function emptyState(communityKey: Buffer, communityId?: string): Decision
     interpretedSeq: -1,
     opVersionSeen: 0,
     partialInterpretation: false,
+    unknownKinds: [],
+    unknownVersions: [],
     communityInvalid: false,
     lastHostTs: 0,
     community: {
@@ -375,6 +386,17 @@ export class Draft {
   }
   relays(): Map<KeyHex, Relay> {
     return this.#ensure('relays');
+  }
+
+  /**
+   * §7.2 regra 5 — acrescenta `n` à lista, se ainda não estiver nela e houver vaga. Passado
+   * de `MAX_UNKNOWN_TAGS` a lista para de crescer (ver `constants.ts`).
+   */
+  addUnknown(qual: 'unknownKinds' | 'unknownVersions', n: number): void {
+    const atual = this.#s[qual];
+    if (atual.includes(n) || atual.length >= MAX_UNKNOWN_TAGS) return;
+    this.#s[qual] = [...atual, n].sort((a, b) => a - b);
+    this.#dirty = true;
   }
 
   joinedByInvite(): Set<string> {

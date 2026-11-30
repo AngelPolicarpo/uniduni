@@ -184,8 +184,9 @@ export class Outbox {
   }
 
   /** Reserva o próximo número antes da assinatura do envelope, no escopo solicitado. */
-  nextAuthorSeq(sequenceScope: string): number {
-    return this.#manifest.nextAuthorSeq(this.#communityId, sequenceScope);
+  /** §7.1 item 2 — `observado` é o maior `authorSeq` deste autor no log; o número sai acima dele. */
+  nextAuthorSeq(sequenceScope: string, observado = 0): number {
+    return this.#manifest.nextAuthorSeq(this.#communityId, sequenceScope, observado);
   }
 
   enqueue(envelope: Buffer, meta: EnqueueMeta, now = this.#now()): EnqueueResult | { readonly enqueued: false; readonly localSeq: null; readonly code: 'E_OUTBOX_FULL' } {
@@ -465,6 +466,27 @@ export class Outbox {
     let dropped = 0;
     for (const item of this.#manifest.all(this.#communityId)) {
       if (item.state !== 'queued' && item.state !== 'failed') continue;
+      this.#drop(item, 'client-outdated');
+      dropped++;
+    }
+    return dropped;
+  }
+
+  /**
+   * §16.3 no boot (emenda de 2026-11-30, B72) — o que um binário de OUTRA versão de protocolo
+   * selou não sai mais daqui: o host recusa versão diferente da dele com
+   * `E_VERSION_UNSUPPORTED`, e essa recusa marca a comunidade `incompatible` até o processo
+   * seguinte. Sem isto, a primeira abertura depois de uma atualização deixava o aplicativo
+   * novo somente-leitura por causa de uma op que o antigo enfileirou. `queued`/`failed` viram
+   * `dropped/client-outdated` — o mesmo desfecho que o `hello` incompatível daria — e quem
+   * selou de novo é o dono da op (a saída pendente sela outra; a mensagem volta a ser
+   * enviável pela UI). `awaiting-confirmation` já foi aceita e não é tocada.
+   */
+  discardForStaleVersion(seladoPorOutraVersao: (envelope: Buffer) => boolean): number {
+    let dropped = 0;
+    for (const item of this.#manifest.all(this.#communityId)) {
+      if (item.state !== 'queued' && item.state !== 'failed') continue;
+      if (!seladoPorOutraVersao(item.envelope)) continue;
       this.#drop(item, 'client-outdated');
       dropped++;
     }

@@ -160,7 +160,12 @@ type Bookkeeping = {
   readonly stage6: { readonly authorHex: string; readonly scopeKey: string; readonly authorSeq: number } | null;
   /** `hostTs` já clampado, ou `null` quando o registro nem decodificou. */
   readonly hostTs: number | null;
-  readonly partial: boolean;
+  /**
+   * §7.2 regra 5 — o registro é `IGNORED` por versão ou `kind` desconhecido: liga
+   * `partialInterpretation` e entra na lista correspondente (emenda de 2026-11-30, B72).
+   * `null` em todo outro desfecho, inclusive `E_MALFORMED`, que não é versão nova.
+   */
+  readonly unknown: { readonly qual: 'unknownKinds' | 'unknownVersions'; readonly n: number } | null;
   readonly opVersion: number | null;
   /**
    * R-15 — `null` quando o registro não chegou ao estágio 10. Quando chegou, a janela do
@@ -193,7 +198,10 @@ function bookkeep(prev: DecisionState, b: Bookkeeping): DecisionState {
   d.setScalar('interpretedSeq', b.seq);
   if (b.genesisInvalid) d.setScalar('communityInvalid', true); // R-27(c), absorvente
   if (b.hostTs !== null && b.hostTs > prev.lastHostTs) d.setScalar('lastHostTs', b.hostTs);
-  if (b.partial) d.setScalar('partialInterpretation', true);
+  if (b.unknown !== null) {
+    d.setScalar('partialInterpretation', true);
+    d.addUnknown(b.unknown.qual, b.unknown.n);
+  }
   if (b.opVersion !== null && b.opVersion > prev.opVersionSeen) {
     d.setScalar('opVersionSeen', b.opVersion);
   }
@@ -401,7 +409,7 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
         seq,
         stage6: null,
         hostTs: null,
-        partial: false,
+        unknown: null,
         opVersion: null,
         quota: null,
         genesisInvalid: seq <= GENESIS_LAST_SEQ,
@@ -409,7 +417,11 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
     };
   }
 
-  const ignorado = (reason: ErrorCode, partial: boolean, hostTs: number | null): FoldResult => ({
+  const ignorado = (
+    reason: ErrorCode,
+    unknown: Bookkeeping['unknown'],
+    hostTs: number | null,
+  ): FoldResult => ({
     decision: 'IGNORED',
     reason,
     effects: SEM_EFEITOS,
@@ -417,7 +429,7 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
       seq,
       stage6: null,
       hostTs: hostTs === null ? null : Math.max(hostTs, prev.lastHostTs),
-      partial,
+      unknown,
       opVersion: null,
       quota: null,
       genesisInvalid: false, // `IGNORED` não é desvio de forma — ver `Bookkeeping.genesisInvalid`
@@ -426,17 +438,17 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
 
   // ── Estágio 1 — `HostRecord` decodifica; `hostSig` válida sobre a chave do core ───────
   const hr = decodeHostRecord(rec);
-  if (hr === null) return ignorado('E_BAD_HOST_SIGNATURE', false, null);
+  if (hr === null) return ignorado('E_BAD_HOST_SIGNATURE', null, null);
   const digestHost = hostRecordSigningHash(hr.envelope, hr.hostTs, hr.flags);
   if (!verifySignature(hr.hostSig, digestHost, prev.communityKey)) {
-    return ignorado('E_BAD_HOST_SIGNATURE', false, null);
+    return ignorado('E_BAD_HOST_SIGNATURE', null, null);
   }
 
   // ── Estágio 2 — `Envelope`/`Op` decodificam; `v` e `kind` conhecidos; payload casa §7.4 ─
   const env = decodeEnvelope(hr.envelope);
-  if (env === null) return ignorado('E_MALFORMED', false, hr.hostTs);
+  if (env === null) return ignorado('E_MALFORMED', null, hr.hostTs);
   const op = decodeOp(env.op);
-  if (op === null) return ignorado('E_MALFORMED', false, hr.hostTs);
+  if (op === null) return ignorado('E_MALFORMED', null, hr.hostTs);
   // §8.0/§8.2 — a fronteira de diagnóstico. Daqui em diante **todo** desfecho carrega `kind` e
   // `author`; antes daqui ninguém tem como saber quais são, e é por isso que
   // `rejected_records.kind`/`.author_key` são anuláveis (§10.3). O `kind` é gravado mesmo
@@ -445,12 +457,12 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
   probe.author = op.author;
   // §7.2 regra 5: versão desconhecida liga `partialInterpretation`, que bloqueia escrita
   // local com `E_VERSION_UNSUPPORTED` — mas **não** para a projeção.
-  if (!isSupportedVersion(op.v)) return ignorado('E_VERSION_UNSUPPORTED', true, hr.hostTs);
-  if (!isKnownKind(op.kind)) return ignorado('E_UNKNOWN_KIND', true, hr.hostTs);
+  if (!isSupportedVersion(op.v)) return ignorado('E_VERSION_UNSUPPORTED', { qual: 'unknownVersions', n: op.v }, hr.hostTs);
+  if (!isKnownKind(op.kind)) return ignorado('E_UNKNOWN_KIND', { qual: 'unknownKinds', n: op.kind }, hr.hostTs);
   const nome = kindName(op.kind);
-  if (nome === null) return ignorado('E_UNKNOWN_KIND', true, hr.hostTs);
+  if (nome === null) return ignorado('E_UNKNOWN_KIND', { qual: 'unknownKinds', n: op.kind }, hr.hostTs);
   const payload = decodePayload(nome, op.payload) as Readonly<Record<string, unknown>> | null;
-  if (payload === null) return ignorado('E_MALFORMED', false, hr.hostTs);
+  if (payload === null) return ignorado('E_MALFORMED', null, hr.hostTs);
 
   // A partir daqui o registro é interpretável, e o clamp de R-1 vale para o resto.
   const hostTs = Math.max(hr.hostTs, prev.lastHostTs);
@@ -485,7 +497,7 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
           ? { authorHex, scopeKey: sequenceScopeKey(op.sequenceScope), authorSeq: op.authorSeq }
           : null,
         hostTs,
-        partial: false,
+        unknown: null,
         opVersion: op.v,
         quota: consumiuCota ? { authorHex, bytes: op.payload.length } : null,
         // R-27(c) — recusa em `seq ≤ 5` é gênese fora da forma, venha do estágio que vier.
@@ -718,7 +730,7 @@ export function foldRecord(
           seq,
           stage6: null,
           hostTs: null,
-          partial: false,
+          unknown: null,
           opVersion: null,
           quota: null,
           genesisInvalid: false, // pânico é `IGNORED`, não desvio de forma

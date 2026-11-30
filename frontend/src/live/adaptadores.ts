@@ -186,6 +186,8 @@ export function comunidade(c: CommunityListItem, detalhe?: CommunityDetail, estr
     ...(c.retainUntil !== undefined ? { retainUntil: c.retainUntil } : {}),
     // §18.5 / U-17 — encerrada tem aparência própria, e ela não depende de eu ter saído.
     ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}),
+    // §7.2 regra 5 — o DTO sempre trouxe o booleano, e nenhuma tela o lia (B72).
+    ...(c.partialInterpretation ? { partialInterpretation: true } : {}),
   };
 }
 
