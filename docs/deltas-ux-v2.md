@@ -260,6 +260,7 @@
 | **Onde** | `frontend.md` §9 (2.1); D12 |
 | **Hoje** | "Removida para todo mundo. Não pode ser desfeito." |
 | **Muda para** | Mesma nota de honestidade que a exclusão de canal já tem: some da interface de todo mundo ao sincronizar; os bytes continuam no registro da comunidade. |
+| **Emenda de 2026-11-30 (B75)** | O que some é o **conteúdo**, não a linha. A mensagem apagada continua no lugar dela para todo mundo — quem apagou inclusive, antes e depois de reabrir o app — marcada "Mensagem apagada" (`frontend.md` §9 2.1). A nota de honestidade mora no **modal de confirmação**, e vale também para a própria mensagem: apagar não se desfaz (A26), e a dispensa de confirmação de `frontend.md` §15 partia de uma reversibilidade que só existia no mock. Antes desta emenda a nota estava escrita como conteúdo da linha apagada, e o modal ainda dizia o texto que U-20 substituiu. |
 
 ---
 

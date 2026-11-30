@@ -445,7 +445,7 @@ describe("escritas sobre mensagem real — otimismo com rollback (§11.1)", () =
     useMessageStore.getState().assentarAceita(ref, "msg-9");
 
     // A moderação tombstona a mesma mensagem: a projeção nova aparece inteira.
-    const tombstone = mensagemReal({ content: "_Mensagem removida da interface_" });
+    const tombstone = mensagemReal({ content: "", deleted: true });
     const vis = compose(
       [CANAL],
       {},
@@ -456,7 +456,8 @@ describe("escritas sobre mensagem real — otimismo com rollback (§11.1)", () =
       {},
       {},
     );
-    expect(vis[0].content).toBe("_Mensagem removida da interface_");
+    expect(vis[0].deleted).toBe(true);
+    expect(vis[0].content).toBe("");
   });
 
   it("reação aceita relê o estado projetado, e a releitura aposenta o otimismo", () => {

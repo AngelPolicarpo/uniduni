@@ -242,13 +242,20 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
     seq: m.seq,
     channelId: m.channelId,
     authorId: m.author.key,
-    // §15.6.1 — `null` é tombstone. O mock não tem estado de mensagem removida; o texto
-    // é o de U-20, que já é o que a spec manda dizer.
-    content: m.content ?? "_Mensagem removida da interface — os bytes continuam no registro da comunidade._",
+    // §15.6.1 — `null` é tombstone, e a linha diz isso por `deleted` (B75). Aqui morava a
+    // nota de U-20 escrita como conteúdo: a linha apagada saía com a barra de ações inteira,
+    // e editar abria o editor com a nota dentro. A nota é do modal de apagar.
+    content: m.content ?? "",
+    ...(m.deleted || m.content === null ? { deleted: true } : {}),
     timestamp: iso(m.hostTs),
     edited: m.editedAt !== undefined,
     pinned: m.pinned,
     ...(m.replyTo !== undefined ? { replyToId: m.replyTo.messageId } : {}),
+    // A citação projetada. Sem `author` a citada não está projetada aqui, e não há o que
+    // citar — o mesmo desfecho de antes, quando a UI procurava só no trecho carregado.
+    ...(m.replyTo?.author !== undefined
+      ? { replyTo: { authorId: m.replyTo.author.key, excerpt: m.replyTo.excerpt, deleted: m.replyTo.deleted } }
+      : {}),
     ...(m.threadId !== undefined ? { threadId: m.threadId } : {}),
     ...(m.threadReplyCount !== undefined ? { threadReplyCount: m.threadReplyCount } : {}),
     // Reações e anexo não estão no `MessageDto` (§15.6.1): vêm de `query.message`, sob

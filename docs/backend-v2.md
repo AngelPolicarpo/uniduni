@@ -4252,7 +4252,10 @@ type StagedAttachmentDto = { blobsCoreKey: Key, blobId: object, name, sizeBytes,
 
 **`replyTo` para mensagem deletada (fecha `F-47`/`M-7`):** a resposta continua existindo,
 com `excerpt: null` e `deleted: true`. A UI exibe "mensagem removida" no lugar da citação.
-Comportamento definido, não inventado.
+Comportamento definido, não inventado. **Emenda de 2026-11-30 (B75):** o texto é "Mensagem
+apagada" — o mesmo da própria linha apagada (`frontend.md` §9 2.1) e da conversa direta —, e
+a citação vem deste `replyTo`, não de procurar a citada no trecho carregado: a citada pode
+estar fora da janela de §23.3, e a UI que só procurava ali não citava nada.
 
 **Extração de links (fecha `DR-38`):** o `fold` extrai do `content`, no efeito de
 `message.send`/`message.edit`, todas as ocorrências que casem

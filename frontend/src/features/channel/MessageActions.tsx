@@ -175,10 +175,10 @@ export function MessageActions({
       label: "Deletar mensagem",
       icon: <Trash2 size={ICON} strokeWidth={2} />,
       danger: true,
-      // A própria mensagem some sem confirmação (§15: destrutivo reversível
-      // dentro da sessão); a de outro autor passa por modal.
-      onSelect: () =>
-        isOwn ? deleteMessage(message) : setConfirmingDelete(true),
+      // §15, emenda de 2026-11-30 (B75) — a própria também passa pelo modal. Ela era
+      // dispensada por ser "reversível dentro da sessão", o que só valia no mock: a op
+      // entra no log e não se desfaz (A26).
+      onSelect: () => setConfirmingDelete(true),
     });
   }
 
@@ -256,10 +256,19 @@ export function MessageActions({
         title="Deletar mensagem"
         size="sm"
       >
-        <p className="text-body text-text-secondary">
-          A mensagem de {authorName} será removida para todo mundo. Não pode
-          ser desfeito.
-        </p>
+        <div className="flex flex-col gap-4">
+          {/* U-20 (emenda de 2026-11-30): some o conteúdo, a linha fica marcada. */}
+          <p className="text-body text-text-secondary">
+            {isOwn ? "Sua mensagem" : `A mensagem de ${authorName}`} some da
+            interface de todo mundo ao sincronizar — no lugar dela fica
+            "Mensagem apagada". Não pode ser desfeito.
+          </p>
+          {/* Nota de honestidade de U-20 e A26, no formato da exclusão de canal. */}
+          <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
+            Os bytes continuam no registro da comunidade: quem inspecionar uma
+            cópia dele ainda os encontra.
+          </p>
+        </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setConfirmingDelete(false)}>
             Cancelar

@@ -4,6 +4,7 @@ import { SlidePanel } from "../../components/ui/SlidePanel";
 import { Composer } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import {
+  comoApagada,
   useChannelMessages,
   THREAD_TEMPORARIA_PREFIXO,
   useThreadForRoot,
@@ -42,13 +43,17 @@ export function ThreadPanel({
   const thread = useThreadForRoot(rootMessageId);
   const doCanal = useThreadReplies(channel.id, thread);
   const leitura = useThreadLeitura(thread?.id);
-  const root = messages.find((message) => message.id === rootMessageId) ?? leitura?.root;
   const hidratarThread = useMessageStore((state) => state.hidratarThread);
   // A leitura de `query.thread` NÃO passa por `compose`: ela vem direto do núcleo.
   // Sem estes dois, a resposta antiga que a pessoa acabou de apagar reaparecia
   // inteira ao abrir a thread, e a editada voltava com o texto anterior.
   const overrides = useMessageStore((state) => state.overrides);
   const deletedIds = useMessageStore((state) => state.deletedIds);
+  // A raiz de `query.thread` também não passou por `compose`: apagada nesta sessão, ela
+  // precisa da mesma marca que o canal já mostra.
+  const rootDaLeitura =
+    leitura?.root !== undefined && deletedIds.includes(leitura.root.id) ? comoApagada(leitura.root) : leitura?.root;
+  const root = messages.find((message) => message.id === rootMessageId) ?? rootDaLeitura;
 
   const threadIdReal = thread && !thread.id.startsWith(THREAD_TEMPORARIA_PREFIXO) ? thread.id : undefined;
   useEffect(() => {
@@ -114,7 +119,14 @@ export function ThreadPanel({
       </div>
 
       {!readOnly && thread && (
-        thread.id.startsWith(THREAD_TEMPORARIA_PREFIXO) ? (
+        root.deleted === true ? (
+          // §9 2.2 regra 3 (emenda de 2026-11-30, B75): o `fold` recusa resposta a thread
+          // de raiz apagada (R-8, §6.8). O composer que estava aqui era recusa certa.
+          <p className="px-4 pb-4 text-meta text-text-tertiary">
+            A mensagem que abriu esta thread foi apagada. As respostas continuam
+            aqui, mas a thread não recebe novas.
+          </p>
+        ) : thread.id.startsWith(THREAD_TEMPORARIA_PREFIXO) ? (
           // A criação ainda não foi projetada: responder agora seria op com
           // threadId desconhecida do fold. "Abrindo a thread…" é a verdade.
           <p className="px-4 pb-4 text-meta text-text-tertiary">
@@ -140,7 +152,8 @@ export function ThreadPanel({
  * mescladas sem duplicar, na ordem em que o log as aplicou.
  *
  * O que vem de `query.thread` recebe aqui o MESMO tratamento que `compose` dá à
- * página do canal: o apagado sai e o override de sessão manda. Ele não passa por
+ * página do canal: o apagado nesta sessão fica marcado (B75) e o override de
+ * sessão manda. Ele não passa por
  * `compose` (é outra consulta, e as respostas antigas não estão na janela de 50),
  * então sem esta reconciliação a thread contradizia o canal.
  */
@@ -154,7 +167,11 @@ function mesclarRespostas(
   const apagadas = new Set(deletedIds);
   const porId = new Map(doCanal.map((m) => [m.id, m]));
   for (const m of daLeitura) {
-    if (porId.has(m.id) || apagadas.has(m.id)) continue;
+    if (porId.has(m.id)) continue;
+    if (apagadas.has(m.id)) {
+      porId.set(m.id, comoApagada(m));
+      continue;
+    }
     const override = overrides[m.id];
     porId.set(m.id, override ? { ...m, ...override } : m);
   }

@@ -148,6 +148,10 @@ interface MessageState {
   filaPorCanal: Record<string, Message[]>;
   /** Mudanças de sessão sobre qualquer mensagem, por id. */
   overrides: Record<string, Partial<Message>>;
+  /**
+   * Mensagens que esta sessão mandou apagar. A linha continua, marcada (`comoApagada`) —
+   * é o que a projeção mostra quando o tombstone chega (B75). Sai daqui só na recusa.
+   */
   deletedIds: string[];
   /** Threads abertas nesta sessão; as que vieram do log estão em `remoteThreads`. */
   createdThreads: Record<string, Thread>;
@@ -965,8 +969,18 @@ export const useMessageStore = create<MessageState>()((set, get) => {
 /* ─── Seletores ──────────────────────────────────────────────────── */
 
 /**
+ * A linha que a projeção mostrará quando o tombstone chegar (§15.6.1, `message.delete` em
+ * §8.4.1): sem conteúdo, sem fixação, sem reação e sem anexo. Serve à marca otimista de
+ * quem apagou e à leitura de `query.thread`, que não passa por `compose`.
+ */
+export function comoApagada(message: Message): Message {
+  return { ...message, deleted: true, content: "", pinned: false, reactions: [], attachments: [] };
+}
+
+/**
  * Histórico do canal: base do núcleo, depois as bolhas derivadas da outbox e as
- * da sessão, com os overrides aplicados e as mensagens deletadas fora.
+ * da sessão, com os overrides aplicados e as mensagens apagadas nesta sessão
+ * marcadas como a projeção as marcará (B75).
  *
  * Uma bolha cujo `clientRef` já tem `messageId` observado SOME quando a linha
  * real chega à base — é o assentamento de §11.6 passo 8 (casa pelo `clientRef`,
@@ -1015,7 +1029,13 @@ export function compose(
       return aceitada === undefined || !presentes.has(aceitada);
     });
     for (const message of [...base, ...vivas]) {
-      if (deleted.has(message.id)) continue;
+      // B75 — apagada nesta sessão é linha MARCADA, como a que a projeção traz depois: a
+      // linha que sumia na sessão voltava marcada ao reabrir o app, e quem apagou via a
+      // conversa fechar um buraco que os outros viam aberto.
+      if (deleted.has(message.id)) {
+        out.push(comoApagada(message));
+        continue;
+      }
       const override = overrides[message.id];
       let efetiva = override ? { ...message, ...override } : message;
       // §15.6.1 — a lista não carrega reações; o que `query.message` hidratou é a
@@ -1133,6 +1153,9 @@ export function useAnexoRemoto(messageId: string): Attachment | undefined {
  * desenhado logo ali na conversa.
  */
 export function anexosDaMensagem(message: Message, remoto: Attachment | undefined): Attachment[] {
+  // §6.9/§13.7 — o tombstone tira o anexo junto. A hidratação feita antes da deleção fica
+  // no mapa até a próxima, e sem esta guarda a aba Arquivos seguia listando o arquivo.
+  if (message.deleted === true) return [];
   if (remoto === undefined) return message.attachments;
   if (message.attachments.some((a) => a.id === remoto.id)) return message.attachments;
   return [...message.attachments, remoto];

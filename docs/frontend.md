@@ -597,6 +597,13 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 **Navegação:** abre painel de thread (2.2), busca escopada (1.2), aba de fixados (dentro do próprio header do canal, via tabs — ver §6).
 **Responsividade:** **Mobile** composer permanece fixo na base mesmo com teclado virtual aberto (viewport ajustada); barra de ações da mensagem vira acionável só por long-press em vez de hover.
 
+**Emenda de 2026-11-30 (B75) — mensagem apagada.** A lacuna: quem apagava a própria mensagem via a linha sumir, quem não apagou via uma linha com a nota de U-20 escrita como texto, e reabrir o app trocava uma coisa pela outra para a mesma pessoa. Fica decidido:
+
+1. **A linha fica, marcada, para todo mundo.** Avatar, nome e carimbo como os de qualquer linha; no lugar do conteúdo, "Mensagem apagada" (em `text-tertiary`, itálico — o mesmo texto da conversa direta). O registro existe: respostas o citam e a thread que ele enraíza continua (2.2, regra 3).
+2. **Sem anexo, sem reação, sem ação.** A linha apagada não tem barra de ações nem menu de contexto: o `fold` recusa toda escrita sobre ela (`E_MESSAGE_DELETED`, R-8), e o link dela tem desfecho próprio (§4, rota `/m/:code`). Oferecer reagir, responder, fixar ou editar era oferecer uma recusa certa — e editar abria o editor com a nota de U-20 dentro.
+3. **Quem apagou vê o mesmo, na hora.** A marca nasce do pedido; se o núcleo recusar, a linha volta ao que era com o aviso nomeado de §12, como toda escrita otimista.
+4. **A citação diz "Mensagem apagada".** A resposta a uma mensagem apagada mostra o autor citado e "Mensagem apagada" no lugar do trecho (§15.6.1, emenda de 2026-11-30). A citação vem do `replyTo` projetado, o que também a faz aparecer quando a citada está fora do trecho carregado.
+
 #### 2.1.1 Autocomplete de menção (@)
 
 **Quando aparece:** ao digitar `@` no composer (canal de texto 2.1 ou composer de thread 2.2), seguido opcionalmente de texto de filtro.
@@ -651,8 +658,8 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 **Emenda de 2026-09-05 — a âncora da thread e a reconciliação com o canal.** A lacuna: a página do canal traz a janela de 50 de §23.3 e `query.thread` traz a thread inteira; a spec não dizia como as duas se combinam quando elas discordam. Fica decidido:
 
 1. **A raiz é dado, não dedução.** O indicador "💬 N respostas" ancora na `threads.root_message_id` respondida por `query.thread` (§15.6). Deduzi-la como o registro de menor `seq` da página estava errado: uma thread aberta há tempo tem a raiz **fora** da janela, e o palpite pendurava o indicador numa resposta — de onde ele nunca mais saía, porque a thread passava a constar como conhecida.
-2. **A leitura da thread respeita o estado local.** O que `query.thread` devolve passa pelo mesmo recorte que a página do canal: resposta apagada nesta sessão não aparece no painel, e resposta editada aparece com o texto novo. Sem isso a thread contradizia a conversa — a mesma mensagem, apagada no canal e viva no painel.
-3. **Raiz removida não perde as respostas.** `query.thread` continua respondendo a thread cuja raiz foi tombstonada; o que sai é o badge de não-lidas (`query.thread.unread` filtra `root_deleted`). O painel abre pela raiz tombstonada como abriria por qualquer outra: o registro existe, o conteúdo é o de U-20.
+2. **A leitura da thread respeita o estado local.** O que `query.thread` devolve passa pelo mesmo recorte que a página do canal: resposta apagada nesta sessão não aparece no painel, e resposta editada aparece com o texto novo. Sem isso a thread contradizia a conversa — a mesma mensagem, apagada no canal e viva no painel. **Emenda de 2026-11-30 (B75):** "não aparece" passa a ser "aparece marcada", como no canal (2.1, emenda de 2026-11-30) — a regra continua sendo a de não contradizer a conversa, e a conversa agora mantém a linha.
+3. **Raiz removida não perde as respostas.** `query.thread` continua respondendo a thread cuja raiz foi tombstonada; o que sai é o badge de não-lidas (`query.thread.unread` filtra `root_deleted`). O painel abre pela raiz tombstonada como abriria por qualquer outra: o registro existe, o conteúdo é o de U-20. **Emenda de 2026-11-30 (B75):** a raiz aparece como "Mensagem apagada" (2.1), não com a nota de U-20, que é do modal. E a thread de raiz apagada **não recebe resposta nova**: o `fold` recusa `message.send` com `threadId` de raiz tombstonada (R-8, §6.8). O painel troca o composer por "A mensagem que abriu esta thread foi apagada. As respostas continuam aqui, mas a thread não recebe novas." — antes ele oferecia um composer cujo envio era sempre recusado.
 
 ### 2.3 Canal de voz
 
@@ -1273,8 +1280,9 @@ Validação inline, em tempo real onde é barato (contadores de caractere) e no 
 
 ## 15. Modais, menus de contexto e feedback
 
-- **Toda ação destrutiva ou irreversível passa por modal de confirmação nomeando a consequência exata** — nunca um "Tem certeza?" genérico. Lista fechada de ações que exigem confirmação: sair de comunidade, encerrar comunidade (host), banir, expulsar, deletar mensagem de outro autor, deletar cargo, excluir canal, excluir categoria **que tenha canais dentro**, sair da identidade, fechar o app hospedando gente conectada (§10, 3.5).
-- **Ações destrutivas reversíveis dentro da própria sessão** (deletar a própria mensagem, remover timeout, revogar convite) não pedem confirmação — baixo custo de engano, fáceis de refazer/entender.
+- **Toda ação destrutiva ou irreversível passa por modal de confirmação nomeando a consequência exata** — nunca um "Tem certeza?" genérico. Lista fechada de ações que exigem confirmação: sair de comunidade, encerrar comunidade (host), banir, expulsar, deletar mensagem (a própria ou de outro autor), deletar cargo, excluir canal, excluir categoria **que tenha canais dentro**, sair da identidade, fechar o app hospedando gente conectada (§10, 3.5).
+- **Ações destrutivas reversíveis dentro da própria sessão** (remover timeout, revogar convite) não pedem confirmação — baixo custo de engano, fáceis de refazer/entender.
+- **Emenda de 2026-11-30 (B75):** deletar a própria mensagem saiu da segunda lista e entrou na primeira. Ela estava ali por ser "reversível dentro da sessão", o que era verdade no mock — deletar era uma lista de ids — e não é no produto: a op entra no log e não se desfaz (A26). O modal é o mesmo para a própria mensagem e para a de outro autor, e carrega a nota de U-20 (emenda de 2026-11-30).
 - **Menu de contexto:** item aparece só se a permissão permite — nunca desabilitado-mas-visível para ações de moderação (ver D12). Itens sempre agrupados: ações de conteúdo primeiro, ações destrutivas por último, separadas por divisor.
 - **Toast:** canto inferior direito, empilha até 3 (o 4º substitui o mais antigo), 4s de duração exceto erro (fica até dispensado manualmente ou substituído). Nunca usado para erro de validação de formulário — isso é inline (§12).
 - **Painéis deslizantes** (membros/busca/thread/configurações) ocupam sempre o mesmo slot à direita — abrir um fecha o outro que estava aberto ali, nunca empilham.

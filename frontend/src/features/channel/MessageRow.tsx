@@ -25,6 +25,7 @@ import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/m
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
 import type { Message } from "../../domain/types";
+import { citacaoDe, TEXTO_MENSAGEM_APAGADA, type Citacao } from "./citacao";
 
 /** §9, 2.1 responsividade — no toque a barra de ações vem por long-press. */
 const LONG_PRESS_MS = 500;
@@ -105,12 +106,12 @@ function DeliveryStatus({
 
 function ReplyPreview({
   communityId,
-  repliedTo,
+  citacao,
 }: {
   communityId: string;
-  repliedTo: Message;
+  citacao: Citacao;
 }) {
-  const author = useAuthorLabel(communityId, repliedTo.authorId);
+  const author = useAuthorLabel(communityId, citacao.authorId);
 
   return (
     <p className="mb-0.5 flex min-w-0 items-center gap-1 text-meta text-text-secondary">
@@ -124,7 +125,11 @@ function ReplyPreview({
       <span className={cn("shrink-0 font-semibold", author.nameClass)}>
         {author.name}
       </span>
-      <span className="truncate text-text-tertiary">{repliedTo.content}</span>
+      {citacao.apagada ? (
+        <span className="truncate text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</span>
+      ) : (
+        <span className="truncate text-text-tertiary">{citacao.texto}</span>
+      )}
     </p>
   );
 }
@@ -134,7 +139,10 @@ export interface MessageRowProps {
   communityId: string;
   /** Primeira mensagem do bloco — só ela repete avatar, nome e carimbo (§9, 2.1). */
   groupStart: boolean;
-  /** Mensagem respondida, quando esta é uma resposta inline. */
+  /**
+   * Mensagem respondida, quando esta é uma resposta inline e a citada está na tela. Fora
+   * dela, a citação vem do `replyTo` projetado (`citacaoDe`).
+   */
   repliedTo?: Message;
   /** Canal somente-leitura desliga responder, reagir e editar. */
   readOnly: boolean;
@@ -192,6 +200,10 @@ export function MessageRow({
   const toggleReaction = useMessageStore((state) => state.toggleReaction);
   const editMessage = useMessageStore((state) => state.editMessage);
   const canReact = useHasPermission(communityId, "add_reactions") && !readOnly;
+  // §9 2.1, emenda de 2026-11-30 (B75) — a linha apagada fica, marcada, e sem ação nenhuma:
+  // o `fold` recusa toda escrita sobre ela (`E_MESSAGE_DELETED`, R-8).
+  const apagada = message.deleted === true;
+  const citacao = citacaoDe(message, repliedTo);
 
   function cancelLongPress() {
     window.clearTimeout(longPress.current);
@@ -202,10 +214,10 @@ export function MessageRow({
       id={`msg-${message.id}`}
       onContextMenu={(event) => {
         event.preventDefault();
-        setMenuOpen(true);
+        if (!apagada) setMenuOpen(true);
       }}
       onPointerDown={(event) => {
-        if (event.pointerType !== "touch") return;
+        if (event.pointerType !== "touch" || apagada) return;
         longPress.current = window.setTimeout(
           () => setMenuOpen(true),
           LONG_PRESS_MS,
@@ -227,7 +239,7 @@ export function MessageRow({
         message.deliveryState === "sending" && "opacity-60",
       )}
     >
-      {!editing && !hideActions && (
+      {!editing && !hideActions && !apagada && (
         <MessageActions
           message={message}
           communityId={communityId}
@@ -270,9 +282,7 @@ export function MessageRow({
           </p>
         )}
 
-        {repliedTo && (
-          <ReplyPreview communityId={communityId} repliedTo={repliedTo} />
-        )}
+        {citacao && <ReplyPreview communityId={communityId} citacao={citacao} />}
 
         {groupStart && (
           <p className="flex items-baseline gap-2">
@@ -297,7 +307,9 @@ export function MessageRow({
           </p>
         )}
 
-        {editing ? (
+        {apagada ? (
+          <p className="text-body text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</p>
+        ) : editing ? (
           <MessageEditor
             message={message}
             onCancel={() => setEditing(false)}
@@ -318,13 +330,15 @@ export function MessageRow({
           />
         ))}
 
-        <ReactionBar
-          message={message}
-          communityId={communityId}
-          localMemberId={localMemberId}
-          canReact={canReact}
-          onToggle={(emoji) => toggleReaction(message, emoji, localMemberId)}
-        />
+        {!apagada && (
+          <ReactionBar
+            message={message}
+            communityId={communityId}
+            localMemberId={localMemberId}
+            canReact={canReact}
+            onToggle={(emoji) => toggleReaction(message, emoji, localMemberId)}
+          />
+        )}
 
         {/* Indicador de thread sob a raiz, no canal principal (§9, 2.2). */}
         {!hideActions && threadReplies > 0 && (

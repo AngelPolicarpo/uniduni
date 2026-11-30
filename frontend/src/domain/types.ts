@@ -258,6 +258,18 @@ export interface Message {
   edited: boolean;
   pinned: boolean;
   replyToId?: string;
+  /**
+   * §15.6.1 — a citação como o núcleo a projetou: quem foi citado, o trecho e se a citada
+   * foi apagada. Só a mensagem projetada tem; a bolha otimista cita pelo `replyToId`, cuja
+   * citada está na tela. É o que cita quando a citada está fora do trecho carregado.
+   */
+  replyTo?: { authorId: string; excerpt: string | null; deleted: boolean };
+  /**
+   * §15.6.1 — tombstonada. A linha continua no lugar (o registro existe: respostas o citam
+   * e a thread que ele enraíza continua), mas sem conteúdo, anexo, reação nem ação —
+   * `frontend.md` §9 2.1, emenda de 2026-11-30 (B75).
+   */
+  deleted?: boolean;
   threadId?: string;
   /** §15.6.1 — `reply_count` da tabela `threads`; existe só em mensagens ancoradas. */
   threadReplyCount?: number;
