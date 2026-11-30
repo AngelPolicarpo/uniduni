@@ -2,8 +2,6 @@ import { useEffect } from "react";
 import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ToastViewport } from "./components/ui/Toast";
 import { RootRoute } from "./routes/RootRoute";
-import { InviteRoute } from "./routes/InviteRoute";
-import { MessageRoute } from "./routes/MessageRoute";
 import { Sincronizador } from "./live/Sincronizador";
 import { assinarDeepLinks } from "./live/deeplink";
 import { DeepLinkMensagem } from "./features/channel/DeepLinkMensagem";
@@ -69,9 +67,10 @@ function App() {
           <LimiteDeErro>
             <Sincronizador>
               <Routes>
+                {/* Uma rota só. `/invite/:code` e `/m/:code` vieram do mock web e nada
+                    navegava até elas: o `MemoryRouter` começa em `/`, e quem chega de fora
+                    chega pelo deep link de §3.5 (`assinarDeepLinks`), não por URL. */}
                 <Route path="/" element={<RootRoute />} />
-                <Route path="/invite/:code" element={<InviteRoute />} />
-                <Route path="/m/:code" element={<MessageRoute />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Sincronizador>

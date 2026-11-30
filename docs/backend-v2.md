@@ -479,6 +479,15 @@ qualquer procura (o `not-member` de §15.6 responde sem tocar nada), e o par já
 em toda réplica (`observed_ops`, §11.6). Qualquer outra derivação ou exigiria dado que o
 log não carrega, ou inventaria um segundo id de mensagem.
 
+**Emenda de 2026-11-30 (B77) — quem monta o MSGREF é o núcleo.** A UI não tem o `opId` da
+mensagem, e sem ele não monta a referência: o produto copiava um formato próprio
+(`https://p2p.app/m/<json>`) que nenhuma rota abria, com ids legíveis e um domínio que ninguém
+do projeto possui. Agora todo `MessageDto` projetado traz `ref`, o MSGREF dele (§15.6.1),
+achado em `observed_ops` pela posição no log (índice `(community_id, seq)`), e "Copiar link
+da mensagem" copia `comunidadep2p://m/<ref>` — a forma que esta gramática define e que
+`query.resolveMessageLink` resolve. A bolha que ainda não foi observada não tem `ref`, e a
+ação de copiar não aparece para ela.
+
 ---
 
 ## 4. Módulos e camadas
@@ -4288,6 +4297,7 @@ type MessageDto = {
   mentionsMe: boolean
   hasAttachment: boolean
   deleted: boolean, hiddenByBan: boolean
+  ref?: string        // MSGREF de §3.5 — emenda de 2026-11-30 (B77)
 }
 type ReactionDto   = { emoji: string, count: number, mine: boolean }
 type AttachmentDto = { blobsCoreKey: Key, blobId: object, name, sizeBytes, kind, hash,

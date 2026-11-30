@@ -218,6 +218,8 @@ export interface MessageDto {
   hasAttachment: boolean;
   deleted: boolean;
   hiddenByBan: boolean;
+  /** §3.5 / §15.6.1 (emenda de 2026-11-30) — o MSGREF de `comunidadep2p://m/<MSGREF>`. */
+  ref?: string;
 }
 
 export interface ReactionDto {

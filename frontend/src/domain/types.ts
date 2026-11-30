@@ -275,6 +275,11 @@ export interface Message {
    * `frontend.md` §9 2.1, emenda de 2026-11-30 (B75).
    */
   deleted?: boolean;
+  /**
+   * §3.5 — o MSGREF que o núcleo deu à mensagem (`MessageDto.ref`). É o que "Copiar link"
+   * copia; a bolha otimista não tem — ainda não há op observada a que ele aponte.
+   */
+  ref?: string;
   threadId?: string;
   /** §15.6.1 — `reply_count` da tabela `threads`; existe só em mensagens ancoradas. */
   threadReplyCount?: number;

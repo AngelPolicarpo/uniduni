@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateChannelForm } from "../channelFormModel";
 import { channelName } from "../../../lib/channelName";
-import { linkDeMensagem, decodeMessageRef } from "../../../lib/messageLink";
 
 describe("validateChannelForm — regras e limites (§8.6, §8.7, §13)", () => {
   it("rejeita canal com mais de 32 code points", () => {
@@ -86,23 +85,5 @@ describe("channelName — normalização NFKC para voz (§8.7)", () => {
     // ﬀ (ligatura Unicode U+FB00) se decompõe em 'ff' sob NFKC
     const canalVoz = channelName("voice", "Sala ﬀ");
     expect(canalVoz).toBe("Sala ff");
-  });
-});
-
-describe("linkDeMensagem — integridade e esquema https", () => {
-  it("gera link com protocolo https:// e decodificável", () => {
-    const ref = {
-      communityId: "comm-123",
-      channelId: "chan-456",
-      messageId: "msg-789",
-    };
-    const url = linkDeMensagem(ref);
-    expect(url.startsWith("https://")).toBe(true);
-
-    const match = url.match(/\/m\/([^/]+)$/);
-    expect(match).not.toBeNull();
-    const code = match![1]!;
-    const decoded = decodeMessageRef(code);
-    expect(decoded).toEqual(ref);
   });
 });

@@ -3,7 +3,7 @@ import { Bell, BellOff, Check, Link2, Pencil, Trash2 } from "lucide-react";
 import { Menu } from "../ui/Menu";
 import type { MenuItem } from "../ui/Menu";
 import { copiarTexto } from "../../lib/copiar";
-import { linkDeMensagem } from "../../lib/messageLink";
+import { alvoDoLinkDoCanal, linkDeMensagem } from "../../lib/messageLink";
 import {
   useChannelCount,
   useCommunityStore,
@@ -51,7 +51,7 @@ export function ChannelContextMenu({
   const messages = useChannelMessages(channel.id);
 
   const isText = channel.type === "text";
-  const hasMessages = messages.length > 0;
+  const alvoDoLink = alvoDoLinkDoCanal(messages, channel.firstUnreadSeq);
   const hasUnread = channel.unreadCount > 0 || channel.pendingMentions > 0;
 
   const items: MenuItem[] = [];
@@ -79,25 +79,16 @@ export function ChannelContextMenu({
     onSelect: () => toggleChannelMuted(channel.id),
   });
 
-  // §8, 1.1.1 e docs/frontend.md:533 — "Copiar link do canal" só aparece pra
-  // canal de texto; produz um link /m/:code apontando pra primeira mensagem
-  // não lida (§4). Sem mensagem nenhuma no canal, o item some.
-  if (isText && hasMessages) {
-    const targetMessage =
-      channel.unreadCount > 0
-        ? messages[Math.max(0, messages.length - channel.unreadCount)]!
-        : messages[messages.length - 1]!;
-
+  // §8, 1.1.1 — "Copiar link do canal" só aparece pra canal de texto e copia o link de
+  // §3.5 da primeira mensagem não lida (ou da mais recente). Sem alvo com link, o item some.
+  const ref = alvoDoLink?.ref;
+  if (isText && ref !== undefined) {
     items.push({
       id: "copy-link",
       label: "Copiar link do canal",
       icon: <Link2 size={ICON} strokeWidth={2} />,
       onSelect: () => {
-        const link = linkDeMensagem({
-          communityId: channel.communityId,
-          channelId: channel.id,
-          messageId: targetMessage.id,
-        });
+        const link = linkDeMensagem(ref);
         void copiarTexto(link).then((ok) =>
           showToast(ok ? "Link copiado" : "Não foi possível copiar o link", ok ? "success" : "error"),
         );

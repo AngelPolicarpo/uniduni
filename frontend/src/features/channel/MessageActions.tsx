@@ -98,14 +98,10 @@ export function MessageActions({
   const authorName =
     findMember(communityId, message.authorId)?.displayName ?? "este membro";
 
-  async function handleCopyLink() {
-    // §4 — o code empacota comunidade+canal+mensagem, para o link não
-    // anunciar a estrutura da comunidade a quem não é membro.
-    const link = linkDeMensagem({
-      communityId,
-      channelId: message.channelId,
-      messageId: message.id,
-    });
+  async function handleCopyLink(ref: string) {
+    // §3.5 — o MSGREF é do núcleo: `communityId ‖ opId`, sem nome de canal nem conteúdo, e só
+    // quem é membro o resolve (§15.6, `not-member` não revela nada).
+    const link = linkDeMensagem(ref);
     if (await copiarTexto(link)) showToast("Link copiado");
     else showToast("Não foi possível copiar o link", "error");
   }
@@ -149,12 +145,16 @@ export function MessageActions({
       onSelect: () => setPinned(message, !message.pinned),
     });
   }
-  items.push({
-    id: "copy",
-    label: "Copiar link da mensagem",
-    icon: <Link2 size={ICON} strokeWidth={2} />,
-    onSelect: () => void handleCopyLink(),
-  });
+  // A bolha que ainda não foi observada no log não tem MSGREF: não há op a que o link aponte.
+  const ref = message.ref;
+  if (ref !== undefined) {
+    items.push({
+      id: "copy",
+      label: "Copiar link da mensagem",
+      icon: <Link2 size={ICON} strokeWidth={2} />,
+      onSelect: () => void handleCopyLink(ref),
+    });
+  }
   if (isOwn && canSend) {
     items.push({
       id: "edit",

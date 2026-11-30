@@ -1,56 +1,42 @@
-import { INVITE_LINK_HOST } from "../mocks/dataset";
+import type { Message } from "../domain/types";
 
 /**
- * Link de mensagem (§4, rota `/m/:code` · premissa 10).
+ * Link de mensagem — `comunidadep2p://m/<MSGREF>` (`backend-v2.md` §3.5; emenda de 2026-11-30,
+ * B77).
  *
- * O `code` empacota comunidade + canal + mensagem num token só. Não é
- * segurança — é para o link não anunciar a estrutura da comunidade a quem
- * não é membro: quem recebe um `/m/x7K2qM…` colado fora do app não deve
- * conseguir ler dali o nome do canal nem o id da comunidade.
+ * O MSGREF é do núcleo (`MessageDto.ref`, §15.6.1): base64url de `communityId ‖ opId` da op
+ * que criou a mensagem. A interface não tem o `opId`, e é por isso que não monta a referência
+ * sozinha. O que este módulo copiava antes era `https://p2p.app/m/<json>`: o JSON era
+ * `[communityId, channelId, messageId]` legível por qualquer um, `p2p.app` é o domínio de
+ * exemplo do dataset — que ninguém do projeto possui —, e o link não abria nada no app (a rota
+ * `/m/:code` do `MemoryRouter` era inalcançável). Colado num app de mensagens, a prévia
+ * automática entregava os ids a um servidor alheio sem ninguém clicar.
  *
- * Base64URL do JSON, sem padding. Um link corrompido devolve `null` em vez
- * de lançar — quem chama trata como "link inválido", que é o mesmo desfecho
- * de um link de comunidade da qual não se faz parte.
+ * A forma nativa é a que o sistema operacional abre (§3.5), e é a mesma escolha que o link de
+ * convite já tinha feito (`linkDeConvite`).
  */
-export interface MessageRef {
-  communityId: string;
-  channelId: string;
-  messageId: string;
+export function linkDeMensagem(ref: string): string {
+  return `comunidadep2p://m/${ref}`;
 }
 
-function toBase64Url(value: string): string {
-  return btoa(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromBase64Url(value: string): string {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/");
-  return atob(padded.padEnd(Math.ceil(padded.length / 4) * 4, "="));
-}
-
-export function encodeMessageRef(ref: MessageRef): string {
-  return toBase64Url(
-    JSON.stringify([ref.communityId, ref.channelId, ref.messageId]),
-  );
-}
-
-/** Formato copiado para a área de transferência com protocolo seguro https. */
-export function linkDeMensagem(ref: MessageRef): string {
-  return `https://${INVITE_LINK_HOST}/m/${encodeMessageRef(ref)}`;
-}
-
-export function decodeMessageRef(code: string): MessageRef | null {
-  try {
-    const parsed: unknown = JSON.parse(fromBase64Url(code));
-    if (!Array.isArray(parsed) || parsed.length !== 3) return null;
-    const [communityId, channelId, messageId] = parsed;
-    if (
-      typeof communityId !== "string" ||
-      typeof channelId !== "string" ||
-      typeof messageId !== "string"
-    )
-      return null;
-    return { communityId, channelId, messageId };
-  } catch {
-    return null;
+/**
+ * §8 1.1.1 — "Copiar link do canal" aponta para a primeira mensagem não lida, ou para a mais
+ * recente quando não há não lida; sem nenhuma que tenha link, o item some.
+ *
+ * A não lida é achada pela posição no log (`firstUnreadSeq`, a mesma âncora do divisor de
+ * §6), não pela posição na página: a conta `mensagens.length − unreadCount` apontava para a
+ * mensagem errada sempre que a primeira não lida estava fora da janela de 50, ou quando havia
+ * bolhas da sessão no fim. Mensagem apagada e bolha sem MSGREF não servem de alvo — o link de
+ * uma apagada abre "não existe mais".
+ */
+export function alvoDoLinkDoCanal(
+  mensagens: readonly Message[],
+  firstUnreadSeq: number | undefined,
+): Message | undefined {
+  const candidatas = mensagens.filter((m) => m.ref !== undefined && m.deleted !== true && m.seq !== undefined);
+  if (firstUnreadSeq !== undefined) {
+    const naoLida = candidatas.find((m) => (m.seq as number) >= firstUnreadSeq);
+    if (naoLida !== undefined) return naoLida;
   }
+  return candidatas[candidatas.length - 1];
 }

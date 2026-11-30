@@ -253,6 +253,7 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
     edited: m.editedAt !== undefined,
     pinned: m.pinned,
     ...(m.replyTo !== undefined ? { replyToId: m.replyTo.messageId } : {}),
+    ...(m.ref !== undefined ? { ref: m.ref } : {}),
     // A citação projetada. Sem `author` a citada não está projetada aqui, e não há o que
     // citar — o mesmo desfecho de antes, quando a UI procurava só no trecho carregado.
     ...(m.replyTo?.author !== undefined

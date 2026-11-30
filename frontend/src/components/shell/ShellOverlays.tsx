@@ -1,7 +1,6 @@
 import { ChannelDialogs } from "../../features/channels/ChannelDialogs";
 import { CreateCommunityModal } from "../../features/communities/CreateCommunityModal";
 import { JoinCommunityOverlay } from "../../features/invites/JoinCommunityOverlay";
-import { MessageLinkResolver } from "../../features/channel/MessageLinkResolver";
 import { AccountSettings } from "../../features/settings/AccountSettings";
 import { CommunitySettings } from "../../features/settings/CommunitySettings";
 import { RelayConsentModal } from "../../features/voice/RelayConsentModal";
@@ -42,9 +41,6 @@ export function ShellOverlays({ community }: ShellOverlaysProps) {
 
       {/* §10, 3.4 — gestão de canais e categorias, disparada da lista. */}
       {community && <ChannelDialogs community={community} />}
-
-      {/* §4 — resolve um `/m/:code` assim que o shell existe. */}
-      <MessageLinkResolver />
 
       <RelayConsentModal />
     </>

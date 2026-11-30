@@ -137,8 +137,8 @@ export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
 
   // Chegando por busca ou por link, a mensagem alvo entra em vista (§11, C10 passo 4).
   //
-  // O canal carrega a janela de 50 de §23.3; um resultado de busca ou um `/m/:code`
-  // pode apontar para fora dela. Antes, o `?.` engolia esse caso: a pessoa caía no
+  // O canal carrega a janela de 50 de §23.3; um resultado de busca ou um link de mensagem
+  // (`comunidadep2p://m/…`, §3.5) pode apontar para fora dela. Antes, o `?.` engolia esse caso: a pessoa caía no
   // canal certo, sem destaque e sem explicação, achando que o link estava quebrado.
   const avisadoFora = useRef<string | null>(null);
   useEffect(() => {

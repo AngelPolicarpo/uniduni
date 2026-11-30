@@ -78,6 +78,14 @@ export interface QueryMessageDto {
   readonly hasAttachment: boolean;
   readonly deleted: boolean;
   readonly hiddenByBan: boolean;
+  /**
+   * §3.5 / §15.6.1 (emenda de 2026-11-30, B77) — o MSGREF da mensagem: base64url de
+   * `communityId(32) ‖ opId(32)` da op que a criou. É o que `comunidadep2p://m/<MSGREF>` leva
+   * e o que `query.resolveMessageLink` resolve; a UI não tem o `opId` e não teria como
+   * montá-lo. Ausente só se a op não estiver em `observed_ops`, o que uma mensagem projetada
+   * não deixa acontecer.
+   */
+  readonly ref?: string;
 }
 
 export interface QueryReactionDto {
@@ -242,6 +250,15 @@ export function queryReadPorts(deps: QueryReadDeps) {
     return row?.replyCount;
   }
 
+  /** §3.5 — o MSGREF pela posição no log; `observed_ops(community_id, seq)` é indexado. */
+  function msgRef(communityId: string, seq: number): string | undefined {
+    const op = view.prepare('SELECT op_id AS opId FROM observed_ops WHERE community_id = ? AND seq = ?').get(communityId, seq) as
+      | { opId: string }
+      | undefined;
+    if (op === undefined) return undefined;
+    return Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(op.opId, 'hex')]).toString('base64url');
+  }
+
   function temAnexo(communityId: string, messageId: string): boolean {
     return view.prepare('SELECT 1 FROM attachments WHERE community_id = ? AND message_id = ?').get(communityId, messageId) !== undefined;
   }
@@ -272,6 +289,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
     }
 
     const contagem = threadId === undefined ? undefined : threadReplyCount(communityId, threadId);
+    const msgref = msgRef(communityId, Number(row['seq']));
     return {
       id,
       seq: Number(row['seq']),
@@ -296,6 +314,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
       hasAttachment: temAnexo(communityId, id),
       deleted: row['deletedAt'] !== null && row['deletedAt'] !== undefined,
       hiddenByBan: Number(row['hiddenByBan'] ?? 0) === 1,
+      ...(msgref !== undefined ? { ref: msgref } : {}),
     };
   }
 

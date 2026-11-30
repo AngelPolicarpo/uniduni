@@ -551,6 +551,28 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
     }
   });
 
+  it('§3.5 — toda mensagem projetada traz o próprio MSGREF, e ele resolve de volta nela (B77)', async () => {
+    // A UI não tem o `opId`, e sem ele não monta `comunidadep2p://m/<MSGREF>`: o link que ela
+    // copiava era `https://p2p.app/m/<json>`, inerte no app e vazando ids a um domínio alheio.
+    const r = await rig('rail-msgref');
+    try {
+      const { communityId, defaultChannelId } = await r.comunidadeNova();
+      const enviado = await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'tenho link', mentions: [] });
+      const pagina = (await r.request('query.messages', { communityId, channelId: defaultChannelId })).data as {
+        messages: Array<{ id: string; content: string | null; ref?: string }>;
+      };
+      const msg = pagina.messages.find((m) => m.content === 'tenho link');
+      assert.ok(msg?.ref, 'a mensagem projetada saiu sem MSGREF');
+      const esperado = Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(enviado['opId'] as string, 'hex')]).toString('base64url');
+      assert.equal(msg.ref, esperado);
+      const volta = (await r.request('query.resolveMessageLink', { ref: msg.ref })).data as { status: string; messageId?: string };
+      assert.equal(volta.status, 'ok');
+      assert.equal(volta.messageId, msg.id);
+    } finally {
+      await r.close();
+    }
+  });
+
   it('resolveMessageLink fecha RT-04: ok, malformed, not-member, not-synced e deleted', async () => {
     const r = await rig('rail-link');
     try {

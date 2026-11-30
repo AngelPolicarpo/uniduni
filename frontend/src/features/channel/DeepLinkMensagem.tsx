@@ -17,9 +17,10 @@ import { useUiStore } from "../../store/uiStore";
  * resolvia no núcleo, escrevia num store que ninguém lia e não produzia efeito visível
  * nenhum — o mesmo defeito que a emenda de §3.5 já tinha corrigido para `u/<KEY64>`.
  *
- * Não confundir com `MessageLinkResolver`: aquele consome o link **interno** do produto
- * (`/m/:code`, a rota do `MemoryRouter` com a referência empacotada pela própria interface).
- * Este consome o MSGREF de §3.5, que é decidido pelo núcleo.
+ * É o único consumidor de link de mensagem. Havia um segundo, `MessageLinkResolver`, para a
+ * rota interna `/m/:code` do `MemoryRouter` — que nada alcançava, e saiu com ela (B77). O
+ * link que o produto copia é este, `comunidadep2p://m/<MSGREF>`, com o MSGREF dado pelo
+ * núcleo (`MessageDto.ref`).
  *
  * Os desfechos de falha nunca revelam conteúdo (§15.6): quem não é membro não fica sabendo
  * o nome do canal nem se a mensagem existe.
