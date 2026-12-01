@@ -940,6 +940,20 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     return v;
   }
 
+  /**
+   * §6.6 (B38) — `maxParticipants` chega como número (a faixa e o inteiro são conferidos em
+   * `structure.ts`, que responde com `field`) ou, no `update`, `null` para tirar o limite.
+   */
+  function limiteOpcional(arg: Arg, aceitaNulo: boolean): number | null | undefined {
+    const v = arg['maxParticipants'];
+    if (v === undefined) return undefined;
+    if (v === null && aceitaNulo) return null;
+    if (typeof v !== 'number' || !Number.isFinite(v)) {
+      throw Object.assign(new Error('E_VALIDATION'), { code: 'E_VALIDATION', field: 'maxParticipants' });
+    }
+    return v;
+  }
+
   /** Desfecho → resposta: `ok` sai do corpo, e o erro leva `field` quando existe (§15.2). */
   async function entregar<T extends { ok: boolean }>(p: Promise<T | { ok: false; code: string; field?: string }>): Promise<Record<string, unknown>> {
     const r = await p;
@@ -960,6 +974,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const afterChannelId = opcional(arg, 'afterChannelId');
     const speechMode = inteiroOpcional(arg, 'speechMode');
     const queueTurnSeconds = inteiroOpcional(arg, 'queueTurnSeconds');
+    const maxParticipants = limiteOpcional(arg, false) ?? undefined;
     return await entregar(
       estrutura().channelCreate({
         communityId: str(arg, 'communityId'),
@@ -970,6 +985,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         ...(readOnlyForRoleIds !== undefined ? { readOnlyForRoleIds } : {}),
         ...(speechMode !== undefined ? { speechMode } : {}),
         ...(queueTurnSeconds !== undefined ? { queueTurnSeconds } : {}),
+        ...(maxParticipants !== undefined ? { maxParticipants } : {}),
         ...(afterChannelId !== undefined ? { afterChannelId } : {}),
       }),
     );
@@ -984,6 +1000,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     if (topic !== undefined && typeof topic !== 'string') refuse('E_VALIDATION');
     const speechMode = inteiroOpcional(arg, 'speechMode');
     const queueTurnSeconds = inteiroOpcional(arg, 'queueTurnSeconds');
+    const maxParticipants = limiteOpcional(arg, true);
     return await entregar(
       estrutura().channelUpdate({
         communityId: str(arg, 'communityId'),
@@ -993,6 +1010,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         ...(readOnlyForRoleIds !== undefined ? { readOnlyForRoleIds } : {}),
         ...(speechMode !== undefined ? { speechMode } : {}),
         ...(queueTurnSeconds !== undefined ? { queueTurnSeconds } : {}),
+        ...(maxParticipants !== undefined ? { maxParticipants } : {}),
       }),
     );
   });

@@ -220,6 +220,21 @@ export function ChannelForm({
                 : "Todo mundo na chamada pode deixar o microfone aberto."}
             </p>
           )}
+          {/*
+            §6.6 (emenda de 2026-12-01, B38) — sem valor sugerido: a capacidade da malha não
+            foi medida (§17.6), e um número aqui pareceria recomendação.
+          */}
+          <TextField
+            label="Limite de participantes"
+            value={value.maxParticipants}
+            onChange={(raw) => onChange({ maxParticipants: raw })}
+            error={errors.maxParticipants}
+            hint="Vazio: sem limite. Baixar o limite não tira ninguém da chamada, e quem gerencia canais entra mesmo com a sala cheia."
+            inputMode="numeric"
+            maxLength={5}
+            autoComplete="off"
+            disabled={disabled}
+          />
         </div>
       )}
 

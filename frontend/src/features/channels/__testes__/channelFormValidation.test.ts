@@ -16,6 +16,7 @@ describe("validateChannelForm — regras e limites (§8.6, §8.7, §13)", () => 
         canPostRoleIds: [],
         speechMode: "free",
         queueTurnSeconds: 300,
+      maxParticipants: "",
       },
       [],
     );
@@ -35,6 +36,7 @@ describe("validateChannelForm — regras e limites (§8.6, §8.7, §13)", () => 
         canPostRoleIds: [],
         speechMode: "free",
         queueTurnSeconds: 300,
+      maxParticipants: "",
       },
       [],
     );
@@ -53,6 +55,7 @@ describe("validateChannelForm — regras e limites (§8.6, §8.7, §13)", () => 
         canPostRoleIds: [],
         speechMode: "free",
         queueTurnSeconds: 300,
+      maxParticipants: "",
       },
       [],
     );
@@ -73,6 +76,7 @@ describe("validateChannelForm — regras e limites (§8.6, §8.7, §13)", () => 
         canPostRoleIds: ["role-admin"],
         speechMode: "free",
         queueTurnSeconds: 300,
+      maxParticipants: "",
       },
       [],
     );

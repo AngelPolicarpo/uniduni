@@ -1593,10 +1593,10 @@ function configurarVoz(): void {
   // §15.5 — a ocupação do CANAL, para quem está de fora da chamada. É o que faz a sidebar
   // mostrar quem já está na sala antes de entrar (RT-05).
   cliente.subscribe("voice.occupancyChanged", (d) => {
-    const dado = d as { communityId?: string; channelId?: string; firstKeys?: string[] };
-    console.log("[voz] ocupação do canal", dado.channelId, dado.firstKeys?.length ?? 0);
+    const dado = d as { communityId?: string; channelId?: string; count?: number; firstKeys?: string[] };
+    console.log("[voz] ocupação do canal", dado.channelId, dado.count ?? dado.firstKeys?.length ?? 0);
     if (typeof dado.channelId !== "string" || !Array.isArray(dado.firstKeys)) return;
-    useCommunityStore.getState().aplicarOcupacaoDeVoz(dado.channelId, dado.firstKeys);
+    useCommunityStore.getState().aplicarOcupacaoDeVoz(dado.channelId, dado.firstKeys, dado.count);
   });
 
   // §16.4 (emenda de 2026-08-28) — a fila de karaokê mudou. O payload é NÍVEL: é o estado

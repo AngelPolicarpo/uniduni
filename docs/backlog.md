@@ -3,7 +3,24 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-01: **B29** e **B81** fecharam juntos, porque eram a mesma
+Não normativo. Atualizado em 2026-12-01: **B38** fechou. Cada canal de voz pode ter um limite de
+participantes escolhido por quem administra — vazio é sem limite, e a tela não sugere número,
+porque a capacidade da malha não foi medida. O host aplica o limite **só na entrada**: quem está
+dentro renova normalmente, baixar o limite não tira ninguém (a sala fica "12/10" até esvaziar),
+o recusado continua na chamada em que estava, e quem tem `manage_channels` passa. A recusa é
+`E_CHANNEL_FULL`. Sem versão nova de protocolo: o campo entrou no fim do payload, como §7.2
+regra 1 sempre permitiu — e a regra nunca tinha sido exercida. O leitor **falhava** quando o
+payload acabava antes de um opcional, e todo canal já criado viraria registro ilegível na
+reprojeção; agora o campo é declarado extensão e lido como ausente, só ele, e o `fold` nunca
+recusa por causa dele (R-31), para que um binário anterior e o novo decidam igual sobre o mesmo
+log. Consertados no caminho: a barra lateral recebia do host só as cinco primeiras pessoas da
+sala e descartava a contagem, então uma sala de oito mostrava cinco — agora termina em "e mais
+N"; e toda recusa do host na entrada da voz aparecia como "Não foi possível ligar o microfone",
+porque o erro de IPC tem `name` e a tela o tratava como falha de captura. Muda o L1 (codec,
+`fold`, view), então a próxima atualização reprojeta — a mesma do B72 e do L-18. Emendas em
+§6.6, §7.2 regra 1, §7.4, §8.6, R-31, §10.3, §15.4, §15.6, §17.4 e §20.2; `frontend.md` §8
+(item de lista), §9 (exceções da voz) e §10 3.4; `CLAUDE.md`.
+No mesmo dia, **B29** e **B81** fecharam juntos, porque eram a mesma
 tela. **B29**: a configuração do STUN de terceiro ganhou endereço. A aba Rede tem uma chave que
 liga ou desliga o servidor do default (`settings.setThirdPartyStun`, guardada no aparelho) com o
 aviso de §17.2 ao lado — que até aqui só existia no console do renderer, e com uma frase que
@@ -387,7 +404,6 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
-| B38 | **Máximo de participantes por canal de voz, escolhido por quem administra.** Os tetos de ocupação saíram do protocolo em §90 (eram números de política, e nenhum media máquina). O que faz sentido no lugar é **configuração de canal**: um campo opcional em `channel.create`/`channel.update`, aplicado pelo host no `voiceJoin` com erro nomeado. Precisa de campo no log (§6.6), superfície em §15.4 e a decisão de o que fazer com quem já está dentro quando o número baixa | O que acontece com quem já está dentro quando o número baixa — e o aval para mexer em §6.6 e §15.4, que são normativos | §90, §17.6, `deltas-ux-v2.md` U-09 |
 | B37 | **Transmissões simultâneas sem teto.** O canal aceita várias telas (§87.4) e o custo é de quem assiste — download e decodificação multiplicam. Limite de máquina, não de protocolo; §17.5 é silenciosa e um número inventado seria medida que ninguém tomou | A medida em máquinas reais e, depois dela, a política. O agente monta o cenário; o número não sai de dentro do repositório | §87.5, §17.5 |
 | B52 | **TURN sobre a conexão UDX que já atravessa — a resposta comum às três lacunas de B30.** O produto já mantém, entre cada membro e o host, um canal autenticado que atravessa NAT e CGNAT (é por ele que passa a sinalização de voz); §17.3 o ignora e pede ao renderer que abra um caminho novo pela via que não funciona. A proposta: TURN em `127.0.0.1` servido pelo núcleo local, encapsulado na UDX até o host. Endereço e credencial **deixam de existir** como problema, e o RTT para seleção já é observado. Custa um salto a mais, e faz o núcleo encaminhar ciphertext — o que muda o sentido de uma frase de §17.2 ("o núcleo nunca vê mídia"), embora não a propriedade (DTLS-SRTP segue ponta a ponta) | O aval para mexer em §17.2/§17.7 e a decisão sobre o custo do salto. A proposta está escrita e argumentada; falta ser decidida | §99, §17.7, B30 |
 | B51 | **O serviço STUN/TURN do host é IPv4-only, e IPv6 é a travessia de CGNAT que não custa servidor.** `xorAddress` escreve família `0x01` fixa, o decodificador recusa `0x02`, o parser faz `split('.')` e a socket relayada abre `udp4`. A restrição não nasce ali: o endereço público vem de `dht.host`/`dht.port` do `hyperdht`, que é IPv4. Um par IPv6↔IPv6 já fecha sem nada disso — o que não existe é o host **servindo** em IPv6, e o Brasil passou de 50% de adoção | A decisão de escopo. **Verificado em §99**: `dht-rpc` fixa `family: 4` em `localIP()` e em `lookup()`, então servir em IPv6 exige mexer no transporte upstream — não é correção neste repositório | §99.5, L-15, §17.3 |

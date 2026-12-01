@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { codigoDoErro } from "../ipc/frames";
+import { codigoDoErro, IpcCommandError } from "../ipc/frames";
 import { useShallow } from "zustand/react/shallow";
 import type {
   Channel,
@@ -623,10 +623,15 @@ const IDLE = {
  * `NotAllowedError` do sistema apareciam na tela como a mesma frase genérica de conexão —
  * e mandavam a pessoa clicar "Tentar novamente" contra uma recusa que não ia mudar.
  */
-function motivoDaEntrada(e: unknown): string {
-  // A captura do microfone falha com `DOMException` (`name`), não com código de §20.2.
-  const nome = (e as { name?: string } | null)?.name;
-  if (typeof nome === "string" && nome !== "") return motivoDoErroDeMicrofone(e);
+export function motivoDaEntrada(e: unknown): string {
+  // A captura do microfone falha com `DOMException` (`name`), não com código de §20.2. Mas a
+  // recusa do host chega como `IpcCommandError`, que TAMBÉM tem `name` — e por isso vem
+  // primeiro. Na ordem inversa, até 2026-12-01, toda recusa nomeada (permissão, host fora,
+  // comunidade encerrada) aparecia como "Não foi possível ligar o microfone".
+  if (!(e instanceof IpcCommandError)) {
+    const nome = (e as { name?: string } | null)?.name;
+    if (typeof nome === "string" && nome !== "") return motivoDoErroDeMicrofone(e);
+  }
   switch (codigoDoErro(e)) {
     case "E_HOST_UNAVAILABLE":
       return "Sem conexão com quem hospeda a comunidade.";
@@ -638,6 +643,17 @@ function motivoDaEntrada(e: unknown): string {
       return "Este canal não existe mais.";
     case "E_COMMUNITY_ENDED":
       return "Esta comunidade foi encerrada.";
+    // §17.4 (emenda de 2026-12-01, B38) — o limite que quem administra escolheu (§6.6).
+    case "E_CHANNEL_FULL":
+      return "O canal está cheio: chegou ao limite de participantes que quem administra definiu.";
+    // As três recusas de elegibilidade de §17.4 caíam na frase genérica de conexão e
+    // mandavam a pessoa tentar de novo contra uma recusa que não muda com nova tentativa.
+    case "E_TIMED_OUT":
+      return "Você está em timeout nesta comunidade e não pode entrar na chamada até ele acabar.";
+    case "E_BANNED":
+      return "Você foi banido desta comunidade.";
+    case "E_NOT_MEMBER":
+      return "Você não é mais membro desta comunidade.";
     default:
       return "Não foi possível conectar à chamada de voz.";
   }
@@ -1640,6 +1656,19 @@ export function useVoiceChannelParticipantIds(channel: Channel): string[] {
         ? state.participants.map((p) => p.identityId)
         : (channel.voiceParticipantIds ?? []),
     ),
+  );
+}
+
+/**
+ * Quantas pessoas estão no canal de voz *agora*. Para quem está fora, é o `count` de
+ * `voice.occupancyChanged` (§17.6), que é maior que a lista quando a sala passa de cinco —
+ * o evento leva só as cinco primeiras chaves. Para quem está dentro, o roster inteiro.
+ */
+export function useVoiceChannelCount(channel: Channel): number {
+  return useVoiceStore((state) =>
+    state.channelId === channel.id
+      ? state.participants.length
+      : (channel.voiceParticipantCount ?? channel.voiceParticipantIds?.length ?? 0),
   );
 }
 

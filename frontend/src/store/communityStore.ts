@@ -174,7 +174,7 @@ interface CommunityState {
    * chamada. Vem do host por evento, não de `query.structure`: a lista da leitura é do
    * instante da consulta, e a sidebar precisa acompanhar quem entra e sai.
    */
-  aplicarOcupacaoDeVoz: (channelId: string, keys: readonly string[]) => void;
+  aplicarOcupacaoDeVoz: (channelId: string, keys: readonly string[], count?: number) => void;
 
   /* §8, 1.1.1 — preferências de leitura, locais de quem lê. */
   toggleChannelMuted: (channelId: string) => void;
@@ -348,14 +348,19 @@ export const useCommunityStore = create<CommunityState>()(
        * mesmo padrão da moderação. O que a tela mostra vem do log pela reconsulta, e não
        * deste store: um canal que só existisse aqui era um canal que o outro lado nunca via.
        */
-      aplicarOcupacaoDeVoz: (channelId, keys) =>
+      aplicarOcupacaoDeVoz: (channelId, keys, count) =>
         set((state) => {
           const canal = state.remote.channels[channelId];
           if (canal === undefined) return {};
+          // A contagem é a do evento; a lista traz só as cinco primeiras chaves (§17.6).
+          const total = typeof count === "number" && count >= keys.length ? count : keys.length;
           return {
             remote: {
               ...state.remote,
-              channels: { ...state.remote.channels, [channelId]: { ...canal, voiceParticipantIds: [...keys] } },
+              channels: {
+                ...state.remote.channels,
+                [channelId]: { ...canal, voiceParticipantIds: [...keys], voiceParticipantCount: total },
+              },
             },
           };
         }),

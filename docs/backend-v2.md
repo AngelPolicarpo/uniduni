@@ -990,6 +990,7 @@ paletas de tamanhos diferentes convergirem para cores diferentes a partir do mes
 | `rank` | `string` | der | Indexação fracionária dentro da categoria |
 | `readOnlyForRoleIds` | `string[]` | opt | Cargos que **não** postam; ≥ 1 cargo precisa ficar de fora |
 | `speechMode` | `enum` | opt | **Emenda de 2026-08-28 (modo karaokê).** `free = 0 · queue = 1 · admins = 2`, default `0` (ausente em `channel.create` = `0`). Regula **quem transmite áudio** num canal de voz — quem escuta continua sujeito só a `voice_speak` (§17.4). **Só existe em canal de voz**: `channel.create` de texto com o campo presente é `E_VALIDATION.speechMode`; idem `channel.update` sobre canal de texto. O número é constante de protocolo (§27.1): viaja como `u8` em `channel.create`/`channel.update` (§7.4.2), dentro de material assinado. Fora de `{0,1,2}` é `E_VALIDATION.speechMode` (R-29). `queue = 1` é o modo explicitamente desenhado para karaokê: a fila de turnos é efêmera (§16.4) e o `queueTurnSeconds` abaixo é seu default |
+| `maxParticipants` | `int` | opt | **Emenda de 2026-12-01 (B38).** Limite de participantes do canal de voz, escolhido por quem administra; ausente = sem limite. 1–65535 (§8.6) — o teto é de representação (`u16`), não recomendação: a capacidade da malha continua `BENCHMARK REQUIRED` (§17.6). Quem aplica é o host no `voiceJoin` (§17.4), e **só na entrada**: baixar o limite não tira ninguém. No `channel.update`, `0` remove o limite. É extensão de §7.2 regra 1, e por isso o `fold` **nunca recusa** por causa dele (R-31) |
 | `queueTurnSeconds` | `int` | opt | Duração do turno do modo fila: 30–3600, default **300** (§8.6, R-29). Só tem efeito com `speechMode = 1`; só pode estar presente num registro que **deixa o canal em modo fila** (`speechMode = 1` na própria op, ou o canal já em `1` com `speechMode` ausente) — `E_VALIDATION.queueTurnSeconds`. O valor persiste quando o modo muda para outro: trocar de volta para fila reusa o turno gravado |
 | `deletedAt` | `ms` | der | — |
 | `unreadCount`, `pendingMentions`, `muted`, `firstUnreadSeq` | — | local | §6.15 |
@@ -1387,6 +1388,19 @@ Regras invioláveis:
 
 1. Dentro de um mesmo `v`, campo **nunca** é removido nem tem o tipo trocado. Acrescentar
    campo opcional **no fim** é a única evolução permitida.
+   **Emenda de 2026-12-01 (B38) — a regra ganha as duas metades que lhe faltavam.** Até aqui
+   nenhum campo tinha sido acrescentado depois de haver registros no fio, e o leitor não
+   sustentava a regra: um `opt` no fim de um payload que acabou antes dele **falhava** a
+   leitura, e todo registro antigo do `kind` viraria `IGNORED`/`E_MALFORMED`. Ficam assim:
+   (a) o campo acrescentado é declarado **extensão** do layout (`PAYLOAD_EXTENSIONS` no
+   `opCodec`), tem de ser `opt` e formar um sufixo; (b) o leitor lê a extensão como **ausente**
+   quando o payload termina antes dela — e **só** ela: truncar a forma original continua
+   malformado, para que um binário novo não reinterprete o que um antigo recusava; (c) o
+   `fold` **não recusa** por causa de um campo de extensão — um binário anterior lê o registro
+   sem ele e o aplica, e recusar faria as duas versões decidirem diferente sobre o mesmo log
+   (a razão de `opVersion` existir). Valor sem sentido é ignorado; quem escreve honestamente é
+   barrado antes, na validação do comando (§15.4). A primeira extensão é `maxParticipants` de
+   `channel.create`/`channel.update` (§6.6).
 2. **Leitor tolerante:** bytes sobrando no fim do payload são ignorados.
 3. **Escritor estrito:** o cliente só escreve `v` que conhece por inteiro.
 4. `v` desconhecido, `kind` desconhecido, ou payload que não decodifica → o registro é
@@ -1497,8 +1511,8 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 
 | `kind` | # | Payload | Perm. | Aud. |
 |---|---:|---|---|---|
-| `channel.create` | 10 | `id categoryId · u8 type · str name · opt<str> topic · arr<id> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds · opt<rank> afterRank · opt<rank> beforeRank` | `manage_channels` | sim |
-| `channel.update` | 11 | `id channelId · opt<str> name · opt<str> topic · opt<arr<id>> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds` | `manage_channels` | sim |
+| `channel.create` | 10 | `id categoryId · u8 type · str name · opt<str> topic · arr<id> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds · opt<rank> afterRank · opt<rank> beforeRank · opt<u16> maxParticipants` | `manage_channels` | sim |
+| `channel.update` | 11 | `id channelId · opt<str> name · opt<str> topic · opt<arr<id>> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds · opt<u16> maxParticipants` | `manage_channels` | sim |
 | `channel.move` | 12 | `id channelId · id categoryId · opt<rank> afterRank · opt<rank> beforeRank` | `manage_channels` | — |
 | `channel.delete` | 13 | `id channelId` | `manage_channels` | sim |
 | `category.create` | 14 | `str name · opt<rank> afterRank · opt<rank> beforeRank` | `manage_channels` | sim |
@@ -1852,6 +1866,7 @@ configuração ou banco fora do `MessageLookup` de §8.1.
 | **R-28** | **Ban sem membresia** (emenda de 2026-08-22, `ACHADO-G12-01`). `mod.ban` admite alvo que **não é membro**: o `fold` cria o registro de ban e uma linha de membro em estado `banned`, sem passagem por `active` e sem contar em `memberCount`. É o que permite a continuação de uma sucessão carregar os bans da origem (§18.8.1) — sem isso, o convite de reentrada lavaria o ban —, e é também ban preventivo comum. A hierarquia de §9.3/R-16 continua valendo: alvo sem `topRank` não tem imunidade de cargo, mas Fundador original e host corrente permanecem inatingíveis; o `byLabel` da auditoria é o fragmento de chave quando não há rótulo conhecido. `mod.revokeBan` sobre esse alvo o leva a `left`, como qualquer outro — e o `member.join` que venha depois **não herda o `joinedAt` da linha de ban**: a data de adesão é a do join, porque quem nunca esteve `active` não tem adesão anterior a preservar. Vale para toda comunidade, não só para continuações — restringir à continuação exigiria uma regra condicional à origem declarada na gênese, sem ganho de segurança | `mod.ban` | — (deixa de recusar com `E_NOT_FOUND`) |
 | **R-29** | **Modo de fala** (emenda de 2026-08-28). `speechMode`, quando presente, precisa ser `0`, `1` ou `2`, e o canal precisa ser de voz (`type = 1` na criação; alvo de voz no `update`) — ausente em `channel.create` vale `0`. `queueTurnSeconds`, quando presente, precisa ser inteiro em 30..3600 (§8.6) e o registro precisa **deixar o canal em modo fila**: `speechMode = 1` na própria op, ou `speechMode` ausente com o canal já em `1`. O campo persiste quando o modo sai de fila e volta a ter efeito quando retorna. Não há gate de permissão além de `manage_channels`, que a tabela de §7.4 já exige: o modo é configuração de canal, não moderação | `channel.create`, `channel.update` | `E_VALIDATION.speechMode` / `E_VALIDATION.queueTurnSeconds` |
 | **R-30** | **Auto-atribuição não concede o que o autor não tem** (emenda de 2026-09-04). Quando o alvo de `member.setRoles` é o **próprio autor**, nenhum cargo **acrescentado** pode carregar permissão fora de `efetiva(autor)` no momento do registro. É a quarta regra de anti-escalada de §9.3, e existe porque o estágio 12 não se aplica ao alvo que é o próprio autor: sobrava R-4, que só compara `rank`, e quem tinha `manage_roles` se atribuía qualquer cargo abaixo do próprio topo herdando `ban_members`, `manage_community` e o que mais estivesse ali — a mesma escalada que R-5 fecha na **criação** do cargo, entrando pela porta da **atribuição**. Atribuir a **outra** pessoa um cargo mais forte que o seu continua valendo: ali o estágio 12 responde, e o autor não ganha permissão nenhuma | `member.setRoles` | `E_PERMISSION_ESCALATION` |
+| **R-31** | **Limite de participantes** (emenda de 2026-12-01, B38). `maxParticipants` em `channel.create`/`channel.update` **nunca** produz recusa: é extensão de §7.2 regra 1, e um binário anterior a ela aplica o mesmo registro sem o campo. Em canal de voz, `1..65535` grava o limite e `0` — só no `update` — o remove; `0` na criação, ou o campo em canal de texto, é ignorado. O registro segue o resto das regras normalmente |
 
 ### 8.4 Efeitos e resolução determinística de referência quebrada
 
@@ -2053,6 +2068,7 @@ mesmo fora do catálogo dela: o registro foi aceito, e esconder estado aceito é
 | `Channel.name` (voz) | 1 | 32 | `trim`, preserva caixa e espaço, NFKC | `.name` |
 | `Channel.topic` | 0 | 120 | `trim`; só em texto | `.topic` |
 | `Channel.queueTurnSeconds` | 30 | 3600 | inteiro; só com efeito em `speechMode = 1` (R-29) | `.queueTurnSeconds` |
+| `Channel.maxParticipants` | 1 | 65535 | inteiro; só canal de voz; `0` no `channel.update` remove o limite. **Emenda de 2026-12-01 (B38):** a faixa vale na validação do comando (§15.4); o `fold` ignora o que estiver fora dela em vez de recusar (R-31) | `.maxParticipants` |
 | `Role.name` | 1 | 32 | `trim`, NFKC | `.name` |
 | `Member.nickname` | 1 | 32 | `trim`; vazio ⇒ `null` (remover, não erro) | `.nickname` |
 | `Message.content` | 1 | 4000 code points / 16384 bytes | `trim` no fim; preserva quebra de linha | `.content` |
@@ -2320,7 +2336,7 @@ produziu o estado não pode herdá-lo.
 | `member_roles` | `community_id` · `identity_key` · `role_id` — PK dos três | `idx_member_roles_role(community_id, role_id)` |
 | `roles` | `community_id TEXT` · `id TEXT` · `name` · `color` · `rank TEXT NOT NULL` · `permissions TEXT NOT NULL` (JSON) · `mentionable INT` · `is_founder INT` · `is_default INT` · `member_count INT` · `deleted_at INT` — **PK `(community_id, id)`** | `idx_roles_rank(community_id, rank DESC)` |
 | `categories` | `community_id` · `id` · `name` · `rank TEXT` · `deleted_at` — PK `(community_id, id)` | `idx_categories_rank(community_id, rank)` |
-| `channels` | `community_id` · `id` · `category_id` · `type` · `name` · `topic` · `rank TEXT` · `read_only_role_ids TEXT` (JSON) · `deleted_at` — PK `(community_id, id)` | `uniq_channels_name(community_id, type, name) WHERE deleted_at IS NULL`; `idx_channels_cat(community_id, category_id, rank)` |
+| `channels` | `community_id` · `id` · `category_id` · `type` · `name` · `topic` · `rank TEXT` · `read_only_role_ids TEXT` (JSON) · `speech_mode INT` · `queue_turn_seconds INT` · `max_participants INT` · `deleted_at` — PK `(community_id, id)`. **Emenda de 2026-12-01:** a linha não listava `speech_mode`/`queue_turn_seconds`, que existem desde a emenda de 2026-08-28 (`view_schema_version` 5); `max_participants` entra com B38 (versão 8) | `uniq_channels_name(community_id, type, name) WHERE deleted_at IS NULL`; `idx_channels_cat(community_id, category_id, rank)` |
 | `observed_ops` | `community_id` · `op_id` · `seq INT NOT NULL` · `author_key BLOB NOT NULL` · `sequence_scope TEXT NOT NULL` · `author_seq INT NOT NULL` — **PK `(community_id, op_id)`** | `idx_observed_ops_seq(community_id, seq)`; contém somente registros `APPLIED` e é o índice derivado consultado pela reconciliação (§11.6) |
 | `messages` | `community_id` · `id` · `seq INT NOT NULL` · `channel_id` · `author_key BLOB` · `content TEXT` (**NULL quando tombstonada** — fecha `DR-17`) · `author_ts INT` · `host_ts INT` · `clock_skewed INT` · `edited_at INT` · `pinned INT` · `reply_to_id TEXT` · `thread_id TEXT` · `mentions TEXT` (JSON) · `mention_everyone_effective INT` · `deleted_at INT` · `hidden_by_ban INT` · `orphaned INT` — PK `(community_id, id)` | `idx_messages_channel(community_id, channel_id, seq DESC)`; `idx_messages_author(community_id, author_key)`; `idx_messages_pinned(community_id, channel_id) WHERE pinned=1`; `idx_messages_thread(community_id, thread_id, seq)` |
 | `messages_fts` | FTS5 **contentless-delete** (`content=''` **com `contentless_delete=1`** — ver abaixo), colunas `content`, com `rowid = messages.rowid`, `tokenize='unicode61 remove_diacritics 2'`, `prefix='2 3'` | — |
@@ -3972,8 +3988,8 @@ chamada é `E_VALIDATION`, não uma terceira forma.
 
 | Comando | Argumento | Resposta | Erros |
 |---|---|---|---|
-| `channel.create` | `{communityId, categoryId, type, name, topic?, readOnlyForRoleIds?, speechMode?, queueTurnSeconds?, afterChannelId?}` | `{channelId, seq, rank}` | `E_CHANNEL_NAME_TAKEN`, `E_CHANNEL_NAME_EMPTY`, `E_LIMIT_EXCEEDED`, `E_VALIDATION.speechMode`, `E_VALIDATION.queueTurnSeconds`, `E_HOST_UNAVAILABLE` |
-| `channel.update` | `{communityId, channelId, name?, topic?, readOnlyForRoleIds?, speechMode?, queueTurnSeconds?}` | `{seq}` | idem |
+| `channel.create` | `{communityId, categoryId, type, name, topic?, readOnlyForRoleIds?, speechMode?, queueTurnSeconds?, maxParticipants?, afterChannelId?}` | `{channelId, seq, rank}` | `E_CHANNEL_NAME_TAKEN`, `E_CHANNEL_NAME_EMPTY`, `E_LIMIT_EXCEEDED`, `E_VALIDATION.speechMode`, `E_VALIDATION.queueTurnSeconds`, `E_VALIDATION.maxParticipants`, `E_HOST_UNAVAILABLE` |
+| `channel.update` | `{communityId, channelId, name?, topic?, readOnlyForRoleIds?, speechMode?, queueTurnSeconds?, maxParticipants?: int \| null}` | `{seq}` | idem. **Emenda de 2026-12-01 (B38):** `maxParticipants` é inteiro de 1 a 65535 e só existe em canal de voz — fora disso, `E_VALIDATION.maxParticipants` **aqui**, porque o `fold` só o ignoraria (R-31). No `update`, `null` remove o limite (no fio, `0`); ausente não mexe |
 | `channel.move` | `{communityId, channelId, categoryId, afterChannelId?}` | `{seq, rank}` | `E_CATEGORY_NOT_FOUND` |
 | `channel.delete` | `{communityId, channelId}` | `{seq, droppedQueued}` | `E_LAST_CHANNEL` |
 | `category.create` | `{communityId, name, afterCategoryId?}` | `{categoryId, seq, rank}` | `E_VALIDATION`, `E_LIMIT_EXCEEDED` |
@@ -4275,7 +4291,7 @@ type CoreStatus = {
 | `query.identity` | `{}` | `{key, displayName, handle, avatarColor, presence, createdAt} \| null` |
 | `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation }]` na ordem de entrada |
 | `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c) |
-| `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log |
+| `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite |
 | `query.messages` | `{communityId, channelId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: MessageDto[], nextCursor?, hasMore, replication: ReplicationState }` |
 | `query.message` | `{communityId, messageId}` | `MessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto, thread?: ThreadRefDto } \| null` |
 | `query.reactors` | `{communityId, messageId, emoji, limit=24}` | `{ total, users: UserRef[] }` — fecha `DR-47` |
@@ -5309,7 +5325,8 @@ Fecha `T-15`, `T-32`, `T-41`, `DS-15` (na parte de autorização) e `T-40` (decl
 
 ```
 1. voice.join → o host valida voice_speak, canal de voz, comunidade não ended,
-   membro ativo não banido nem em timeout
+   membro ativo não banido nem em timeout — e, se o canal tem limite (§6.6) e a sessão
+   já está nele, recusa com E_CHANNEL_FULL (emenda de 2026-12-01)
 2. o host emite, para cada par do roster, um ticket:
       ticket = Ed25519(hostKey, BLAKE2b('media-ticket/1' ‖ sessionId ‖ channelId
                                         ‖ peerA ‖ peerB ‖ expiresAt))
@@ -5318,6 +5335,16 @@ Fecha `T-15`, `T-32`, `T-41`, `DS-15` (na parte de autorização) e `T-40` (decl
    para (sessionId, esteParDeChaves). Sem ticket → E_TICKET_INVALID, conexão recusada
 4. o cliente SÓ inicia DTLS com pares que passaram (3)
 ```
+
+**Emenda de 2026-12-01 (B38) — o limite do canal no passo 1.** A checagem vem **depois** do
+caminho idempotente de quem já está na sessão — que é também o da renovação de tickets e da
+credencial TURN — e **antes** de tirar o pedinte da chamada em que ele estava. Três
+consequências, todas com teste: (a) quem está dentro nunca é recusado pelo limite; (b) baixar o
+limite com a sala cheia não tira ninguém, e a sala fica acima dele até esvaziar; (c) recusado,
+quem pediu continua onde estava. Quem tem `manage_channels` entra mesmo com a sala cheia —
+poderia subir o limite, e não precisa de outro caminho para entrar. Um host em versão anterior
+não conhece o campo e não aplica o limite até atualizar; um membro em versão anterior não o vê.
+Os dois casos ficam declarados, e nenhum diverge sobre o log (R-31).
 
 **Revogação:** `mod.ban`, `mod.kick`, `mod.timeout`, `channel.delete`, `voice.leave`,
 **a perda da permissão `voice_speak` no fold** e **a queda da conexão do participante** fazem o
@@ -6677,6 +6704,7 @@ Coluna **R** = a outbox retenta.
 | `E_NOT_FOUND` | estado | 404 | não | Genérico |
 | `E_CHANNEL_NOT_FOUND` | estado | 404 | não | Canal sumiu |
 | `E_CHANNEL_NOT_VOICE` | estado | 409 | não | Canal errado para voz |
+| `E_CHANNEL_FULL` | estado | 409 | não | **Novo (2026-12-01, B38)** — o canal de voz está no limite de participantes que quem administra escolheu (§6.6, §17.4). Não é lotação de protocolo: é a configuração do canal |
 | `E_CATEGORY_NOT_FOUND` | estado | 404 | não | — |
 | `E_MESSAGE_DELETED` | estado | 409 | não | — |
 | `E_COMMUNITY_ENDED` | estado | 410 | não | Comunidade encerrada |
@@ -6739,7 +6767,7 @@ Coluna **R** = a outbox retenta.
 | `E_KEYSTORE_MODE_CHANGED` | infra | 500 | não | **Novo (2026-09-05)** — a Data Key está embrulhada em modo `secure` e o cofre atual é o inseguro (§3.2 L-2, regra 3): não há o que reembrulhar |
 | `E_CORE_LOCK_UNAVAILABLE` | infra | 500 | não | **Novo (2026-09-05)** — o lock exclusivo de §10.8(2) não pôde ser tentado (addon de `flock`/`LockFileEx` ausente); o núcleo não abre sem exclusão |
 
-**92 códigos.** O catálogo é **fonte única**: nenhum código pode aparecer em qualquer parte
+**93 códigos.** O catálogo é **fonte única**: nenhum código pode aparecer em qualquer parte
 deste documento sem estar nesta tabela (fecha `F-28`).
 
 **Emenda de 2026-08-26 (§90) — saíram `E_SESSION_FULL`, `E_VOICE_FULL` e `E_CAMERA_LIMIT`.**
@@ -6747,6 +6775,11 @@ Os três nomeavam recusa por **lotação**, e a lotação deixou de existir: os 
 eram números de política, não invariantes, e nada no `fold` dependia deles. Código de erro
 sem produtor é superfície declarada que ninguém alcança — a forma de defeito que §86 e §89
 fecharam três vezes —, então eles saem do catálogo em vez de ficar como letra morta.
+
+**Emenda de 2026-12-01 (B38) — entra `E_CHANNEL_FULL`.** Não é a volta de `E_VOICE_FULL`: aquele
+nomeava um teto que o protocolo inventava; este nomeia o limite que **quem administra** gravou
+no canal (§6.6), e tem produtor — o `voiceJoin` do host (§17.4). É a frase "a sala está cheia"
+que §90 admitiu ter perdido, agora dita sobre um número que alguém escolheu.
 
 ### 20.3 Regras de tratamento
 

@@ -82,9 +82,9 @@ export const PAYLOAD_LAYOUT = {
   'thread.create': 'id rootMessageId',
 
   'channel.create':
-    'id categoryId · u8 type · str name · opt<str> topic · arr<id> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds · opt<rank> afterRank · opt<rank> beforeRank',
+    'id categoryId · u8 type · str name · opt<str> topic · arr<id> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds · opt<rank> afterRank · opt<rank> beforeRank · opt<u16> maxParticipants',
   'channel.update':
-    'id channelId · opt<str> name · opt<str> topic · opt<arr<id>> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds',
+    'id channelId · opt<str> name · opt<str> topic · opt<arr<id>> readOnlyForRoleIds · opt<u8> speechMode · opt<u16> queueTurnSeconds · opt<u16> maxParticipants',
   'channel.move': 'id channelId · id categoryId · opt<rank> afterRank · opt<rank> beforeRank',
   'channel.delete': 'id channelId',
   'category.create': 'str name · opt<rank> afterRank · opt<rank> beforeRank',
@@ -125,6 +125,23 @@ export const PAYLOAD_LAYOUT = {
   'relay.volunteer': 'key relayPublicKey · u64 expiresAt · sig possession',
   'relay.withdraw': '',
 } as const satisfies Record<KindName, string>;
+
+/**
+ * §7.2 regra 1 (emenda de 2026-12-01, B38) — os campos ACRESCENTADOS no fim de um layout
+ * depois que a versão já tinha registros no fio. A regra sempre disse que esta é a única
+ * evolução permitida dentro de um `v`, mas o leitor não a suportava: um `opt` no fim de um
+ * payload que acabou antes dele falhava a leitura, e todo registro antigo do `kind` viraria
+ * `IGNORED`/`E_MALFORMED` — os canais já criados sumiriam na reprojeção.
+ *
+ * Só os campos daqui são lidos como **ausentes** quando o payload termina antes deles. Os
+ * campos originais continuam exigindo o byte de presença: um registro truncado no meio da
+ * forma original segue malformado, e um binário novo não reinterpreta o que um antigo
+ * recusava. Precisam ser `opt<…>` e formar um sufixo do layout (conferido no carregamento).
+ */
+export const PAYLOAD_EXTENSIONS: Partial<Record<KindName, readonly string[]>> = {
+  'channel.create': ['maxParticipants'],
+  'channel.update': ['maxParticipants'],
+};
 
 const BY_NUMBER = new Map<number, KindName>(KIND_NAMES.map((n) => [KINDS[n], n]));
 

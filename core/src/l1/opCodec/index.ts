@@ -23,6 +23,7 @@ export { Reader, Writer } from './wire.ts';
 export {
   KINDS,
   KIND_NAMES,
+  PAYLOAD_EXTENSIONS,
   PAYLOAD_LAYOUT,
   isKnownKind,
   kindName,

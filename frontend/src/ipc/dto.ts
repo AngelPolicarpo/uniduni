@@ -136,6 +136,8 @@ export interface ChannelDto {
   /** §6.6 (emenda de 2026-08-28) — o core já aplica os defaults de §6.6. */
   speechMode: number;
   queueTurnSeconds: number;
+  /** §6.6 (emenda de 2026-12-01, B38) — limite de participantes; ausente = sem limite. */
+  maxParticipants?: number;
 }
 
 export interface CategoryDto {

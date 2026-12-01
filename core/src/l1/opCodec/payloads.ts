@@ -9,7 +9,7 @@
 // layout. Se o `channelId` existe, se o autor pode escrever nele, se o `u8` está na faixa
 // de §9.1 — tudo isso é o `fold`.
 
-import { PAYLOAD_LAYOUT, type KindName } from './kinds.ts';
+import { PAYLOAD_LAYOUT, type KindName, PAYLOAD_EXTENSIONS } from './kinds.ts';
 import { Reader, Writer } from './wire.ts';
 
 // ─── Tipos compostos de §7.2.1 e §7.4.1 ────────────────────────────────────────────────
@@ -114,6 +114,25 @@ export const PAYLOAD_FIELDS: Record<KindName, Field[]> = Object.fromEntries(
   Object.entries(PAYLOAD_LAYOUT).map(([k, v]) => [k, parseLayout(v)]),
 ) as Record<KindName, Field[]>;
 
+/**
+ * §7.2 regra 1 — quantos campos do FIM de cada layout são extensão (`PAYLOAD_EXTENSIONS`).
+ * Conferido aqui, no carregamento: extensão fora do sufixo, ou que não seja `opt`, mudaria a
+ * leitura de registro antigo, e isso é erro de quem escreveu o layout, não do fio.
+ */
+const EXTENSAO_A_PARTIR_DE: Partial<Record<KindName, number>> = Object.fromEntries(
+  Object.entries(PAYLOAD_EXTENSIONS).map(([k, nomes]) => {
+    const campos = PAYLOAD_FIELDS[k as KindName];
+    const inicio = campos.length - nomes.length;
+    nomes.forEach((nome, i) => {
+      const f = campos[inicio + i];
+      if (f === undefined || f.name !== nome || f.spec.t !== 'opt') {
+        throw new Error(`extensão de ${k} precisa ser sufixo opt do layout: ${nome}`);
+      }
+    });
+    return [k, inicio];
+  }),
+) as Partial<Record<KindName, number>>;
+
 function writeBlobRef(w: Writer, v: BlobRef): void {
   w.key(v.blobsCoreKey).u64(v.byteOffset).u64(v.blockOffset).u64(v.blockLength).u64(v.byteLength);
 }
@@ -198,7 +217,10 @@ export function encodePayload<K extends KindName>(kind: K, v: PayloadOf<K>): Buf
 export function decodePayload<K extends KindName>(kind: K, buf: Uint8Array): PayloadOf<K> | null {
   const r = new Reader(buf);
   const out: Record<string, unknown> = {};
-  for (const f of PAYLOAD_FIELDS[kind]) {
+  const extensao = EXTENSAO_A_PARTIR_DE[kind];
+  for (const [i, f] of PAYLOAD_FIELDS[kind].entries()) {
+    // §7.2 regra 1 — registro escrito antes da extensão termina aqui: ela está ausente.
+    if (extensao !== undefined && i >= extensao && r.remaining === 0) break;
     const v = readValue(r, f.spec);
     if (r.failed) return null;
     // Opcional ausente não vira chave: `{}` e `{x: undefined}` não podem divergir no fold.

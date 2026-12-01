@@ -177,10 +177,17 @@ export interface Channel {
   readOnlyForRoleIds?: string[];
   /** Só quando `type === "voice"`: ids de quem está conectado agora. */
   voiceParticipantIds?: string[];
+  /**
+   * Só quando `type === "voice"`: quantos estão conectados. Pode ser maior que a lista acima —
+   * a ocupação de §17.6 traz a contagem e só as cinco primeiras chaves.
+   */
+  voiceParticipantCount?: number;
   /** §6.6 — quem transmite áudio; default `free` quando o log não carrega. */
   speechMode: SpeechMode;
   /** §6.6 — duração do turno no modo fila (30–3600 s); default 300. */
   queueTurnSeconds: number;
+  /** §6.6 (B38) — limite de participantes escolhido por quem administra; ausente = sem limite. */
+  maxParticipants?: number;
 }
 
 export interface Member {

@@ -147,6 +147,11 @@ export type Channel = {
   speechMode: number;
   /** §6.6 (R-29): presente só quando o log o carrega; quem lê aplica o default de §6.6. */
   queueTurnSeconds?: number;
+  /**
+   * §6.6 (emenda de 2026-12-01, B38): limite de participantes escolhido por quem administra.
+   * Ausente = sem limite. Só canal de voz; quem aplica é o host no `voiceJoin` (§17.4).
+   */
+  maxParticipants?: number;
   deletedAt?: number;
 };
 

@@ -225,11 +225,14 @@ export function canal(communityId: string, categoryId: string, ch: ChannelDto): 
     ...(ch.readOnlyForRoleIds !== undefined && ch.readOnlyForRoleIds.length > 0
       ? { readOnlyForRoleIds: [...ch.readOnlyForRoleIds] }
       : {}),
-    ...(ch.voice !== undefined ? { voiceParticipantIds: ch.voice.first.map((u) => u.key) } : {}),
+    ...(ch.voice !== undefined
+      ? { voiceParticipantIds: ch.voice.first.map((u) => u.key), voiceParticipantCount: ch.voice.count }
+      : {}),
     // §6.6 (emenda de 2026-08-28) — o núcleo já devolve com os defaults aplicados; a
     // conversão do número para o rótulo é a única tradução que cabe aqui.
     speechMode: modoDeFala(ch.speechMode),
     queueTurnSeconds: ch.queueTurnSeconds,
+    ...(ch.maxParticipants !== undefined ? { maxParticipants: ch.maxParticipants } : {}),
   };
 }
 

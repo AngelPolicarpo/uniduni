@@ -9,6 +9,7 @@ import { ProfilePopover } from "../../features/members/ProfilePopover";
 import { useContextMenu } from "./useContextMenu";
 import {
   useIsInVoiceChannel,
+  useVoiceChannelCount,
   useVoiceChannelParticipantIds,
 } from "../../store/voiceStore";
 import type { Channel } from "../../domain/types";
@@ -78,6 +79,10 @@ export function ChannelListItem({
   // A ocupação vem do núcleo; a chamada em curso sobrepõe, senão a lista não
   // mostraria a identidade local depois que ela entra.
   const participantIds = useVoiceChannelParticipantIds(channel);
+  const ocupacao = useVoiceChannelCount(channel);
+  // §17.6 — a ocupação traz só as cinco primeiras chaves; o resto é número, não nome.
+  const alemDaLista = isVoice ? Math.max(0, ocupacao - participantIds.length) : 0;
+  const limite = isVoice ? channel.maxParticipants : undefined;
   const inThisCall = useIsInVoiceChannel(channel.id);
   // Silenciado perde o destaque de não-lido, nunca a menção (§6).
   const unread = channel.unreadCount > 0 && !channel.muted;
@@ -125,6 +130,22 @@ export function ChannelListItem({
 
         {isVoice && participantIds.length > 0 && (
           <Badge tone="live">AO VIVO</Badge>
+        )}
+
+        {/*
+          §6.6 (emenda de 2026-12-01, B38) — o limite que quem administra escolheu. Pode
+          passar dele ("12/10"): baixar o limite não tira ninguém (§17.4).
+        */}
+        {limite !== undefined && (
+          <span
+            className={cn(
+              "text-meta tabular-nums",
+              ocupacao >= limite ? "text-feedback-warning" : "text-text-tertiary",
+            )}
+            aria-label={`${ocupacao} de ${limite} participantes${ocupacao >= limite ? ", cheio" : ""}`}
+          >
+            {ocupacao}/{limite}
+          </span>
         )}
 
         {channel.pendingMentions > 0 && (
@@ -280,6 +301,11 @@ export function ChannelListItem({
               </li>
             );
           })}
+          {alemDaLista > 0 && (
+            <li className="flex h-7 items-center pr-2 pl-8 text-meta text-text-tertiary">
+              {alemDaLista === 1 ? "e mais 1 pessoa" : `e mais ${alemDaLista} pessoas`}
+            </li>
+          )}
         </ul>
       )}
 

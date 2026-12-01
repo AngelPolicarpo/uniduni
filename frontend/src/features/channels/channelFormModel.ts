@@ -13,6 +13,14 @@ export const TOPIC_MAX = 120;
 export const QUEUE_TURN_MIN = 30;
 export const QUEUE_TURN_MAX = 3600;
 
+/**
+ * §8.6 (emenda de 2026-12-01, B38) — faixa do limite de participantes. O teto é o de
+ * representação (`u16`), não uma recomendação: a capacidade da malha de voz não foi medida
+ * (§17.6, `BENCHMARK REQUIRED`), e por isso o formulário não sugere número nenhum.
+ */
+export const MAX_PARTICIPANTS_MIN = 1;
+export const MAX_PARTICIPANTS_MAX = 65_535;
+
 /** Opção final do select de categoria, que abre o campo de nome inline. */
 export const NEW_CATEGORY = "__new__";
 
@@ -29,12 +37,15 @@ export interface ChannelFormValue {
   speechMode: SpeechMode;
   /** §6.6 — duração do turno no modo fila, em segundos (30–3600). */
   queueTurnSeconds: number;
+  /** §6.6 (B38) — só em canal de voz; o texto digitado, vazio = sem limite. */
+  maxParticipants: string;
 }
 
 export interface ChannelFormErrors {
   name?: string;
   category?: string;
   queueTurnSeconds?: string;
+  maxParticipants?: string;
   readOnly?: string;
 }
 
@@ -76,6 +87,9 @@ export function validateChannelForm(
       errors.queueTurnSeconds = `O turno vai de ${QUEUE_TURN_MIN} a ${QUEUE_TURN_MAX} segundos.`;
   }
 
+  if (value.type === "voice" && limiteDoFormulario(value.maxParticipants) === undefined)
+    errors.maxParticipants = "Use um número inteiro a partir de 1, ou deixe vazio para não ter limite.";
+
   if (value.readOnly && value.canPostRoleIds.length === 0) {
     errors.readOnly = "Selecione ao menos um cargo com permissão para postar.";
   }
@@ -102,6 +116,23 @@ export function sameRoleIds(a: readonly string[], b: readonly string[]): boolean
   if (a.length !== b.length) return false;
   const conjunto = new Set(b);
   return a.every((id) => conjunto.has(id));
+}
+
+/**
+ * §6.6 (B38) — o limite que o campo diz: `null` é "sem limite" (campo vazio), o número é o
+ * limite, e `undefined` é entrada inválida.
+ */
+export function limiteDoFormulario(raw: string): number | null | undefined {
+  const t = raw.trim();
+  if (t === "") return null;
+  if (!/^\d+$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= MAX_PARTICIPANTS_MIN && n <= MAX_PARTICIPANTS_MAX ? n : undefined;
+}
+
+/** Algum erro que impede salvar. */
+export function temErro(e: ChannelFormErrors): boolean {
+  return Boolean(e.name || e.category || e.queueTurnSeconds || e.maxParticipants || e.readOnly);
 }
 
 /** Número de §6.6 que o formulário envia ao núcleo. */

@@ -31,6 +31,8 @@ import {
   roleIdsExcluding,
   sameRoleIds,
   speechModeNumber,
+  limiteDoFormulario,
+  temErro,
   validateChannelForm,
 } from "./channelFormModel";
 import type { ChannelFormErrors, ChannelFormValue } from "./channelFormModel";
@@ -102,6 +104,7 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
     canPostRoleIds: moderatorRoleIds(roles),
     speechMode: "free",
     queueTurnSeconds: QUEUE_TURN_DEFAULT,
+    maxParticipants: "",
   }));
   const [errors, setErrors] = useState<ChannelFormErrors>({});
   const [creating, setCreating] = useState(false);
@@ -119,6 +122,8 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
       setErrors((current) => ({ ...current, name: undefined }));
     if (next.queueTurnSeconds !== undefined && errors.queueTurnSeconds)
       setErrors((current) => ({ ...current, queueTurnSeconds: undefined }));
+    if (next.maxParticipants !== undefined && errors.maxParticipants)
+      setErrors((current) => ({ ...current, maxParticipants: undefined }));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -126,10 +131,11 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
     if (creating) return;
 
     const found = validateChannelForm(value, takenNames);
-    if (found.name || found.category || found.queueTurnSeconds || found.readOnly) {
+    if (temErro(found)) {
       setErrors(found);
       return;
     }
+    const limite = limiteDoFormulario(value.maxParticipants);
 
     setCreating(true);
     setRecusa(null);
@@ -168,6 +174,8 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
               ...(value.speechMode === "queue"
                 ? { queueTurnSeconds: value.queueTurnSeconds }
                 : {}),
+              // §6.6 (B38) — ausente é "sem limite"; o número só viaja quando há.
+              ...(typeof limite === "number" ? { maxParticipants: limite } : {}),
             }
           : {}),
       });
@@ -302,6 +310,7 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
     canPostRoleIds: roleIdsExcluding(roles, readOnlyIds),
     speechMode: channel.speechMode,
     queueTurnSeconds: channel.queueTurnSeconds,
+    maxParticipants: channel.maxParticipants === undefined ? "" : String(channel.maxParticipants),
   }));
   const [errors, setErrors] = useState<ChannelFormErrors>({});
   const [salvando, setSalvando] = useState(false);
@@ -334,8 +343,14 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
     value.type === "voice" &&
     value.speechMode === "queue" &&
     value.queueTurnSeconds !== channel.queueTurnSeconds;
+  // §6.6 (B38) — `null` é "sem limite", e é assim que o `update` o tira.
+  const limiteNovo = limiteDoFormulario(value.maxParticipants);
+  const mudouLimite =
+    value.type === "voice" &&
+    limiteNovo !== undefined &&
+    limiteNovo !== (channel.maxParticipants ?? null);
   const sujo =
-    mudouNome || mudouTopico || mudouReadOnly || mudouCategoria || mudouModo || mudouTurno;
+    mudouNome || mudouTopico || mudouReadOnly || mudouCategoria || mudouModo || mudouTurno || mudouLimite;
 
   function patch(next: Partial<ChannelFormValue>) {
     const merged = { ...value, ...next };
@@ -356,12 +371,12 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
     if (salvando || !sujo) return;
     const found = validateChannelForm(value, takenNames);
     setErrors(found);
-    if (found.name || found.category || found.queueTurnSeconds || found.readOnly) return;
+    if (temErro(found)) return;
 
     setSalvando(true);
     setRecusa(null);
     try {
-      if (mudouNome || mudouTopico || mudouReadOnly || mudouModo || mudouTurno) {
+      if (mudouNome || mudouTopico || mudouReadOnly || mudouModo || mudouTurno || mudouLimite) {
         await api.channelUpdate({
           communityId: community.id,
           channelId: channel.id,
@@ -370,6 +385,7 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
           ...(mudouReadOnly ? { readOnlyForRoleIds: alvoReadOnly } : {}),
           ...(mudouModo ? { speechMode: speechModeNumber(value.speechMode) } : {}),
           ...(mudouTurno ? { queueTurnSeconds: value.queueTurnSeconds } : {}),
+          ...(mudouLimite ? { maxParticipants: limiteNovo } : {}),
         });
       }
       if (mudouCategoria) {

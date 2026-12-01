@@ -14,7 +14,7 @@
 //      (§11.7 motivo `channel-deleted`), fora do alcance de qualquer módulo de camada.
 
 import { entityId } from '../l1/idgen/index.ts';
-import { CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE, checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isSpeechMode } from '../l1/fold/index.ts';
+import { CHANNEL_MAX_PARTICIPANTS_MAX, CHANNEL_MAX_PARTICIPANTS_MIN, CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE, checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isSpeechMode } from '../l1/fold/index.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { OpenCommunity } from './boot.ts';
@@ -121,9 +121,14 @@ function idDerivado(t: 'channel' | 'category', communityId: string, author: Buff
 
 // ─── Canais (§15.4 "Canais e categorias", todas ⏱) ──────────────────────────────────────
 
+/** §8.6 (B38) — inteiro dentro da faixa de representação de `maxParticipants`. */
+function limiteValido(n: number): boolean {
+  return Number.isInteger(n) && n >= CHANNEL_MAX_PARTICIPANTS_MIN && n <= CHANNEL_MAX_PARTICIPANTS_MAX;
+}
+
 export async function channelCreate(
   deps: StructureDeps,
-  a: { communityId: string; categoryId: string; type: number; name: string; topic?: string; readOnlyForRoleIds?: readonly string[]; speechMode?: number; queueTurnSeconds?: number; afterChannelId?: string },
+  a: { communityId: string; categoryId: string; type: number; name: string; topic?: string; readOnlyForRoleIds?: readonly string[]; speechMode?: number; queueTurnSeconds?: number; maxParticipants?: number; afterChannelId?: string },
 ): Promise<{ ok: true; channelId: string; seq: number; rank?: string } | StructureError> {
   const aberta = abrir(deps, a.communityId, 'manage_channels');
   if (ehErro(aberta)) return aberta;
@@ -141,6 +146,11 @@ export async function channelCreate(
   if (a.queueTurnSeconds !== undefined && (a.speechMode ?? SPEECH_MODE.free) !== SPEECH_MODE.queue) {
     return { ok: false, code: 'E_VALIDATION', field: 'queueTurnSeconds' };
   }
+  // §6.6 (B38) — o `fold` ignora o que não faz sentido em vez de recusar (extensão de §7.2
+  // regra 1); quem barra o cliente honesto é esta fronteira.
+  if (a.maxParticipants !== undefined && (a.type !== CHANNEL_TYPE.voice || !limiteValido(a.maxParticipants))) {
+    return { ok: false, code: 'E_VALIDATION', field: 'maxParticipants' };
+  }
   const cat = c.projector.ds.categories.get(a.categoryId);
   if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
 
@@ -154,6 +164,7 @@ export async function channelCreate(
   if (a.topic !== undefined) payload['topic'] = a.topic;
   if (a.speechMode !== undefined) payload['speechMode'] = a.speechMode;
   if (a.queueTurnSeconds !== undefined) payload['queueTurnSeconds'] = a.queueTurnSeconds;
+  if (a.maxParticipants !== undefined) payload['maxParticipants'] = a.maxParticipants;
 
   const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'channel.create', payload });
   if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
@@ -166,13 +177,13 @@ export async function channelCreate(
 
 export async function channelUpdate(
   deps: StructureDeps,
-  a: { communityId: string; channelId: string; name?: string; topic?: string; readOnlyForRoleIds?: readonly string[]; speechMode?: number; queueTurnSeconds?: number },
+  a: { communityId: string; channelId: string; name?: string; topic?: string; readOnlyForRoleIds?: readonly string[]; speechMode?: number; queueTurnSeconds?: number; maxParticipants?: number | null },
 ): Promise<{ ok: true; seq: number } | StructureError> {
   const aberta = abrir(deps, a.communityId, 'manage_channels');
   if (ehErro(aberta)) return aberta;
   const ch = aberta.c.projector.ds.channels.get(a.channelId);
   if (ch === undefined || ch.deletedAt !== undefined) return { ok: false, code: 'E_CHANNEL_NOT_FOUND' };
-  if (a.name === undefined && a.topic === undefined && a.readOnlyForRoleIds === undefined && a.speechMode === undefined && a.queueTurnSeconds === undefined) {
+  if (a.name === undefined && a.topic === undefined && a.readOnlyForRoleIds === undefined && a.speechMode === undefined && a.queueTurnSeconds === undefined && a.maxParticipants === undefined) {
     return { ok: false, code: 'E_VALIDATION' };
   }
   if (a.name !== undefined) {
@@ -193,12 +204,18 @@ export async function channelUpdate(
       return { ok: false, code: 'E_VALIDATION', field: 'queueTurnSeconds' };
     }
   }
+  // §6.6 (B38) — `null` remove o limite (no fio, `0`); um número o define.
+  if (a.maxParticipants !== undefined) {
+    if (ch.type !== CHANNEL_TYPE.voice) return { ok: false, code: 'E_VALIDATION', field: 'maxParticipants' };
+    if (a.maxParticipants !== null && !limiteValido(a.maxParticipants)) return { ok: false, code: 'E_VALIDATION', field: 'maxParticipants' };
+  }
   const payload: Record<string, unknown> = { channelId: a.channelId };
   if (a.name !== undefined) payload['name'] = a.name;
   if (a.topic !== undefined) payload['topic'] = a.topic;
   if (a.readOnlyForRoleIds !== undefined) payload['readOnlyForRoleIds'] = [...a.readOnlyForRoleIds];
   if (a.speechMode !== undefined) payload['speechMode'] = a.speechMode;
   if (a.queueTurnSeconds !== undefined) payload['queueTurnSeconds'] = a.queueTurnSeconds;
+  if (a.maxParticipants !== undefined) payload['maxParticipants'] = a.maxParticipants ?? 0;
   const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'channel.update', payload });
   return r.ok ? { ok: true, seq: r.seq } : { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
 }

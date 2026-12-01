@@ -148,6 +148,15 @@ export const QUEUE_TURN_MIN_SECONDS = 30;
 export const QUEUE_TURN_MAX_SECONDS = 3600;
 
 /**
+ * §8.6 (emenda de 2026-12-01, B38): faixa de `Channel.maxParticipants`. O teto é o de
+ * **representação** — o campo viaja como `u16` —, não uma recomendação de capacidade: a da
+ * malha de voz continua `BENCHMARK REQUIRED` (§17.6), e quem escolhe o número é quem
+ * administra. `0` não é limite: no `channel.update` ele REMOVE o limite (§6.6).
+ */
+export const CHANNEL_MAX_PARTICIPANTS_MIN = 1;
+export const CHANNEL_MAX_PARTICIPANTS_MAX = 65_535;
+
+/**
  * §6.4.2 (fecha `HOLE-10`): `RoleColor` é `0..6`; `avatarColor`/`iconColor` são `0..7`,
  * porque `accent` (7) é a cor do próprio app e não é atribuível a cargo.
  *

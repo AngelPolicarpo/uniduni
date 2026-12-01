@@ -540,6 +540,35 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
     }
   });
 
+  it('§6.6/§15.4 (B38) — limite do canal de voz: valida na fronteira, grava e volta na estrutura', async () => {
+    const r = await rig('limite-canal');
+    try {
+      const { communityId } = await r.comunidadeNova();
+      const categoria = (await r.estrutura(communityId)).categories[0]!;
+      const criar = (extra: Record<string, unknown>) =>
+        r.request('channel.create', { communityId, categoryId: categoria.id, type: CHANNEL_TYPE.voice, name: 'sala', ...extra });
+      // A fronteira barra o que o `fold` só ignoraria (§6.6: o fold nunca recusa pelo campo).
+      for (const ruim of [0, -1, 1.5, 65_536]) {
+        const x = await criar({ maxParticipants: ruim });
+        assert.equal(x.code, 'E_VALIDATION', `aceitou ${ruim}`);
+        assert.equal(x.field, 'maxParticipants');
+      }
+      const texto = await r.request('channel.create', { communityId, categoryId: categoria.id, type: CHANNEL_TYPE.text, name: 'mural', maxParticipants: 3 });
+      assert.equal(texto.field, 'maxParticipants', 'limite é só de canal de voz');
+
+      const voz = (await r.enviar(communityId, 'channel.create', { categoryId: categoria.id, type: CHANNEL_TYPE.voice, name: 'sala', maxParticipants: 4 }))['channelId'] as string;
+      const canal = async () => (await r.estrutura(communityId)).categories.flatMap((c) => c.channels).find((c) => c.id === voz) as Record<string, unknown>;
+      assert.equal((await canal())['maxParticipants'], 4);
+
+      await r.enviar(communityId, 'channel.update', { channelId: voz, maxParticipants: 10 });
+      assert.equal((await canal())['maxParticipants'], 10);
+      await r.enviar(communityId, 'channel.update', { channelId: voz, maxParticipants: null });
+      assert.equal('maxParticipants' in (await canal()), false, '`null` tira o limite');
+    } finally {
+      await r.close();
+    }
+  });
+
   it('§25.6/U-22 — 3.1 → Rede conta só o ACK desmentido que continua fora do histórico', async () => {
     const r = await rig('integridade');
     try {

@@ -53,8 +53,10 @@ import {
  * versão 6 a remoção nunca subtraiu termo nenhum, então o índice guarda o texto de toda
  * mensagem já deletada, oculta por ban ou órfã, além do conteúdo pré-edição de toda mensagem
  * editada. Reprojetar do zero é o único jeito de o índice voltar a casar com `messages`.
+ * `8` — `channels` ganha `max_participants` (emenda de 2026-12-01, §6.6, B38). Mesmo caso
+ * da versão 5: coluna nova, e um `ds_snapshot` anterior carrega `Channel` sem o campo.
  */
-export const VIEW_SCHEMA_VERSION = '7';
+export const VIEW_SCHEMA_VERSION = '8';
 
 /** O PRAGMA `synchronous` é por conexão, não por tabela — é a razão de dois bancos (§10.4). */
 const PRAGMAS = [

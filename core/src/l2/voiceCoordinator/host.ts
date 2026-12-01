@@ -27,6 +27,8 @@ import { issueTurnCredential, type TurnCredential } from '../communityHost/stunT
 import { permissionFromNumber, type Permission } from '../../l1/permissions/index.ts';
 
 export const VOICE_SPEAK: Permission = 'voice_speak';
+/** §17.4 (emenda de 2026-12-01, B38) — quem passa do limite do canal: quem pode mudá-lo. */
+const MANAGE_CHANNELS: Permission = 'manage_channels';
 
 /**
  * Varredura de permissão efetiva de um membro sobre o recorte da porta (§9.1). Exportada
@@ -62,7 +64,13 @@ export interface VoiceStatePort {
   readonly community: { readonly exists: boolean; readonly endedAt?: number };
   readonly channels: ReadonlyMap<
     Id,
-    { readonly type: number; readonly deletedAt?: number; readonly speechMode: number }
+    {
+      readonly type: number;
+      readonly deletedAt?: number;
+      readonly speechMode: number;
+      /** §6.6 (emenda de 2026-12-01, B38) — ausente = sem limite. */
+      readonly maxParticipants?: number;
+    }
   >;
   readonly members: ReadonlyMap<
     KeyHex,
@@ -190,6 +198,7 @@ export type VoiceErrorCode =
   | 'E_BANNED'
   | 'E_TIMED_OUT'
   | 'E_PERMISSION_DENIED'
+  | 'E_CHANNEL_FULL'
   | 'E_SESSION_GONE'
   | 'E_TICKET_DENIED';
 
@@ -384,6 +393,20 @@ export class VoiceHostSessions {
     let session = this.#sessions.get(args.channelId);
     if (session !== undefined && session.participants.has(args.memberKeyHex)) {
       return this.#joinResult(session, args.memberKeyHex);
+    }
+    // §17.4 (emenda de 2026-12-01, B38) — o limite que quem administra escolheu (§6.6). Ele
+    // só barra ENTRADA: quem já está na sessão voltou na linha acima — é por lá que passa a
+    // renovação de tickets e credencial —, e baixar o limite não tira ninguém; a sala fica
+    // acima dele até esvaziar. Vem ANTES de sair da chamada anterior: recusado aqui, quem
+    // pediu continua onde estava. `manage_channels` passa, porque poderia subir o limite.
+    const limite = channel.maxParticipants;
+    if (
+      limite !== undefined &&
+      session !== undefined &&
+      session.participants.size >= limite &&
+      !memberHasPermission(state, args.memberKeyHex, MANAGE_CHANNELS)
+    ) {
+      return { ok: false, code: 'E_CHANNEL_FULL' };
     }
     if (session === undefined) {
       session = {

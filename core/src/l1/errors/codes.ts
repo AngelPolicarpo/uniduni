@@ -75,6 +75,7 @@ export const ERROR_CATALOG = {
   E_NOT_FOUND:                    { class: 'state', http: 404, retry: 'no', message: "not found" },
   E_CHANNEL_NOT_FOUND:            { class: 'state', http: 404, retry: 'no', message: "channel is gone" },
   E_CHANNEL_NOT_VOICE:            { class: 'state', http: 409, retry: 'no', message: "wrong channel type for voice" },
+  E_CHANNEL_FULL:                 { class: 'state', http: 409, retry: 'no', message: "voice channel is at the participant limit set for it" },
   E_CATEGORY_NOT_FOUND:           { class: 'state', http: 404, retry: 'no', message: "category not found" },
   E_MESSAGE_DELETED:              { class: 'state', http: 409, retry: 'no', message: "message was deleted" },
   E_COMMUNITY_ENDED:              { class: 'state', http: 410, retry: 'no', message: "community has ended" },

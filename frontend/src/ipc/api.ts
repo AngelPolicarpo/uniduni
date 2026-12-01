@@ -505,6 +505,8 @@ export const api = {
     readOnlyForRoleIds?: string[];
     speechMode?: number;
     queueTurnSeconds?: number;
+    /** §6.6 (B38) — limite de participantes; ausente = sem limite. */
+    maxParticipants?: number;
     afterChannelId?: string;
   }) => req<{ channelId: string; seq: number; rank?: string }>("channel.create", arg, TIMEOUT_HOST_MS),
 
@@ -516,6 +518,8 @@ export const api = {
     readOnlyForRoleIds?: string[];
     speechMode?: number;
     queueTurnSeconds?: number;
+    /** §6.6 (B38) — `null` tira o limite. */
+    maxParticipants?: number | null;
   }) => req<{ seq: number }>("channel.update", arg, TIMEOUT_HOST_MS),
 
   channelMove: (arg: { communityId: string; channelId: string; categoryId: string; afterChannelId?: string }) =>

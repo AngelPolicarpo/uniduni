@@ -952,6 +952,21 @@ function checkSpeechMode(
   return null;
 }
 
+/**
+ * §6.6 (emenda de 2026-12-01, B38) — o limite de participantes que o registro deixa no canal.
+ * **Nunca recusa.** O campo é extensão de §7.2 regra 1: um binário anterior a ela lê o mesmo
+ * registro sem o campo e o aplica, então recusar aqui por causa dele faria as duas versões
+ * decidirem diferente sobre o mesmo log. O que não faz sentido — limite em canal de texto, `0`
+ * na criação — é ignorado; quem escreve honestamente já foi barrado antes, em §15.4.
+ *
+ * Devolve `undefined` para "não mexe", `null` para "remove" e o número para "fica este".
+ */
+function limiteDoCanal(tipo: number, valor: number | undefined, naCriacao: boolean): number | null | undefined {
+  if (valor === undefined || tipo !== CHANNEL_TYPE.voice) return undefined;
+  if (valor === 0) return naCriacao ? undefined : null;
+  return valor;
+}
+
 function channelScope(ctx: KindCtx, categoryId: string): { id: string; rank: string }[] {
   const out: { id: string; rank: string }[] = [];
   for (const [id, ch] of ctx.draft.state.channels) {
@@ -992,6 +1007,7 @@ const channelCreate: Handler<'channel.create'> = (ctx, p) => {
 
   const id = newId(ctx, 'channel');
   if (ctx.draft.state.channels.has(id)) return rj('E_ID_COLLISION');
+  const limite = limiteDoCanal(p.type, p.maxParticipants, true);
   const canal: Channel = {
     categoryId: p.categoryId,
     type: p.type,
@@ -1000,6 +1016,7 @@ const channelCreate: Handler<'channel.create'> = (ctx, p) => {
     readOnlyForRoleIds: ro,
     speechMode: p.speechMode ?? SPEECH_MODE.free,
     ...(p.queueTurnSeconds !== undefined ? { queueTurnSeconds: p.queueTurnSeconds } : {}),
+    ...(typeof limite === 'number' ? { maxParticipants: limite } : {}),
     ...(p.topic !== undefined ? { topic: tp.value } : {}),
   };
   ctx.draft.channels().set(id, canal);
@@ -1018,6 +1035,7 @@ const channelCreate: Handler<'channel.create'> = (ctx, p) => {
       read_only_role_ids: jsonIds(ro),
       speech_mode: p.speechMode ?? SPEECH_MODE.free,
       queue_turn_seconds: p.queueTurnSeconds === undefined ? null : p.queueTurnSeconds,
+      max_participants: typeof limite === 'number' ? limite : null,
       deleted_at: null,
     },
   });
@@ -1080,6 +1098,14 @@ const channelUpdate: Handler<'channel.update'> = (ctx, p) => {
   if (p.queueTurnSeconds !== undefined) {
     c.queueTurnSeconds = p.queueTurnSeconds;
     fields['queue_turn_seconds'] = p.queueTurnSeconds;
+  }
+  const limite = limiteDoCanal(c.type, p.maxParticipants, false);
+  if (limite === null) {
+    delete c.maxParticipants;
+    fields['max_participants'] = null;
+  } else if (limite !== undefined) {
+    c.maxParticipants = limite;
+    fields['max_participants'] = limite;
   }
   ctx.effects.push({ t: 'patch', table: 'channels', key: [p.channelId], fields });
   structureChanged(ctx);
