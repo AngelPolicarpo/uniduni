@@ -199,6 +199,7 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["settings.setDevice", () => api.settingsSetDevice({ kind: "microphone", deviceId: "dev" })],
   ["settings.setVolume", () => api.settingsSetVolume({ kind: "input", value: 80 })],
   ["settings.setNotifications", () => api.settingsSetNotifications({ enabled: true })],
+  ["settings.setThirdPartyStun", () => api.settingsSetThirdPartyStun({ enabled: true })],
   ["community.create", () => api.communityCreate({ name: "Nova", iconColor: 1 })],
   ["community.update", () => api.communityUpdate({ communityId: COMUNIDADE, name: "N", iconColor: 2 })],
   ["community.activate", () => api.communityActivate(COMUNIDADE)],

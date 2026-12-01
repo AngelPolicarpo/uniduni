@@ -70,6 +70,7 @@ import {
   type RemocaoDeps,
 } from './removido.ts';
 import { sondarStun } from './relayPort.ts';
+import { consultados, stunDeTerceiros } from './stunDeTerceiros.ts';
 import { resolveConfig } from '../l0/config/index.ts';
 import { classificarNat, Diagnostics } from '../l2/diagnostics/index.ts';
 import { BlobManager } from '../l2/blobs/index.ts';
@@ -134,6 +135,7 @@ import {
   settingsSetDevice,
   settingsSetNotifications,
   settingsSetParticipantVolume,
+  settingsSetThirdPartyStun,
   settingsSetVolume,
   threadMarkRead,
   type PreferencesDeps,
@@ -240,6 +242,13 @@ export type BootDeps = {
   identityProfile?(): { readonly displayName: string; readonly avatarColor: number } | null;
   /** §24.3 — depende de sonda de NAT/STUN, que é transporte; chega pronto. */
   readonly diagnostics?: Diagnostics;
+  /**
+   * §25.5/U-21 — as chaves de rede que o SHELL sabe estarem fora do default:
+   * `P2P_BOOTSTRAP` (é ele quem lê o bootstrap) e `P2P_DATA_DIR` (é ele quem sabe se a raiz
+   * veio de `--user-data-dir`). `P2P_STUN_SERVERS` o núcleo julga sozinho
+   * (`stunDeTerceiros.ts`). Ausente = o shell não declarou nada fora do default.
+   */
+  readonly redeForaDoPadrao?: readonly string[];
   /**
    * §15.4 "Identidade e app" — o `IdentityManager` desta instalação. Presente, os comandos
    * `identity.*` e a transição `awaiting-identity → ready` (§3.3) existem; ausente, o
@@ -643,7 +652,12 @@ export class CoreRuntime {
     if (this.#mediaHost !== null) return this.#mediaHost;
     const tap = this.#deps.swarm.backend?.mediaSocket?.() ?? null;
     if (tap === null) return null;
-    const media = new MediaHost(tap, 'comunidade');
+    // §17.2 (emenda de 2026-12-01, B29) — a lista é lida a cada uso: a chave da aba Rede
+    // vale a partir da próxima chamada, sem reiniciar o processo.
+    const manifest = this.#deps.manifest;
+    const media = new MediaHost(tap, 'comunidade', {
+      stunDeTerceiros: () => consultados(stunDeTerceiros((k) => manifest.devicePref(k))),
+    });
     this.#mediaHost = media;
     // §17.3 (B27) — a perna do transporte da ponte par→endereço. O transporte pode já ter
     // anexado (comunidade que nasce depois do boot) ou ainda não; `onTransport` resolve os
@@ -2581,7 +2595,9 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         probe: async () => {
           const tap = deps.swarm.backend?.mediaSocket?.() ?? null;
           if (tap === null) return false;
-          return sondarStun(tap, resolveConfig().stunServers);
+          // A lista EFETIVA (§17.2, emenda de 2026-12-01): com a chave da aba Rede desligada
+          // o diagnóstico também não contata o terceiro — senão a chave mentiria.
+          return sondarStun(tap, consultados(stunDeTerceiros((k) => deps.manifest.devicePref(k))));
         },
       },
       // Fato da instalação (§17.3/§17.7): há caminho relayado servível daqui? Hoje é o TURN
@@ -3025,6 +3041,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     reads: queryReadPorts({
       view: deps.view,
       manifest: deps.manifest,
+      redeForaDoPadrao: deps.redeForaDoPadrao ?? [],
       stateFor,
       selfKeyHex,
       now,
@@ -3117,6 +3134,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       settingsSetVolume: (a) => settingsSetVolume(depsPreferencias, a),
       settingsSetParticipantVolume: (a) => settingsSetParticipantVolume(depsPreferencias, a),
       settingsSetNotifications: (a) => settingsSetNotifications(depsPreferencias, a),
+      settingsSetThirdPartyStun: (a) => settingsSetThirdPartyStun(depsPreferencias, a),
     },
     communityQuery: queryCommunityPort({
       stateFor,

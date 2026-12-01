@@ -13,8 +13,10 @@ export const DEFAULT_CONFIG = {
    * §80 mostrou que, sem endereço público, chamada entre provedores diferentes simplesmente
    * não acontece, e um produto de voz que só funciona na mesma rede não é um produto de voz.
    *
-   * O do host continua vindo PRIMEIRO (`composition/media.ts`): quando ele resolve, este
-   * nem é consultado. E desligar continua possível — `P2P_STUN_SERVERS=""`.
+   * O do host continua vindo PRIMEIRO, e é a coleta em duas fases do renderer (§99.13) que
+   * faz "quando ele resolve, este nem é consultado" ser verdade. Desligar é possível pela
+   * chave da aba Rede (emenda de 2026-12-01, B29) e por `P2P_STUN_SERVERS=""`, que vence a
+   * chave — quem resolve as três origens é `composition/stunDeTerceiros.ts`.
    */
   stunServers: ['stun:stun.l.google.com:19302'] as readonly string[],
   ipcSubWindow: 256,
@@ -90,7 +92,12 @@ export type AppConfig = {
    * (medido em §80). Um STUN na internet aberta quebra esse círculo.
    *
    * Vazio = ninguém é contatado. Quem liga aceita que aquele servidor veja o IP de quem
-   * entra em chamada, e a tela precisa dizer isso (§17.2: "com aviso").
+   * entra em chamada, e a tela precisa dizer isso (§17.2: "com aviso" — o aviso mora ao lado
+   * da chave, na aba Rede).
+   *
+   * Este campo é só o que o AMBIENTE e o default dizem. A lista que o núcleo usa de fato
+   * também ouve a escolha da pessoa (`local_device_pref.thirdPartyStun`, §6.15), e quem a
+   * compõe é `composition/stunDeTerceiros.ts`: ler só daqui ignoraria a chave da tela.
    */
   readonly stunServers: readonly string[];
 };
@@ -102,6 +109,17 @@ function lerStunServers(bruto: string | undefined): readonly string[] {
     .split(',')
     .map((x) => x.trim())
     .filter((x) => /^stuns?:[^\s]+$/i.test(x));
+}
+
+/**
+ * §17.2/§25.5 — a lista que o AMBIENTE impõe, ou `undefined` quando `P2P_STUN_SERVERS` não
+ * está definida. A distinção é a mesma da guarda 2 de §17.2: "definida e vazia" é o
+ * desligamento explícito, e "não definida" devolve a palavra a quem vem depois — a escolha
+ * da pessoa na tela (emenda de 2026-12-01, B29) e, sem ela, o default.
+ */
+export function stunServersDoAmbiente(): readonly string[] | undefined {
+  const bruto = process.env['P2P_STUN_SERVERS'];
+  return bruto === undefined ? undefined : lerStunServers(bruto);
 }
 
 export function resolveConfig(
@@ -164,10 +182,7 @@ export function resolveConfig(
     // `P2P_STUN_SERVERS=""` é opt-out EXPLÍCITO e precisa vencer o default. Por isso a
     // checagem é `!== undefined` e não pelo tamanho da lista: "definida e vazia" e "não
     // definida" são intenções diferentes, e confundi-las tornaria o padrão indesligável.
-    stunServers:
-      process.env['P2P_STUN_SERVERS'] !== undefined
-        ? lerStunServers(process.env['P2P_STUN_SERVERS'])
-        : (overrides.stunServers ?? DEFAULT_CONFIG.stunServers),
+    stunServers: stunServersDoAmbiente() ?? overrides.stunServers ?? DEFAULT_CONFIG.stunServers,
     p2pBuildChannel: channel === 'dev' ? 'dev' : 'prod',
     ipcSubWindow: overrides.ipcSubWindow ?? DEFAULT_CONFIG.ipcSubWindow,
     ipcStaleMs: overrides.ipcStaleMs ?? DEFAULT_CONFIG.ipcStaleMs,

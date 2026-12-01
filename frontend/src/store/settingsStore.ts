@@ -2,12 +2,14 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 /**
- * Configurações de conta (§10, 3.1) — dispositivos, notificações e o
- * diagnóstico de rede.
+ * Configurações de conta (§10, 3.1) — dispositivos, notificações e rede.
  *
  * Dispositivos e notificações são preferência de quem usa: persistem. O
  * diagnóstico de rede não — é uma medição do agora, como toda saúde de
- * conexão nesta spec (§12).
+ * conexão nesta spec (§12). A chave do STUN de terceiro e o indicador de
+ * configuração não padrão também não persistem aqui: quem decide o valor
+ * efetivo é o núcleo (o ambiente vence a chave), e `query.preferences` é a
+ * fonte deles.
  */
 
 /** §10, 3.1 — "Tudo" / "Só menções" / "Nada" por comunidade. */
@@ -26,17 +28,41 @@ export const NOTIFICATION_LABEL: Record<NotificationLevel, string> = {
  * o que se persistia era um id inexistente. Quem enumera de verdade é `live/dispositivos.ts`.
  */
 
-/** §10, 3.1 — os dois desfechos que o diagnóstico de rede pode dar. */
-export type NatType = "moderate" | "cgnat";
+/**
+ * §10, 3.1 — os três nomes que `diag.run` devolve (`backend-v2.md` §15.4, §24.3).
+ * Até 2026-12-01 a tela conhecia dois e os sorteava: o tipo nascia "moderado" e os
+ * peers, um número aleatório entre 8 e 19 a cada clique, sem pergunta nenhuma ao núcleo.
+ */
+export type NatType = "open" | "moderate" | "cgnat";
 
 export const NAT_LABEL: Record<NatType, string> = {
+  open: "Sem NAT restritivo — outros pares alcançam este dispositivo diretamente",
   moderate: "NAT moderado — conexão direta funciona na maioria dos casos",
   cgnat:
     "CGNAT detectado — você pode ter dificuldade para retransmitir compartilhamentos de tela para outros",
 };
 
-/** Duração simulada do diagnóstico (§10, 3.1: skeleton ~1,5s). */
-export const DIAGNOSTIC_MS = 1500;
+function natDe(v: string): NatType {
+  // O núcleo já devolve o pior caso quando a sonda falha (§15.4); um nome fora dos três
+  // recebe o mesmo tratamento, em vez de virar uma tela otimista.
+  return v === "open" || v === "moderate" ? v : "cgnat";
+}
+
+/**
+ * `backend-v2.md` §17.2 (emenda de 2026-12-01, B29) — a chave do STUN de terceiro como o
+ * núcleo a resolve. `servers` é a lista configurada, mesmo desligada.
+ */
+export interface StunDeTerceiro {
+  enabled: boolean;
+  servers: string[];
+  source: "default" | "user" | "env";
+}
+
+/** O que `diag.run` devolve e esta tela usa. */
+export interface ResultadoDoDiagnostico {
+  natType: string;
+  peerCount: number;
+}
 
 /**
  * Porta de escrita das preferências no núcleo (§15.4 "sem host, sem fila") —
@@ -49,6 +75,10 @@ export interface PortaDeEscritaPreferencias {
   setDevice(kind: "microphone" | "camera" | "output", deviceId: string): Promise<unknown>;
   setVolume(kind: "input" | "output", value: number): Promise<unknown>;
   setNotifications(arg: { enabled?: boolean; communityId?: string; level?: string }): Promise<unknown>;
+  /** §15.4 `settings.setThirdPartyStun` (emenda de 2026-12-01). */
+  setThirdPartyStun(enabled: boolean): Promise<unknown>;
+  /** §15.4 `diag.run` — leitura, não escrita; mora aqui porque é a mesma tela e o mesmo núcleo. */
+  diagnosticar(): Promise<ResultadoDoDiagnostico>;
 }
 
 let portaDeEscrita: PortaDeEscritaPreferencias | null = null;
@@ -128,15 +158,21 @@ interface SettingsState {
    */
   dmNomeDoContato: Record<string, string>;
 
-  natType: NatType;
+  /** `null` = ainda não medido nesta sessão — a tela não mostra número que não mediu. */
+  natType: NatType | null;
   diagnosticRunning: boolean;
-  connectedPeers: number;
+  connectedPeers: number | null;
+  /** `null` = o núcleo ainda não respondeu `query.preferences`. */
+  stunDeTerceiro: StunDeTerceiro | null;
+  /** U-21 — chaves de rede fora do default por ambiente ou flag (`backend-v2.md` §25.5). */
+  redeForaDoPadrao: string[];
 
   configurarEscrita: (porta: PortaDeEscritaPreferencias | null) => void;
   /** `query.preferences` → espelho. Só no boot; depois, a palavra é da tela. */
   aplicarRemoto: (prefs: {
     device?: { microphoneId?: string; cameraId?: string; outputId?: string; inputVolume?: number; outputVolume?: number };
     notifications?: { enabled: boolean; byCommunity: Array<{ communityId: string; level: string }> };
+    network?: { thirdPartyStun: StunDeTerceiro; nonDefault: string[] };
   }) => void;
 
   setDevice: (kind: "microphone" | "camera" | "output", id: string) => void;
@@ -154,14 +190,30 @@ interface SettingsState {
   setDmMuted: (conversationId: string, muted: boolean) => void;
   /** U-33 — dá (`string`) ou tira (`null`) o nome local de um contato. */
   setDmNomeDoContato: (conversationId: string, nome: string | null) => void;
-  runDiagnostic: () => void;
-  /** Afinador de §19.1 — o CGNAT de `CLAUDE.md:45` não acontece sozinho. */
-  devSetNatType: (type: NatType) => void;
+  /** §17.2 (emenda de 2026-12-01) — liga/desliga o STUN de terceiro. Travada quando a origem é o ambiente. */
+  setStunDeTerceiro: (enabled: boolean) => void;
+  runDiagnostic: () => Promise<void>;
+}
+
+/**
+ * O que sobrevive ao reload. Fora: o diagnóstico, que é medição do agora (§12), e a chave
+ * do STUN de terceiro com o indicador de rede, cujo valor efetivo é do núcleo — guardá-los
+ * aqui mostraria, no boot seguinte, um "definido pelo ambiente" que pode não valer mais.
+ */
+export function persistido({
+  diagnosticRunning: _running,
+  connectedPeers: _peers,
+  natType: _nat,
+  stunDeTerceiro: _stun,
+  redeForaDoPadrao: _fora,
+  ...rest
+}: SettingsState) {
+  return rest;
 }
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       microphoneId: "default",
       processamentoVoz: true,
       sensibilidadeVoz: 55,
@@ -176,9 +228,11 @@ export const useSettingsStore = create<SettingsState>()(
       dmMutedByConversation: {},
       dmNomeDoContato: {},
 
-      natType: "moderate",
+      natType: null,
       diagnosticRunning: false,
-      connectedPeers: 12,
+      connectedPeers: null,
+      stunDeTerceiro: null,
+      redeForaDoPadrao: [],
 
       configurarEscrita: (porta) => {
         portaDeEscrita = porta;
@@ -197,6 +251,12 @@ export const useSettingsStore = create<SettingsState>()(
                 notificationByCommunity: Object.fromEntries(
                   prefs.notifications.byCommunity.map((n) => [n.communityId, n.level as NotificationLevel]),
                 ),
+              }
+            : {}),
+          ...(prefs.network !== undefined
+            ? {
+                stunDeTerceiro: { ...prefs.network.thirdPartyStun, servers: [...prefs.network.thirdPartyStun.servers] },
+                redeForaDoPadrao: [...prefs.network.nonDefault],
               }
             : {}),
         })),
@@ -270,30 +330,35 @@ export const useSettingsStore = create<SettingsState>()(
         });
       },
 
-      runDiagnostic: () => {
-        set({ diagnosticRunning: true });
-        window.setTimeout(() => {
-          // A contagem de peers muda a cada medição: é o que ela é, um
-          // número do momento, não um dado estável da comunidade.
-          set({
-            diagnosticRunning: false,
-            connectedPeers: 8 + Math.floor(Math.random() * 12),
-          });
-        }, DIAGNOSTIC_MS);
+      setStunDeTerceiro: (enabled) => {
+        const atual = get().stunDeTerceiro;
+        // O ambiente vence a chave (§17.2): escrever aqui mudaria a tela e não a rede.
+        if (atual === null || atual.source === "env") return;
+        set({ stunDeTerceiro: { ...atual, enabled, source: "user" } });
+        espelhar("rede:stunDeTerceiro", () =>
+          portaDeEscrita?.setThirdPartyStun(enabled) ?? Promise.reject(new Error("sem núcleo")),
+        );
       },
 
-      devSetNatType: (natType) => set({ natType }),
+      runDiagnostic: async () => {
+        if (portaDeEscrita === null) return;
+        set({ diagnosticRunning: true });
+        try {
+          // A contagem de peers muda a cada medição: é o que ela é, um número do momento,
+          // não um dado estável da comunidade.
+          const r = await portaDeEscrita.diagnosticar();
+          set({ natType: natDe(r.natType), connectedPeers: r.peerCount });
+        } catch {
+          // Sem resposta do núcleo não há medida: fica a anterior, ou nenhuma.
+        } finally {
+          set({ diagnosticRunning: false });
+        }
+      },
     }),
     {
       name: "comunidade-p2p:settings",
       version: 1,
-      // Diagnóstico é medição do agora (§12): não sobrevive ao reload.
-      partialize: ({
-        diagnosticRunning: _running,
-        connectedPeers: _peers,
-        natType: _nat,
-        ...rest
-      }) => rest,
+      partialize: persistido,
     },
   ),
 );

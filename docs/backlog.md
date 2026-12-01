@@ -3,7 +3,29 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-11-30: **B75** fechou, e com ele a parte "tombstone" do
+Não normativo. Atualizado em 2026-12-01: **B29** e **B81** fecharam juntos, porque eram a mesma
+tela. **B29**: a configuração do STUN de terceiro ganhou endereço. A aba Rede tem uma chave que
+liga ou desliga o servidor do default (`settings.setThirdPartyStun`, guardada no aparelho) com o
+aviso de §17.2 ao lado — que até aqui só existia no console do renderer, e com uma frase que
+§99.13 tinha tornado falsa. A chave não escolhe servidor, então não reabre a `T-22`; escolher
+continua sendo do ambiente, que vence a chave e a trava. A lista passou a ser lida a cada uso:
+a chave vale a partir da próxima chamada, sem reiniciar, e desligada nenhum caminho do núcleo
+contata o terceiro — inclusive a sonda do diagnóstico, que antes seguiria consultando. **B81**:
+o indicador de U-21 existe, lido de `query.preferences`; o tópico `config.nonDefault` saiu de
+§16.3, porque o conjunto é fixo no boot e o renderer conecta depois — um evento ali não teria
+quem ouvisse. No app, a raiz de dados é sempre o `userData` do Electron e quem a move é
+`--user-data-dir`, que o main agora informa ao núcleo. A investigação achou a aba inteira em
+mock: o diagnóstico nascia "NAT moderado" com 12 peers e o botão sorteava um número entre 8 e
+19, sem perguntar ao núcleo, embora `diag.run` existisse e o mapeamento de §15.4 o apontasse.
+Passou a medir. E o desligamento por ambiente nunca tinha funcionado no app: o
+`utilityProcess` do Electron descarta variável vazia, então `P2P_STUN_SERVERS=""` chegava ao
+núcleo como "não definida" e ligava o default. O main passou a entregá-la de forma que
+atravessa, e o novo `smoke:rede` mede o caminho com o ambiente cru como mutação. Entraram também os dois textos que a spec manda para a mesma aba e faltavam:
+U-26 (sem descoberta em rede local) e U-27 (Invisível não esconde o computador da rede), este
+também nos dois seletores de presença. Emendas em §6.15, §15.4, §15.6, §16.3, §17.2, §25.5,
+§27.2 e no mapeamento de stores; U-21; `frontend.md` §8 1.4 e §10 3.1.
+
+Atualizado antes em 2026-11-30: **B75** fechou, e com ele a parte "tombstone" do
 **B15**. A mensagem de canal apagada passa a ser uma **linha marcada** — "Mensagem apagada", o
 texto da conversa direta — para todo mundo, quem apagou inclusive, antes e depois de reabrir o
 app. Antes ela sumia para quem apagou e aparecia para os outros com a nota de U-20 escrita como
@@ -72,7 +94,7 @@ nenhum snapshot era descartado numa atualização, contra §10.6 — passou a se
 compilado (`core/src/composition/foldBuildId.ts`); o bootstrap da DHT era lido de
 `P2P_DHT_BOOTSTRAP`, que §27.2 chama de `P2P_BOOTSTRAP`; e os botões de desenvolvimento do
 shell (`P2P_RENDERER_URL`, `P2P_PICK_FILE`, `P2P_CORE_DIST`) valiam no app empacotado e
-agora valem só fora dele (§27.2, emenda de 2026-11-28). Abertas: **B81** e **B82**, abaixo.
+agora valem só fora dele (§27.2, emenda de 2026-11-28). Abertas: **B81** (fechado em 2026-12-01) e **B82**, abaixo.
 No mesmo dia, **B67** fechou por emenda, sem código: §31.7.1 e §31.7.2 passam a listar o que o
 `dmFold` já usava — `loCoreKey`/`hiCoreKey` no `DmContext` (RD-1), `tsWindow`/`tsWindowBase` no
 `SideState` (RD-5) e `clockSkewed` no `DmFoldResult`. Os comentários do L1 que chamam esses
@@ -352,7 +374,6 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
-| B29 | §17.2 diz "configurável" e não diz ONDE. Com o default ligado (§81.5) deixou de bloquear uso, mas desligar ou trocar o servidor ainda exige `P2P_STUN_SERVERS` — §15.4 não tem comando de settings para isso. Lacuna de spec | Onde a configuração mora. Definido isso, o comando de §15.4 e a tela são do agente. **Menos urgente depois de §99.13**: a coleta em duas fases faz o terceiro só ser consultado quando o host não resolve, então o default ligado deixou de significar "o terceiro vê o IP em toda chamada" | §17.2, §81.4, §99.13 |
 | B38 | **Máximo de participantes por canal de voz, escolhido por quem administra.** Os tetos de ocupação saíram do protocolo em §90 (eram números de política, e nenhum media máquina). O que faz sentido no lugar é **configuração de canal**: um campo opcional em `channel.create`/`channel.update`, aplicado pelo host no `voiceJoin` com erro nomeado. Precisa de campo no log (§6.6), superfície em §15.4 e a decisão de o que fazer com quem já está dentro quando o número baixa | O que acontece com quem já está dentro quando o número baixa — e o aval para mexer em §6.6 e §15.4, que são normativos | §90, §17.6, `deltas-ux-v2.md` U-09 |
 | B37 | **Transmissões simultâneas sem teto.** O canal aceita várias telas (§87.4) e o custo é de quem assiste — download e decodificação multiplicam. Limite de máquina, não de protocolo; §17.5 é silenciosa e um número inventado seria medida que ninguém tomou | A medida em máquinas reais e, depois dela, a política. O agente monta o cenário; o número não sai de dentro do repositório | §87.5, §17.5 |
 | B52 | **TURN sobre a conexão UDX que já atravessa — a resposta comum às três lacunas de B30.** O produto já mantém, entre cada membro e o host, um canal autenticado que atravessa NAT e CGNAT (é por ele que passa a sinalização de voz); §17.3 o ignora e pede ao renderer que abra um caminho novo pela via que não funciona. A proposta: TURN em `127.0.0.1` servido pelo núcleo local, encapsulado na UDX até o host. Endereço e credencial **deixam de existir** como problema, e o RTT para seleção já é observado. Custa um salto a mais, e faz o núcleo encaminhar ciphertext — o que muda o sentido de uma frase de §17.2 ("o núcleo nunca vê mídia"), embora não a propriedade (DTLS-SRTP segue ponta a ponta) | O aval para mexer em §17.2/§17.7 e a decisão sobre o custo do salto. A proposta está escrita e argumentada; falta ser decidida | §99, §17.7, B30 |
@@ -385,7 +406,6 @@ o mesmo texto.
 
 | # | Item | Referência |
 |---|---|---|
-| B81 | **U-21 não existe no produto.** `backend-v2.md` §25.4 manda o núcleo emitir `config.nonDefault` quando `P2P_BOOTSTRAP`, `P2P_STUN_SERVERS` ou `P2P_DATA_DIR` estão fora do default, e U-21 manda a tela 3.1 → Rede mostrar um indicador permanente listando quais. Nenhuma das duas metades tem código: não há o tópico no núcleo nem o indicador no renderer. É a mitigação de `T-22` (eclipse do DHT, vazamento de IP), e é implementação sobre texto que já existe | §25.4, `deltas-ux-v2.md` U-21, `historico/threat-model-seguranca.md` T-22 |
 | B82 | **§27.2 está implementada pela metade.** A seção declara 54 variáveis operacionais com precedência env > `config.json` > default, clamp para a faixa com `config.invalid{key, given, used}` e aviso em 3.1 (fecha `DR-51`). O código lê do ambiente 15 delas (`core/src/l0/config/index.ts`, `app/src/utility/index.ts`), não lê `config.json`, não clampa nem emite `config.invalid`; as outras 39 ficam no default fixo. O teste de CI que §27.3 declara obrigatório (todo `SCREAMING_SNAKE` do texto com casa em §27.1–§27.3, e vice-versa) também não existe | §27.2, §27.3, `DR-51` |
 
 **B76** fechou no código em `9d69a78`: `DmMessageRow` ganhou a barra de ações (responder,

@@ -32,6 +32,7 @@ import type { SearchPartialReason } from '../l2/search/service.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
 import { inactiveDaysFrom } from './hostStatus.ts';
 import { queryUserRef, type QueryUserRef } from './ports.ts';
+import { redeForaDoPadrao, stunDeTerceiros } from './stunDeTerceiros.ts';
 
 // ─── Tetos e recortes de §23.3 (paginação) ──────────────────────────────────────────────
 
@@ -157,6 +158,8 @@ export type QueryReadDeps = {
   outboxRows?(communityId?: string): OutboxRow[];
   /** Enumeração autoritativa de participação (§10.2 `communities`), na ordem bruta. */
   comunidadesRows?(): Array<Record<string, unknown>>;
+  /** §25.5/U-21 — o que o shell declarou fora do default (ver `BootDeps.redeForaDoPadrao`). */
+  readonly redeForaDoPadrao?: readonly string[];
 };
 
 type Linha = Record<string, unknown>;
@@ -1260,6 +1263,14 @@ export function queryReadPorts(deps: QueryReadDeps) {
         channels: deps.manifest.listMutedChannels(),
         relayConsent: deps.manifest.listRelayConsents().map((r) => ({ communityId: r.communityId, decision: r.decision, at: r.at })),
         participantVolumes: deps.manifest.listParticipantVolumes(),
+        // §17.2 (emenda de 2026-12-01, B29) e §25.5 (U-21, B81) — o que a aba Rede desenha:
+        // a chave do STUN de terceiro COM a origem (o ambiente trava a chave, e a tela diz
+        // por quê) e o indicador de configuração de rede fora do default. Os dois são fixos
+        // ou mudam só pela própria tela, então esta leitura é a fonte — não há evento.
+        network: {
+          thirdPartyStun: stunDeTerceiros((k) => deps.manifest.devicePref(k)),
+          nonDefault: redeForaDoPadrao(deps.redeForaDoPadrao ?? []),
+        },
       };
     },
 

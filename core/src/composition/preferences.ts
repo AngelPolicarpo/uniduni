@@ -11,6 +11,7 @@
 
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { UnreadTracker } from './unread.ts';
+import { PREF_STUN_DE_TERCEIRO } from './stunDeTerceiros.ts';
 
 export type PreferencesDeps = {
   readonly manifest: ManifestDb;
@@ -81,6 +82,17 @@ export function settingsSetParticipantVolume(
   if (!/^[0-9a-f]{64}$/i.test(a.identityKey)) recusar('E_VALIDATION', 'identityKey');
   const volume = inteiroNoIntervalo(a.volume, 0, 100, 'volume');
   deps.manifest.setParticipantVolume(a.communityId, Buffer.from(a.identityKey.toLowerCase(), 'hex'), volume);
+  return {};
+}
+
+/**
+ * §15.4 `settings.setThirdPartyStun` (emenda de 2026-12-01, B29) — a chave da aba Rede.
+ * Liga ou desliga o STUN de terceiro do default; não escolhe servidor (§25.5). Grava mesmo
+ * com `P2P_STUN_SERVERS` definida: o ambiente vence enquanto existir, e a escolha da pessoa
+ * volta a valer quando ele sair — quem resolve as origens é `stunDeTerceiros.ts`.
+ */
+export function settingsSetThirdPartyStun(deps: PreferencesDeps, a: { enabled: boolean }): Record<string, never> {
+  deps.manifest.setDevicePref(PREF_STUN_DE_TERCEIRO, a.enabled ? '1' : '0');
   return {};
 }
 

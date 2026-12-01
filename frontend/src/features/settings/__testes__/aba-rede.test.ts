@@ -1,0 +1,166 @@
+/**
+ * §10, 3.1 → Rede — a chave do STUN de terceiro (`backend-v2.md` §17.2, emenda de
+ * 2026-12-01, B29), o indicador de configuração não padrão (U-21, B81), o diagnóstico que
+ * pergunta ao núcleo e o texto de U-27.
+ *
+ * O que se afirma: a tela espelha o que o núcleo resolveu (o ambiente trava a chave e ela
+ * não escreve nada), o diagnóstico mostra o que `diag.run` mediu — nunca um número
+ * sorteado —, e os textos nomeiam o servidor, o IP e o que a chave NÃO esconde.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { persistido, useSettingsStore, type StunDeTerceiro } from "../../../store/settingsStore";
+import {
+  AVISO_INVISIVEL_NA_REDE,
+  AVISO_SEM_DESCOBERTA_LOCAL,
+  ROTULO_DA_CHAVE_DE_REDE,
+  TEXTO_PRESENCA_INVISIVEL,
+  avisoDoStunDeTerceiro,
+  nomesDosServidores,
+} from "../avisosDeRede";
+
+const GOOGLE = "stun:stun.l.google.com:19302";
+
+function porta(diag: () => Promise<{ natType: string; peerCount: number }> = async () => ({ natType: "moderate", peerCount: 3 })) {
+  return {
+    setDevice: vi.fn().mockResolvedValue({}),
+    setVolume: vi.fn().mockResolvedValue({}),
+    setNotifications: vi.fn().mockResolvedValue({}),
+    setThirdPartyStun: vi.fn().mockResolvedValue({}),
+    diagnosticar: vi.fn(diag),
+  };
+}
+
+function rede(stun: StunDeTerceiro, nonDefault: string[] = []) {
+  return { network: { thirdPartyStun: stun, nonDefault } };
+}
+
+beforeEach(() => {
+  useSettingsStore.getState().configurarEscrita(null);
+  useSettingsStore.setState({
+    natType: null,
+    connectedPeers: null,
+    diagnosticRunning: false,
+    stunDeTerceiro: null,
+    redeForaDoPadrao: [],
+  });
+});
+
+describe("a chave do STUN de terceiro espelha o núcleo", () => {
+  it("query.preferences hidrata a chave e o indicador", () => {
+    useSettingsStore.getState().aplicarRemoto(rede({ enabled: true, servers: [GOOGLE], source: "default" }, ["P2P_DATA_DIR"]));
+    const s = useSettingsStore.getState();
+    expect(s.stunDeTerceiro).toEqual({ enabled: true, servers: [GOOGLE], source: "default" });
+    expect(s.redeForaDoPadrao).toEqual(["P2P_DATA_DIR"]);
+  });
+
+  it("desligar aplica na hora, mantém o servidor nomeado e manda `false` ao núcleo", () => {
+    const p = porta();
+    useSettingsStore.getState().configurarEscrita(p);
+    useSettingsStore.getState().aplicarRemoto(rede({ enabled: true, servers: [GOOGLE], source: "default" }));
+
+    useSettingsStore.getState().setStunDeTerceiro(false);
+
+    expect(useSettingsStore.getState().stunDeTerceiro).toEqual({ enabled: false, servers: [GOOGLE], source: "user" });
+    expect(p.setThirdPartyStun).toHaveBeenCalledWith(false);
+  });
+
+  it("com a origem no ambiente a chave não escreve nada — mudaria a tela e não a rede", () => {
+    const p = porta();
+    useSettingsStore.getState().configurarEscrita(p);
+    const doAmbiente: StunDeTerceiro = { enabled: true, servers: ["stun:meu.example:3478"], source: "env" };
+    useSettingsStore.getState().aplicarRemoto(rede(doAmbiente));
+
+    useSettingsStore.getState().setStunDeTerceiro(false);
+
+    expect(useSettingsStore.getState().stunDeTerceiro).toEqual(doAmbiente);
+    expect(p.setThirdPartyStun).not.toHaveBeenCalled();
+  });
+
+  it("chave e indicador não persistem no navegador: o núcleo é a fonte", () => {
+    useSettingsStore.getState().aplicarRemoto(rede({ enabled: false, servers: [GOOGLE], source: "user" }, ["P2P_BOOTSTRAP"]));
+    const guardado = persistido(useSettingsStore.getState()) as Record<string, unknown>;
+    expect(guardado).not.toHaveProperty("stunDeTerceiro");
+    expect(guardado).not.toHaveProperty("redeForaDoPadrao");
+    expect(guardado).not.toHaveProperty("natType");
+    expect(guardado).not.toHaveProperty("connectedPeers");
+  });
+});
+
+describe("o diagnóstico mostra o que diag.run mediu", () => {
+  it("nasce sem medida — a tela não mostra número que não mediu", () => {
+    const s = useSettingsStore.getInitialState();
+    expect(s.natType).toBeNull();
+    expect(s.connectedPeers).toBeNull();
+  });
+
+  it("o resultado do núcleo é o que fica, e pedir de novo pergunta de novo", async () => {
+    const respostas = [
+      { natType: "open", peerCount: 4 },
+      { natType: "cgnat", peerCount: 1 },
+    ];
+    const p = porta(async () => respostas.shift()!);
+    useSettingsStore.getState().configurarEscrita(p);
+    const sorteio = vi.spyOn(Math, "random");
+
+    await useSettingsStore.getState().runDiagnostic();
+    expect(useSettingsStore.getState()).toMatchObject({ natType: "open", connectedPeers: 4, diagnosticRunning: false });
+
+    await useSettingsStore.getState().runDiagnostic();
+    expect(useSettingsStore.getState()).toMatchObject({ natType: "cgnat", connectedPeers: 1 });
+    expect(p.diagnosticar).toHaveBeenCalledTimes(2);
+    expect(sorteio).not.toHaveBeenCalled();
+    sorteio.mockRestore();
+  });
+
+  it("nome fora dos três vira o pior caso, como no núcleo", async () => {
+    useSettingsStore.getState().configurarEscrita(porta(async () => ({ natType: "estranho", peerCount: 0 })));
+    await useSettingsStore.getState().runDiagnostic();
+    expect(useSettingsStore.getState().natType).toBe("cgnat");
+  });
+
+  it("sem resposta do núcleo não há medida, e o estado de execução termina", async () => {
+    useSettingsStore.getState().configurarEscrita(porta(async () => Promise.reject(new Error("caiu"))));
+    await useSettingsStore.getState().runDiagnostic();
+    expect(useSettingsStore.getState()).toMatchObject({ natType: null, connectedPeers: null, diagnosticRunning: false });
+  });
+});
+
+describe("os textos dizem o que a chave faz e o que não faz", () => {
+  it("o aviso nomeia o servidor, diz que ele vê o IP e quando a mudança vale", () => {
+    const t = avisoDoStunDeTerceiro({ enabled: true, servers: [GOOGLE], source: "default" });
+    expect(t).toContain("stun.l.google.com:19302");
+    expect(t).not.toContain("stun:stun");
+    expect(t).toContain("vê o seu IP");
+    expect(t).toContain("próxima chamada");
+    expect(t).toContain("podem não conectar");
+  });
+
+  it("vindo do ambiente, o aviso explica a trava; vazio, diz que o ambiente desligou", () => {
+    expect(avisoDoStunDeTerceiro({ enabled: true, servers: ["stun:meu.example:3478"], source: "env" })).toContain(
+      "travada",
+    );
+    expect(avisoDoStunDeTerceiro({ enabled: false, servers: [], source: "env" })).toContain("Desligado pelo ambiente");
+  });
+
+  it("o indicador nomeia as três chaves de §25.5 pelo que elas são e por como se desfazem", () => {
+    expect(Object.keys(ROTULO_DA_CHAVE_DE_REDE).sort()).toEqual(["P2P_BOOTSTRAP", "P2P_DATA_DIR", "P2P_STUN_SERVERS"]);
+    expect(ROTULO_DA_CHAVE_DE_REDE["P2P_DATA_DIR"]).toContain("--user-data-dir");
+  });
+
+  it("lista de servidores sai sem o prefixo do esquema", () => {
+    expect(nomesDosServidores(["stun:a.example:3478", "stuns:b.example:5349"])).toBe("a.example:3478, b.example:5349");
+  });
+
+  it("U-27: o texto obrigatório está no seletor de presença, junto do que continua valendo", () => {
+    expect(AVISO_INVISIVEL_NA_REDE).toBe(
+      "Invisível esconde você da lista de membros. Ele não esconde que este computador está conectado à comunidade — isso é visível para quem participa da mesma rede de distribuição.",
+    );
+    expect(TEXTO_PRESENCA_INVISIVEL).toContain("continua recebendo tudo normalmente");
+    expect(TEXTO_PRESENCA_INVISIVEL).toContain(AVISO_INVISIVEL_NA_REDE);
+  });
+
+  it("U-26: a aba declara que não há descoberta em rede local", () => {
+    expect(AVISO_SEM_DESCOBERTA_LOCAL).toContain("mesma rede local, sem acesso à internet, não se encontram");
+  });
+});

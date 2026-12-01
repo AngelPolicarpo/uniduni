@@ -35,6 +35,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 import { parseDeepLink, type DeepLink } from './deeplink';
 import { permissaoConcedida } from './permissoes';
 import { inicializarAtualizacao, definirJanelaAtualizacao } from './atualizacao';
+import { ambienteDoNucleo, argumentosDoNucleo } from './ambienteDoNucleo';
 
 // §10.8 etapa 1 — instância única; deep link com app aberto via second-instance
 /**
@@ -457,22 +458,13 @@ function podeAbrirExternamente(url: string): boolean {
 }
 
 // --- Criação do utilityProcess com dois canais (§3.1) -----------------------------
-/**
- * O ambiente do núcleo. `P2P_DATA_DIR` é sempre o `userData` do app. `P2P_CORE_DIST` é
- * botão de desenvolvimento (§27.2, "só fora do pacote"): no pacote, o núcleo é sempre o que
- * veio nele, e uma variável de ambiente não pode trocá-lo por outro código.
- */
-function ambienteDoNucleo(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, P2P_DATA_DIR: app.getPath('userData') };
-  if (app.isPackaged) delete env.P2P_CORE_DIST;
-  return env;
-}
-
 function spawnUtility(): void {
   const utilityPath = path.join(__dirname, '../utility/index.js');
-  const child = utilityProcess.fork(utilityPath, [], {
+  // O ambiente e os argumentos moram em `ambienteDoNucleo.ts`, sem `electron`, para que o
+  // `smoke:rede` componha o filho exatamente assim.
+  const child = utilityProcess.fork(utilityPath, argumentosDoNucleo(app.commandLine.hasSwitch('user-data-dir')), {
     serviceName: 'comunidade-nucleo',
-    env: ambienteDoNucleo(),
+    env: ambienteDoNucleo(process.env, app.getPath('userData'), app.isPackaged),
   });
   utility = child;
 

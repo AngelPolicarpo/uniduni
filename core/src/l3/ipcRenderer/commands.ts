@@ -330,6 +330,8 @@ export type CoreCommandDeps = {
     settingsSetVolume(a: { kind: string; value: number }): Record<string, never>;
     settingsSetParticipantVolume(a: { communityId: string; identityKey: string; volume: number }): Record<string, never>;
     settingsSetNotifications(a: { enabled?: boolean; communityId?: string; level?: string }): Record<string, never>;
+    /** §17.2/§15.4 (emenda de 2026-12-01, B29) — a chave do STUN de terceiro. */
+    settingsSetThirdPartyStun(a: { enabled: boolean }): Record<string, never>;
   };
   /**
    * Ciclo do núcleo de §15.4 "Identidade e app" (§3.3, §15.6 `CoreStatus`, §18.6). A raiz
@@ -1474,6 +1476,12 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
       ...(communityId !== undefined ? { communityId } : {}),
       ...(level !== undefined ? { level } : {}),
     });
+  });
+
+  server.register('settings.setThirdPartyStun', 'standard', (rawArg) => {
+    const arg = (rawArg ?? {}) as Arg;
+    if (typeof arg['enabled'] !== 'boolean') refuse('E_VALIDATION');
+    return preferencias().settingsSetThirdPartyStun({ enabled: arg['enabled'] as boolean });
   });
 
   server.register('query.invites', 'standard', (rawArg) => {

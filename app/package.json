@@ -18,6 +18,7 @@
     "smoke:token": "node scripts/smoke-token.mjs",
     "smoke:deeplink": "node scripts/smoke-deeplink.mjs",
     "smoke:atualizacao": "node scripts/smoke-atualizacao.mjs",
+    "smoke:rede": "node scripts/smoke-rede.mjs",
     "dist": "npm run montar && electron-builder --config electron-builder.json --publish never",
     "dist:win": "npm run montar && electron-builder --config electron-builder.json --win --publish never",
     "dist:linux": "npm run montar && electron-builder --config electron-builder.json --linux --publish never",

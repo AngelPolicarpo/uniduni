@@ -779,21 +779,21 @@ export class MalhaDeVoz {
       // sem STUN o WebRTC junta apenas candidato de host (§17.3, L-11).
       log(`join ok · sessão ${r.sessionId} · roster ${r.roster.length} · iceServers`, r.iceServers);
       // §17.2 "com aviso": qualquer servidor em endereço que não seja o do host é de
-      // TERCEIRO, e ele passa a ver o IP de quem entra na chamada.
+      // TERCEIRO, e ele vê o IP de quem o consulta. O aviso de verdade mora na aba Rede, ao
+      // lado da chave que o desliga (emenda de 2026-12-01, B29); este é o registro de
+      // depuração da chamada.
       //
-      // **"O de terceiro nem é consultado" é falso, e o aviso não deve sugeri-lo.** §17.2
-      // apoiava a emenda de 2026-08-25 numa garantia de ordem: o STUN do host vem primeiro,
-      // logo quando ele resolve o de terceiro não é usado. O libwebrtc não funciona assim.
-      // `UDPPort::SendStunBindingRequests()` percorre `server_addresses_` e manda um Binding
-      // para CADA servidor, e `ServerAddresses` é `std::set<rtc::SocketAddress>` — a ordem
-      // do array `iceServers` nem chega a ser preservada. RFC 8445 §5.1.1.2 diz o mesmo:
-      // "the agent pairs each host candidate with the STUN or TURN servers with which it is
-      // configured". Não há curto-circuito: com um terceiro configurado, ele vê o IP SEMPRE.
+      // **Quando ele é consultado é a coleta em duas fases logo abaixo (§99.13).** Entregue
+      // ao agente, o terceiro É consultado: o libwebrtc manda um Binding para CADA servidor
+      // (`UDPPort::SendStunBindingRequests()` sobre um `std::set`, RFC 8445 §5.1.1.2), sem
+      // curto-circuito pela ordem. Por isso ele só é entregue na fase 2 — quando o do host
+      // não produziu `srflx` no prazo, ou quando não há do host. Até 2026-12-01 esta linha
+      // dizia que todos eram consultados sempre, o que §99.13 tinha deixado de ser verdade.
       const deTerceiros = contarTerceiros(r.iceServers);
       if (deTerceiros > 0) {
         log(
-          `ATENÇÃO — ${deTerceiros} STUN de terceiro na lista; TODOS são consultados em ` +
-            `paralelo e cada um vê seu IP, mesmo quando o do host responde (§17.2)`,
+          `STUN de terceiro na lista (${deTerceiros}) — só entra se o do host não responder em ` +
+            `${PRAZO_DA_FASE_UM_MS / 1000}s ou não existir, e aí vê seu IP (§17.2, §99.13)`,
         );
       }
       // Uma chamada nova nasce sem música e sem imposição: quem quiser música de novo a

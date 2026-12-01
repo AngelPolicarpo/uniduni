@@ -597,6 +597,16 @@ export interface PreferencesDto {
   channels: Array<{ channelId: string; muted: boolean }>;
   relayConsent: Array<{ communityId: string; decision: string; at: Ms }>;
   participantVolumes: Array<{ communityId: string; identityKey: Key; volume: number }>;
+  /**
+   * `backend-v2.md` §17.2 (emenda de 2026-12-01, B29) e §25.5 (U-21) — o que a aba Rede
+   * desenha. `servers` é a lista CONFIGURADA, preenchida mesmo desligada (a tela nomeia quem
+   * deixou de ser contatado); `source: "env"` trava a chave. `nonDefault` são as chaves de
+   * rede fora do default por ambiente ou flag.
+   */
+  network: {
+    thirdPartyStun: { enabled: boolean; servers: string[]; source: "default" | "user" | "env" };
+    nonDefault: string[];
+  };
 }
 
 /* ─── Eventos adicionais de §15.5 que estas telas escutam ────────────────────── */

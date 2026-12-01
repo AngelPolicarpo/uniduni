@@ -7,6 +7,7 @@ import { api } from "../../ipc/api";
 import { useIdentityStore } from "../../store/identityStore";
 import { useUiStore } from "../../store/uiStore";
 import type { PresenceStatus } from "../../domain/types";
+import { TEXTO_PRESENCA_INVISIVEL } from "../settings/avisosDeRede";
 
 /** Os quatro estados de §2/§5.4, na ordem em que aparecem no seletor. */
 const PRESENCE_OPTIONS: PresenceStatus[] = [
@@ -129,8 +130,7 @@ export function ProfileOwnSettings({
         </div>
         {identityPresence === "invisible" && (
           <p className="mt-1.5 text-meta text-text-tertiary">
-            Você aparece como offline, mas continua recebendo tudo
-            normalmente.
+            {TEXTO_PRESENCA_INVISIVEL}
           </p>
         )}
       </div>

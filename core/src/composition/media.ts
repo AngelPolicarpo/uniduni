@@ -56,7 +56,12 @@ export type EnderecosObservadosPort = {
 };
 
 export type MediaHostOptions = {
-  readonly stunDeTerceiros?: readonly string[];
+  /**
+   * §17.2 — o STUN de terceiro. Função quando a lista pode mudar com o processo vivo (a chave
+   * da aba Rede, emenda de 2026-12-01): ela é lida a cada `iceServers()`, a cada porta de
+   * relay e a cada `servindoRelay`. Default: a da config (ambiente ou default), fixa.
+   */
+  readonly stunDeTerceiros?: readonly string[] | (() => readonly string[]);
   readonly enderecos?: EnderecosObservadosPort;
   /** §17.3 — anunciar o `turn:` do host. Default: o da config (`P2P_TURN_ANNOUNCE`). */
   readonly anunciaTurn?: boolean;
@@ -83,7 +88,7 @@ export class MediaHost {
   readonly #server: MediaServer;
   readonly #desinstalar: () => void;
 
-  readonly #terceiros: readonly string[];
+  readonly #terceiros: () => readonly string[];
   #enderecos: EnderecosObservadosPort | null;
   /** §17.3 — anunciar o TURN do host em `iceServers`. Ver `iceServers()` para o porquê do não. */
   readonly #anunciaTurn: boolean;
@@ -94,7 +99,8 @@ export class MediaHost {
     // A forma antiga (terceiro parâmetro = lista de STUN) continua aceita: é o que a suíte
     // de §17.2 usa para isolar o `iceServers` do host do de terceiro.
     const o: MediaHostOptions = Array.isArray(opts) ? { stunDeTerceiros: opts as readonly string[] } : (opts as MediaHostOptions);
-    this.#terceiros = o.stunDeTerceiros ?? resolveConfig().stunServers;
+    const terceiros = o.stunDeTerceiros ?? resolveConfig().stunServers;
+    this.#terceiros = typeof terceiros === 'function' ? terceiros : () => terceiros;
     this.#enderecos = o.enderecos ?? null;
     this.#anunciaTurn = o.anunciaTurn ?? resolveConfig().turnAnnounce;
     const cfg = resolveConfig();
@@ -111,7 +117,7 @@ export class MediaHost {
       socket: { send: (d, a) => tap.send(d, a) },
       // O endereço relayado de uma alocação é de uma socket NOVA, e o mapeamento externo
       // dela não é o do DHT. Ver `relayPort.ts` para a lacuna de §17.3 e a decisão.
-      openRelayPort: () => abrirPortaDeRelay({ stunServers: this.#terceiros }),
+      openRelayPort: () => abrirPortaDeRelay({ stunServers: this.#terceiros() }),
       sessionPeerKeys: (sessionId) => this.#daSessao(sessionId)?.voice.participantKeys(sessionId) ?? new Set<string>(),
       rosterAddresses: (sessionId) => this.ipsDaSessao(sessionId),
       primeRelayTo: (relay: RelayPort, peer: MediaAddr) => relay.send(RELAY_PRIMER, peer),
@@ -224,12 +230,12 @@ export class MediaHost {
     // `restartIce`) se nenhum `srflx` aparecer no prazo. Aí sim o terceiro não é consultado
     // quando o host resolve. Por isso a marca existe: posição não identifica o host, porque
     // `doHost` é vazio sob L-11 e o terceiro passa a ser `servers[0]`.
-    return [...doHost, ...this.#terceiros.map((urls) => ({ urls, terceiro: true }))];
+    return [...doHost, ...this.#terceiros().map((urls) => ({ urls, terceiro: true }))];
   }
 
   /** §17.2 "com aviso" — a tela precisa saber que um terceiro está no caminho. */
   get usaStunDeTerceiros(): boolean {
-    return this.#terceiros.length > 0;
+    return this.#terceiros().length > 0;
   }
 
   /**
@@ -240,7 +246,7 @@ export class MediaHost {
    * máquina tem, e o anúncio é política de §17.3.
    */
   get servindoRelay(): boolean {
-    return this.#tap.publicAddress() !== null && this.#terceiros.length > 0;
+    return this.#tap.publicAddress() !== null && this.#terceiros().length > 0;
   }
 
   get counters(): MediaServer['counters'] {

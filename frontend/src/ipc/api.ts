@@ -573,6 +573,10 @@ export const api = {
   settingsSetNotifications: (arg: { enabled?: boolean; communityId?: string; level?: string }) =>
     req<Record<string, never>>("settings.setNotifications", arg),
 
+  /** §17.2/§15.4 (emenda de 2026-12-01, B29) — a chave do STUN de terceiro da aba Rede. */
+  settingsSetThirdPartyStun: (arg: { enabled: boolean }) =>
+    req<Record<string, never>>("settings.setThirdPartyStun", arg),
+
   /* ── Identidade: o resto de §15.4 "Identidade e app" ──────────────────────── */
 
   identityUpdate: (arg: { displayName?: string; avatarColor?: number }) =>

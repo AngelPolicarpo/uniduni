@@ -26,6 +26,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { ARG_RAIZ_FORA_DO_PADRAO } from '../main/ambienteDoNucleo';
 
 // ─── Formas locais (espelhos estruturais das portas do core) ─────────────────────────
 
@@ -192,6 +193,19 @@ function bootstrapDoAmbiente(): Array<{ host: string; port: number }> | undefine
     })
     .filter((b) => b.host !== '' && Number.isInteger(b.port) && b.port > 0 && b.port < 65536);
   return lista.length > 0 ? lista : undefined;
+}
+
+/**
+ * §25.5/U-21 — o que este shell sabe estar fora do default. `P2P_BOOTSTRAP` vale quando a
+ * lista lida é usada de fato (lixo na variável cai no default e não acende nada); a raiz de
+ * dados, quando o main a recebeu de `--user-data-dir` e disse isso por argumento do `fork`.
+ * `P2P_STUN_SERVERS` o núcleo julga sozinho.
+ */
+function redeForaDoPadrao(bootstrap: unknown): string[] {
+  const fora: string[] = [];
+  if (bootstrap !== undefined) fora.push('P2P_BOOTSTRAP');
+  if (process.argv.includes(ARG_RAIZ_FORA_DO_PADRAO)) fora.push('P2P_DATA_DIR');
+  return fora;
 }
 
 // ─── O boot de verdade (§3.3) ─────────────────────────────────────────────────────────
@@ -455,6 +469,7 @@ async function boot(): Promise<void> {
     lock: { release: () => lock.release() },
     exit: () => process.exit(0),
     buildChannel: process.env.P2P_BUILD_CHANNEL === 'dev' ? 'dev' : 'prod',
+    redeForaDoPadrao: redeForaDoPadrao(bootstrapDaRede),
   })) as typeof runtime;
 
   // Rede: anexa agora se já há identidade; senão, observa a chegada dela (identity.create

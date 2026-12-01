@@ -271,6 +271,7 @@
 | **Onde** | `frontend.md` §10 (3.1 → Rede) |
 | **Muda para** | Quando `P2P_BOOTSTRAP`, `P2P_STUN_SERVERS` ou `P2P_DATA_DIR` estiverem fora do default, a tela exibe um indicador permanente: "Configuração de rede não padrão ativa", listando quais. |
 | **Por quê** | `T-22`: configuração sem integridade permite eclipse do DHT e vazamento de IP. Se não dá para impedir, tem que ficar visível. |
+| **Emenda de 2026-12-01 (B81)** | Implementado. Cada chave aparece pelo que ela é e pelo nome com que se desfaz; a raiz de dados aparece como `--user-data-dir`, que é o que a move no app empacotado (`backend-v2.md` §25.5, emenda de 2026-12-01). "Fora do default" é o valor efetivo, não a variável definida. A chave de STUN de terceiro da mesma aba (§17.2, B29) não acende o indicador: ela está desenhada ao lado dele. Fonte: `query.preferences` → `network.nonDefault` — o tópico `config.nonDefault` saiu de §16.3. |
 
 ---
 

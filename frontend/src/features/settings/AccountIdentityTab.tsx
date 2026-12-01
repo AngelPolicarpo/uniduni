@@ -23,6 +23,7 @@ import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
 import type { Identity, PresenceStatus } from "../../domain/types";
+import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
 
 /**
  * §10, 3.1 — identidade local e a zona de perigo.
@@ -112,7 +113,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           onChange={(value) => setPresence(value as PresenceStatus)}
           hint={
             identity.presence === "invisible"
-              ? "Você aparece como offline, mas continua recebendo tudo normalmente."
+              ? TEXTO_PRESENCA_INVISIVEL
               : undefined
           }
           options={[

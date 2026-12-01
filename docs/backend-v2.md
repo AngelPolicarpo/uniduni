@@ -1224,6 +1224,11 @@ e quando a assinatura dos cargos locais muda. O projetor continua sem saber que 
 `notificationsEnabled`, o flag global de `settings.setNotifications`; o nível por
 comunidade continua em `local_community_pref.notificationLevel`.
 
+**Emenda de 2026-12-01 (micro, B29) — `local_device_pref`:** a tabela ganha o campo
+`thirdPartyStun` (`'1'`/`'0'`; ausente = default), a chave de `settings.setThirdPartyStun`.
+Ela liga ou desliga o STUN de terceiro do default e não guarda servidor nenhum — por que isso
+importa está em §17.2 (emenda de 2026-12-01) e §25.5.
+
 ### 6.16 Entidades efêmeras (nunca persistem)
 
 | Entidade | TTL | Fan-out | Campos |
@@ -3986,6 +3991,7 @@ chamada é `E_VALIDATION`, não uma terceira forma.
 | `settings.setVolume` | `{kind:'input'\|'output', value:0..100}` | `{}` |
 | `settings.setParticipantVolume` | `{communityId, identityKey, volume:0..100}` | `{}` |
 | `settings.setNotifications` | `{enabled?, communityId?, level?}` | `{}` |
+| `settings.setThirdPartyStun` | `{enabled:boolean}` | `{}` — **emenda de 2026-12-01 (B29)**: a chave do STUN de terceiro de §17.2, gravada em `local_device_pref.thirdPartyStun` (§6.15). Grava mesmo com `P2P_STUN_SERVERS` definida: o ambiente vence enquanto existir, e a escolha volta a valer quando ele sair. Vale a partir da próxima chamada |
 
 **Emenda de 2026-09-09 (§136) — o que `setNotifications` governa é o aviso, e som é aviso.**
 
@@ -4179,7 +4185,16 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `blob.peerLost` | `{blobsCoreKey, blobId, remaining}` | — |
 | `blob.unavailable` | `{blobsCoreKey, blobId}` | Zero pares |
 | `attachment.corrupt` | `{blobsCoreKey, blobId, cause:'hash'\|'size'}` | Fecha `A-5` |
-| `config.nonDefault` | `{keys[]}` | Configuração de rede fora do default (§25.5) |
+| ~~`config.nonDefault`~~ | ~~`{keys[]}`~~ | ~~Configuração de rede fora do default (§25.5)~~ — **sai da tabela em 2026-12-01 (B81)**, ver abaixo |
+
+**Emenda de 2026-12-01 — `config.nonDefault` sai da tabela (B81).** O tópico nunca teve produtor,
+e não tem o que sinalizar. O conjunto que ele carregaria é fixo durante a vida do processo: as
+três chaves de §25.5 são lidas no boot (§4, "congelada no boot") ou vêm da linha de comando do
+shell, e o renderer só conecta **depois** do boot — um evento emitido ali não teria ninguém
+ouvindo. Pela regra 5 de §15.1 quem reconstrói o estado é a consulta, e a consulta já existe:
+`query.preferences` → `network.nonDefault` (§15.6), lida no boot do renderer e a cada resync.
+Mesmo precedente da emenda de 2026-11-28 logo abaixo: tópico sem produtor e sem o que produzir
+sai, em vez de ficar na tabela fechada como promessa.
 
 **Emenda de 2026-11-28 — `voice.meshChanged` e `voice.deviceError` saem da tabela (B44, B49).**
 Os dois tópicos não tinham produtor, e nenhum dos dois tem o que produzir. `voice.meshChanged`
@@ -4276,7 +4291,7 @@ type CoreStatus = {
 | `query.timeouts` | `{communityId, cursor?, limit=25}` | `{ items: [{ target: UserRef, by: UserRef, at, until, reason?, expired: boolean }], nextCursor?, hasMore }` — exige `view_audit_log` ou `timeout_members`; `expired` é calculado contra o `hostTs` do último registro |
 | `query.search` | §23.1 | `{ messages: [{...MessageDto, channelId, channelName, snippet}], channels: [...], members: UserRef[], partial: boolean, partialReason?: 'host-offline'\|'catching-up'\|'stalled'\|'partial-interpretation' }` |
 | `query.outbox` | `{communityId?}` | `{ items: [{ opId, clientRef?, communityId, channelId?, channelName?, kind, kindLabel, state, attempts, enqueuedAt, nextAttemptAt, lastError?, droppedReason?, preview: { content?: string, emoji?: string, targetMessageId?: string } }], counts:{queued,sending,failed} }` — **`preview` é o que permite a UI redesenhar a fila ao reabrir** (fecha `F-16`). **Emenda de 2026-09-05:** `enqueuedAt` é o `created_at` do item em `local_outbox` (§11.2) — o instante em que a op foi enfileirada NESTA máquina. Sem ele o renderer não tinha carimbo honesto para a bolha redesenhada e inventava a época zero, com separador de data de 1970 na conversa. Não é `hostTs` nem substitui: enquanto a op não foi observada na réplica, o log não tem instante nenhum a dar |
-| `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}] }` — fecha `RT-02` |
+| `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21 |
 | `query.hostStatus` | `{communityId}` | `{ status: HostStatus, lastSeenAt?, inactiveDays, replication: {state, lag}, attempt? }` — **emenda de 2026-08-23:** `lastSeenAt`/`inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum com o host (réplica que nunca o viu não tem dias para contar, e inventar zero seria mentir); `inactiveDays` é derivado na leitura do LS (§22.2 emendado); `attempt` só existe acima de zero |
 | `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04` |
 | `query.selfModeration` | `{communityId}` | `{ banned: boolean, bannedAt?, kicked: boolean, timeoutUntil?, byLabel?, reason? }` — alimenta a tela de §18.4 |
@@ -4742,7 +4757,7 @@ uma propriedade do protocolo.
 | Autorização de sessão | Nenhuma | **Ticket assinado pelo host** (§17.4) |
 | Tela | WebCodecs + UDX + árvore | **WebRTC estrela**, sem teto de audiência (§17.5, §90) |
 | Árvore de multicast | v1 | **Adiada, especificada, bloqueada por POC-09** (§17.8) |
-| STUN de terceiros | Configurável, default vazio | **Configurável, com aviso** — `default vazio` **emendado em 2026-08-25**, ver abaixo |
+| STUN de terceiros | Configurável, default vazio | **Configurável, com aviso** — `default vazio` **emendado em 2026-08-25**; onde se configura, **emenda de 2026-12-01**; ver abaixo |
 
 **Emenda de 2026-08-25 — o STUN de terceiros passa a vir LIGADO.** Decisão do operador,
 registrada aqui porque contraria a letra anterior ("default vazio") e porque código e
@@ -4781,8 +4796,45 @@ Três guardas que a emenda **não** afrouxa:
 3. **Só STUN.** `turn:` continua descartado pelo parser. §17.3 mantém: *"não há TURN de
    terceiro e não haverá"* — um STUN responde um endereço, um TURN carregaria a mídia.
 
-O aviso de §17.2 continua devido: enquanto não houver superfície de UI (lacuna **B29**), ele
-aparece no log de fronteira do renderer.
+~~O aviso de §17.2 continua devido: enquanto não houver superfície de UI (lacuna **B29**), ele
+aparece no log de fronteira do renderer.~~
+
+**Emenda de 2026-12-01 (B29) — onde a configuração mora.** "Configurável" não dizia por qual
+superfície, e na prática só o ambiente configurava — num Windows empacotado, ninguém. A
+configuração passa a ter três origens, nesta ordem:
+
+1. **Ambiente.** `P2P_STUN_SERVERS` definida vence as outras duas, inclusive vazia (guarda 2).
+   É a única origem que escolhe **qual** servidor, e continua só env/flag (§25.5).
+2. **A pessoa.** Uma chave em 3.1 → Rede (`settings.setThirdPartyStun`, §15.4), guardada em
+   `local_device_pref.thirdPartyStun` (§6.15). Ela liga ou desliga o servidor do default e
+   **não aponta para servidor nenhum**. Por isso não é o "valor de rede sensível lido de
+   arquivo" que §25.5 recusa: adulterar a preferência só produz o default ou o silêncio — e
+   a `T-22` é justamente apontar para o servidor de quem adultera.
+3. **Default.** O servidor público, ligado (emenda de 2026-08-25).
+
+A lista é lida a cada uso, não congelada no boot: a chave vale a partir da **próxima**
+chamada, de comunidade ou de conversa direta (§31.15), sem reiniciar o app; a chamada em
+andamento não muda, porque o agente ICE dela já recebeu a lista. Desligada, **nenhum caminho
+do núcleo contata o terceiro**: nem `iceServers` (§17.3), nem a porta relayada do host (nota de
+`relayPort` em §17.3), nem a sonda de `stunReachable` de `diag.run` (§15.4). A sonda seguir a
+lista do ambiente com a chave desligada faria a chave mentir.
+
+O aviso sai do log e vai para a tela, ao lado da chave (`frontend.md` §10 3.1): a quem o app
+pergunta primeiro, quando ele escala ao terceiro (§99.13), que o terceiro vê o IP, o que
+desligar custa (chamada entre redes diferentes pode não conectar) e quando a mudança vale. Ele
+também diz o que a chave **não** faz: desligá-la não esconde o endereço da DHT (L-20). Com a
+origem no ambiente a chave fica travada, e a tela diz por quê. O log de fronteira do renderer
+continua registrando a lista da chamada, com a frase corrigida — ele dizia que todos os
+servidores "são consultados em paralelo… mesmo quando o do host responde", o que deixou de ser
+verdade em §99.13.
+
+**Achado no caminho — a guarda 2 não valia no app.** Variável de ambiente **vazia** não
+atravessa o `utilityProcess.fork` do Electron (medido no Electron 43: `{X: ''}` chega ao filho
+como inexistente). `P2P_STUN_SERVERS=""` virava "não definida" entre o main e o núcleo, e o
+default ligava: desde a emenda de 2026-08-25, o desligamento documentado não desligava nada no
+app empacotado — só nos testes, que leem `process.env` no mesmo processo. O main passou a
+entregar a variável vazia como `,`, uma lista sem servidor nenhum que o parser lê como vazia, e
+o `smoke:rede` mede o caminho inteiro com o ambiente cru embutido como mutação.
 
 **Emenda de 2026-09-03 — o m-line É o discriminador de vídeo, e isto fecha B41.**
 
@@ -7045,9 +7097,28 @@ multiplexa STUN/TURN quando em modo host) e as sockets do `RTCPeerConnection` no
 - **Valores de rede sensíveis** (`P2P_BOOTSTRAP`, `P2P_STUN_SERVERS`, `P2P_DATA_DIR`) **não
   são lidos de `config.json`** em build de produção. Só de variável de ambiente ou flag de
   linha de comando explícita.
-- Quando qualquer um deles estiver fora do default, o núcleo emite `config.nonDefault` e a
+- Quando qualquer um deles estiver fora do default, ~~o núcleo emite `config.nonDefault` e~~ a
   UI exibe um indicador permanente em 3.1 → Rede: "configuração de rede não padrão ativa".
   Delta U-21.
+
+**Emenda de 2026-12-01 (B81) — de onde o indicador lê, e o que é "fora do default".**
+
+1. **Fonte:** `query.preferences` → `network.nonDefault` (§15.6). O tópico `config.nonDefault`
+   saiu de §16.3 — ver a emenda lá.
+2. **Fora do default é o valor EFETIVO diferente do default**, não a variável definida: um
+   `P2P_STUN_SERVERS` igual ao default não muda nada e não acende nada; um `P2P_BOOTSTRAP` só
+   com lixo cai no default do `hyperdht` e também não acende. `P2P_STUN_SERVERS=""` acende —
+   desligar é valor diferente do default.
+3. **Quem julga cada chave:** `P2P_STUN_SERVERS`, o núcleo; `P2P_BOOTSTRAP`, o shell, que é
+   quem o lê; `P2P_DATA_DIR`, o main. **No app empacotado a raiz de dados é sempre o
+   `userData` do Electron** — o main entrega `P2P_DATA_DIR` ao núcleo e não repassa o da
+   pessoa —, e o que a move é a flag `--user-data-dir`, que o Electron respeita. É ela que
+   acende `P2P_DATA_DIR`. A variável continua sendo como o shell entrega a raiz ao núcleo, e
+   como um harness que sobe só o núcleo a escolhe.
+4. **A chave de §17.2 não acende o indicador.** A escolha feita na própria tela está desenhada
+   ao lado dele, e o indicador existe para o que a pessoa não vê. Ela também não é o "valor de
+   rede sensível lido de arquivo" que este item recusa: só liga ou desliga o servidor do
+   default, e não aponta para servidor nenhum (§17.2, emenda de 2026-12-01).
 
 ### 25.6 Detecção de censura e de reescrita (`L-1`)
 
@@ -7272,9 +7343,9 @@ com log `config.invalid{key, given, used}` e um aviso na UI de 3.1 (fecha `DR-51
 
 | Variável | Default | Faixa | Efeito |
 |---|---|---|---|
-| `P2P_DATA_DIR` | `<userData>/p2p` | caminho | Raiz de dados — **só env/flag** (§25.5) |
+| `P2P_DATA_DIR` | `<userData>/p2p` | caminho | Raiz de dados — **só env/flag** (§25.5). **Emenda de 2026-12-01 (B81):** no app empacotado o main sempre a define como o `userData` do Electron (os dados ficam em `<P2P_DATA_DIR>/p2p`) e não repassa a da pessoa; quem a move é `--user-data-dir`. Ver §25.5 |
 | `P2P_BOOTSTRAP` | default do `hyperdht` | lista `host:port` | Bootstrap do DHT — **só env/flag** |
-| `P2P_STUN_SERVERS` | STUN público (Google) | lista | STUN de terceiro — **só env/flag**; ligar expõe o IP a um terceiro e a UI avisa. **Correção de 2026-08-30:** a linha dizia *(vazio)*, mas a emenda de 2026-08-25 de §17.2 (§81.5) decidiu o default **LIGADO** — "o STUN de terceiros passa a vir ligado", com os três guardas lá declarados (o do host vem primeiro; `P2P_STUN_SERVERS=""` vence o default, distinguindo "não definida" de "definida e vazia"; o parser só aceita `stun:`/`stuns:`). O código seguia a emenda e esta tabela, a antiga: divergência em silêncio é o que §81.5 proíbe. A superfície de configuração fora de env/flag continua sendo o B29 |
+| `P2P_STUN_SERVERS` | STUN público (Google) | lista | STUN de terceiro — **só env/flag**; ligar expõe o IP a um terceiro e a UI avisa. **Correção de 2026-08-30:** a linha dizia *(vazio)*, mas a emenda de 2026-08-25 de §17.2 (§81.5) decidiu o default **LIGADO** — "o STUN de terceiros passa a vir ligado", com os três guardas lá declarados (o do host vem primeiro; `P2P_STUN_SERVERS=""` vence o default, distinguindo "não definida" de "definida e vazia"; o parser só aceita `stun:`/`stuns:`). O código seguia a emenda e esta tabela, a antiga: divergência em silêncio é o que §81.5 proíbe. ~~A superfície de configuração fora de env/flag continua sendo o B29~~ **Emenda de 2026-12-01 (B29):** fora de env/flag existe a chave de 3.1 → Rede, que só liga ou desliga o servidor do default; a variável vence a chave enquanto estiver definida (§17.2). No app, a forma vazia só passou a chegar ao núcleo nesta data — o `utilityProcess` descarta variável vazia (§17.2, achado da mesma emenda) |
 | `P2P_LOG_LEVEL` | `info` | `error`…`trace` | — |
 | `P2P_LOG_RETENTION_DAYS` | 7 | 1–90 | — |
 | `P2P_LOG_MAX_TOTAL_BYTES` | 200 MiB | ≥ 10 MiB | — |
@@ -9162,7 +9233,8 @@ mudaram de contrato em relação a v1 e exigem ajuste no componente; estão deta
 | `connectionStore.setHostStatus` | *(evento)* | `host.statusChanged` com enum fechado |
 | `settingsStore.setDevice` / `setVolume` | `settings.*` | — |
 | *(novo)* | `query.preferences` | **⚠** fecha a leitura que faltava (U-24) |
-| `settingsStore.runDiagnostic` | `diag.run` | — |
+| `settingsStore.runDiagnostic` | `diag.run` | **Emenda de 2026-12-01:** até aqui a linha valia só no papel — a ação sorteava o número de peers e nascia com "NAT moderado" sem perguntar ao núcleo |
+| `settingsStore.setStunDeTerceiro` | `settings.setThirdPartyStun` | **Novo (2026-12-01, B29)** — travada quando a origem é o ambiente |
 | `searchIndex.search` | `query.search` | FTS5 no núcleo |
 | Todos os `select*` | `query.*` | Colapsam fixture+override numa camada só |
 
