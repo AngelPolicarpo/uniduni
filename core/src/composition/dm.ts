@@ -131,6 +131,16 @@ export type DmTransportDeps = {
   /** §31.16.2 — os eventos saem por aqui; quem os leva ao renderer é B59. */
   readonly onEvent?: (topic: string, data: Record<string, unknown>) => void;
   readonly clock?: { now(): number };
+  /**
+   * §31.18/§27.2 — os tetos de frame das duas colunas (`P2P_RPC_MAX_FRAME_BYTES` para o par
+   * aceito, `P2P_PREMEMBER_MAX_FRAME_BYTES` para o desconhecido) e
+   * `P2P_DM_PENDING_MAX_RECORDS`. Ausente (rig), os defaults.
+   */
+  readonly limites?: {
+    readonly maxFrameBytesAceito: number;
+    readonly maxFrameBytesDesconhecido: number;
+    readonly pendingMaxRecords: number;
+  };
 };
 
 export type DmTransport = {
@@ -512,7 +522,7 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
         // §31.9 — em `pending-in` a replicação é **limitada**: no máximo
         // `P2P_DM_PENDING_MAX_RECORDS` registros do core dele. Um pedido não aceito não paga
         // o disco de uma conversa inteira.
-        void dele.downloadRange?.(marca, marca + P2P_DM_PENDING_MAX_RECORDS - 1);
+        void dele.downloadRange?.(marca, marca + (deps.limites?.pendingMaxRecords ?? P2P_DM_PENDING_MAX_RECORDS) - 1);
         return;
       }
       // §14.2 — replicar o canal não baixa bloco nenhum por si só.
@@ -550,7 +560,9 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     // §31.18 — a coluna que se aplica, escolhida por conexão. Um par que nunca falou comigo
     // paga o teto do desconhecido, mesmo que já tenha um pedido pendente aqui.
     const parAceito = aceito(row);
-    const maxFrameBytes = parAceito ? RPC_FRAME_MAX_BYTES_DM_ACCEPTED : RPC_FRAME_MAX_BYTES.dm;
+    const maxFrameBytes = parAceito
+      ? (deps.limites?.maxFrameBytesAceito ?? RPC_FRAME_MAX_BYTES_DM_ACCEPTED)
+      : (deps.limites?.maxFrameBytesDesconhecido ?? RPC_FRAME_MAX_BYTES.dm);
     const limitador = parAceito ? limiteAceito : limiteDesconhecido;
 
     let canalCriado: Canal | undefined;

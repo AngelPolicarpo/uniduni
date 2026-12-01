@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { AdmissionService } from '../src/composition/admission.ts';
+import { DEFAULT_CONFIG } from '../src/l0/config/index.ts';
 import { inviteSecretToCode } from '../src/l2/invites/index.ts';
 import type { CoreRuntime } from '../src/composition/boot.ts';
 import type { ManifestDb } from '../src/l0/manifest/index.ts';
@@ -33,6 +34,8 @@ const CODIGO = inviteSecretToCode(Buffer.alloc(10, 7));
 function servico(): AdmissionService {
   const identity = keypairFromSeed('candidato-sem-host');
   const runtime = {
+    // §27.2 — o runtime carrega a configuração congelada; a admissão lê dela as taxas de §12.6.
+    config: DEFAULT_CONFIG,
     onTransport: () => () => undefined,
     whenTransport: async () => null,
   } as unknown as CoreRuntime;

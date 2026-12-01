@@ -1,6 +1,6 @@
 /**
  * `smoke:rede` — a configuração de rede atravessa do main ao núcleo como foi pedida
- * (§17.2 guarda 2; §25.5/U-21). Ver `smoke-rede-nucleo.cjs` para os quatro cenários e para
+ * (§17.2 guarda 2; §25.5/U-21; §27.2). Ver `smoke-rede-nucleo.cjs` para os cinco cenários e para
  * a mutação embutida.
  *
  * Exige `npm run build` em app/ e o build do core/.
@@ -67,6 +67,10 @@ conferir(
   'mutação: sem a composição do main a variável vazia some e o default liga (o cenário anterior mede algo)',
 );
 conferir(texto.includes('SMOKE_REDE:SHELL=OK'), '--user-data-dir e P2P_BOOTSTRAP chegam ao indicador');
+conferir(
+  texto.includes('SMOKE_REDE:CONFIG=OK'),
+  '§27.2: o config.json de userData é lido, clampado e listado; a chave só-ambiente fica de fora; o log registra config.invalid',
+);
 conferir(codigo === 0, `o processo terminou com 0 (foi ${codigo})`);
 
 if (problemas.length > 0) {

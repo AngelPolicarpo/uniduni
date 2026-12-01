@@ -58,7 +58,10 @@ type No = {
   close(): Promise<void>;
 };
 
-async function no(rotulo: string): Promise<No> {
+async function no(
+  rotulo: string,
+  limites?: Parameters<typeof criarDmRuntime>[0]['limites'],
+): Promise<No> {
   const dir = tempDir();
   const identity = dmKeypair(rotulo);
   const manifest = openManifestDb(path.join(dir, 'manifest.db'));
@@ -84,6 +87,7 @@ async function no(rotulo: string): Promise<No> {
     dataKey: Buffer.alloc(32, 9),
     coresDir: path.join(dir, 'cores'),
     foldBuildId: 'dm-ipc',
+    ...(limites !== undefined ? { limites } : {}),
     onEvent: (topic, data) => {
       eventos.push({ topic, data: { ...data } });
       fanout.emit(
@@ -558,6 +562,59 @@ describe('§31.16.3 — as cinco queries e o cursor por `(ordSum, authorKey, id)
     assert.equal((lista['conversations'] as unknown[]).length, 1);
 
     assert.equal((await a.request('query.dmConversation', { conversationId: '0'.repeat(64) })).code, 'E_NOT_FOUND');
+    await a.close();
+    await b.close();
+  });
+
+  it('§31.18 — acima de `P2P_DM_STORAGE_WARN_BYTES` a conversa traz o aviso, e esquecê-la o apaga', async () => {
+    // Limiar de 10 bytes: o texto de duas mensagens o atravessa. O núcleo mede o que a
+    // conversa ocupa NESTA máquina e que `dm.forget` libera — o texto projetado e os anexos
+    // baixados —, e não trunca nada.
+    const a = await no('alice', {
+      maxConversations: 500,
+      pendingMax: 100,
+      pendingMaxRecords: 32,
+      storageWarnBytes: 10,
+      maxFrameBytesAceito: 64 * 1024,
+      maxFrameBytesDesconhecido: 4 * 1024,
+    });
+    const b = await no('bob');
+    const id = idEntre(a, b);
+    ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+    a.dm.transport.refresh();
+    b.dm.transport.refresh();
+    await conectar(a, b);
+    await ate(() => b.manifest.getDmConversation(id) !== null, 'o pedido não chegou');
+    ok(await b.request('dm.accept', { conversationId: id }));
+    b.dm.transport.refresh();
+    await conectar(a, b);
+    await ate(() => a.manifest.getDmConversation(id)?.peer_core_key !== null, '`alice` não vinculou o core');
+
+    ok(await a.request('dm.send', { conversationId: id, content: 'olá' }));
+    await ate(
+      () => (a.view.prepare('SELECT COUNT(*) AS n FROM dm_messages WHERE conversation_id = ?').get(id) as { n: number }).n > 0,
+      'a projeção local não chegou',
+    );
+    assert.equal(ok(await a.request('query.dmConversation', { conversationId: id }))['storageWarning'], undefined, '4 bytes não passam de 10');
+
+    ok(await a.request('dm.send', { conversationId: id, content: 'conversa comprida' }));
+    await ate(
+      () => (a.view.prepare('SELECT COUNT(*) AS n FROM dm_messages WHERE conversation_id = ?').get(id) as { n: number }).n > 1,
+      'a segunda mensagem não projetou',
+    );
+    const acima = ok(await a.request('query.dmConversation', { conversationId: id }));
+    // "olá" são 4 bytes em UTF-8, não 3 caracteres: o que se mede é disco.
+    assert.deepEqual(acima['storageWarning'], { bytes: 4 + 'conversa comprida'.length });
+    // Sem limiar configurado (o `no` de `bob`), não há aviso nenhum.
+    await ate(
+      () => (b.view.prepare('SELECT COUNT(*) AS n FROM dm_messages WHERE conversation_id = ?').get(id) as { n: number }).n > 1,
+      'bob não recebeu',
+    );
+    assert.equal(ok(await b.request('query.dmConversation', { conversationId: id }))['storageWarning'], undefined);
+
+    ok(await a.request('dm.forget', { conversationId: id }));
+    // `dm.forget` apaga o que se mede, e o aviso some pela própria medida.
+    assert.equal(ok(await a.request('query.dmConversation', { conversationId: id }))['storageWarning'], undefined, 'esquecida já liberou');
     await a.close();
     await b.close();
   });

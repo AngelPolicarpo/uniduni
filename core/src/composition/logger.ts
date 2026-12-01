@@ -14,14 +14,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { LogLevel } from '../l0/config/index.ts';
 import type { HistogramSummary, MetricsSnapshot } from '../l2/diagnostics/index.ts';
 
 export type { MetricsSnapshot };
 
-/** Níveis de §24.1. `debug` fica desligado em produção; `trace` não tem produtor nesta fase. */
-export type LogLevel = 'error' | 'warn' | 'info' | 'debug';
+/**
+ * Níveis de §24.1. `debug` fica desligado em produção; `trace` não tem produtor nesta fase,
+ * mas é nível de filtro válido de `P2P_LOG_LEVEL` (§27.2) — pedir `trace` é pedir tudo.
+ */
+export type { LogLevel };
 
-const LEVELS: Readonly<Record<LogLevel, number>> = { error: 0, warn: 1, info: 2, debug: 3 };
+const LEVELS: Readonly<Record<LogLevel, number>> = { error: 0, warn: 1, info: 2, debug: 3, trace: 4 };
 
 /**
  * Campos opcionais de §24.1 — a allowlist INTEIRA. Qualquer outra chave passada por um
@@ -30,7 +34,17 @@ const LEVELS: Readonly<Record<LogLevel, number>> = { error: 0, warn: 1, info: 2,
  */
 const ALLOWED_FIELDS = ['communityId', 'channelId', 'opId', 'kind', 'seq', 'durMs', 'code', 'epoch'] as const;
 
-export type LogFields = Partial<Record<(typeof ALLOWED_FIELDS)[number], string | number>>;
+/**
+ * §24.2 "allowlist explícita **por escopo**" (emenda de 2026-12-01, B82) — `config.invalid`
+ * de §27.2 precisa dizer qual chave, o que foi pedido e o que valeu, e esses campos só
+ * existem no escopo `config`. O valor de uma chave que pode ser caminho nunca chega aqui: o
+ * registro de configuração o troca por `(omitido)` antes.
+ */
+const CAMPOS_POR_ESCOPO: Readonly<Record<string, readonly string[]>> = {
+  config: ['key', 'given', 'used', 'source'],
+};
+
+export type LogFields = Partial<Record<(typeof ALLOWED_FIELDS)[number] | 'key' | 'given' | 'used' | 'source', string | number>>;
 
 /** A porta que os produtores recebem — nunca o arquivo nem o caminho dele. */
 export interface LoggerPort {
@@ -46,11 +60,12 @@ export class NdjsonLogger implements LoggerPort {
   readonly #now: () => number;
   readonly #minLevel: number;
 
-  constructor(a: { dir: string; now?: () => number; buildChannel?: string }) {
+  constructor(a: { dir: string; now?: () => number; buildChannel?: string; level?: LogLevel }) {
     this.#dir = a.dir;
     this.#now = a.now ?? Date.now;
-    // §24.1 — debug desligado em produção; o canal dev liga.
-    this.#minLevel = LEVELS.info + (a.buildChannel === 'dev' ? 1 : 0);
+    // §27.2 `P2P_LOG_LEVEL` — o registro de configuração já resolveu o default de §24.1
+    // (`info`, `debug` no canal dev). Sem nível explícito (rig), vale a mesma regra aqui.
+    this.#minLevel = a.level !== undefined ? LEVELS[a.level] : LEVELS.info + (a.buildChannel === 'dev' ? 1 : 0);
   }
 
   error(scope: string, msg: string, fields?: LogFields): void {
@@ -71,7 +86,8 @@ export class NdjsonLogger implements LoggerPort {
     // Allowlist de §24.2 — só campos da lista entram na linha, só valores primitivos.
     const permitidos: Record<string, string | number> = {};
     if (fields !== undefined) {
-      for (const k of ALLOWED_FIELDS) {
+      const chaves = [...ALLOWED_FIELDS, ...(CAMPOS_POR_ESCOPO[scope] ?? [])] as Array<keyof LogFields>;
+      for (const k of chaves) {
         const v = fields[k];
         if (typeof v === 'string' || typeof v === 'number') permitidos[k] = v;
       }

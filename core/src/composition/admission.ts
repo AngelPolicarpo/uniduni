@@ -186,7 +186,8 @@ export type RedeemResultado =
 
 export class AdmissionService {
   readonly #deps: AdmissionServiceDeps;
-  readonly #limiter = new PreMemberRateLimiter();
+  /** §12.6 — `P2P_INVITE_RATE_PER_PEER` e `P2P_INVITE_RATE_PER_SUBNET` (§27.2). */
+  readonly #limiter: PreMemberRateLimiter;
   readonly #codec = opCodecSignPort();
   readonly #sessoes = new Map<string, Sessao>();
   /** Tópico → pares com canal pré-membro aberto agora (orçamento de §12.6). */
@@ -197,6 +198,13 @@ export class AdmissionService {
 
   constructor(deps: AdmissionServiceDeps) {
     this.#deps = deps;
+    const { inviteRatePerPeer: porPar, inviteRatePerSubnet: porRede } = deps.runtime.config;
+    this.#limiter = new PreMemberRateLimiter({
+      perPeerMax: porPar.max,
+      perPeerWindowMs: porPar.janelaMs,
+      perSubnetMax: porRede.max,
+      perSubnetWindowMs: porRede.janelaMs,
+    });
     deps.runtime.onTransport((t) => this.#ligar(t));
   }
 
@@ -449,7 +457,12 @@ export class AdmissionService {
       return false;
     }
     sessao.transport = info.transport;
-    sessao.client = new RpcClient({ protocol: 'admission', transport: info.transport, role: 'pre-member' });
+    sessao.client = new RpcClient({
+      protocol: 'admission',
+      transport: info.transport,
+      role: 'pre-member',
+      maxFrameBytes: this.#deps.runtime.config.preMemberMaxFrameBytes,
+    });
     info.transport.onDown(() => {
       if (sessao.transport === info.transport) {
         sessao.transport = null;
@@ -504,7 +517,12 @@ export class AdmissionService {
       manager.decrementPreMemberConnections();
     });
 
-    const server = new RpcServer({ protocol: 'admission', transport: gateLimitado(info.transport, info.peerKeyHex, info.address, this.#limiter) });
+    const server = new RpcServer({
+      protocol: 'admission',
+      transport: gateLimitado(info.transport, info.peerKeyHex, info.address, this.#limiter),
+      // §12.6/§27.2 `P2P_PREMEMBER_MAX_FRAME_BYTES` — teto antes do decode.
+      maxFrameBytes: this.#deps.runtime.config.preMemberMaxFrameBytes,
+    });
     const peerKeyBuf = Buffer.from(info.peerKeyHex, 'hex');
 
     server.register('admissionHello', (body) => {

@@ -358,7 +358,7 @@ Fica normativo:
 |---|---|---|
 | Confirmação de U-06 | **Sim** — o modal de §18.7 mostra quem cai e o que não replicou | **Não.** A decisão foi tomada fora do app; perguntar "tem certeza?" a um `SIGTERM` gasta o prazo que o SO deu antes do `SIGKILL` |
 | `draining` de §3.3 | Sim | **Sim, o mesmo** — mesma barreira de §18.7, mesmo `DRAIN_BUDGET_MS` |
-| Prazo do main | 8 s por `{e:'drained'}`, depois sai de qualquer jeito | Idem. O orçamento do núcleo (5 s) continua **menor** que ele, de propósito |
+| Prazo do main | 8 s por `{e:'drained'}`, depois sai de qualquer jeito | Idem. O orçamento do núcleo (5 s) continua **menor** que ele, de propósito — e `P2P_DRAIN_BUDGET_MS` (§27.2) tem teto de 7 s por isso (emenda de 2026-12-01) |
 | Sem núcleo vivo | Sai imediatamente | Sai imediatamente — esperar 8 s por um `drained` que não vem é atraso dentro do prazo do SO |
 
 O dreno é o mesmo procedimento, não um caminho paralelo: **um** ponto de entrada, alcançado
@@ -2781,8 +2781,26 @@ ACK ou uma marca d'água.
 
 **Relógio quebrado no host (fecha `DS-29`):** se `clock.now() < ds.lastHostTs −
 HOST_CLOCK_ALARM_MS`, o host **não** para de aceitar (isso mataria a comunidade); ele usa
-`lastHostTs` (R-1), emite `host.clockSuspect` e a UI do host exibe um aviso acionável.
-Nenhuma escrita é perdida por causa de um relógio errado.
+`lastHostTs` (R-1), emite ~~`host.clockSuspect`~~ `core.clockSuspect` e a UI do host exibe um
+aviso acionável. Nenhuma escrita é perdida por causa de um relógio errado.
+
+**Emenda de 2026-12-01 (B82) — o alarme passou a existir.** Até esta data o carimbo de R-1
+estava feito e o resto não: nada comparava o relógio com o limiar, nenhum evento saía, e o
+`P2P_HOST_CLOCK_ALARM_MS` de §27.2 não tinha leitor. Agora:
+
+1. **Onde se observa:** na admissão (`HostAdmission`), a cada submissão — é o único momento em
+   que o relógio do host decide alguma coisa. Sem submissão não há carimbo a errar.
+2. **O nome é `core.clockSuspect`**, o da tabela fechada de §15.5; `host.clockSuspect` era o mesmo
+   evento escrito de dois jeitos.
+3. **Por transição:** sai ao entrar em suspeita, com o atraso em `skewMs`, e ao sair dela, com
+   `skewMs: 0`. Por submissão, um relógio atrasado uma hora avisaria a cada mensagem da hora.
+4. **A fonte da tela** é `query.communities` → `clockSkewMs`, só na comunidade hospedada aqui e
+   só em suspeita; o evento é o sinal para reconsultar (§15.5). O log registra a entrada em
+   suspeita (escopo `host`, `durMs` = atraso).
+5. **O aviso acionável** diz o atraso, o que o app já fez e o que fazer: "O relógio deste
+   computador está N atrás do último registro de X. A comunidade continua aceitando mensagens,
+   carimbadas com o horário do último registro até o relógio alcançá-lo. Acerte a data e a
+   hora do sistema." (`frontend.md` §10, 2.1).
 
 ### 11.5 Group commit
 
@@ -4159,7 +4177,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `core.ready` | `{phase, epoch}` | Núcleo pronto |
 | `core.restarted` | `{epoch, attempt}` | Reinício após crash |
 | `core.reprojecting` | `{communityId, done, total}` | Reprojeção longa |
-| `core.clockSuspect` | `{communityId, skewMs}` | §11.4 |
+| `core.clockSuspect` | `{communityId, skewMs}` | §11.4 — por transição: ao entrar em suspeita com o atraso, ao sair com `skewMs: 0` (emenda de 2026-12-01, B82) |
 | `community.joined` / `community.left` | `{communityId, reason?}` | — |
 | `community.changed` | `{communityId, fields[]}` | `community.update`, `assumeHost` |
 | `community.ended` | `{communityId}` | — |
@@ -4289,7 +4307,7 @@ type CoreStatus = {
 | Query | Argumento | Resposta |
 |---|---|---|
 | `query.identity` | `{}` | `{key, displayName, handle, avatarColor, presence, createdAt} \| null` |
-| `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation }]` na ordem de entrada |
+| `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation, clockSkewMs? }]` na ordem de entrada. **Emenda de 2026-12-01 (B82):** `clockSkewMs` é o atraso do relógio de §11.4, só em comunidade hospedada aqui e só em suspeita |
 | `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c) |
 | `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite |
 | `query.messages` | `{communityId, channelId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: MessageDto[], nextCursor?, hasMore, replication: ReplicationState }` |
@@ -4309,7 +4327,7 @@ type CoreStatus = {
 | `query.timeouts` | `{communityId, cursor?, limit=25}` | `{ items: [{ target: UserRef, by: UserRef, at, until, reason?, expired: boolean }], nextCursor?, hasMore }` — exige `view_audit_log` ou `timeout_members`; `expired` é calculado contra o `hostTs` do último registro |
 | `query.search` | §23.1 | `{ messages: [{...MessageDto, channelId, channelName, snippet}], channels: [...], members: UserRef[], partial: boolean, partialReason?: 'host-offline'\|'catching-up'\|'stalled'\|'partial-interpretation' }` |
 | `query.outbox` | `{communityId?}` | `{ items: [{ opId, clientRef?, communityId, channelId?, channelName?, kind, kindLabel, state, attempts, enqueuedAt, nextAttemptAt, lastError?, droppedReason?, preview: { content?: string, emoji?: string, targetMessageId?: string } }], counts:{queued,sending,failed} }` — **`preview` é o que permite a UI redesenhar a fila ao reabrir** (fecha `F-16`). **Emenda de 2026-09-05:** `enqueuedAt` é o `created_at` do item em `local_outbox` (§11.2) — o instante em que a op foi enfileirada NESTA máquina. Sem ele o renderer não tinha carimbo honesto para a bolha redesenhada e inventava a época zero, com separador de data de 1970 na conversa. Não é `hostTs` nem substitui: enquanto a op não foi observada na réplica, o log não tem instante nenhum a dar |
-| `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[], integrity:[{communityId, ackMismatch, badSignature, badHostSignature}]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21. `integrity` traz só as comunidades com algo a mostrar: `ackMismatch` de §25.6/U-22 e as duas contagens de §24.5/L-18. Muda com o núcleo vivo, então a aba Rede relê a consulta ao abrir |
+| `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[], integrity:[{communityId, ackMismatch, badSignature, badHostSignature}], invalidConfig:[{key, given, used, source}]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21. `integrity` traz só as comunidades com algo a mostrar: `ackMismatch` de §25.6/U-22 e as duas contagens de §24.5/L-18. Muda com o núcleo vivo, então a aba Rede relê a consulta ao abrir. **Emenda de 2026-12-01 (B82):** `invalidConfig` é o `config.invalid` de §27.2 — o que a configuração pediu fora da faixa ou ilegível, o que valeu e de onde veio; fixo desde o boot |
 | `query.hostStatus` | `{communityId}` | `{ status: HostStatus, lastSeenAt?, inactiveDays, replication: {state, lag}, attempt? }` — **emenda de 2026-08-23:** `lastSeenAt`/`inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum com o host (réplica que nunca o viu não tem dias para contar, e inventar zero seria mentir); `inactiveDays` é derivado na leitura do LS (§22.2 emendado); `attempt` só existe acima de zero |
 | `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04` |
 | `query.selfModeration` | `{communityId}` | `{ banned: boolean, bannedAt?, kicked: boolean, timeoutUntil?, byLabel?, reason? }` — alimenta a tela de §18.4 |
@@ -6546,9 +6564,17 @@ localmente, em `hosting-degraded`. **Criar comunidade nunca depende de rede.**
 ### 19.2 Boot
 
 Fase `open` de §3.3. Para cada linha de `manifest.communities` sem `left_at`, com
-concorrência `OPEN_CONCURRENCY`: abre o core pela chave gravada → carrega `ds_snapshot` →
-`fold` até `core.length` → `swarm.join`. A comunidade ativa (`local_navigation`) é aberta
-**primeiro** e com `residency:'full'`.
+concorrência ~~`OPEN_CONCURRENCY`~~ **um** (emenda abaixo): abre o core pela chave gravada →
+carrega `ds_snapshot` → `fold` até `core.length` → `swarm.join`. A comunidade ativa
+(`local_navigation`) é aberta **primeiro** e com `residency:'full'`.
+
+**Emenda de 2026-12-01 (B82) — uma por vez, a ativa primeiro.** O boot sempre abriu uma
+comunidade por vez, na ordem da tabela, e nunca leu `P2P_OPEN_CONCURRENCY`; a ativa também não
+vinha primeiro. Ficou decidido: **uma por vez**, sem a variável, que saiu de §27.2 — abrir em
+paralelo é ganho que ninguém mediu, e em série uma comunidade quebrada continua sem atrasar a
+seguinte mais do que o tempo da própria falha. **A ativa primeiro** passou a valer: é a que a
+pessoa vê ao abrir o app. `residency:'full'` é a de todas enquanto a residência `light` não
+existir (B9).
 
 **Uma comunidade quebrada nunca impede o app de abrir.**
 
@@ -7007,6 +7033,12 @@ payload de mídia, frase secreta.
 **Aparecem:** chaves públicas truncadas em 8 hex, ids de entidade, `seq`, `opId`, tamanhos,
 contagens, códigos de erro, durações, `epoch`, `subId`.
 
+**Emenda de 2026-12-01 (B82) — a primeira allowlist por escopo.** O escopo `config` acrescenta
+`key`, `given`, `used` e `source`, que o `config.invalid` de §27.2 precisa para dizer o que foi
+pedido e o que valeu. Fora desse escopo os quatro campos não existem. O valor de uma chave
+desconhecida ou só de ambiente nunca chega ao log: o registro o troca por `(omitido)` antes,
+porque ele pode ser caminho de arquivo do usuário.
+
 ### 24.3 Métricas
 
 | Métrica | Tipo | Uso |
@@ -7148,7 +7180,9 @@ multiplexa STUN/TURN quando em modo host) e as sockets do `RTCPeerConnection` no
   não muda o estado da comunidade.
 - **Valores de rede sensíveis** (`P2P_BOOTSTRAP`, `P2P_STUN_SERVERS`, `P2P_DATA_DIR`) **não
   são lidos de `config.json`** em build de produção. Só de variável de ambiente ou flag de
-  linha de comando explícita.
+  linha de comando explícita. **Emenda de 2026-12-01 (B82):** em build nenhum, e
+  `P2P_BUILD_CHANNEL` junto — presentes no arquivo, são ignoradas com `config.invalid`
+  (§27.2 item 3).
 - Quando qualquer um deles estiver fora do default, ~~o núcleo emite `config.nonDefault` e~~ a
   UI exibe um indicador permanente em 3.1 → Rede: "configuração de rede não padrão ativa".
   Delta U-21.
@@ -7395,7 +7429,8 @@ por L2 ao mesmo tempo.
 `MAX_SUCCESSORS` 5 · `INVITE_SECRET_BYTES` 10 · `HOST_INACTIVITY_MS` 30 d · `RELAY_TTL_MS` 24 h ·
 `MEDIA_TICKET_TTL_MS` 5 min · `TEXT_COUNT_UNIT` = code point (escalar Unicode; §8.6) ·
 `DM_VERSION` 1 (versão de protocolo da conversa direta, §31.4 — **independente de `opVersion`**) ·
-e todos os limites de campo de §8.6.
+`OP_VERSION` 3 (o `opVersion` desta seção, com o nome que o `opCodec` exporta — emenda de
+2026-12-01, B82) · e todos os limites de campo de §8.6.
 
 **Regra:** se um número decide se uma op tem efeito, ele está aqui. Se decide como esta
 instalação usa recursos locais, está em §27.2. Nunca nos dois.
@@ -7406,23 +7441,60 @@ Precedência: variável de ambiente > `config.json` em `userData` > default. Res
 vez no boot e **congelada**. Valor fora da faixa é **clampado** para o limite mais próximo,
 com log `config.invalid{key, given, used}` e um aviso na UI de 3.1 (fecha `DR-51`).
 
+**Emenda de 2026-12-01 (B82) — o que a seção não respondia, e o que mudou na tabela.** Até
+esta data o código lia do ambiente 15 das variáveis, não lia `config.json`, não clampava nada
+e três das que lia (`P2P_BLOB_CACHE_MAX_BYTES`, `P2P_STAGING_TICKET_TTL_MS`,
+`P2P_STAGING_ORPHAN_MS`) nunca chegavam ao módulo que as aplica. A tabela inteira passou a
+morar num registro só (`core/src/l0/config`, `VARIAVEIS`), resolvido pelo shell no boot e
+entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
+
+1. **Quem resolve e onde está o arquivo.** O shell do núcleo (`utilityProcess`) resolve uma
+   vez, antes de montar o swarm. O arquivo é `<P2P_DATA_DIR>/config.json` — no app, o
+   `userData` do Electron (§25.5, emenda de 2026-12-01).
+2. **Forma do `config.json`.** Um objeto JSON plano, com os **nomes da tabela** como chave
+   (`{"P2P_LOG_LEVEL": "debug"}`). O valor é número, texto ou booleano, conforme a linha.
+   Arquivo que não abre, que não é JSON ou que não é objeto é **ignorado inteiro**, com uma
+   entrada `config.invalid` de chave `config.json`. Chave desconhecida é ignorada.
+3. **Chaves só de ambiente.** `P2P_DATA_DIR`, `P2P_BOOTSTRAP`, `P2P_STUN_SERVERS` e
+   `P2P_BUILD_CHANNEL` **nunca** vêm do arquivo, em build nenhum (§25.5 dizia "em build de
+   produção"; a tabela já dizia "só env/flag", e é ela que vale). Presentes no arquivo, são
+   ignoradas com `config.invalid`.
+4. **Valor ilegível** (não é inteiro, booleano, opção da faixa ou taxa) usa o **default**,
+   com `config.invalid`. Fora da faixa continua clampado. A fonte é escolhida pela
+   **presença**: um valor presente e ilegível no ambiente usa o default, nunca o do arquivo —
+   senão um erro de digitação reativaria um arquivo esquecido.
+5. **`config.invalid{key, given, used, source}`.** `source` é `env` ou `file`. Uma linha por
+   valor ajustado, no escopo `config` do log (§24.2, emenda de 2026-12-01). Chave desconhecida
+   ou só de ambiente no arquivo leva `given: "(omitido)"`: o valor pode ser caminho de arquivo
+   do usuário, que §24.2 proíbe. O aviso de 3.1 lê `query.preferences` → `network.invalidConfig`
+   (§15.6) e mora na aba Rede, junto do indicador de U-21.
+6. **Taxas.** `P2P_INVITE_RATE_*` se escrevem `pedidos/segundos` (`10/60`, ou `10 / 60 s`), e
+   ganham faixa: pedidos 1–1 000, janela 1–3 600 s.
+7. **Saem da tabela** três linhas que configuravam mecanismo inexistente: `P2P_DHT_PERSIST`,
+   `P2P_OPEN_CONCURRENCY` e `P2P_TESTNET` (o motivo de cada uma está na linha).
+8. **`P2P_DRAIN_BUDGET_MS`** passa a 1 000–7 000: o main encerra o processo em 8 s (§3.3), e
+   um orçamento que não cabe nisso nunca seria cumprido.
+9. **Sem efeito até o B46:** `P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS` e
+   `P2P_BG_ROTATION_MS` são lidas, clampadas e entregues ao swarm, mas o escalonador de §14.2
+   que as usaria não tem chamador. É a única exceção que o teste de §27.3 aceita, e ela é nomeada.
+
 | Variável | Default | Faixa | Efeito |
 |---|---|---|---|
 | `P2P_DATA_DIR` | `<userData>/p2p` | caminho | Raiz de dados — **só env/flag** (§25.5). **Emenda de 2026-12-01 (B81):** no app empacotado o main sempre a define como o `userData` do Electron (os dados ficam em `<P2P_DATA_DIR>/p2p`) e não repassa a da pessoa; quem a move é `--user-data-dir`. Ver §25.5 |
 | `P2P_BOOTSTRAP` | default do `hyperdht` | lista `host:port` | Bootstrap do DHT — **só env/flag** |
 | `P2P_STUN_SERVERS` | STUN público (Google) | lista | STUN de terceiro — **só env/flag**; ligar expõe o IP a um terceiro e a UI avisa. **Correção de 2026-08-30:** a linha dizia *(vazio)*, mas a emenda de 2026-08-25 de §17.2 (§81.5) decidiu o default **LIGADO** — "o STUN de terceiros passa a vir ligado", com os três guardas lá declarados (o do host vem primeiro; `P2P_STUN_SERVERS=""` vence o default, distinguindo "não definida" de "definida e vazia"; o parser só aceita `stun:`/`stuns:`). O código seguia a emenda e esta tabela, a antiga: divergência em silêncio é o que §81.5 proíbe. ~~A superfície de configuração fora de env/flag continua sendo o B29~~ **Emenda de 2026-12-01 (B29):** fora de env/flag existe a chave de 3.1 → Rede, que só liga ou desliga o servidor do default; a variável vence a chave enquanto estiver definida (§17.2). No app, a forma vazia só passou a chegar ao núcleo nesta data — o `utilityProcess` descarta variável vazia (§17.2, achado da mesma emenda) |
-| `P2P_LOG_LEVEL` | `info` | `error`…`trace` | — |
+| `P2P_LOG_LEVEL` | `info` | `error`…`trace` | Nível mínimo do log de §24.1. **Emenda de 2026-12-01 (B82):** sem escolha, `debug` no canal `dev` (§24.1); `trace` é nível de filtro válido, sem produtor nesta fase |
 | `P2P_LOG_RETENTION_DAYS` | 7 | 1–90 | — |
 | `P2P_LOG_MAX_TOTAL_BYTES` | 200 MiB | ≥ 10 MiB | — |
-| `P2P_DHT_PERSIST` | `true` | bool | Cache de nós do DHT |
-| `P2P_SWARM_MAX_CONNECTIONS` | 128 | 8–512 | §14.2 |
-| `P2P_HOST_MAX_PEERS` | 256 | 16–1024 | §14.2 |
+| ~~`P2P_DHT_PERSIST`~~ | ~~`true`~~ | ~~bool~~ | ~~Cache de nós do DHT~~ **Sai em 2026-12-01 (B82):** não existe cache de nós da DHT para configurar |
+| `P2P_SWARM_MAX_CONNECTIONS` | 128 | 8–512 | §14.2 — **sem efeito até o B46** (emenda de 2026-12-01) |
+| `P2P_HOST_MAX_PEERS` | 256 | 16–1024 | §14.2 — **sem efeito até o B46** (emenda de 2026-12-01) |
 | `P2P_PREMEMBER_CONN_BUDGET` | 8 | 1–64 | §12.6 |
-| `P2P_BG_ROTATION_MS` | 60 000 | 5 000–600 000 | Anti-starvation |
+| `P2P_BG_ROTATION_MS` | 60 000 | 5 000–600 000 | Anti-starvation — **sem efeito até o B46** (emenda de 2026-12-01) |
 | `P2P_PROJECTOR_BATCH` | 256 | 32–2048 | Registros por transação |
 | `P2P_DS_SNAPSHOT_INTERVAL` | 5 000 | 500–100 000 | §10.6 |
 | `P2P_REPROJECT_PROGRESS_SEQ` | 100 000 | ≥ 1 000 | Mostra barra a partir daí |
-| `P2P_OPEN_CONCURRENCY` | 4 | 1–16 | — |
+| ~~`P2P_OPEN_CONCURRENCY`~~ | ~~4~~ | ~~1–16~~ | **Sai em 2026-12-01 (B82):** o boot abre uma comunidade por vez (§3.3), e não há limite de concorrência a configurar |
 | `P2P_OUTBOX_MAX_ITEMS` | 500 | 10–5 000 | Por comunidade |
 | `P2P_OUTBOX_MAX_AGE_MS` | 72 h | ≥ 1 h | Só após reconciliação (§11.6) |
 | `P2P_OUTBOX_RECONCILE_MS` | 30 000 | 5 000–600 000 | — |
@@ -7437,20 +7509,20 @@ com log `config.invalid{key, given, used}` e um aviso na UI de 3.1 (fecha `DR-51
 | `P2P_IPC_STALE_MS` | 3 000 | 500–30 000 | — |
 | `P2P_BLOB_CACHE_MAX_BYTES` | 20 GiB | ≥ 1 GiB | GC |
 | `P2P_STAGING_TICKET_TTL_MS` | 900 000 | 60 000–3 600 000 | §13.3 |
-| `P2P_DRAIN_BUDGET_MS` | 5 000 | 1 000–60 000 | §18.7 |
+| `P2P_DRAIN_BUDGET_MS` | 5 000 | 1 000–7 000 (~~1 000–60 000~~, emenda de 2026-12-01) | §18.7 e o draining de §3.3; o teto cabe no prazo de 8 s do main |
 | `P2P_REMOVED_RETENTION_DAYS` | 7 | 0–365 | §18.4 |
 | `P2P_INACTIVE_COMMUNITY_DAYS` | 30 | 1–365 | Rótulo do rail |
 | `P2P_PRESENCE_TICK_MS` | 2 000 | 500–30 000 | §17.6 |
 | `P2P_TURN_RATE_KBPS` | 512 | 64–4 096 | §17.3 |
 | `P2P_RELAY_MAX_BYTES_PER_DAY` | 5 GiB | ≥ 100 MiB | §17.7 |
-| `P2P_TESTNET` | `false` | bool | `hyperdht/testnet`; **nunca** a DHT pública em teste |
-| `P2P_BUILD_CHANNEL` | `prod` | `prod`/`dev` | **Constante de build**, não runtime (§15.3) |
+| ~~`P2P_TESTNET`~~ | ~~`false`~~ | ~~bool~~ | ~~`hyperdht/testnet`; nunca a DHT pública em teste~~ **Sai em 2026-12-01 (B82):** os testes sobem a `hyperdht/testnet` e a apontam por `P2P_BOOTSTRAP`, e a regra "nunca a DHT pública em teste" continua valendo por esse caminho; a segunda chave para o mesmo efeito nunca teve leitor |
+| `P2P_BUILD_CHANNEL` | `prod` | `prod`/`dev` | **Constante de build**, não runtime (§15.3). **Só env** (emenda de 2026-12-01): um `config.json` não liga o canal `dev` |
 | `P2P_RPC_MAX_FRAME_BYTES` | 65 536 | ≥ `MAX_ENVELOPE_BYTES` | Teto antes do decode, membro (§14.4) |
 | `P2P_PREMEMBER_MAX_FRAME_BYTES` | 4 096 | 1 024–65 536 | Teto antes do decode, pré-membro (§12.6) |
-| `P2P_INVITE_RATE_PER_PEER` | `10 / 60 s` | — | Rate limit de admissão por `remotePublicKey` (§12.6) |
-| `P2P_INVITE_RATE_PER_SUBNET` | `30 / 60 s` | — | Rate limit de admissão por prefixo /24 (§12.6) |
+| `P2P_INVITE_RATE_PER_PEER` | `10 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por `remotePublicKey` (§12.6) |
+| `P2P_INVITE_RATE_PER_SUBNET` | `30 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por prefixo /24 (§12.6) |
 | `P2P_HELLO_INTERVAL_MS` | 30 000 | 5 000–300 000 | Frequência do `hello` que alimenta `synced` (§14.5) |
-| `P2P_HOST_CLOCK_ALARM_MS` | 300 000 | 60 000–3 600 000 | Limiar de `host.clockSuspect` (§11.4) |
+| `P2P_HOST_CLOCK_ALARM_MS` | 300 000 | 60 000–3 600 000 | Limiar de `core.clockSuspect` (§11.4; o nome era `host.clockSuspect` aqui e lá, e `core.clockSuspect` na tabela de §15.5 — vale o da tabela) |
 | `P2P_STAGING_ORPHAN_MS` | 86 400 000 | ≥ 1 h | Coleta de staging abandonado (§13.5) |
 | `P2P_REJECTED_LOG_MAX` | 2 000 | 0–100 000 | Linhas de `rejected_records` por comunidade (§10.3) |
 | `P2P_TURN_ALLOC_TTL_MS` | 600 000 | 60 000–3 600 000 | Vida da alocação TURN (§17.3) |
@@ -7462,7 +7534,7 @@ com log `config.invalid{key, given, used}` e um aviso na UI de 3.1 (fecha `DR-51
 | `P2P_DM_MAX_CONVERSATIONS` | 500 | 1–5 000 | Conversas diretas em estado `accepted` por instalação (§31.18) |
 | `P2P_DM_PENDING_MAX` | 100 | 0–1 000 | Conversas em `pending-in` simultâneas (§31.9) |
 | `P2P_DM_PENDING_MAX_RECORDS` | 32 | 1–256 | Registros replicados de um par ainda não aceito (§31.9) |
-| `P2P_DM_STORAGE_WARN_BYTES` | 1 GiB | ≥ 16 MiB | Acima disso numa conversa, a UI avisa e oferece bloquear ou esquecer. **Não trunca** (§31.18) |
+| `P2P_DM_STORAGE_WARN_BYTES` | 1 GiB | ≥ 16 MiB | Acima disso numa conversa, a UI avisa e oferece bloquear ou esquecer. **Não trunca** (§31.18; o que se mede está lá, emenda de 2026-12-01) |
 
 **Emenda de 2026-11-28 — botões de desenvolvimento do shell.** Não são configuração
 operacional: valem **só fora do pacote** (`app.isPackaged` falso), e o produto empacotado os
@@ -7494,6 +7566,44 @@ tabela é fechada: um valor derivado só entra aqui se a fórmula estiver escrit
 **Verificação obrigatória em CI:** um teste percorre a spec e falha se existir qualquer
 constante `SCREAMING_SNAKE` citada no texto que não esteja em §27.1, §27.2 ou §27.3, e
 vice-versa. É o que impede a regressão que `DR-51` descreveu.
+
+**Emenda de 2026-12-01 (B82) — o que o teste confere.** Escrito ao pé da letra, ele falharia no
+primeiro dia: "todo `SCREAMING_SNAKE`" pega os códigos de erro, nomes que não são do Uniduni e
+o mesmo nome com e sem o prefixo `P2P_`. O teste (`core/test/spec-constantes.test.ts`) confere:
+
+1. **Do texto para esta seção.** Todo nome em `SCREAMING_SNAKE` **entre crases**, fora de texto
+   riscado, citado fora de §27, tem casa em §27 (§27.1 a §27.4). `X` e `P2P_X` são o mesmo nome:
+   o texto cita `GROUP_COMMIT_WINDOW_MS` onde a tabela diz `P2P_GROUP_COMMIT_WINDOW_MS`. Os `E_*`
+   ficam de fora — o catálogo deles é §20.2, que tem teste próprio.
+2. **O "vice-versa" é a tabela contra o código.** Cada linha não riscada de §27.2 com prefixo
+   `P2P_` tem uma entrada no registro do núcleo (`VARIAVEIS`), e cada entrada do registro tem a
+   sua linha. Foi a falta desta metade que deixou o B82 acontecer: variável declarada aqui e
+   lida em lugar nenhum, ou lida e jogada fora. A exceção "sem efeito até o B46" só vale para as
+   três variáveis que a tabela marca assim.
+
+### 27.4 Constantes de implementação e nomes de fora (emenda de 2026-12-01, B82)
+
+Nomes que o texto cita e que não são protocolo, nem configuração, nem valor derivado. Estão
+aqui para que o teste de §27.3 tenha onde encontrá-los — e para que um nome novo no texto
+tenha de passar por esta lista em vez de aparecer sem dono.
+
+**Constantes de implementação** — fixas no módulo que as usa, sem efeito no `fold`:
+
+| Nome | Valor | Onde |
+|---|---|---|
+| `BLOB_CHUNK_BYTES` | 64 KiB | §13.2 — a fatia do core de blobs. O texto a chamava "constante operacional", mas ela não se configura: quem baixa calcula o progresso com a fatia de quem escreveu |
+| `STAGE_BATCH_BLOCKS` | 64 | §13.8 — fatias por lote no staging (4 MiB de pico) |
+| `PAYLOAD_EXTENSIONS` | tabela | §7.2 regra 1 — os campos de extensão por `kind`, no `opCodec` |
+| `PRAZO_DA_FASE_UM_MS` | 2,5 s | §17.2/§99.13 — a fase do STUN do host na coleta em duas fases (renderer) |
+| `PRAZO_DE_CONEXAO_MS` | 20 s | §17.3 — quanto a malha espera um par conectar (renderer) |
+| `PRAZO_EXTRA_COM_TURN_MS` | 45 s | §17.3 — a extensão única quando há relay em jogo (renderer) |
+| `REPETIR_OFERTA_MS` | 3 s | §17.3 — a repetição da oferta a um par que não responde (renderer) |
+
+**Nomes de fora do Uniduni** — citados porque o comportamento deles importa aqui:
+`FILE_SHARE_DELETE` (Windows, §18.6) · `SQLITE_CORRUPT_VTAB` (SQLite, §10.3).
+
+**Nomes que saíram** — citados em texto histórico, sem valor vigente: `SHARE_MAX_VIEWERS`
+(§17.5, emenda de 2026-08-26, §90).
 
 ---
 
@@ -8927,7 +9037,7 @@ type DmMessageDto = {
 | Query | Argumento | Resposta |
 |---|---|---|
 | `query.dmConversations` | `{}` | `[{ conversationId, peer: DmPeerRef, state: DmConvState, sync: DmSync, unread: {count}, lastMessage?: {ordSum, ts, excerpt, author}, pendingRecords? }]`, mais recente primeiro |
-| `query.dmConversation` | `{conversationId}` | `{ conversationId, peer: DmPeerRef, state, sync, lag, deliveredUpTo, selfInvalid, peerInvalid, partialInterpretation, lastReadOrdSum, lastReadAuthorKey, blockedAt?, retainUntil? }` |
+| `query.dmConversation` | `{conversationId}` | `{ conversationId, peer: DmPeerRef, state, sync, lag, deliveredUpTo, selfInvalid, peerInvalid, partialInterpretation, lastReadOrdSum, lastReadAuthorKey, blockedAt?, retainUntil?, storageWarning?:{bytes} }` — **emenda de 2026-12-01 (B82):** `storageWarning` é o aviso de `P2P_DM_STORAGE_WARN_BYTES` (§31.18) |
 | `query.dmMessages` | `{conversationId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: DmMessageDto[], nextCursor?, hasMore, sync: DmSync, lastReadOrdSum, lastReadAuthorKey }` |
 | `query.dmMessage` | `{conversationId, messageId}` | `DmMessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto } \| null` |
 | `query.dmPrefs` | `{}` | `{ contactPolicy: 'anyone' \| 'shared-community' }` |
@@ -9018,6 +9128,25 @@ onde não há.
 core, no próprio disco, e o custo que recai sobre o outro é a replicação — que ele encerra
 bloqueando. Uma cota no `dmFold` custaria estado e determinismo sem fechar ameaça: o teto
 que importa é o de §31.9 (pendentes) e o aviso de `P2P_DM_STORAGE_WARN_BYTES`.
+
+**Emenda de 2026-12-01 (B82) — o aviso de armazenamento passou a existir, e o que ele mede.** A
+variável não tinha leitor: nenhuma conta, nenhum campo, nenhuma tela. Agora:
+
+1. **O que se mede** é o que a conversa ocupa **nesta máquina** e que `dm.forget` libera: o
+   texto das mensagens projetadas mais os bytes já baixados dos anexos dela (`local_blob_cache`).
+   O cabeçalho fixo de cada registro fica de fora — não depende do que a pessoa escreve, e
+   contá-lo exigiria o deslocamento de bytes por índice, que o hypercore não expõe. Mensagem
+   apagada não conta: os bytes dela seguem no log (A26), e a tela não tem nada a oferecer sobre
+   eles além do que já oferece.
+2. **Onde aparece:** `query.dmConversation` → `storageWarning:{bytes}`, presente só acima do
+   limiar (§31.16.3). Esquecida a conversa, o aviso some sozinho: `dm.forget` apaga as
+   mensagens projetadas e os anexos do cache, que é o que se mede.
+3. **A tela** diz quanto a conversa ocupa, que o app não apaga nada sozinho, e o que cada saída
+   faz — esquecer libera o espaço, bloquear para de receber — com o botão de cada uma que o
+   estado da conversa permite (`frontend.md` §10, DM).
+4. **Os tetos de frame** da tabela acima são os de §27.2: `P2P_RPC_MAX_FRAME_BYTES` para o par
+   aceito e `P2P_PREMEMBER_MAX_FRAME_BYTES` para o desconhecido. Até esta data eles eram números
+   fixos no transporte de DM, que coincidiam com os defaults.
 
 ### 31.19 Retenção e exclusão local
 

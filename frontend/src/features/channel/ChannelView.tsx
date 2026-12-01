@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Lock } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { StatusBanner } from "../../components/ui/StatusBanner";
+import { textoDoRelogioAtrasado } from "./avisoDeRelogio";
 import { useQueuedCount } from "../../store/messageStore";
 import { ChannelHeader } from "./ChannelHeader";
 import { Composer } from "./Composer";
@@ -123,6 +124,13 @@ export function ChannelView({
           Seu aplicativo está desatualizado para esta comunidade: parte dela foi escrita por
           uma versão mais nova do Uniduni e não pode ser lida aqui. Atualize para voltar a
           escrever.
+        </StatusBanner>
+      )}
+
+      {/* §11.4 (fecha `DS-29`) — só para quem hospeda: o relógio desta máquina atrás do log. */}
+      {!removida && community.isHostedByMe && community.clockSkewMs !== undefined && (
+        <StatusBanner tone="degraded">
+          {textoDoRelogioAtrasado(community.name, community.clockSkewMs)}
         </StatusBanner>
       )}
 

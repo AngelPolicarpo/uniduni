@@ -123,7 +123,7 @@ export function protomuxChannelTransport(
  */
 export function protomuxChannelAcceptor(
   mux: Protomux,
-  opts: { readonly protocol: RpcProtocolName; readonly id: Buffer },
+  opts: { readonly protocol: RpcProtocolName; readonly id: Buffer; readonly maxFrameBytes?: number },
   onTransport: (transport: ProtomuxTransport) => void,
 ): () => void {
   const pairOpts = { protocol: RPC_PROTOCOL_ID[opts.protocol], id: opts.id };

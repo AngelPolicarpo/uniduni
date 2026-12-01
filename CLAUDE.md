@@ -137,9 +137,12 @@ argumentos compostos pelas mesmas funções do main (`app/src/main/ambienteDoNuc
 `query.preferences` → `network`. Mede o que só o Electron revela: variável de ambiente **vazia**
 não atravessa o `fork`, e foi assim que `P2P_STUN_SERVERS=""` — o desligamento explícito do STUN
 de terceiro — chegou ao núcleo como "não definida" e ligou o default desde a emenda de
-2026-08-25. O ambiente cru vai embutido como mutação. Exige `npm run build` em `app/` e o build
+2026-08-25. O ambiente cru vai embutido como mutação. Desde o B82 ele também mede o
+`config.json` de `userData` lido pelo utility real (§27.2): valor clampado, chave só de ambiente
+ignorada e `config.invalid` na aba e no log. Exige `npm run build` em `app/` e o build
 do `core/`. Rode-o ao encostar no ambiente do núcleo no main, em `bootstrapDoAmbiente` do
-utility ou em `core/src/composition/stunDeTerceiros.ts`.
+utility, na resolução da configuração (`core/src/l0/config`) ou em
+`core/src/composition/stunDeTerceiros.ts`.
 
 `smoke:token` (§15.3) fala com o `utilityProcess` real como o main fala e mede a emissão do
 `authToken` da confirmação nativa pela IPC-M. Se o pedido sai pelo canal errado, o token morre

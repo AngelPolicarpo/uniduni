@@ -128,6 +128,11 @@ export interface Community {
    * instalação não escreve aqui até atualizar (o núcleo recusa com `E_VERSION_UNSUPPORTED`).
    */
   partialInterpretation?: boolean;
+  /**
+   * §11.4 — só em comunidade hospedada aqui: quanto o relógio desta máquina está atrás do
+   * último carimbo do log. A comunidade continua aceitando mensagens; o aviso diz o que fazer.
+   */
+  clockSkewMs?: number;
 }
 
 export interface Category {

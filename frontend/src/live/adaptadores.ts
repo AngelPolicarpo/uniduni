@@ -188,6 +188,8 @@ export function comunidade(c: CommunityListItem, detalhe?: CommunityDetail, estr
     ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}),
     // §7.2 regra 5 — o DTO sempre trouxe o booleano, e nenhuma tela o lia (B72).
     ...(c.partialInterpretation ? { partialInterpretation: true } : {}),
+    // §11.4 — o relógio desta máquina atrás do log, só em comunidade hospedada aqui.
+    ...(c.clockSkewMs !== undefined ? { clockSkewMs: c.clockSkewMs } : {}),
   };
 }
 

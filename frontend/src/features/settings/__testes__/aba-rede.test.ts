@@ -18,6 +18,7 @@ import {
   avisoDoStunDeTerceiro,
   nomesDosServidores,
   textoAssinaturasInvalidas,
+  textoDaConfigInvalida,
   textoDesmentidos,
 } from "../avisosDeRede";
 
@@ -54,6 +55,7 @@ beforeEach(() => {
     stunDeTerceiro: null,
     redeForaDoPadrao: [],
     integridade: [],
+    configInvalida: [],
   });
 });
 
@@ -219,5 +221,40 @@ describe("U-22 e L-18 — a integridade de cada comunidade", () => {
     expect(t).toContain("2 registros com assinatura inválida");
     expect(t).toContain("alarme, não uma defesa");
     expect(textoAssinaturasInvalidas(1)).toContain("1 registro com assinatura inválida");
+  });
+});
+
+describe("§27.2 `config.invalid` — o que a configuração pediu e o que valeu", () => {
+  it("query.preferences hidrata a lista, ela não persiste no navegador e a aba a relê", async () => {
+    const lista = [{ key: "P2P_OUTBOX_MAX_ITEMS", given: "99999", used: "5000", source: "env" as const }];
+    const p = porta(undefined, async () => ({
+      thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
+      nonDefault: [],
+      integrity: [],
+      invalidConfig: lista,
+    }));
+    useSettingsStore.getState().configurarEscrita(p);
+    await useSettingsStore.getState().recarregarRede();
+    expect(useSettingsStore.getState().configInvalida).toEqual(lista);
+    // O núcleo é a fonte: guardada aqui, a lista apareceria depois de o valor ser corrigido.
+    expect("configInvalida" in persistido(useSettingsStore.getState())).toBe(false);
+  });
+
+  it("cada linha diz a chave, de onde veio, o pedido e o usado", () => {
+    expect(textoDaConfigInvalida({ key: "P2P_OUTBOX_MAX_ITEMS", given: "99999", used: "5000", source: "env" })).toBe(
+      "P2P_OUTBOX_MAX_ITEMS (variável de ambiente): pedido 99999, usado 5000.",
+    );
+    expect(textoDaConfigInvalida({ key: "P2P_LOG_LEVEL", given: "\"verboso\"", used: "info", source: "file" })).toBe(
+      'P2P_LOG_LEVEL (config.json): pedido "verboso", usado info.',
+    );
+  });
+
+  it("chave ignorada não repete o valor, e o arquivo ilegível diz que foi ignorado inteiro", () => {
+    expect(
+      textoDaConfigInvalida({ key: "P2P_DATA_DIR", given: "(omitido)", used: "ignorada: esta chave só vale como variável de ambiente", source: "file" }),
+    ).toBe("P2P_DATA_DIR (config.json): ignorada: esta chave só vale como variável de ambiente.");
+    expect(textoDaConfigInvalida({ key: "config.json", given: "JSON inválido", used: "arquivo ignorado", source: "file" })).toBe(
+      "config.json: JSON inválido. O arquivo inteiro foi ignorado.",
+    );
   });
 });

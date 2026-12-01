@@ -1,4 +1,4 @@
-import type { StunDeTerceiro } from "../../store/settingsStore";
+import type { ConfigInvalida, StunDeTerceiro } from "../../store/settingsStore";
 
 // Os textos da aba Rede (§10, 3.1) e do seletor de presença que falam de rede. Puros, para
 // que o teste prove o que a tela diz sem montar a tela.
@@ -82,4 +82,16 @@ export function textoAssinaturasInvalidas(n: number): string {
       ? "O histórico desta comunidade tem 1 registro com assinatura inválida."
       : `O histórico desta comunidade tem ${n} registros com assinatura inválida.`;
   return `${oQue} É sinal de que quem hospeda adulterou o registro ou de que os dados se corromperam. O app continua conectado: isto é um alarme, não uma defesa.`;
+}
+
+/**
+ * `backend-v2.md` §27.2 (emenda de 2026-12-01, B82) — uma linha de `config.invalid`: qual
+ * chave, de onde veio, o que foi pedido e o que valeu. O nome técnico fica, porque é por ele
+ * que se corrige; a origem diz ONDE corrigir.
+ */
+export function textoDaConfigInvalida(i: ConfigInvalida): string {
+  if (i.key === "config.json") return `config.json: ${i.given}. O arquivo inteiro foi ignorado.`;
+  const onde = i.source === "env" ? "variável de ambiente" : "config.json";
+  if (i.given === "(omitido)") return `${i.key} (${onde}): ${i.used}.`;
+  return `${i.key} (${onde}): pedido ${i.given}, usado ${i.used}.`;
 }

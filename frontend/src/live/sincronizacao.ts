@@ -771,6 +771,8 @@ export function assinarSincronizacao(): void {
   // uma versão mais nova: a lista traz `partialInterpretation`, e o canal troca o composer
   // pelo aviso de atualizar.
   cliente.subscribe("community.partialInterpretation", () => void sincronizarComunidades());
+  // §11.4/§15.5 — o relógio do host entrou ou saiu da suspeita: o atraso vivo vem na lista.
+  cliente.subscribe("core.clockSuspect", () => void sincronizarComunidades());
   cliente.subscribe("community.changed", () => {
     void sincronizarComunidades();
     recarregarAtiva();

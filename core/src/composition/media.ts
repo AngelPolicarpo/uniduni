@@ -99,16 +99,18 @@ export class MediaHost {
     // A forma antiga (terceiro parâmetro = lista de STUN) continua aceita: é o que a suíte
     // de §17.2 usa para isolar o `iceServers` do host do de terceiro.
     const o: MediaHostOptions = Array.isArray(opts) ? { stunDeTerceiros: opts as readonly string[] } : (opts as MediaHostOptions);
-    const terceiros = o.stunDeTerceiros ?? resolveConfig().stunServers;
+    // O núcleo vivo entrega tudo da configuração congelada do boot (§27.2); resolver aqui só
+    // acontece no rig que monta o serviço sozinho.
+    const cfg = o.stunDeTerceiros !== undefined && o.anunciaTurn !== undefined && o.turnKnobs !== undefined ? null : resolveConfig();
+    const terceiros = o.stunDeTerceiros ?? cfg!.stunServers;
     this.#terceiros = typeof terceiros === 'function' ? terceiros : () => terceiros;
     this.#enderecos = o.enderecos ?? null;
-    this.#anunciaTurn = o.anunciaTurn ?? resolveConfig().turnAnnounce;
-    const cfg = resolveConfig();
+    this.#anunciaTurn = o.anunciaTurn ?? cfg!.turnAnnounce;
     const knobs = o.turnKnobs ?? {
-      allocTtlMs: cfg.turnAllocTtlMs,
-      maxAllocsPerMember: cfg.turnAllocPerMember,
-      rateKbps: cfg.turnRateKbps,
-      sessionMaxBytes: cfg.turnSessionMaxBytes,
+      allocTtlMs: cfg!.turnAllocTtlMs,
+      maxAllocsPerMember: cfg!.turnAllocPerMember,
+      rateKbps: cfg!.turnRateKbps,
+      sessionMaxBytes: cfg!.turnSessionMaxBytes,
     };
     this.#tap = tap;
     this.#server = new MediaServer({

@@ -26,7 +26,22 @@ export type HostAdmissionOptions = {
   readonly groupWindowMs?: number;
   readonly groupMax?: number;
   readonly queueDepth?: number;
+  /**
+   * §11.4 "Relógio quebrado no host" (fecha `DS-29`) — `P2P_HOST_CLOCK_ALARM_MS` de §27.2.
+   * Com `now() < lastHostTs − clockAlarmMs` o host NÃO para de aceitar: carimba com
+   * `lastHostTs` (R-1, já feito pelo `max` abaixo) e avisa. Default 300 000.
+   */
+  readonly clockAlarmMs?: number;
+  /**
+   * Chamado nas TRANSIÇÕES: ao entrar em suspeita com o atraso observado, e ao sair dela com
+   * `null`. Por transição, e não por submissão: um relógio atrasado uma hora atrasa todas
+   * as submissões da hora, e o aviso é um só.
+   */
+  readonly onClockSuspect?: (skewMs: number | null) => void;
 };
+
+/** §27.2 `P2P_HOST_CLOCK_ALARM_MS` no default. */
+export const HOST_CLOCK_ALARM_MS_DEFAULT = 300_000;
 
 export type HostMetrics = {
   admitted: number;
@@ -62,6 +77,9 @@ export class HostAdmission {
   readonly #groupWindowMs: number;
   readonly #groupMax: number;
   readonly #queueDepth: number;
+  readonly #clockAlarmMs: number;
+  readonly #onClockSuspect: ((skewMs: number | null) => void) | undefined;
+  #clockSkewMs: number | null = null;
   readonly metrics: HostMetrics = {
     admitted: 0,
     rejected: 0,
@@ -86,10 +104,29 @@ export class HostAdmission {
     this.#groupWindowMs = options.groupWindowMs ?? 4;
     this.#groupMax = options.groupMax ?? 64;
     this.#queueDepth = options.queueDepth ?? 512;
+    this.#clockAlarmMs = options.clockAlarmMs ?? HOST_CLOCK_ALARM_MS_DEFAULT;
+    this.#onClockSuspect = options.onClockSuspect;
   }
 
   get state(): DecisionState {
     return this.#committed;
+  }
+
+  /**
+   * §11.4 — quanto o relógio desta máquina estava atrás do `lastHostTs` do log na última
+   * submissão, quando passou do limiar; `null` fora da suspeita. É a fonte do aviso da
+   * interface do host (`query.communities` → `clockSkewMs`).
+   */
+  get clockSkewMs(): number | null {
+    return this.#clockSkewMs;
+  }
+
+  #observarRelogio(agora: number, lastHostTs: number): void {
+    const atraso = lastHostTs - agora;
+    const suspeito = atraso > this.#clockAlarmMs ? atraso : null;
+    const mudou = (suspeito === null) !== (this.#clockSkewMs === null);
+    this.#clockSkewMs = suspeito;
+    if (mudou) this.#onClockSuspect?.(suspeito);
   }
 
   async submit(envelope: Uint8Array): Promise<HostSubmitResult> {
@@ -125,7 +162,9 @@ export class HostAdmission {
     if (this.#commitInFlight !== null) return { wait: this.#commitInFlight };
     const group = this.#group ?? { before: this.#committed, state: this.#committed, pending: [] };
     this.#group = group;
-    const hostTs = Math.max(this.#now(), group.state.lastHostTs);
+    const agora = this.#now();
+    this.#observarRelogio(agora, group.state.lastHostTs);
+    const hostTs = Math.max(agora, group.state.lastHostTs);
     const seq = group.state.interpretedSeq + 1;
     const raw = this.#makeHostRecord(envelope, hostTs);
     let result: FoldResult;

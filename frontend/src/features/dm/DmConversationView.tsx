@@ -17,7 +17,7 @@ import { Menu } from "../../components/ui/Menu";
 import { Spinner } from "../../components/ui/Spinner";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { cn } from "../../lib/cn";
-import { MESSAGE_GROUP_WINDOW_MS } from "../../lib/format";
+import { MESSAGE_GROUP_WINDOW_MS, formatFileSize } from "../../lib/format";
 import {
   DmBloquearModal,
   DmEsquecerModal,
@@ -43,6 +43,7 @@ import {
   nomeDoContato,
   podeRenomearContato,
   primeiraNaoLida,
+  textoDoArmazenamentoDaConversa,
 } from "./dmRegras";
 import {
   aceitarConversa,
@@ -470,6 +471,33 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
         vazias enquanto a fonte não existir (§105.7), então a faixa diz o FATO e não
         enumera: um "kind desconhecido: —" seria pior do que a frase honesta.
       */}
+      {/*
+        §31.18 `P2P_DM_STORAGE_WARN_BYTES` — a conversa passou do limiar. Avisa e oferece as
+        duas saídas da seção; nada é truncado sem a pessoa escolher.
+      */}
+      {detalhe?.storageWarning !== undefined && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-feedback-warning/10 px-4 py-2"
+        >
+          <p className="min-w-0 flex-1 text-meta text-text-secondary">
+            {textoDoArmazenamentoDaConversa(nome, formatFileSize(detalhe.storageWarning.bytes))}
+          </p>
+          <div className="flex shrink-0 gap-2">
+            {acoes.includes("esquecer") && (
+              <Button size="sm" variant="ghost" onClick={() => setEsquecer(true)}>
+                Esquecer conversa
+              </Button>
+            )}
+            {acoes.includes("bloquear") && (
+              <Button size="sm" variant="ghost" onClick={() => setBloquear(true)}>
+                Bloquear
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {detalhe?.partialInterpretation && (
         <StatusBanner tone="degraded">
           Parte desta conversa foi escrita por uma versão mais nova do aplicativo e não pode

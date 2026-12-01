@@ -94,7 +94,33 @@ export type LoopName = keyof typeof LOOP_INTERVALS;
  * que ainda está. O caminho rápido continua sendo o fechamento do canal, que derruba na
  * hora; este prazo é o teto de quanto um fantasma pode durar quando esse aviso não vem.
  */
-export const VOICE_LIVENESS_MS = 3 * DEFAULT_HELLO_MS;
+export function prazoDeVivacidade(helloIntervalMs: number): number {
+  return 3 * helloIntervalMs;
+}
+
+/** O prazo no default de §27.2 — o valor vivo sai de `prazoDeVivacidade(config.helloIntervalMs)`. */
+export const VOICE_LIVENESS_MS = prazoDeVivacidade(DEFAULT_HELLO_MS);
+
+/**
+ * §27.2 (emenda de 2026-12-01, B82) — as cadências de §22.1 que a configuração governa.
+ * `LOOP_INTERVALS` continua sendo a tabela no default; o núcleo vivo arma os loops com
+ * esta, e `voice.liveness` acompanha o `hello` porque o prazo é DERIVADO dele (§27.3).
+ */
+export function intervalosDosLoops(c: {
+  readonly outboxReconcileMs: number;
+  readonly replicationWatchMs: number;
+  readonly helloIntervalMs: number;
+  readonly presenceTickMs: number;
+}): Readonly<Record<LoopName, number>> {
+  return {
+    ...LOOP_INTERVALS,
+    'outbox.reconcile': c.outboxReconcileMs,
+    'replication.watchdog': c.replicationWatchMs,
+    'host.hello': c.helloIntervalMs,
+    'presence.tick': c.presenceTickMs,
+    'voice.liveness': c.helloIntervalMs,
+  };
+}
 
 /**
  * §17.6 — a janela de coalescência de `voiceOccupancy`, que a tabela declara ("coalescido
@@ -188,6 +214,8 @@ export function startJobs(deps: JobRunnerDeps): JobRunner {
 }
 
 export type LoopRunnerDeps = {
+  /** §27.2 — as cadências configuradas; ausente, as de `LOOP_INTERVALS`. */
+  readonly intervals?: Readonly<Record<LoopName, number>>;
   schedule(fn: () => void, ms: number): unknown;
   cancel(handle: unknown): void;
   loops: { readonly [K in LoopName]?: () => void | Promise<void> };
@@ -198,7 +226,7 @@ export type LoopRunner = PeriodicRunner<LoopName>;
 
 /** Os loops permanentes de §22.1 — mesma disciplina de rearme e cancelamento dos jobs. */
 export function startLoops(deps: LoopRunnerDeps): LoopRunner {
-  return startPeriodic(LOOP_INTERVALS, {
+  return startPeriodic(deps.intervals ?? LOOP_INTERVALS, {
     schedule: deps.schedule,
     cancel: deps.cancel,
     bodies: deps.loops,

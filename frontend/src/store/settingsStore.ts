@@ -66,11 +66,23 @@ export interface IntegridadeDaComunidade {
   badHostSignature: number;
 }
 
+/**
+ * §27.2 `config.invalid` — um valor de configuração que veio fora da faixa (ajustado ao
+ * limite) ou ilegível (trocado pelo default), e de onde ele veio.
+ */
+export interface ConfigInvalida {
+  key: string;
+  given: string;
+  used: string;
+  source: "env" | "file";
+}
+
 /** O bloco `network` de `query.preferences` — o que a aba Rede desenha. */
 export interface RedeDoNucleo {
   thirdPartyStun: StunDeTerceiro;
   nonDefault: string[];
   integrity?: IntegridadeDaComunidade[];
+  invalidConfig?: ConfigInvalida[];
 }
 
 /** O que `diag.run` devolve e esta tela usa. */
@@ -188,6 +200,8 @@ interface SettingsState {
   redeForaDoPadrao: string[];
   /** U-22 e L-18 — só as comunidades com algo a mostrar. */
   integridade: IntegridadeDaComunidade[];
+  /** §27.2 — os valores de configuração que o núcleo ajustou no boot. */
+  configInvalida: ConfigInvalida[];
 
   configurarEscrita: (porta: PortaDeEscritaPreferencias | null) => void;
   /** `query.preferences` → espelho. Só no boot; depois, a palavra é da tela. */
@@ -231,6 +245,7 @@ export function persistido({
   stunDeTerceiro: _stun,
   redeForaDoPadrao: _fora,
   integridade: _integridade,
+  configInvalida: _configInvalida,
   ...rest
 }: SettingsState) {
   return rest;
@@ -259,6 +274,7 @@ export const useSettingsStore = create<SettingsState>()(
       stunDeTerceiro: null,
       redeForaDoPadrao: [],
       integridade: [],
+      configInvalida: [],
 
       configurarEscrita: (porta) => {
         portaDeEscrita = porta;
@@ -284,6 +300,7 @@ export const useSettingsStore = create<SettingsState>()(
                 stunDeTerceiro: { ...prefs.network.thirdPartyStun, servers: [...prefs.network.thirdPartyStun.servers] },
                 redeForaDoPadrao: [...prefs.network.nonDefault],
                 integridade: (prefs.network.integrity ?? []).map((i) => ({ ...i })),
+                configInvalida: (prefs.network.invalidConfig ?? []).map((i) => ({ ...i })),
               }
             : {}),
         })),

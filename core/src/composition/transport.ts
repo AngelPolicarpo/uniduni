@@ -212,7 +212,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
     aceitando.set(chave, {
       stream,
       recusa: true,
-      unpair: protomuxChannelAcceptor(mux, { protocol: 'community', id: coreKey }, (transport) => {
+      unpair: protomuxChannelAcceptor(mux, { protocol: 'community', id: coreKey, maxFrameBytes: deps.runtime.config.rpcMaxFrameBytes }, (transport) => {
         try {
           deps.runtime.attachRefusedConnection({ communityId, transport });
         } catch {
@@ -318,7 +318,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
           {
             stream,
             recusa: false,
-            unpair: protomuxChannelAcceptor(mux, { protocol: 'community', id: c.core.key }, (transport) => {
+            unpair: protomuxChannelAcceptor(mux, { protocol: 'community', id: c.core.key, maxFrameBytes: deps.runtime.config.rpcMaxFrameBytes }, (transport) => {
               // A recusa de anexo ("não é hospedada aqui", par banido entre o pair e o open)
               // é normal na vida do host — e o callback corre dentro do processamento do
               // stream do hyperswarm. Um throw aí escapa para o protomux com o processo no
@@ -345,7 +345,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
       if (!c.projector.ds.community.exists) continue;
       if (conn.remotePublicKeyHex !== c.projector.ds.community.hostKey.toString('hex')) continue;
 
-      const transport = protomuxChannelTransport(mux, { protocol: 'community', id: c.core.key });
+      const transport = protomuxChannelTransport(mux, { protocol: 'community', id: c.core.key, maxFrameBytes: deps.runtime.config.rpcMaxFrameBytes });
       if (transport === null) continue;
       // Mesma disciplina do aceitador: anexo que recusa fecha o canal, nunca propaga.
       try {
@@ -366,7 +366,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
       if (!procurados.has(topicHex) || jaAdmissao.has(topicHex)) continue;
       jaAdmissao.add(topicHex);
       admissaoPorStream.set(stream, jaAdmissao);
-      const transport = protomuxChannelTransport(mux, { protocol: 'admission', id: Buffer.from(topicHex, 'hex') });
+      const transport = protomuxChannelTransport(mux, { protocol: 'admission', id: Buffer.from(topicHex, 'hex'), maxFrameBytes: deps.runtime.config.preMemberMaxFrameBytes });
       if (transport === null) continue;
       if (canalCb === null || !canalCb(infoDe(conn, topicHex, transport))) {
         transport.close();
@@ -383,7 +383,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
       if (jaAceita.has(topicHex)) continue;
       jaAceita.add(topicHex);
       aceitadoresPorStream.set(stream, jaAceita);
-      protomuxChannelAcceptor(mux, { protocol: 'admission', id: Buffer.from(topicHex, 'hex') }, (transport) => {
+      protomuxChannelAcceptor(mux, { protocol: 'admission', id: Buffer.from(topicHex, 'hex'), maxFrameBytes: deps.runtime.config.preMemberMaxFrameBytes }, (transport) => {
         if (canalCb === null || !canalCb(infoDe(conn, topicHex, transport))) transport.close();
       });
     }

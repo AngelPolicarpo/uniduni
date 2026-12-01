@@ -266,6 +266,20 @@ export function acoesDaConversa(state: DmConvState): AcaoDeConversa[] {
   }
 }
 
+/**
+ * `backend-v2.md` §31.18 `P2P_DM_STORAGE_WARN_BYTES` (emenda de 2026-12-01, B82) — o aviso
+ * de quando a conversa passa do limiar. Diz quanto ela ocupa, que o app não apaga nada
+ * sozinho ("não trunca") e o que cada saída faz: esquecer libera o espaço, bloquear para de
+ * receber. As duas são as que a seção oferece; o botão de cada uma só aparece se o estado
+ * da conversa a permite.
+ */
+export function textoDoArmazenamentoDaConversa(nomeDoPar: string, tamanho: string): string {
+  return (
+    `Esta conversa com ${nomeDoPar} já ocupa ${tamanho} neste computador, e o app não apaga nada sozinho. ` +
+    "Esquecer a conversa libera esse espaço; bloquear faz parar de receber o que chega."
+  );
+}
+
 /* ─── Ordem canônica e a recarga de `dm.reordered` ────────────────────────── */
 
 /**

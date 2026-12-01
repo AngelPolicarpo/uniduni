@@ -3,7 +3,26 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-01: **B38** fechou. Cada canal de voz pode ter um limite de
+Não normativo. Atualizado em 2026-12-01: **B82** fechou. A configuração operacional de §27.2
+passou a existir de ponta a ponta. As variáveis da tabela moram num registro só, que o shell
+resolve uma vez no boot — ambiente, depois `<userData>/config.json`, depois o default —, e cada
+valor chega ao módulo que o aplica. Valor fora da faixa é ajustado ao limite mais próximo; valor
+ilegível usa o default (antes, `abc` virava `NaN` e seguia adiante); cada caso vira
+`config.invalid` no log e um aviso na aba Rede, com a chave, de onde veio, o pedido e o usado. As
+chaves de rede e o canal de build nunca vêm do arquivo. O teste que §27.3 declarava obrigatório
+existe e confere a tabela contra o registro nos dois sentidos — foi a falta dele que deixou três
+variáveis serem lidas e jogadas fora (`P2P_BLOB_CACHE_MAX_BYTES`, `P2P_STAGING_TICKET_TTL_MS`,
+`P2P_STAGING_ORPHAN_MS`) e a maior parte da tabela sem leitor. Saíram da tabela três linhas que
+configuravam o que não existe (`P2P_DHT_PERSIST`, `P2P_OPEN_CONCURRENCY`, `P2P_TESTNET`); o prazo
+de drenagem passou a caber nos 8 s do main; e as três variáveis do escalonador ficam declaradas
+sem efeito até o B46. Consertados no caminho, porque a tabela apontava para eles e nada os fazia:
+o alarme de relógio do host de §11.4 (fecha `DS-29`) — a comunidade continua aceitando, e a
+interface de quem hospeda diz o atraso e o que fazer —; o aviso de armazenamento da conversa
+direta de §31.18, que oferece esquecer ou bloquear; e a ordem do boot de §19.2, que agora abre a
+comunidade ativa primeiro. O L1 não mudou: não há reprojeção. Emendas em §3.3, §11.4, §15.5,
+§15.6, §19.2, §24.2, §25.5, §27.1 a §27.4 (nova), §31.16.3 e §31.18; `frontend.md` §9 2.1 e
+§10 3.1; `deltas-ux-v2.md` U-33; `resolucao-arquitetural-v2.md` (`DS-29`); `CLAUDE.md`.
+No mesmo dia, **B38** fechou. Cada canal de voz pode ter um limite de
 participantes escolhido por quem administra — vazio é sem limite, e a tela não sugere número,
 porque a capacidade da malha não foi medida. O host aplica o limite **só na entrada**: quem está
 dentro renova normalmente, baixar o limite não tira ninguém (a sala fica "12/10" até esvaziar),
@@ -435,7 +454,7 @@ o mesmo texto.
 
 | # | Item | Referência |
 |---|---|---|
-| B82 | **§27.2 está implementada pela metade.** A seção declara 54 variáveis operacionais com precedência env > `config.json` > default, clamp para a faixa com `config.invalid{key, given, used}` e aviso em 3.1 (fecha `DR-51`). O código lê do ambiente 15 delas (`core/src/l0/config/index.ts`, `app/src/utility/index.ts`), não lê `config.json`, não clampa nem emite `config.invalid`; as outras 39 ficam no default fixo. O teste de CI que §27.3 declara obrigatório (todo `SCREAMING_SNAKE` do texto com casa em §27.1–§27.3, e vice-versa) também não existe | §27.2, §27.3, `DR-51` |
+| — | **Vazio.** O B82 fechou em 2026-12-01 (cabeçalho desta lista) | — |
 
 **B76** fechou no código em `9d69a78`: `DmMessageRow` ganhou a barra de ações (responder,
 editar, apagar, reagir) e o composer envia o `replyToId`.
@@ -460,7 +479,7 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 
 | # | Item | O que destrava | Referência |
 |---|---|---|---|
-| B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita nunca é passado — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
+| B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita nunca é passado. As três variáveis dele (`P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS`, `P2P_BG_ROTATION_MS`) já são lidas e chegam ao swarm desde o B82, declaradas sem efeito até aqui — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
 | B9 | Residência `light` efetiva no projector. Exige um `MessageLookup` injetado no `fold` — que hoje não existe — e mexe na assinatura do módulo mais puro e mais testado do sistema, com o teste de determinismo de §28.4 no caminho | A medida de G9. §8.1 estima 24 MiB por 200 mil mensagens e marca "a medir em G9"; nada mais no caminho depende disto | §8.1, §57.3 |
 
 ### A observar

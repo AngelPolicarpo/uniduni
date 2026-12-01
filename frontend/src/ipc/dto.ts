@@ -102,6 +102,11 @@ export interface CommunityListItem {
   /** Ausente enquanto não houver contato observado com o host (§22.2 emendado). */
   inactiveDays?: number;
   partialInterpretation: boolean;
+  /**
+   * §11.4 (fecha `DS-29`) — só em comunidade hospedada aqui: o relógio desta máquina está
+   * este tanto atrás do último carimbo do log. Ausente fora da suspeita.
+   */
+  clockSkewMs?: Ms;
 }
 
 export interface CommunityDetail extends CommunityListItem {
@@ -613,6 +618,11 @@ export interface PreferencesDto {
      * `ackMismatch` conta as ops cujo ACK o log desmentiu e que continuam fora do histórico.
      */
     integrity: Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }>;
+    /**
+     * §27.2 (emenda de 2026-12-01, B82) — `config.invalid`: o valor pedido fora da faixa ou
+     * ilegível, o que valeu e de onde veio (`env` ou `file`, o `config.json`).
+     */
+    invalidConfig: Array<{ key: string; given: string; used: string; source: "env" | "file" }>;
   };
 }
 
@@ -713,6 +723,12 @@ export interface DmConversationDetail {
   lastReadAuthorKey: string;
   blockedAt?: Ms;
   retainUntil?: Ms;
+  /**
+   * §31.18 `P2P_DM_STORAGE_WARN_BYTES` (emenda de 2026-12-01, B82) — presente quando o que
+   * esta conversa ocupa nesta máquina passou do limiar. A tela avisa e oferece bloquear ou
+   * esquecer; o núcleo **não trunca** nada.
+   */
+  storageWarning?: { bytes: number };
 }
 
 export interface DmMessagesPage {

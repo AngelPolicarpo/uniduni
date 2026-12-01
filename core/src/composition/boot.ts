@@ -71,7 +71,7 @@ import {
 } from './removido.ts';
 import { sondarStun } from './relayPort.ts';
 import { consultados, stunDeTerceiros } from './stunDeTerceiros.ts';
-import { resolveConfig } from '../l0/config/index.ts';
+import { DEFAULT_CONFIG, resolveConfig, type ConfigResolvida } from '../l0/config/index.ts';
 import { classificarNat, Diagnostics } from '../l2/diagnostics/index.ts';
 import { BlobManager } from '../l2/blobs/index.ts';
 import { EventFanout } from '../l3/ipcRenderer/fanout.ts';
@@ -100,7 +100,7 @@ import { RpcServer, type RpcTransportPort } from '../l3/rpcServer/index.ts';
 import { peerSignalRelay } from '../l3/rpcServer/media.ts';
 import { AdmissionService, type AdmissionServiceDeps } from './admission.ts';
 import { HostStatusTracker, type HostStatusDeps } from './hostStatus.ts';
-import { startJobs, startLoops, VOICE_LIVENESS_MS, VOICE_OCCUPANCY_COALESCE_MS, VOICE_OCCUPANCY_FIRST_KEYS, type JobRunner, type LoopRunner } from './jobs.ts';
+import { intervalosDosLoops, prazoDeVivacidade, startJobs, startLoops, VOICE_OCCUPANCY_COALESCE_MS, VOICE_OCCUPANCY_FIRST_KEYS, type JobRunner, type LoopRunner } from './jobs.ts';
 import {
   aeadOpenPacked,
   aeadSealPacked,
@@ -272,6 +272,12 @@ export type BootDeps = {
   readonly logger?: LoggerPort | undefined;
   /** §15.3/§15.6 — canal de build; dev registra comandos `dev` e liga `debug` no log. */
   readonly buildChannel?: 'prod' | 'dev';
+  /**
+   * §27.2 — a configuração operacional resolvida UMA vez pelo shell (ambiente >
+   * `config.json` > default), com o que estava fora da faixa em `invalid`. Ausente (rig), o
+   * núcleo resolve só do ambiente, sem arquivo.
+   */
+  readonly config?: ConfigResolvida;
   /**
    * O diálogo do main que origina todo caminho de anexo (§13.3, §15.7). Sem ele,
    * `file.pickForAttachment` responde `E_CANCELLED` — o produto liga quando o shell
@@ -657,6 +663,13 @@ export class CoreRuntime {
     const manifest = this.#deps.manifest;
     const media = new MediaHost(tap, 'comunidade', {
       stunDeTerceiros: () => consultados(stunDeTerceiros((k) => manifest.devicePref(k))),
+      anunciaTurn: this.config.turnAnnounce,
+      turnKnobs: {
+        allocTtlMs: this.config.turnAllocTtlMs,
+        maxAllocsPerMember: this.config.turnAllocPerMember,
+        rateKbps: this.config.turnRateKbps,
+        sessionMaxBytes: this.config.turnSessionMaxBytes,
+      },
     });
     this.#mediaHost = media;
     // §17.3 (B27) — a perna do transporte da ponte par→endereço. O transporte pode já ter
@@ -668,6 +681,8 @@ export class CoreRuntime {
     return media;
   }
   readonly #deps: BootDeps;
+  /** §27.2 — resolvida uma vez e congelada; todo valor operacional do núcleo sai daqui. */
+  readonly config: ConfigResolvida;
   readonly #open: Map<string, OpenCommunity>;
   readonly #dispatchers: Map<string, MediaDispatcher>;
   readonly #router: MediaRouter;
@@ -679,6 +694,8 @@ export class CoreRuntime {
 
   constructor(a: {
     deps: BootDeps;
+    /** §27.2 — a resolvida pelo `bootCore`; ausente, a do shell ou a do ambiente. */
+    config?: ConfigResolvida;
     ipc: IpcServer;
     fanout: EventFanout;
     client: CommunityClient;
@@ -690,6 +707,7 @@ export class CoreRuntime {
     open: Map<string, OpenCommunity>;
   }) {
     this.#deps = a.deps;
+    this.config = a.config ?? a.deps.config ?? resolveConfig();
     this.ipc = a.ipc;
     this.fanout = a.fanout;
     this.client = a.client;
@@ -882,7 +900,7 @@ export class CoreRuntime {
   attachRefusedConnection(a: { communityId: string; transport: RpcTransportPort }): void {
     const c = this.#open.get(a.communityId);
     if (c?.host == null) throw new Error(`${a.communityId} não é hospedada aqui`);
-    wireRefusedCommunityRpc(new RpcServer({ protocol: 'community', transport: a.transport }));
+    wireRefusedCommunityRpc(new RpcServer({ protocol: 'community', transport: a.transport, maxFrameBytes: this.config.rpcMaxFrameBytes }));
   }
 
   attachMemberConnection(a: {
@@ -896,6 +914,7 @@ export class CoreRuntime {
     const server = new RpcServer({
       protocol: 'community',
       transport: a.transport,
+      maxFrameBytes: this.config.rpcMaxFrameBytes,
       // §22.1 `voice.liveness` — pedido recebido é prova de vida do par.
       onRequest: () => host.vistoEm.set(a.peerKeyHex, this.#now()),
     });
@@ -1077,7 +1096,7 @@ export class CoreRuntime {
     const now = this.#now;
     const inicio = now();
     this.setPhase('draining');
-    const prazo = inicio + (a.budgetMs ?? 5_000);
+    const prazo = inicio + (a.budgetMs ?? this.config.drainBudgetMs);
     // Um giro de flush antes da espera: sem canal vivo o membro não tenta (§11.8) e a fila
     // permanece — o desfecho honesto é o contador de pendentes.
     for (const c of this.communities()) await c.outbox?.flush().catch(() => {});
@@ -1313,6 +1332,12 @@ export class CoreRuntime {
     const projector = new Projector(deps.view, core, {
       foldBuildId: deps.foldBuildId,
       now,
+      // §27.2 — `P2P_PROJECTOR_BATCH`, `P2P_DS_SNAPSHOT_INTERVAL`, `P2P_REPROJECT_PROGRESS_SEQ`
+      // e `P2P_REJECTED_LOG_MAX`. O ritmo da projeção, nunca o resultado dela (§1.5).
+      batch: this.config.projectorBatch,
+      snapshotInterval: this.config.dsSnapshotInterval,
+      reprojectProgressSeq: this.config.reprojectProgressSeq,
+      rejectedLogMax: this.config.rejectedLogMax,
       // §24.5 (a) — alarme, não defesa: registra e segue. Desconectar por isso tiraria a
       // pessoa da comunidade dela num falso positivo, e a contagem já vai para 3.1 → Rede.
       onSecurityAlarm: (alarmes) => {
@@ -1447,6 +1472,18 @@ export class CoreRuntime {
         state: projector.ds,
         makeHostRecord: hostRecordSigner(keyPair.secretKey),
         now,
+        // §27.2 — `P2P_GROUP_COMMIT_WINDOW_MS`, `P2P_GROUP_COMMIT_MAX`, `P2P_HOST_QUEUE_DEPTH`.
+        groupWindowMs: this.config.groupCommitWindowMs,
+        groupMax: this.config.groupCommitMax,
+        queueDepth: this.config.hostQueueDepth,
+        // §11.4 (fecha `DS-29`) — o relógio desta máquina atrás do log não para a
+        // comunidade: o host carimba com `lastHostTs` e avisa. O evento é sinal para
+        // reconsultar (§15.5); o atraso vivo sai em `query.communities` → `clockSkewMs`.
+        clockAlarmMs: this.config.hostClockAlarmMs,
+        onClockSuspect: (skewMs) => {
+          if (skewMs !== null) this.logger?.warn('host', 'clock-suspect', { communityId, durMs: skewMs });
+          this.fanout.emit({ topic: 'core.clockSuspect', data: { communityId, skewMs: skewMs ?? 0 } }, { communityId });
+        },
       });
       const connections = new Map<string, RpcServer>();
       /**
@@ -1778,6 +1815,8 @@ export class CoreRuntime {
       outbox = new Outbox({
         manifest: deps.manifest,
         communityId,
+        maxItems: this.config.outboxMaxItems,
+        maxAgeMs: this.config.outboxMaxAgeMs,
         submit: admissionSubmitPort(admission),
         observation: observacao,
         onOutcome: this.outboxOutcomePort(communityId),
@@ -1807,7 +1846,7 @@ export class CoreRuntime {
       );
     } else {
       // ── Modo membro: a decisão continua no host, e o canal de §16.1 a carrega ────────
-      const canal = new RpcClient({ protocol: 'community', transport: null, role: 'member' });
+      const canal = new RpcClient({ protocol: 'community', transport: null, role: 'member', maxFrameBytes: this.config.rpcMaxFrameBytes });
       rpc = canal;
       // DR-29 — o resultado de cada passe de submissão é a fonte viva do contato com o
       // host: resposta marca `online`/`last_host_seen_at`, indisponibilidade cai para
@@ -1820,6 +1859,8 @@ export class CoreRuntime {
       outbox = new Outbox({
         manifest: deps.manifest,
         communityId,
+        maxItems: this.config.outboxMaxItems,
+        maxAgeMs: this.config.outboxMaxAgeMs,
         submit: submitObservado,
         observation: observacao,
         // §38.2 — o desfecho de cada item entra no mesmo fan-out, com a comunidade por rota.
@@ -1951,6 +1992,9 @@ export class CoreRuntime {
  * de §15 na frente.
  */
 export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
+  // §27.2 — resolvida UMA vez e congelada. O shell resolve com o `config.json` e entrega
+  // pronta; sem ela (rig), só o ambiente vale.
+  const config = deps.config ?? resolveConfig();
   const now = deps.now ?? Date.now;
   const identityOf = (): BootIdentity | null => deps.identity();
   const selfKeyHex = (): string | null => identityOf()?.publicKey.toString('hex') ?? null;
@@ -1962,7 +2006,17 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   const logger: LoggerPort =
     deps.logger !== undefined
       ? deps.logger
-      : new NdjsonLogger({ dir: path.join(deps.dataDir, 'logs'), now, ...(deps.buildChannel !== undefined ? { buildChannel: deps.buildChannel } : {}) });
+      : new NdjsonLogger({
+          dir: path.join(deps.dataDir, 'logs'),
+          now,
+          level: config.logLevel,
+          ...(deps.buildChannel !== undefined ? { buildChannel: deps.buildChannel } : {}),
+        });
+  // §27.2 — `config.invalid{key, given, used, source}`, uma linha por valor ajustado. A
+  // aba Rede mostra a mesma lista (`query.preferences` → `network.invalidConfig`).
+  for (const i of config.invalid) {
+    logger.warn('config', 'config.invalid', { key: i.key, given: i.given, used: i.used, source: i.source });
+  }
   // §24.3 — o registro central que o `metrics.flush` comete e o `diag.*` serve.
   const metricas = new MetricsRegistry();
 
@@ -1970,13 +2024,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   // o `IpcServer` nascia sem elas e usava os próprios defaults, então mexer no `config` não
   // mexia em nada. §15.3 emendado — `escopoDeConfirmacao` é injetado porque a tabela mora em
   // `l3/ipcMain` e L3 não importa L3; a raiz de composição é quem pode ver os dois.
-  const cfgIpc = resolveConfig();
   const ipc = new IpcServer({
     epoch: deps.epoch,
     port: deps.ipcPort,
     tokenVerifier: deps.tokenVerifier,
-    subWindow: cfgIpc.ipcSubWindow,
-    staleMs: cfgIpc.ipcStaleMs,
+    subWindow: config.ipcSubWindow,
+    staleMs: config.ipcStaleMs,
     escopoDeConfirmacao,
     ...(deps.buildChannel !== undefined ? { buildChannel: deps.buildChannel } : {}),
     identityStatus: {
@@ -1995,6 +2048,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   const client = new CommunityClient({
     swarm: deps.swarm,
     clock: { now },
+    // §27.2 — `P2P_HELLO_INTERVAL_MS`, `P2P_REPLICATION_WATCH_MS`, `P2P_REPLICATION_STALL_MS`.
+    helloIntervalMs: config.helloIntervalMs,
+    replicationWatchMs: config.replicationWatchMs,
+    replicationStallMs: config.replicationStallMs,
     // §14.5/§22.1 — as transições do watchdog (`community.replication`, `accessRevoked`,
     // `forked`) entram no mesmo fan-out, com a comunidade por rota. O log de §24.1 acompanha:
     // a transição é um dos produtores declarados desta fatia.
@@ -2046,6 +2103,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     swarm: deps.swarm,
     dataDir: deps.dataDir,
     clock: now,
+    // §27.2 — lidos do ambiente desde a fase 9 e nunca entregues: o manager nascia com os
+    // próprios defaults, e mexer na variável não mudava nada (B82).
+    ttlMs: config.stagingTicketTtlMs,
+    orphanMs: config.stagingOrphanMs,
+    cacheMaxBytes: config.blobCacheMaxBytes,
     openReader: blobCorePorts(coresDir).openReader,
     // §13.4 passo 4 — `hostAvailable` é o `hostKey` corrente do log entre os pares que
     // anunciam ter a faixa; muda por `community.assumeHost` (§18.8), então lê-se do DS.
@@ -2128,7 +2190,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     },
     now,
   });
-  const runtime = new CoreRuntime({ deps, ipc, fanout, client, search, succession, blobs, router, dispatchers, open: abertas });
+  const runtime = new CoreRuntime({ deps, config, ipc, fanout, client, search, succession, blobs, router, dispatchers, open: abertas });
   runtime.logger = logger;
   runtime.metricsSink = metricas;
 
@@ -2171,8 +2233,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
           },
           clock: { now },
           ttlMs: RELAY_TTL_MS,
-          maxBytesPerDay: resolveConfig().relayMaxBytesPerDay,
-          maxAllocs: resolveConfig().relayMaxAllocs,
+          maxBytesPerDay: config.relayMaxBytesPerDay,
+          maxAllocs: config.relayMaxAllocs,
           onConsentRequested: (ev) => fanout.emit({ topic: 'relay.consentRequested', data: { ...ev } }, { communityId: ev.communityId }),
           onStateChanged: (ev) => fanout.emit({ topic: 'relay.stateChanged', data: { ...ev } }, { communityId: ev.communityId }),
         });
@@ -2192,7 +2254,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       manifest: deps.manifest,
       view: deps.view,
       now,
-      retentionDays: resolveConfig().removedRetentionDays,
+      retentionDays: config.removedRetentionDays,
       // §18.4 passo 1 — o rpcClient para junto: `leaveCommunity` fecha os canais de §16.1
       // daquela comunidade, e é a queda deles que devolve `E_HOST_UNAVAILABLE` ao que estava
       // em voo (§16.1 reconexão).
@@ -2281,6 +2343,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     stateFor,
     replicationStateOf: (cid) => client.getState(cid)?.state ?? null,
     selfKeyHex,
+    limites: {
+      reconnectFlushDelayMs: config.reconnectFlushDelayMs,
+      flushRatePerS: config.flushRatePerS,
+      inactiveCommunityDays: config.inactiveCommunityDays,
+    },
   };
   runtime.hostStatus = new HostStatusTracker(hostStatusDeps);
 
@@ -2307,7 +2374,14 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   // §11.1 (emenda de 2026-11-30, B72) — a comunidade deixada cuja saída ainda não chegou ao
   // host reabre em segundo plano, fora do recorte de escrita, só para entregá-la.
   const saindo = (r: CommunityRow): boolean => r.left_at !== null && r.leave_pending === 1 && (r.removed_reason ?? null) === null;
-  const rows = todasAsLinhas.filter((r) => r.left_at === null || saindo(r));
+  // §19.2 (emenda de 2026-12-01, B82) — uma por vez, e a comunidade ativa
+  // (`local_navigation`) PRIMEIRO: é a que a pessoa vai ver ao abrir. A ordem do resto é a
+  // da tabela. A concorrência que §19.2 pedia (`OPEN_CONCURRENCY`) nunca existiu e saiu da
+  // spec; a ordem da ativa existia só no texto.
+  const ativa = deps.manifest.getNavigation().activeCommunityId;
+  const rows = todasAsLinhas
+    .filter((r) => r.left_at === null || saindo(r))
+    .sort((a, b) => Number(b.community_id === ativa) - Number(a.community_id === ativa));
   for (const row of rows) {
     // "Core ilegível → `degraded` só naquela comunidade; as outras seguem" (§3.3).
     try {
@@ -2429,7 +2503,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         manutencaoDeBancos([deps.manifest, deps.view]);
       },
       'log.rotate': () => {
-        rotacionarLogs(path.join(deps.dataDir, 'logs'), now());
+        rotacionarLogs(path.join(deps.dataDir, 'logs'), now(), {
+          retentionDays: config.logRetentionDays,
+          maxTotalBytes: config.logMaxTotalBytes,
+        });
       },
       'succession.check': () => {
         for (const c of runtime.communities()) {
@@ -2456,6 +2533,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       : 'online';
   for (const c of abertas.keys()) runtime.localPresence.set(c, defaultPresenca);
   runtime.loops = startLoops({
+    // §27.2 — as cadências configuradas de §22.1; `voice.liveness` acompanha o `hello`.
+    intervals: intervalosDosLoops(config),
     schedule: agendar,
     cancel: cancelar,
     loops: {
@@ -2518,7 +2597,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
             // para si: sem esta linha o primeiro giro do loop expulsaria o próprio host.
             if (keyHex === eu) return true;
             const visto = h.vistoEm.get(keyHex);
-            return visto !== undefined && agora - visto <= VOICE_LIVENESS_MS;
+            return visto !== undefined && agora - visto <= prazoDeVivacidade(config.helloIntervalMs);
           });
         }
       },
@@ -2691,7 +2770,16 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         return false;
       },
       now,
-      retentionDays: resolveConfig().removedRetentionDays,
+      retentionDays: config.removedRetentionDays,
+      // §31.18/§27.2 — os `P2P_DM_*` e os tetos de frame das duas colunas de §14.4.
+      limites: {
+        maxConversations: config.dmMaxConversations,
+        pendingMax: config.dmPendingMax,
+        pendingMaxRecords: config.dmPendingMaxRecords,
+        storageWarnBytes: config.dmStorageWarnBytes,
+        maxFrameBytesAceito: config.rpcMaxFrameBytes,
+        maxFrameBytesDesconhecido: config.preMemberMaxFrameBytes,
+      },
       // §31.14 — o core de blobs por conversa, no MESMO `BlobManager` de §13. O
       // `conversationId` entra no slot que o `communityId` ocupa: o manager sempre
       // chaveou por string opaca, e §31.14 manda reutilizar §13 inteiro — staging,
@@ -3054,6 +3142,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       view: deps.view,
       manifest: deps.manifest,
       redeForaDoPadrao: deps.redeForaDoPadrao ?? [],
+      configInvalida: config.invalid,
+      clockSkewOf: (cid) => runtime.get(cid)?.host?.admission.clockSkewMs ?? null,
       stateFor,
       selfKeyHex,
       now,
@@ -3326,9 +3416,9 @@ function manutencaoDeBancos(bancos: readonly (ManifestDb | ViewDb)[]): void {
   }
 }
 
-/** §24.1/§27.2 — retenção e teto totais do log estruturado. */
-export const LOG_RETENTION_DAYS = 7;
-export const LOG_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+/** §24.1/§27.2 — retenção e teto totais do log estruturado, no default. */
+export const LOG_RETENTION_DAYS = DEFAULT_CONFIG.logRetentionDays;
+export const LOG_MAX_TOTAL_BYTES = DEFAULT_CONFIG.logMaxTotalBytes;
 const LOG_FILE_RE = /^core-\d{4}-\d{2}-\d{2}\.ndjson$/;
 
 /**
@@ -3336,14 +3426,21 @@ const LOG_FILE_RE = /^core-\d{4}-\d{2}-\d{2}\.ndjson$/;
  * (`LOG_MAX_TOTAL_BYTES`) sobre `logs/core-YYYY-MM-DD.ndjson`, sempre do mais velho para o
  * mais novo. Os PRODUTORES de log chegam com o shell; a rotação não espera por eles.
  */
-function rotacionarLogs(dir: string, agora: number): void {
+function rotacionarLogs(
+  dir: string,
+  agora: number,
+  limites: { readonly retentionDays: number; readonly maxTotalBytes: number } = {
+    retentionDays: LOG_RETENTION_DAYS,
+    maxTotalBytes: LOG_MAX_TOTAL_BYTES,
+  },
+): void {
   let arquivos: string[];
   try {
     arquivos = fs.readdirSync(dir).filter((f) => LOG_FILE_RE.test(f)).sort();
   } catch {
     return; // diretório ainda não existe — nenhum log escrito até aqui
   }
-  const limite = agora - LOG_RETENTION_DAYS * 24 * 60 * 60_000;
+  const limite = agora - limites.retentionDays * 24 * 60 * 60_000;
   let total = 0;
   const tamanhos = new Map<string, number>();
   for (const f of arquivos) {
@@ -3361,7 +3458,7 @@ function rotacionarLogs(dir: string, agora: number): void {
     const d = Number(f.slice(13, 15));
     const expirado =
       Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d) && Date.UTC(y, m - 1, d) < limite;
-    if (!expirado && total <= LOG_MAX_TOTAL_BYTES) continue;
+    if (!expirado && total <= limites.maxTotalBytes) continue;
     try {
       fs.rmSync(path.join(dir, f));
       total -= tamanho;

@@ -32,7 +32,6 @@ import {
   checkInviteLabel,
   checkModerationReason,
 } from '../l1/fold/index.ts';
-import { DEFAULT_CONFIG } from '../l0/config/index.ts';
 import { deriveMemberBlobsKeypair } from '../l2/blobs/index.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
 import {
@@ -541,7 +540,8 @@ export async function endCommunity(
   // §18.7 passo 2 — a barreira é por confirmação de PARES (B10). Encerrar uma comunidade é
   // o momento em que o log para de crescer para sempre: sair antes de alguém tê-lo é
   // perdê-lo, e o sinal local não distinguia os dois casos.
-  const prazo = deps.now() + DEFAULT_CONFIG.drainBudgetMs;
+  // §27.2 `P2P_DRAIN_BUDGET_MS` — o mesmo orçamento do draining de §3.3 (§18.7).
+  const prazo = deps.now() + deps.runtime.config.drainBudgetMs;
   const alvo = deps.runtime.alvoDeConfirmacoes(c);
   while (deps.now() < prazo) {
     const pendentes = deps.manifest.countActive(a.communityId);

@@ -98,6 +98,16 @@ export type HostStatusDeps = {
   replicationStateOf(communityId: string): string | null;
   /** Chave pública hex da identidade local — semeia o jitter de §11.8. */
   selfKeyHex(): string | null;
+  /**
+   * §27.2 (emenda de 2026-12-01, B82) — `P2P_RECONNECT_FLUSH_DELAY_MS`,
+   * `P2P_FLUSH_RATE_PER_S` e `P2P_INACTIVE_COMMUNITY_DAYS`, resolvidos no boot. Ausente
+   * (rig), valem os defaults acima.
+   */
+  readonly limites?: {
+    readonly reconnectFlushDelayMs: number;
+    readonly flushRatePerS: number;
+    readonly inactiveCommunityDays: number;
+  };
 };
 
 type Dinamico = {
@@ -246,7 +256,7 @@ export class HostStatusTracker {
     // §22.1 — `outbox.reconcile` em `host.cameBack`: sem isso, op com ACK não interpretado
     // fica `awaiting-confirmation` e bloqueia o canal na fila (lição de §45–§53).
     outbox.reconcile(this.#deps.now());
-    const jitter = RECONNECT_FLUSH_DELAY_MS + reconnectJitterMs(this.#deps.selfKeyHex() ?? '');
+    const jitter = (this.#deps.limites?.reconnectFlushDelayMs ?? RECONNECT_FLUSH_DELAY_MS) + reconnectJitterMs(this.#deps.selfKeyHex() ?? '');
     const rodadas = this.#flushRodada.get(communityId) ?? [];
     this.#flushRodada.set(communityId, rodadas);
     rodadas.push(
@@ -259,7 +269,7 @@ export class HostStatusTracker {
   async #rodadaDeFlush(communityId: string): Promise<void> {
     const outbox = this.#deps.outboxOf(communityId);
     if (outbox === undefined || this.#parado) return;
-    const enviados = await outbox.flush({ maxItems: FLUSH_RATE_PER_S });
+    const enviados = await outbox.flush({ maxItems: this.#deps.limites?.flushRatePerS ?? FLUSH_RATE_PER_S });
     // A rodada seguinte só existe com o contato ainda de pé (§11.8).
     if (enviados === 0 || this.#dinamico.get(communityId)?.estado !== 'online') return;
     // Taxa de §11.8: uma rodada por segundo enquanto houver o que enviar.
@@ -282,7 +292,7 @@ export class HostStatusTracker {
       // Sem último contato não há dias para contar — e inventar seria violar o precedente
       // de §46/§50. O rail já mostra o estado de conexão, que é o que existe.
       if (ultimo === null) continue;
-      if (inactiveDaysFrom(ultimo, now) >= INACTIVE_COMMUNITY_DAYS) {
+      if (inactiveDaysFrom(ultimo, now) >= (this.#deps.limites?.inactiveCommunityDays ?? INACTIVE_COMMUNITY_DAYS)) {
         this.#inatividadeSinalizada.add(communityId);
         atravessaram.push(communityId);
         // §15.5 tabela fechada — o sinal é o próprio `host.statusChanged`; a UI reconsulta

@@ -160,6 +160,16 @@ export type QueryReadDeps = {
   comunidadesRows?(): Array<Record<string, unknown>>;
   /** §25.5/U-21 — o que o shell declarou fora do default (ver `BootDeps.redeForaDoPadrao`). */
   readonly redeForaDoPadrao?: readonly string[];
+  /**
+   * §27.2 — `config.invalid`: o que a configuração pediu fora da faixa (ou ilegível) e o
+   * valor que valeu. Fixa desde o boot, como a configuração.
+   */
+  readonly configInvalida?: ReadonlyArray<{ readonly key: string; readonly given: string; readonly used: string; readonly source: 'env' | 'file' }>;
+  /**
+   * §11.4 — quanto o relógio desta máquina está atrás do `lastHostTs` do log, em comunidade
+   * hospedada aqui e só em suspeita; `null` fora dela.
+   */
+  clockSkewOf?(communityId: string): number | null;
 };
 
 type Linha = Record<string, unknown>;
@@ -1252,6 +1262,10 @@ export function queryReadPorts(deps: QueryReadDeps) {
         }
         const conn = deps.hostConnection?.(communityId);
         const ultimo = manifest.getLastHostSeenAt(communityId);
+        const clockSkew = (cid: string): { clockSkewMs?: number } => {
+          const atraso = deps.clockSkewOf?.(cid) ?? null;
+          return atraso === null ? {} : { clockSkewMs: atraso };
+        };
         itens.push({
           id: communityId,
           name: estado.community.name,
@@ -1271,6 +1285,9 @@ export function queryReadPorts(deps: QueryReadDeps) {
           ...(row['removed_reason'] != null ? { removedReason: String(row['removed_reason']) } : {}),
           ...(row['retain_until'] != null ? { retainUntil: Number(row['retain_until']) } : {}),
           partialInterpretation: estado.partialInterpretation,
+          // §11.4 (fecha `DS-29`) — o aviso acionável da interface do host. Ausente fora da
+          // suspeita; o `core.clockSuspect` de §15.5 é o sinal para reconsultar.
+          ...clockSkew(communityId),
         });
       }
       return itens;
@@ -1306,6 +1323,9 @@ export function queryReadPorts(deps: QueryReadDeps) {
           thirdPartyStun: stunDeTerceiros((k) => deps.manifest.devicePref(k)),
           nonDefault: redeForaDoPadrao(deps.redeForaDoPadrao ?? []),
           integrity: integridadeDasComunidades(deps),
+          // §27.2 (emenda de 2026-12-01, B82) — o aviso de 3.1 de `config.invalid`. Mora no
+          // bloco da aba Rede porque é lá que a configuração desta instalação aparece.
+          invalidConfig: (deps.configInvalida ?? []).map((i) => ({ ...i })),
         },
       };
     },

@@ -13,11 +13,13 @@ import {
   ROTULO_DA_CHAVE_DE_REDE,
   avisoDoStunDeTerceiro,
   textoAssinaturasInvalidas,
+  textoDaConfigInvalida,
   textoDesmentidos,
 } from "./avisosDeRede";
 
 /**
- * §10, 3.1 → Rede. Cinco blocos: o indicador de configuração não padrão (U-21), a integridade
+ * §10, 3.1 → Rede. Seis blocos: o indicador de configuração não padrão (U-21), os valores de
+ * configuração que o núcleo ajustou (`config.invalid`, §27.2), a integridade
  * de cada comunidade (U-22, L-18), a chave do
  * STUN de terceiro (§17.2, emenda de 2026-12-01), os limites declarados (U-26, U-27) e o
  * diagnóstico, que pergunta ao núcleo (`diag.run`) — até 2026-12-01 ele sorteava o número
@@ -68,6 +70,39 @@ export function AccountNetworkTab() {
             </ul>
             <p className="mt-2 text-meta text-text-tertiary">
               Se não foi você quem configurou, alguém com acesso a este computador configurou.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/*
+        §27.2 (emenda de 2026-12-01, B82) — o aviso de 3.1 de `config.invalid`. Fica junto do
+        indicador U-21 porque é a mesma pergunta — o que a configuração desta instalação fez —
+        e só aparece quando há o que dizer.
+      */}
+      {settings.configInvalida.length > 0 && (
+        <div
+          role="status"
+          className="mb-8 flex gap-3 rounded-md border border-feedback-warning/40 bg-feedback-warning/10 p-4"
+        >
+          <TriangleAlert
+            size={20}
+            strokeWidth={2}
+            className="mt-0.5 shrink-0 text-feedback-warning"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <p className="text-body-emphasis text-text-primary">Configuração ajustada ao abrir o app</p>
+            <p className="mt-1 text-meta text-text-secondary">
+              Estes valores estavam fora do que o app aceita, e ele usou outro no lugar:
+            </p>
+            <ul className="mt-2 list-disc break-words pl-5 text-meta text-text-secondary">
+              {settings.configInvalida.map((i) => (
+                <li key={`${i.source}:${i.key}`}>{textoDaConfigInvalida(i)}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-meta text-text-tertiary">
+              A configuração é lida só quando o app abre: corrija ou apague o valor e reabra o app para este aviso sumir.
             </p>
           </div>
         </div>

@@ -100,6 +100,18 @@ export type DmRuntimeDeps = {
   /** §27.2 `P2P_REMOVED_RETENTION_DAYS`. */
   retentionDays?: number;
   /**
+   * §31.18/§27.2 (emenda de 2026-12-01, B82) — os quatro `P2P_DM_*` e os dois tetos de
+   * frame de §14.4 com a coluna que se aplica. Ausente (rig), os defaults dos módulos.
+   */
+  readonly limites?: {
+    readonly maxConversations: number;
+    readonly pendingMax: number;
+    readonly pendingMaxRecords: number;
+    readonly storageWarnBytes: number;
+    readonly maxFrameBytesAceito: number;
+    readonly maxFrameBytesDesconhecido: number;
+  };
+  /**
    * §31.14 — o core de **blobs** desta conversa, anexado ao `BlobManager` de §13.
    *
    * A porta existe porque §4 não deixa `dmRuntime` conhecer `blobs` (L2) nem o
@@ -528,6 +540,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
 
   const dm = new DirectMessages({
     manifest: deps.manifest,
+    ...(deps.limites !== undefined
+      ? { maxConversations: deps.limites.maxConversations, pendingMax: deps.limites.pendingMax }
+      : {}),
     // A `seed` são os 32 primeiros bytes da chave secreta Ed25519 (§5.1, `identitySeedOf`).
     get identity() {
       const i = eu();
@@ -740,11 +755,21 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       };
     },
     ...(deps.blobs?.cache !== undefined ? { blobCache: deps.blobs.cache.bind(deps.blobs) } : {}),
+    ...(deps.limites !== undefined ? { storageWarnBytes: deps.limites.storageWarnBytes } : {}),
   });
 
   const transport = startDmTransport({
     swarm: deps.swarm,
     dm,
+    ...(deps.limites !== undefined
+      ? {
+          limites: {
+            maxFrameBytesAceito: deps.limites.maxFrameBytesAceito,
+            maxFrameBytesDesconhecido: deps.limites.maxFrameBytesDesconhecido,
+            pendingMaxRecords: deps.limites.pendingMaxRecords,
+          },
+        }
+      : {}),
     get identity() {
       return eu();
     },

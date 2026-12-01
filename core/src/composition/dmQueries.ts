@@ -181,6 +181,12 @@ export type DmQueryDeps = {
     readonly bytesDownloaded: number;
     readonly path: string | null;
   } | null;
+  /**
+   * §31.18 `P2P_DM_STORAGE_WARN_BYTES` (§27.2). Acima disso, `query.dmConversation` traz
+   * `storageWarning` e a tela avisa, oferecendo bloquear ou esquecer. **Não trunca.**
+   * Ausente = sem aviso (rig).
+   */
+  readonly storageWarnBytes?: number;
 };
 
 export function dmQueryPorts(deps: DmQueryDeps) {
@@ -353,8 +359,43 @@ export function dmQueryPorts(deps: DmQueryDeps) {
     return r.n;
   }
 
+  /**
+   * §31.18 (emenda de 2026-12-01, B82) — o que esta conversa ocupa NESTA máquina e que
+   * `dm.forget` libera: o texto das mensagens projetadas e os bytes já baixados dos anexos
+   * dela. O cabeçalho fixo de cada registro fica de fora — ele não depende do que a pessoa
+   * escreve, e contá-lo exigiria o deslocamento de bytes por índice que o hypercore não
+   * expõe. Mensagem apagada (`content` nulo) não conta: os bytes dela seguem no log (A26),
+   * mas a tela não tem o que oferecer sobre eles além do que já oferece.
+   */
+  /**
+   * Esquecida, a conversa some daqui sozinha: `dm.forget` apaga as mensagens projetadas e os
+   * anexos do cache, que é exatamente o que se mede.
+   */
+  function avisoDeArmazenamento(conversationId: string): { storageWarning?: { bytes: number } } {
+    if (deps.storageWarnBytes === undefined) return {};
+    const bytes = bytesNaMaquina(conversationId);
+    return bytes > deps.storageWarnBytes ? { storageWarning: { bytes } } : {};
+  }
+
+  function bytesNaMaquina(conversationId: string): number {
+    const texto = view
+      .prepare(
+        'SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) AS b FROM dm_messages WHERE conversation_id = ? AND content IS NOT NULL',
+      )
+      .get(conversationId) as { b: number };
+    let anexos = 0;
+    if (deps.blobCache !== undefined) {
+      const linhas = view
+        .prepare('SELECT blobs_core_key, hash FROM dm_attachments WHERE conversation_id = ?')
+        .all(conversationId) as Array<{ blobs_core_key: Buffer; hash: Buffer }>;
+      for (const l of linhas) anexos += deps.blobCache(l.blobs_core_key, l.hash.toString('hex').slice(0, 32))?.bytesDownloaded ?? 0;
+    }
+    return texto.b + anexos;
+  }
+
   return {
     naoLidas,
+    bytesNaMaquina,
 
     /** `query.dmConversations` (§31.16.3) — mais recente primeiro. */
     conversations() {
@@ -427,6 +468,7 @@ export function dmQueryPorts(deps: DmQueryDeps) {
         ...marcaDeLeitura(a.conversationId),
         ...(row.blocked_at !== null ? { blockedAt: row.blocked_at } : {}),
         ...(row.retain_until !== null ? { retainUntil: row.retain_until } : {}),
+        ...avisoDeArmazenamento(a.conversationId),
       };
     },
 

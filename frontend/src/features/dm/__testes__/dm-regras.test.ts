@@ -38,6 +38,7 @@ import {
   rotuloDeEntrega,
   rotuloDoPainelDeChamada,
   tempoDesdeEscrita,
+  textoDoArmazenamentoDaConversa,
 } from "../dmRegras";
 import type { DmMessageDto, DmSync } from "../../../ipc/dto";
 
@@ -632,5 +633,15 @@ describe("U-33 (emenda de 2026-09-13) — o nome do contato, deste aparelho", ()
     expect(podeRenomearContato("accepted")).toBe(true);
     expect(podeRenomearContato("pending-out")).toBe(true);
     expect(podeRenomearContato("blocked")).toBe(true);
+  });
+});
+
+describe("§31.18 `P2P_DM_STORAGE_WARN_BYTES` — o aviso de armazenamento", () => {
+  it("diz quanto ocupa, que nada é apagado sozinho e o que cada saída faz", () => {
+    const t = textoDoArmazenamentoDaConversa("Bia", "1.2 GB");
+    expect(t).toContain("Esta conversa com Bia já ocupa 1.2 GB neste computador");
+    expect(t).toContain("o app não apaga nada sozinho");
+    expect(t).toContain("Esquecer a conversa libera esse espaço");
+    expect(t).toContain("bloquear faz parar de receber");
   });
 });

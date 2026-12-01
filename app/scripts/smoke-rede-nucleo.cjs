@@ -30,6 +30,8 @@ function base(extra) {
   delete env.P2P_STUN_SERVERS;
   delete env.P2P_BOOTSTRAP;
   delete env.P2P_DATA_DIR;
+  delete env.P2P_FLUSH_RATE_PER_S;
+  delete env.P2P_OUTBOX_MAX_ITEMS;
   return { ...env, ...extra };
 }
 
@@ -119,6 +121,38 @@ app.whenReady().then(async () => {
     args: argumentosDoNucleo(true),
   });
   resultados.push(marca('SHELL', r !== null && JSON.stringify(r.nonDefault) === JSON.stringify(['P2P_BOOTSTRAP', 'P2P_DATA_DIR']), r));
+
+  // 5. §27.2 (B82) — o `config.json` em `userData`, lido pelo utility real: o valor fora da
+  //    faixa é clampado, a chave só-ambiente é ignorada sem repetir o valor (o STUN segue no
+  //    default) e o ilegível do ambiente usa o default. Cada um vira `config.invalid`, na
+  //    aba Rede e no log do núcleo.
+  const raizConfig = dir('config');
+  fs.writeFileSync(
+    path.join(raizConfig, 'config.json'),
+    JSON.stringify({ P2P_OUTBOX_MAX_ITEMS: 99999, P2P_STUN_SERVERS: 'stun:arquivo.example:3478' }),
+  );
+  r = await medir('config', {
+    env: ambienteDoNucleo(base({ P2P_FLUSH_RATE_PER_S: 'abc' }), raizConfig, true),
+    args: argumentosDoNucleo(false),
+  });
+  const invalidas = r?.invalidConfig ?? [];
+  const achou = (k, src, used) => invalidas.some((i) => i.key === k && i.source === src && i.used.startsWith(used));
+  const logs = path.join(raizConfig, 'p2p', 'logs');
+  const textoDoLog = fs.existsSync(logs) ? fs.readdirSync(logs).map((f) => fs.readFileSync(path.join(logs, f), 'utf8')).join('') : '';
+  resultados.push(
+    marca(
+      'CONFIG',
+      r !== null &&
+        invalidas.length === 3 &&
+        achou('P2P_OUTBOX_MAX_ITEMS', 'file', '5000') &&
+        achou('P2P_STUN_SERVERS', 'file', 'ignorada') &&
+        achou('P2P_FLUSH_RATE_PER_S', 'env', '20') &&
+        !JSON.stringify(invalidas).includes('arquivo.example') &&
+        r.thirdPartyStun.source === 'default' &&
+        textoDoLog.includes('"msg":"config.invalid","key":"P2P_OUTBOX_MAX_ITEMS"'),
+      r,
+    ),
+  );
 
   const veredito = resultados.every(Boolean) ? 'PASSA' : 'REPROVA';
   console.log(`SMOKE_REDE:VEREDITO=${veredito}`);

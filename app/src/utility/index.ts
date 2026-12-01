@@ -61,6 +61,19 @@ let portaR: PortaMensagem | null = null;
 let booted = false;
 let iniciando = false;
 let drenando = false;
+/**
+ * O dreno inteiro tem orçamento, e o orçamento é menor que a rede de segurança do main
+ * (8 s). Sem ele, um `stop()` de transporte que não resolve — host com conexões abertas é
+ * justamente o caso — deixava `finally` inalcançável: o lock não era liberado e o
+ * `process.exit(0)` não acontecia. O main matava o processo de qualquer forma, mas por
+ * cima, sem snapshot e sem soltar o lock pelo caminho limpo. Perder o dreno é aceitável;
+ * perder o desligamento não é.
+ *
+ * O valor é `P2P_DRAIN_BUDGET_MS` de §27.2, resolvido no boot; até lá (quit antes do boot
+ * terminar), o default. A faixa da variável termina em 7 000 porque o main encerra o
+ * processo em 8 s (§3.3), e um orçamento que não cabe nisso nunca seria cumprido.
+ */
+let orcamentoDeDreno = 5_000;
 let runtime: {
   shutdown(a?: { budgetMs?: number }): Promise<{ drainedMs: number; pendingOps: number; replicatedTo: number }>;
   close(): Promise<void>;
@@ -103,7 +116,7 @@ function caminhoCoreDist(): string {
 async function loadCore(): Promise<Record<string, unknown>> {
   const raiz = caminhoCoreDist();
   const sub = fs.existsSync(path.join(raiz, 'composition/boot.js')) ? '' : 'src/';
-  const [boot, ipcMain, keystoreMod, identidadeMod, manifestMod, viewMod, swarmMod, hyperswarmMod, transporteMod, wipeMod, identityL0Mod, corestoreMod, foldBuildIdMod] = await Promise.all([
+  const [boot, ipcMain, keystoreMod, identidadeMod, manifestMod, viewMod, swarmMod, hyperswarmMod, transporteMod, wipeMod, identityL0Mod, corestoreMod, foldBuildIdMod, configMod] = await Promise.all([
     import(path.join(raiz, `${sub}composition/boot.js`)),
     import(path.join(raiz, `${sub}l3/ipcMain/index.js`)),
     import(path.join(raiz, `${sub}l0/keystore/index.js`)),
@@ -120,6 +133,8 @@ async function loadCore(): Promise<Record<string, unknown>> {
     import(path.join(raiz, `${sub}l0/corestore/index.js`)),
     // §10.6 — o hash do binário do `fold`, calculado sobre o L1 deste mesmo build.
     import(path.join(raiz, `${sub}composition/foldBuildId.js`)),
+    // §27.2 — o registro da configuração operacional e a leitura do `config.json`.
+    import(path.join(raiz, `${sub}l0/config/index.js`)),
   ]);
   return {
     ...(boot as object),
@@ -135,6 +150,7 @@ async function loadCore(): Promise<Record<string, unknown>> {
     ...(identityL0Mod as object),
     ...(corestoreMod as object),
     ...(foldBuildIdMod as object),
+    ...(configMod as object),
   };
 }
 
@@ -250,8 +266,34 @@ async function boot(): Promise<void> {
     }
   };
 
+  // §27.2 — a configuração operacional, resolvida UMA vez aqui e congelada: ambiente >
+  // `<userData>/config.json` > default, com o que estava fora da faixa clampado e listado
+  // em `invalid` (o núcleo registra `config.invalid` e a aba Rede mostra). O swarm nasce
+  // com o orçamento dela, e o núcleo a recebe pronta.
+  type ConfigDoNucleo = {
+    p2pBuildChannel: 'prod' | 'dev';
+    drainBudgetMs: number;
+    swarmMaxConnections: number;
+    hostMaxPeers: number;
+    bgRotationMs: number;
+    preMemberConnBudget: number;
+    invalid: ReadonlyArray<{ key: string; used: string }>;
+  };
+  const lerArquivo = core.lerArquivoDeConfig as (caminho: string) => unknown;
+  const resolver = core.resolveConfig as (o: object, f: { env: NodeJS.ProcessEnv; arquivo: unknown }) => ConfigDoNucleo;
+  const config = resolver({}, { env: process.env, arquivo: lerArquivo(path.join(userData, core.NOME_DO_ARQUIVO_DE_CONFIG as string)) });
+  orcamentoDeDreno = config.drainBudgetMs;
+  for (const i of config.invalid) log(`config.invalid ${i.key} → ${i.used}`);
+
   const resumePendingWipe = core.resumePendingWipe as (deps: Record<string, unknown>) => Promise<boolean>;
-  const swarm = new (core.Swarm as new () => unknown)();
+  const swarm = new (core.Swarm as new (o: unknown) => unknown)({
+    budget: {
+      swarmMaxConnections: config.swarmMaxConnections,
+      hostMaxPeers: config.hostMaxPeers,
+      bgRotationMs: config.bgRotationMs,
+      preMemberBudget: config.preMemberConnBudget,
+    },
+  });
 
   // §18.6 emendado — **sem `releaseLock` aqui.** A retomada acontece no meio do boot e o
   // processo CONTINUA: logo abaixo ele abre `manifest.db`, `view.db` e os cores de uma
@@ -468,7 +510,8 @@ async function boot(): Promise<void> {
     },
     lock: { release: () => lock.release() },
     exit: () => process.exit(0),
-    buildChannel: process.env.P2P_BUILD_CHANNEL === 'dev' ? 'dev' : 'prod',
+    buildChannel: config.p2pBuildChannel,
+    config,
     redeForaDoPadrao: redeForaDoPadrao(bootstrapDaRede),
   })) as typeof runtime;
 
@@ -608,16 +651,6 @@ process.parentPort?.on('message', (e) => {
   }
 });
 
-/**
- * O dreno inteiro tem orçamento, e o orçamento é menor que a rede de segurança do main
- * (8 s). Sem ele, um `stop()` de transporte que não resolve — host com conexões abertas é
- * justamente o caso — deixava `finally` inalcançável: o lock não era liberado e o
- * `process.exit(0)` não acontecia. O main matava o processo de qualquer forma, mas por
- * cima, sem snapshot e sem soltar o lock pelo caminho limpo. Perder o dreno é aceitável;
- * perder o desligamento não é.
- */
-const ORCAMENTO_DE_DRENO_MS = 5_000;
-
 function comPrazo<T>(promessa: Promise<T> | undefined, ms: number, oQue: string): Promise<T | null> {
   if (promessa === undefined) return Promise.resolve(null);
   return Promise.race([
@@ -652,7 +685,7 @@ async function drenarESair(): Promise<void> {
   if (drenando) return;
   drenando = true;
   const t0 = Date.now();
-  const sobra = (): number => Math.max(500, ORCAMENTO_DE_DRENO_MS - (Date.now() - t0));
+  const sobra = (): number => Math.max(500, orcamentoDeDreno - (Date.now() - t0));
   try {
     if (runtime !== null) {
       const orcamento = sobra();

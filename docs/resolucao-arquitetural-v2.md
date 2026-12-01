@@ -468,7 +468,7 @@ experimental.
 | DS-26 | **R** | §11.9 (`E_NOT_ATTEMPTED`) |
 | DS-27 | **R** | §13.7 (barreira blob↔mensagem) |
 | DS-28 | **R** | §11.7 (`E_ALREADY_SENT`) |
-| DS-29 | **R** | §11.4 (clamp + `host.clockSuspect`) |
+| DS-29 | **R** | §11.4 (clamp + `host.clockSuspect`; o evento é `core.clockSuspect` e passou a existir na emenda de 2026-12-01, B82) |
 | DS-30 | **RD** | L-13 (at-most-once declarado) |
 | DS-31 | **R** | §19.3 (ordem determinada: `messages.appended` antes de `message.accepted`) |
 

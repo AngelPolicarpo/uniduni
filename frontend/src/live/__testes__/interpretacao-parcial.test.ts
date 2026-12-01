@@ -63,3 +63,10 @@ describe("um seletor só decide onde não se escreve — canal, thread e menu da
     expect(semear({})).toBeNull();
   });
 });
+
+describe("§11.4 — o atraso do relógio do host atravessa o adaptador", () => {
+  it("`clockSkewMs` presente chega à comunidade; ausente, não vira zero inventado", () => {
+    expect(comunidade({ ...item(false), isHostedByMe: true, clockSkewMs: 300_000 }).clockSkewMs).toBe(300_000);
+    expect("clockSkewMs" in comunidade(item(false))).toBe(false);
+  });
+});
