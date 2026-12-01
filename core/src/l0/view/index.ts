@@ -16,6 +16,7 @@ import {
   DM_TABLES,
   META_DM_FOLD_PANIC,
   META_DM_INTERPRETED,
+  META_FOLD_ALARM,
   META_FOLD_PANIC,
   META_INTERPRETED_SEQ,
   META_PER_COMMUNITY_PREFIXES,
@@ -73,6 +74,9 @@ export type DmInterpretedMarker = {
   readonly hiLength: number;
 };
 
+/** §24.5 (L-18) — os dois motivos de assinatura que acendem o alarme, contados por comunidade. */
+export type FoldAlarms = { readonly badSignature: number; readonly badHostSignature: number };
+
 export type ViewStatement = {
   run(...params: unknown[]): unknown;
   get(...params: unknown[]): unknown;
@@ -104,6 +108,12 @@ export type ViewDb = {
    */
   interpretedSeqMarker(communityId: string): number | null;
   setInterpretedSeqMarker(communityId: string, seq: number): void;
+  /**
+   * §24.5 (L-18) — `fold_alarm:<communityId>`: registros de assinatura inválida que o log
+   * desta comunidade já trouxe. `add` soma; quem chama está dentro da transação do lote.
+   */
+  foldAlarms(communityId: string): FoldAlarms;
+  addFoldAlarms(communityId: string, delta: FoldAlarms): void;
   /**
    * §31.12 — `dm_interpreted:<conversationId>`: `{ordSum, loLength, hiLength}` do último lote
    * commitado da conversa. O análogo de `interpretedSeqMarker`, com uma diferença que vem do
@@ -220,6 +230,30 @@ class ViewDbImpl implements ViewDb {
     this.metaSet(`${META_INTERPRETED_SEQ}:${communityId}`, String(seq));
   }
 
+  foldAlarms(communityId: string): FoldAlarms {
+    const v = this.metaGet(`${META_FOLD_ALARM}:${communityId}`);
+    if (v === null) return { badSignature: 0, badHostSignature: 0 };
+    try {
+      const o = JSON.parse(v) as Partial<FoldAlarms>;
+      const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
+      return { badSignature: n(o.badSignature), badHostSignature: n(o.badHostSignature) };
+    } catch {
+      return { badSignature: 0, badHostSignature: 0 };
+    }
+  }
+
+  addFoldAlarms(communityId: string, delta: FoldAlarms): void {
+    if (delta.badSignature === 0 && delta.badHostSignature === 0) return;
+    const atual = this.foldAlarms(communityId);
+    this.metaSet(
+      `${META_FOLD_ALARM}:${communityId}`,
+      JSON.stringify({
+        badSignature: atual.badSignature + delta.badSignature,
+        badHostSignature: atual.badHostSignature + delta.badHostSignature,
+      }),
+    );
+  }
+
   dmInterpretedMarker(conversationId: string): DmInterpretedMarker | null {
     const v = this.metaGet(`${META_DM_INTERPRETED}:${conversationId}`);
     if (v === null) return null;
@@ -311,6 +345,7 @@ export {
   KEY_COLS,
   META_DM_FOLD_PANIC,
   META_DM_INTERPRETED,
+  META_FOLD_ALARM,
   META_FOLD_PANIC,
   META_GLOBAL_KEYS,
   META_INTERPRETED_SEQ,

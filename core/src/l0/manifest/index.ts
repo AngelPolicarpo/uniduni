@@ -215,6 +215,17 @@ CREATE TABLE IF NOT EXISTS local_relay_consent (
   at INTEGER NOT NULL
 );
 
+-- §25.6/U-22 (emenda de 2026-12-01) — cada op desta instalação cujo ACK o log desmentiu na
+-- reconciliação de §11.6. Persistente: a fila devolve o item a 'queued' e reescreve a linha
+-- dele, então sem esta tabela a prova sumia no reenvio. 'acked_seq' é o que o host afirmou.
+CREATE TABLE IF NOT EXISTS local_ack_mismatch (
+  community_id TEXT NOT NULL,
+  op_id TEXT NOT NULL,
+  acked_seq INTEGER NOT NULL,
+  detected_at INTEGER NOT NULL,
+  PRIMARY KEY (community_id, op_id)
+);
+
 CREATE TABLE IF NOT EXISTS local_device_pref (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -713,6 +724,23 @@ export class ManifestDb {
   }
 
   /**
+   * §25.6/U-22 — o ACK desta op foi desmentido pelo log (§11.6). A PRIMEIRA detecção fica:
+   * o mesmo item desmentido de novo depois do reenvio é a mesma operação, não outra.
+   */
+  recordAckMismatch(communityId: string, opId: string, ackedSeq: number, at: number): void {
+    this.#db
+      .prepare('INSERT OR IGNORE INTO local_ack_mismatch(community_id, op_id, acked_seq, detected_at) VALUES (?, ?, ?, ?)')
+      .run(communityId, opId, ackedSeq, at);
+  }
+
+  /** §25.6/U-22 — todos os desmentidos registrados, de todas as comunidades. */
+  listAckMismatches(): Array<{ communityId: string; opId: string; ackedSeq: number }> {
+    return this.#db
+      .prepare('SELECT community_id AS communityId, op_id AS opId, acked_seq AS ackedSeq FROM local_ack_mismatch ORDER BY community_id, detected_at')
+      .all() as Array<{ communityId: string; opId: string; ackedSeq: number }>;
+  }
+
+  /**
    * §18.4 passo 6 (`removed.purge`) — apaga TODO o estado local da comunidade: a fila, os
    * marcadores de `authorSeq`, o LS do leitor e a própria linha de `communities`. As linhas
    * de preferência por canal não têm comunidade na chave (o id de canal é único, §7.3), então
@@ -728,6 +756,7 @@ export class ManifestDb {
         'DELETE FROM local_thread_read_state WHERE community_id = ?',
         'DELETE FROM local_community_pref WHERE community_id = ?',
         'DELETE FROM local_relay_consent WHERE community_id = ?',
+        'DELETE FROM local_ack_mismatch WHERE community_id = ?',
         'DELETE FROM local_participant_volume WHERE community_id = ?',
         'DELETE FROM member_blobs_core WHERE community_id = ?',
         'DELETE FROM invite_secrets WHERE community_id = ?',

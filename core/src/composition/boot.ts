@@ -1313,6 +1313,18 @@ export class CoreRuntime {
     const projector = new Projector(deps.view, core, {
       foldBuildId: deps.foldBuildId,
       now,
+      // §24.5 (a) — alarme, não defesa: registra e segue. Desconectar por isso tiraria a
+      // pessoa da comunidade dela num falso positivo, e a contagem já vai para 3.1 → Rede.
+      onSecurityAlarm: (alarmes) => {
+        for (const a of alarmes) {
+          this.logger?.warn('fold', 'registro com assinatura inválida no log', {
+            communityId,
+            seq: a.seq,
+            ...(a.kind !== null ? { kind: a.kind } : {}),
+            code: a.reason,
+          });
+        }
+      },
       onEvent: (events) => {
         this.fanout.fromProjector(events);
         // §14.3(3) — no MESMO passo do lote: quem projetou o ban fecha o canal do banido.

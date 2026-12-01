@@ -282,6 +282,7 @@
 | **Onde** | `frontend.md` §10 (3.1 → Rede) |
 | **Muda para** | Se o host confirmar operações que não aparecem no histórico replicado, a tela mostra: "Quem hospeda confirmou N operações suas que não aparecem no histórico da comunidade." |
 | **Por quê** | `backend-v2.md` §25.6 — é a única detecção possível de censura por omissão, e escondê-la contradiz o princípio 3. |
+| **Emenda de 2026-12-01** | Implementado. Como 3.1 é da conta e não de uma comunidade, a frase vem sob o nome da comunidade, com o número concordando ("1 operação sua que não aparece"), seguida do que o app já fez e do que não pode fazer: "O app volta a enviá-las" (no singular, "enviá-la") e "Confirmar sem registrar é como a omissão aparece: dá para perceber, não para impedir." N conta só as operações que **continuam** fora do histórico (`backend-v2.md` §25.6, emenda de 2026-12-01). Divide o bloco com o alarme de assinatura de §24.5 (L-18), que não tinha superfície desenhada. |
 
 ---
 

@@ -9,7 +9,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { persistido, useSettingsStore, type StunDeTerceiro } from "../../../store/settingsStore";
+import { persistido, useSettingsStore, type RedeDoNucleo, type StunDeTerceiro } from "../../../store/settingsStore";
 import {
   AVISO_INVISIVEL_NA_REDE,
   AVISO_SEM_DESCOBERTA_LOCAL,
@@ -17,17 +17,27 @@ import {
   TEXTO_PRESENCA_INVISIVEL,
   avisoDoStunDeTerceiro,
   nomesDosServidores,
+  textoAssinaturasInvalidas,
+  textoDesmentidos,
 } from "../avisosDeRede";
 
 const GOOGLE = "stun:stun.l.google.com:19302";
 
-function porta(diag: () => Promise<{ natType: string; peerCount: number }> = async () => ({ natType: "moderate", peerCount: 3 })) {
+function porta(
+  diag: () => Promise<{ natType: string; peerCount: number }> = async () => ({ natType: "moderate", peerCount: 3 }),
+  rede: () => Promise<RedeDoNucleo> = async () => ({
+    thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
+    nonDefault: [],
+    integrity: [],
+  }),
+) {
   return {
     setDevice: vi.fn().mockResolvedValue({}),
     setVolume: vi.fn().mockResolvedValue({}),
     setNotifications: vi.fn().mockResolvedValue({}),
     setThirdPartyStun: vi.fn().mockResolvedValue({}),
     diagnosticar: vi.fn(diag),
+    lerRede: vi.fn(rede),
   };
 }
 
@@ -43,6 +53,7 @@ beforeEach(() => {
     diagnosticRunning: false,
     stunDeTerceiro: null,
     redeForaDoPadrao: [],
+    integridade: [],
   });
 });
 
@@ -82,6 +93,7 @@ describe("a chave do STUN de terceiro espelha o núcleo", () => {
     const guardado = persistido(useSettingsStore.getState()) as Record<string, unknown>;
     expect(guardado).not.toHaveProperty("stunDeTerceiro");
     expect(guardado).not.toHaveProperty("redeForaDoPadrao");
+    expect(guardado).not.toHaveProperty("integridade");
     expect(guardado).not.toHaveProperty("natType");
     expect(guardado).not.toHaveProperty("connectedPeers");
   });
@@ -162,5 +174,50 @@ describe("os textos dizem o que a chave faz e o que não faz", () => {
 
   it("U-26: a aba declara que não há descoberta em rede local", () => {
     expect(AVISO_SEM_DESCOBERTA_LOCAL).toContain("mesma rede local, sem acesso à internet, não se encontram");
+  });
+});
+
+describe("U-22 e L-18 — a integridade de cada comunidade", () => {
+  const CID = "c".repeat(64);
+
+  it("query.preferences hidrata a integridade, e a aba relê ao abrir", async () => {
+    const p = porta(undefined, async () => ({
+      thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
+      nonDefault: [],
+      integrity: [{ communityId: CID, ackMismatch: 2, badSignature: 1, badHostSignature: 0 }],
+    }));
+    useSettingsStore.getState().configurarEscrita(p);
+    expect(useSettingsStore.getState().integridade).toEqual([]);
+
+    await useSettingsStore.getState().recarregarRede();
+
+    expect(p.lerRede).toHaveBeenCalledTimes(1);
+    expect(useSettingsStore.getState().integridade).toEqual([
+      { communityId: CID, ackMismatch: 2, badSignature: 1, badHostSignature: 0 },
+    ]);
+  });
+
+  it("sem resposta do núcleo, fica o que a leitura anterior trouxe", async () => {
+    useSettingsStore.setState({ integridade: [{ communityId: CID, ackMismatch: 1, badSignature: 0, badHostSignature: 0 }] });
+    useSettingsStore.getState().configurarEscrita(porta(undefined, async () => Promise.reject(new Error("caiu"))));
+    await useSettingsStore.getState().recarregarRede();
+    expect(useSettingsStore.getState().integridade).toHaveLength(1);
+  });
+
+  it("U-22: a frase obrigatória, com o número concordando", () => {
+    expect(textoDesmentidos(3)).toContain(
+      "Quem hospeda confirmou 3 operações suas que não aparecem no histórico da comunidade.",
+    );
+    expect(textoDesmentidos(1)).toContain("Quem hospeda confirmou 1 operação sua que não aparece no histórico da comunidade.");
+    expect(textoDesmentidos(2)).toContain("O app volta a enviá-las.");
+    expect(textoDesmentidos(1)).toContain("O app volta a enviá-la.");
+    expect(textoDesmentidos(2)).toContain("não para impedir");
+  });
+
+  it("L-18: diz o que indica e que é alarme, não defesa", () => {
+    const t = textoAssinaturasInvalidas(2);
+    expect(t).toContain("2 registros com assinatura inválida");
+    expect(t).toContain("alarme, não uma defesa");
+    expect(textoAssinaturasInvalidas(1)).toContain("1 registro com assinatura inválida");
   });
 });

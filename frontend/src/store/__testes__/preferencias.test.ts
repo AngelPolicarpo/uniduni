@@ -25,6 +25,11 @@ function portaDePreferencias() {
     setNotifications: vi.fn().mockResolvedValue({}),
     setThirdPartyStun: vi.fn().mockResolvedValue({}),
     diagnosticar: vi.fn().mockResolvedValue({ natType: "moderate", peerCount: 3 }),
+    lerRede: vi.fn().mockResolvedValue({
+      thirdPartyStun: { enabled: true, servers: [], source: "default" as const },
+      nonDefault: [],
+      integrity: [],
+    }),
   };
 }
 

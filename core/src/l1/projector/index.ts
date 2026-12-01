@@ -122,6 +122,23 @@ export function coalesceBatch(events: readonly ProjectedEvent[]): ProjectedEvent
   return slots;
 }
 
+/** §24.5 (L-18) — um registro do log cuja assinatura não fecha. `kind` é `null` quando nem o `Op` decodificou. */
+export type AlarmeDeAssinatura = {
+  readonly seq: number;
+  readonly kind: number | null;
+  readonly reason: 'E_BAD_SIGNATURE' | 'E_BAD_HOST_SIGNATURE';
+};
+
+/**
+ * §24.5 — os dois motivos que acendem o alarme. `E_BAD_SIGNATURE` é `REJECTED` no estágio 4
+ * (a assinatura do autor não fecha sobre a op que o host appendou); `E_BAD_HOST_SIGNATURE` é
+ * `IGNORED` no estágio 1 (o `HostRecord` não decodifica ou a `hostSig` não fecha). Nenhum dos
+ * dois acontece num log honesto e íntegro: é host adversário ou corrupção.
+ */
+function motivoDeAlarme(reason: string | undefined): AlarmeDeAssinatura['reason'] | null {
+  return reason === 'E_BAD_SIGNATURE' || reason === 'E_BAD_HOST_SIGNATURE' ? reason : null;
+}
+
 export type ProjectorOptions = {
   /** §27.2 `P2P_PROJECTOR_BATCH` — registros por transação. Default 256. */
   readonly batch?: number;
@@ -148,6 +165,13 @@ export type ProjectorOptions = {
    * `FoldResult` (§8.0) e é `null` quando a exceção veio antes do decode do `Op`.
    */
   readonly onPanic?: (seq: number, kind: number | null) => void;
+  /**
+   * §24.5 (L-18) — registros de assinatura inválida que o lote trouxe, chamados **depois do
+   * commit** (um lote abortado por bloco ausente é refeito, e avisar antes contaria duas
+   * vezes). Quem compõe registra em `warn` com `seq` e `kind`; a contagem fica em
+   * `meta.fold_alarm` (§10.3.1). Nunca desconecta nada: é alarme, não defesa.
+   */
+  readonly onSecurityAlarm?: (alarmes: readonly AlarmeDeAssinatura[]) => void;
 };
 
 export class Projector {
@@ -179,6 +203,7 @@ export class Projector {
       fold: opts.fold ?? foldRecord,
       onEvent: opts.onEvent ?? (() => {}),
       onPanic: opts.onPanic ?? (() => {}),
+      onSecurityAlarm: opts.onSecurityAlarm ?? (() => {}),
     };
   }
 
@@ -364,6 +389,7 @@ export class Projector {
 
       // §10.5 passo 4 — UMA transação por lote.
       const events: ProjectedEvent[] = [];
+      const alarmes: AlarmeDeAssinatura[] = [];
       this.#view.transaction(() => {
         for (const { seq, res } of batch) {
           for (const eff of res.effects) {
@@ -377,6 +403,16 @@ export class Projector {
           }
           if (res.decision === 'APPLIED') this.#recordObserved(seq, res);
           if (res.decision === 'REJECTED') this.#recordRejected(seq, res);
+          const motivo = motivoDeAlarme(res.reason);
+          if (motivo !== null) alarmes.push({ seq, kind: res.kind ?? null, reason: motivo });
+        }
+        // §24.5 (b) — a contagem, na MESMA transação do marcador: retomar pelo snapshot
+        // (marcador == snapshot) herda o valor certo, e a reprojeção apaga e reconta.
+        if (alarmes.length > 0) {
+          this.#view.addFoldAlarms(this.#communityId, {
+            badSignature: alarmes.filter((a) => a.reason === 'E_BAD_SIGNATURE').length,
+            badHostSignature: alarmes.filter((a) => a.reason === 'E_BAD_HOST_SIGNATURE').length,
+          });
         }
         if (panicSeq !== null) this.#view.setFoldPanicSeq(this.#communityId, panicSeq); // §8.5
         // §10.3 — "se ausente ou inconsistente, o fold recomeça do seq 0": este marcador,
@@ -401,6 +437,8 @@ export class Projector {
       // o commit que grava `observed_ops` e esta emissão estão no MESMO passo síncrono, e a
       // reconciliação (§11.6), que é quem emite `message.accepted`, só pode rodar em um passo
       // posterior. Nenhuma reconciliação enxerga a op antes do evento do lote que a projetou.
+      // §24.5 (a) — depois do commit, pela mesma razão dos eventos.
+      if (alarmes.length > 0) this.#opts.onSecurityAlarm(alarmes);
       const lote = coalesceBatch(events);
       // §15.5 / §7.2 regra 5 (emenda de 2026-11-30, B72) — `community.partialInterpretation`,
       // **por lote**, e do projetor pela mesma razão da conversa direta (§31.16.2): o registro

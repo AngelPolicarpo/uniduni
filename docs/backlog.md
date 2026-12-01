@@ -24,6 +24,19 @@ atravessa, e o novo `smoke:rede` mede o caminho com o ambiente cru como mutaçã
 U-26 (sem descoberta em rede local) e U-27 (Invisível não esconde o computador da rede), este
 também nos dois seletores de presença. Emendas em §6.15, §15.4, §15.6, §16.3, §17.2, §25.5,
 §27.2 e no mapeamento de stores; U-21; `frontend.md` §8 1.4 e §10 3.1.
+No mesmo dia, as duas superfícies da aba Rede que a spec mandava e nenhuma linha do backlog
+listava ganharam código. **U-22** (§25.6): a reconciliação detectava o ACK que o log desmente,
+mas só somava num contador em memória, e apagava o `acked_seq` que o provava no mesmo passo.
+Agora grava cada op desmentida em `local_ack_mismatch`, e a aba diz, por comunidade, quantas
+**continuam** fora do histórico — a que o reenvio fez aparecer sai da conta, e a que a réplica
+ainda não alcançou não entra. **L-18** (§24.5): o `fold` produzia `E_BAD_SIGNATURE` e
+`E_BAD_HOST_SIGNATURE` e ninguém olhava. O projetor passa a contar os dois em
+`meta.fold_alarm` na transação do lote — exato na retomada, recontado na reprojeção — e a
+avisar depois do commit, com `warn` de `seq` e `kind`; a aba mostra a contagem, e nada
+desconecta. O projetor é L1, então a próxima atualização reprojeta, o que também preenche a
+contagem de quem já tem histórico. Emendas em §6.15, §10.2, §10.3.1, §15.6, §24.5, §25.6, U-22
+e `frontend.md` §10 3.1. A seção de relay voluntário (U-13), a última da aba sem código,
+continua dependendo do **B30**.
 
 Atualizado antes em 2026-11-30: **B75** fechou, e com ele a parte "tombstone" do
 **B15**. A mensagem de canal apagada passa a ser uma **linha marcada** — "Mensagem apagada", o

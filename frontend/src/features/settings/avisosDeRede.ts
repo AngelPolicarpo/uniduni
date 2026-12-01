@@ -57,3 +57,29 @@ export const AVISO_SEM_DESCOBERTA_LOCAL =
 
 /** O texto do seletor quando "Invisível" está escolhido: o que continua (§8 1.4) e o que não esconde (U-27). */
 export const TEXTO_PRESENCA_INVISIVEL = `Você aparece como offline, mas continua recebendo tudo normalmente. ${AVISO_INVISIVEL_NA_REDE}`;
+
+/**
+ * U-22 (`deltas-ux-v2.md`, texto obrigatório; `backend-v2.md` §25.6) — o ACK que o histórico
+ * desmente. A frase é a de U-22, com o número concordando; a segunda diz o que o app já fez
+ * (§11.6 devolve cada uma à fila) e o que não pode fazer (L-1: detectável, não impedível).
+ */
+export function textoDesmentidos(n: number): string {
+  const oQue =
+    n === 1
+      ? "Quem hospeda confirmou 1 operação sua que não aparece no histórico da comunidade."
+      : `Quem hospeda confirmou ${n} operações suas que não aparecem no histórico da comunidade.`;
+  const reenvio = n === 1 ? "O app volta a enviá-la." : "O app volta a enviá-las.";
+  return `${oQue} ${reenvio} Confirmar sem registrar é como a omissão aparece: dá para perceber, não para impedir.`;
+}
+
+/**
+ * §24.5 (L-18) — registros do log com assinatura que não fecha. "Alarme, não defesa": a tela
+ * diz o que isso indica e que o app não desconecta por isso.
+ */
+export function textoAssinaturasInvalidas(n: number): string {
+  const oQue =
+    n === 1
+      ? "O histórico desta comunidade tem 1 registro com assinatura inválida."
+      : `O histórico desta comunidade tem ${n} registros com assinatura inválida.`;
+  return `${oQue} É sinal de que quem hospeda adulterou o registro ou de que os dados se corromperam. O app continua conectado: isto é um alarme, não uma defesa.`;
+}

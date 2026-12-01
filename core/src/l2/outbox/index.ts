@@ -384,6 +384,9 @@ export class Outbox {
       }
 
       if (item.acked_seq !== null && this.#observation.interpretedSeq() >= item.acked_seq) {
+        // §25.6/U-22 — a prova fica antes de a linha ser reescrita: o `acked_seq` some no
+        // `setState` abaixo, e o reenvio que vem depois não diz nada sobre este ACK.
+        this.#manifest.recordAckMismatch(this.#communityId, item.op_id, item.acked_seq, now);
         this.#manifest.setState(item.local_seq, 'queued', {
           acked_seq: null,
           last_error: 'E_ACK_MISMATCH',

@@ -606,6 +606,11 @@ export interface PreferencesDto {
   network: {
     thirdPartyStun: { enabled: boolean; servers: string[]; source: "default" | "user" | "env" };
     nonDefault: string[];
+    /**
+     * §25.6/U-22 e §24.5/L-18 (emenda de 2026-12-01) — só as comunidades com algo a mostrar.
+     * `ackMismatch` conta as ops cujo ACK o log desmentiu e que continuam fora do histórico.
+     */
+    integrity: Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }>;
   };
 }
 

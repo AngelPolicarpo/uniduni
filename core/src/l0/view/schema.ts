@@ -299,7 +299,7 @@ export const ALL_TABLES = [
   'meta',
 ] as const;
 
-// As seis chaves de `meta` — a lista fechada de §10.3.1. As duas por comunidade carregam o
+// As sete chaves de `meta` — a lista fechada de §10.3.1. As três por comunidade carregam o
 // `communityId` no nome porque um `view.db` serve todas as comunidades (§10.1); as duas por
 // conversa carregam o `conversationId` pela mesma razão (§31.12). Quem escreve é sempre o
 // projetor da vez — `projector` ou `dmProjector` —, único escritor de `view.db` (§21.1).
@@ -308,6 +308,13 @@ export const ALL_TABLES = [
 export const META_FOLD_PANIC = 'fold_panic';
 /** `interpreted_seq:<communityId>` — `interpretedSeq` do último lote commitado (§10.6). */
 export const META_INTERPRETED_SEQ = 'interpreted_seq';
+/**
+ * `fold_alarm:<communityId>` — `{badSignature, badHostSignature}`: quantos registros do log o
+ * `fold` recusou por `E_BAD_SIGNATURE` e ignorou por `E_BAD_HOST_SIGNATURE` (§24.5, L-18;
+ * emenda de 2026-12-01). Gravado na mesma transação do lote, como `interpreted_seq` — por
+ * isso é exato na retomada pelo snapshot e recontado do zero na reprojeção.
+ */
+export const META_FOLD_ALARM = 'fold_alarm';
 /** `view_schema_version` — a versão de schema do binário (§10.3, §10.5). */
 export const META_VIEW_SCHEMA_VERSION = 'view_schema_version';
 /**
@@ -329,6 +336,6 @@ export const META_DM_FOLD_PANIC = 'dm_fold_panic';
 /** As chaves de `meta` que **não** são por comunidade (§10.3.1). */
 export const META_GLOBAL_KEYS = [META_VIEW_SCHEMA_VERSION, META_OP_VERSION] as const;
 /** Os prefixos de chave de `meta` que são por comunidade (§10.3.1). */
-export const META_PER_COMMUNITY_PREFIXES = [META_FOLD_PANIC, META_INTERPRETED_SEQ] as const;
+export const META_PER_COMMUNITY_PREFIXES = [META_FOLD_PANIC, META_INTERPRETED_SEQ, META_FOLD_ALARM] as const;
 /** Os prefixos de chave de `meta` que são por conversa direta (§10.3.1, §31.12). */
 export const META_PER_CONVERSATION_PREFIXES = [META_DM_INTERPRETED, META_DM_FOLD_PANIC] as const;

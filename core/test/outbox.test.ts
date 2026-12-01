@@ -162,6 +162,35 @@ describe('outbox — reconciliação e recuperação', () => {
     }
   });
 
+  it('§25.6/U-22 — o desmentido fica no manifest, uma vez por op, e sobrevive à reabertura', () => {
+    const { dir, db } = tempPath();
+    let manifest = new ManifestDb(db);
+    try {
+      const row = add(manifest, 'mentira', 'ch-a', 1);
+      manifest.setState(row.local_seq, 'awaiting-confirmation', { acked_seq: 8 });
+      const outbox = makeOutbox(manifest, async () => null, observation({ interpretedSeq: () => 8 }), 1_234);
+      outbox.reconcile();
+      // A linha da fila perde o `acked_seq` no reenvio; a prova não pode ir junto.
+      assert.equal(manifest.byOpId('mentira')?.acked_seq, null);
+      assert.deepEqual(manifest.listAckMismatches(), [{ communityId: COMMUNITY, opId: 'mentira', ackedSeq: 8 }]);
+
+      // O host confirma de novo, e de novo o log desmente: é a MESMA operação.
+      manifest.setState(row.local_seq, 'awaiting-confirmation', { acked_seq: 9 });
+      makeOutbox(manifest, async () => null, observation({ interpretedSeq: () => 9 })).reconcile();
+      assert.deepEqual(manifest.listAckMismatches(), [{ communityId: COMMUNITY, opId: 'mentira', ackedSeq: 8 }]);
+
+      manifest.close();
+      manifest = new ManifestDb(db);
+      assert.equal(manifest.listAckMismatches().length, 1, 'contagem persistente (§25.6)');
+
+      manifest.purgeCommunityData(COMMUNITY, []);
+      assert.deepEqual(manifest.listAckMismatches(), [], 'esquecer a comunidade leva o registro junto');
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
   it('recupera sending no boot sem consumir tentativa nem trocar o envelope', () => {
     const { manifest, dir } = openTemp();
     try {

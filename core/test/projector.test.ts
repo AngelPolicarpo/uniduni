@@ -642,3 +642,81 @@ function gappedCore(communityId: string, all: Uint8Array[], gapAt: number): Core
     },
   };
 }
+
+describe('§24.5 (L-18, emenda de 2026-12-01) — alarme de assinatura inválida no log', () => {
+  /** Log com um registro de autor de assinatura falsa e um de host de assinatura falsa no meio. */
+  function logAdulterado(): { log: Uint8Array[]; seqAutor: number; seqHost: number } {
+    const g = genesis();
+    const membro = joinMember(g, 'ana');
+    const msg = (content: string, extra: { corruptSig?: boolean; corruptHostSig?: boolean } = {}) =>
+      g.world.submit({
+        kind: 'message.send',
+        author: membro,
+        hostTs: 1_755_000_000_000 + 300,
+        payload: { channelId: g.channelId, content, mentions: [] },
+        ...extra,
+      });
+    msg('antes');
+    const seqAutor = g.world.log.length;
+    assert.equal(msg('autor falso', { corruptSig: true }).reason, 'E_BAD_SIGNATURE');
+    const seqHost = g.world.log.length;
+    assert.equal(msg('host falso', { corruptHostSig: true }).reason, 'E_BAD_HOST_SIGNATURE');
+    msg('depois');
+    return { log: [...g.world.log], seqAutor, seqHost };
+  }
+
+  it('conta os dois motivos e avisa depois do commit, com seq e kind', async () => {
+    const { log, seqAutor, seqHost } = logAdulterado();
+    const h = await setup(log);
+    try {
+      const avisos: Array<{ seq: number; kind: number | null; reason: string }> = [];
+      const p = makeProjector(h, { foldBuildId: buildId, onSecurityAlarm: (a) => avisos.push(...a) });
+      await p.boot();
+      assert.deepEqual(h.view.foldAlarms(h.communityId), { badSignature: 1, badHostSignature: 1 });
+      assert.deepEqual(avisos, [
+        { seq: seqAutor, kind: KINDS['message.send'], reason: 'E_BAD_SIGNATURE' },
+        // O `HostRecord` não fechou: o `Op` nem foi lido, então não há `kind` a dizer.
+        { seq: seqHost, kind: null, reason: 'E_BAD_HOST_SIGNATURE' },
+      ]);
+      // Alarme, não defesa (§24.5 c): a interpretação seguiu até o fim do log.
+      assert.equal(p.ds.interpretedSeq, log.length - 1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('não dobra: a retomada pelo snapshot herda a conta, e a reprojeção reconta do zero', async () => {
+    const { log } = logAdulterado();
+    const h = await setup(log);
+    try {
+      const p1 = makeProjector(h, { foldBuildId: buildId, snapshotInterval: 1 });
+      await p1.boot();
+      p1.stop();
+      const p2 = makeProjector(h, { foldBuildId: buildId, snapshotInterval: 1 });
+      await p2.boot(); // marcador == snapshot: retoma sem refoldar
+      assert.deepEqual(h.view.foldAlarms(h.communityId), { badSignature: 1, badHostSignature: 1 });
+      await p2.reproject();
+      assert.deepEqual(h.view.foldAlarms(h.communityId), { badSignature: 1, badHostSignature: 1 });
+      // Build novo descarta o snapshot (§10.6) — reprojeção, e a mesma conta.
+      const p3 = makeProjector(h, { foldBuildId: BUILD_B });
+      await p3.boot();
+      assert.deepEqual(h.view.foldAlarms(h.communityId), { badSignature: 1, badHostSignature: 1 });
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('log honesto não acende nada', async () => {
+    const { log } = miniLog();
+    const h = await setup(log);
+    try {
+      let avisos = 0;
+      const p = makeProjector(h, { foldBuildId: buildId, onSecurityAlarm: () => avisos++ });
+      await p.boot();
+      assert.deepEqual(h.view.foldAlarms(h.communityId), { badSignature: 0, badHostSignature: 0 });
+      assert.equal(avisos, 0);
+    } finally {
+      await h.close();
+    }
+  });
+});

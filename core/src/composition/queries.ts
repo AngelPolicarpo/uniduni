@@ -198,6 +198,39 @@ function limite(pedido: unknown, padrao: number): number {
 
 // ─── Fábrica ────────────────────────────────────────────────────────────────────────────
 
+/**
+ * §25.6/U-22 e §24.5/L-18 (emenda de 2026-12-01) — o que 3.1 → Rede mostra sobre a
+ * integridade de cada comunidade, só as que têm algo a mostrar.
+ *
+ * `ackMismatch` conta as ops cujo ACK o log desmentiu e que **continuam** fora do
+ * histórico: a frase de U-22 é "não aparecem", no presente. Uma op que o reenvio acabou
+ * fazendo aparecer sai da conta; uma cujo `acked_seq` a réplica ainda não alcançou —
+ * durante uma reprojeção, por exemplo — também não entra, porque a ausência dela ainda
+ * não foi verificada. A tela não afirma o que não conferiu.
+ */
+function integridadeDasComunidades(deps: QueryReadDeps): Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }> {
+  const desmentidos = new Map<string, number>();
+  for (const m of deps.manifest.listAckMismatches()) {
+    const marcador = deps.view.interpretedSeqMarker(m.communityId);
+    if (marcador === null || marcador < m.ackedSeq) continue;
+    const visto = deps.view
+      .prepare('SELECT 1 FROM observed_ops WHERE community_id = ? AND op_id = ?')
+      .get(m.communityId, m.opId);
+    if (visto !== undefined) continue;
+    desmentidos.set(m.communityId, (desmentidos.get(m.communityId) ?? 0) + 1);
+  }
+  const ids = new Set<string>(desmentidos.keys());
+  for (const row of deps.manifest.listCommunities() as Array<{ community_id: string }>) ids.add(row.community_id);
+  const saida: Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }> = [];
+  for (const communityId of [...ids].sort()) {
+    const alarmes = deps.view.foldAlarms(communityId);
+    const ackMismatch = desmentidos.get(communityId) ?? 0;
+    if (ackMismatch + alarmes.badSignature + alarmes.badHostSignature === 0) continue;
+    saida.push({ communityId, ackMismatch, ...alarmes });
+  }
+  return saida;
+}
+
 export function queryReadPorts(deps: QueryReadDeps) {
   const { view, manifest } = deps;
 
@@ -1270,6 +1303,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
         network: {
           thirdPartyStun: stunDeTerceiros((k) => deps.manifest.devicePref(k)),
           nonDefault: redeForaDoPadrao(deps.redeForaDoPadrao ?? []),
+          integrity: integridadeDasComunidades(deps),
         },
       };
     },

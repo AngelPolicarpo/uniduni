@@ -956,6 +956,7 @@ function configurarEscritaDePreferencias(): void {
     setNotifications: (arg) => api.settingsSetNotifications(arg),
     setThirdPartyStun: (enabled) => api.settingsSetThirdPartyStun({ enabled }),
     diagnosticar: () => api.diagRun(),
+    lerRede: () => api.preferences().then((p) => p.network),
   });
   useCommunityStore.getState().configurarPreferencias({
     setMuted: async (channelId, muted) => {

@@ -540,6 +540,33 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
     }
   });
 
+  it('§25.6/U-22 — 3.1 → Rede conta só o ACK desmentido que continua fora do histórico', async () => {
+    const r = await rig('integridade');
+    try {
+      const { communityId, defaultChannelId } = await r.comunidadeNova();
+      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'chegou', mentions: [] });
+      const integridade = async () =>
+        ((await r.request('query.preferences', {})).data as { network: { integrity: unknown[] } }).network.integrity;
+      assert.deepEqual(await integridade(), [], 'comunidade honesta: nada a mostrar');
+
+      const marcador = r.view.interpretedSeqMarker(communityId)!;
+      const visto = r.view.prepare('SELECT op_id, seq FROM observed_ops WHERE community_id = ? ORDER BY seq DESC LIMIT 1').get(communityId) as {
+        op_id: string;
+        seq: number;
+      };
+      // Desmentida e ausente: conta.
+      r.manifest.recordAckMismatch(communityId, 'op-que-sumiu', marcador, Date.now());
+      // Desmentida uma vez, mas o reenvio a fez aparecer: "não aparecem" deixou de ser verdade.
+      r.manifest.recordAckMismatch(communityId, visto.op_id, visto.seq, Date.now());
+      // A réplica ainda não alcançou o seq afirmado: a ausência não foi conferida.
+      r.manifest.recordAckMismatch(communityId, 'op-adiante', marcador + 1_000, Date.now());
+
+      assert.deepEqual(await integridade(), [{ communityId, ackMismatch: 1, badSignature: 0, badHostSignature: 0 }]);
+    } finally {
+      await r.close();
+    }
+  });
+
   it('query.selfModeration descreve quem não sofreu nada — e os campos derivados ficam ausentes', async () => {
     const r = await rig('rail-selfmod');
     try {

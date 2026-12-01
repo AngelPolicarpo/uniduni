@@ -26,6 +26,7 @@ import {
   DM_KEY_COLS,
   META_DM_FOLD_PANIC,
   META_DM_INTERPRETED,
+  META_FOLD_ALARM,
   META_FOLD_PANIC,
   META_GLOBAL_KEYS,
   META_INTERPRETED_SEQ,
@@ -199,6 +200,8 @@ describe('paridade — §10.3 schema de view.db', () => {
       META_OP_VERSION,
       `${META_FOLD_PANIC}:<communityId>`,
       `${META_INTERPRETED_SEQ}:<communityId>`,
+      // §24.5 (emenda de 2026-12-01) — o alarme de assinatura, no lote como o marcador.
+      `${META_FOLD_ALARM}:<communityId>`,
       // §31.12 acrescentou duas à lista fechada, e o `dmProjector` é quem as escreve.
       `${META_DM_INTERPRETED}:<conversationId>`,
       `${META_DM_FOLD_PANIC}:<conversationId>`,
@@ -206,7 +209,7 @@ describe('paridade — §10.3 schema de view.db', () => {
     // As de escopo são prefixo, não chave: um `view.db` serve todas as comunidades (§10.1) e
     // todas as conversas (§31.12).
     assert.deepEqual([...META_GLOBAL_KEYS], [META_VIEW_SCHEMA_VERSION, META_OP_VERSION]);
-    assert.deepEqual([...META_PER_COMMUNITY_PREFIXES], [META_FOLD_PANIC, META_INTERPRETED_SEQ]);
+    assert.deepEqual([...META_PER_COMMUNITY_PREFIXES], [META_FOLD_PANIC, META_INTERPRETED_SEQ, META_FOLD_ALARM]);
     assert.deepEqual([...META_PER_CONVERSATION_PREFIXES], [META_DM_INTERPRETED, META_DM_FOLD_PANIC]);
   });
 

@@ -58,6 +58,21 @@ export interface StunDeTerceiro {
   source: "default" | "user" | "env";
 }
 
+/** §25.6/U-22 e §24.5/L-18 — a integridade de uma comunidade, como o núcleo a conta. */
+export interface IntegridadeDaComunidade {
+  communityId: string;
+  ackMismatch: number;
+  badSignature: number;
+  badHostSignature: number;
+}
+
+/** O bloco `network` de `query.preferences` — o que a aba Rede desenha. */
+export interface RedeDoNucleo {
+  thirdPartyStun: StunDeTerceiro;
+  nonDefault: string[];
+  integrity?: IntegridadeDaComunidade[];
+}
+
 /** O que `diag.run` devolve e esta tela usa. */
 export interface ResultadoDoDiagnostico {
   natType: string;
@@ -79,6 +94,11 @@ export interface PortaDeEscritaPreferencias {
   setThirdPartyStun(enabled: boolean): Promise<unknown>;
   /** §15.4 `diag.run` — leitura, não escrita; mora aqui porque é a mesma tela e o mesmo núcleo. */
   diagnosticar(): Promise<ResultadoDoDiagnostico>;
+  /**
+   * `query.preferences` → `network`, relido ao abrir a aba Rede. As contagens de integridade
+   * mudam com o processo vivo (reconciliação, projeção), e a leitura do boot envelheceria.
+   */
+  lerRede(): Promise<RedeDoNucleo>;
 }
 
 let portaDeEscrita: PortaDeEscritaPreferencias | null = null;
@@ -166,13 +186,15 @@ interface SettingsState {
   stunDeTerceiro: StunDeTerceiro | null;
   /** U-21 — chaves de rede fora do default por ambiente ou flag (`backend-v2.md` §25.5). */
   redeForaDoPadrao: string[];
+  /** U-22 e L-18 — só as comunidades com algo a mostrar. */
+  integridade: IntegridadeDaComunidade[];
 
   configurarEscrita: (porta: PortaDeEscritaPreferencias | null) => void;
   /** `query.preferences` → espelho. Só no boot; depois, a palavra é da tela. */
   aplicarRemoto: (prefs: {
     device?: { microphoneId?: string; cameraId?: string; outputId?: string; inputVolume?: number; outputVolume?: number };
     notifications?: { enabled: boolean; byCommunity: Array<{ communityId: string; level: string }> };
-    network?: { thirdPartyStun: StunDeTerceiro; nonDefault: string[] };
+    network?: RedeDoNucleo;
   }) => void;
 
   setDevice: (kind: "microphone" | "camera" | "output", id: string) => void;
@@ -193,11 +215,13 @@ interface SettingsState {
   /** §17.2 (emenda de 2026-12-01) — liga/desliga o STUN de terceiro. Travada quando a origem é o ambiente. */
   setStunDeTerceiro: (enabled: boolean) => void;
   runDiagnostic: () => Promise<void>;
+  /** Relê `network` do núcleo — a aba Rede chama ao abrir. */
+  recarregarRede: () => Promise<void>;
 }
 
 /**
  * O que sobrevive ao reload. Fora: o diagnóstico, que é medição do agora (§12), e a chave
- * do STUN de terceiro com o indicador de rede, cujo valor efetivo é do núcleo — guardá-los
+ * do STUN de terceiro, o indicador de rede e a integridade, cujo valor efetivo é do núcleo — guardá-los
  * aqui mostraria, no boot seguinte, um "definido pelo ambiente" que pode não valer mais.
  */
 export function persistido({
@@ -206,6 +230,7 @@ export function persistido({
   natType: _nat,
   stunDeTerceiro: _stun,
   redeForaDoPadrao: _fora,
+  integridade: _integridade,
   ...rest
 }: SettingsState) {
   return rest;
@@ -233,6 +258,7 @@ export const useSettingsStore = create<SettingsState>()(
       connectedPeers: null,
       stunDeTerceiro: null,
       redeForaDoPadrao: [],
+      integridade: [],
 
       configurarEscrita: (porta) => {
         portaDeEscrita = porta;
@@ -257,6 +283,7 @@ export const useSettingsStore = create<SettingsState>()(
             ? {
                 stunDeTerceiro: { ...prefs.network.thirdPartyStun, servers: [...prefs.network.thirdPartyStun.servers] },
                 redeForaDoPadrao: [...prefs.network.nonDefault],
+                integridade: (prefs.network.integrity ?? []).map((i) => ({ ...i })),
               }
             : {}),
         })),
@@ -338,6 +365,16 @@ export const useSettingsStore = create<SettingsState>()(
         espelhar("rede:stunDeTerceiro", () =>
           portaDeEscrita?.setThirdPartyStun(enabled) ?? Promise.reject(new Error("sem núcleo")),
         );
+      },
+
+      recarregarRede: async () => {
+        if (portaDeEscrita === null) return;
+        try {
+          const network = await portaDeEscrita.lerRede();
+          get().aplicarRemoto({ network });
+        } catch {
+          // Sem resposta, fica o que a leitura anterior trouxe.
+        }
       },
 
       runDiagnostic: async () => {

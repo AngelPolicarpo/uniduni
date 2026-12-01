@@ -1188,6 +1188,7 @@ Exige prova de posse (§17.7) e consentimento persistido.
 | `local_community_pref` | `communityId` | `notificationLevel`, `collapsedCategories[]`, `recentChannels[]`, `lastHostSeenAt` |
 | `local_navigation` | singleton | `activeCommunityId`, `activeChannelId` — **dono único** (fecha `DR-32`) |
 | `local_relay_consent` | `communityId` | `decision`, `at` |
+| `local_ack_mismatch` | `(communityId, opId)` | `ackedSeq`, `detectedAt` — **emenda de 2026-12-01 (U-22)**: cada op desta instalação cujo ACK o log desmentiu (§11.6, §25.6) |
 | `local_device_pref` | singleton | `microphoneId`, `cameraId`, `outputId`, `inputVolume`, `outputVolume` |
 | `local_participant_volume` | `(communityId, identityKey)` | `volume` 0..100 — fecha `DR-45`/`V-6` |
 | `local_blob_cache` | `(blobsCoreKey, blobIdHex)` | `bytesDownloaded`, `state`, `path`, `verifiedAt`, `declaredSize` |
@@ -2272,7 +2273,7 @@ direta ao blocker B2.
 | `member_blobs_core` | `community_id TEXT PK`, `core_key BLOB`, `secret_seed_enc BLOB` | Core de blobs local por comunidade (§13.1); `secret_seed_enc` é cifra **empacotada** `nonce‖ciphertext‖tag` — a linha não tem coluna de nonce. **Emenda de 2026-08-22:** a linha é **derivada** (§13.1) — atalho e verificação cruzada, não fonte única; o boot a recria quando falta ou não decifra |
 | `local_author_seq` | `community_id TEXT`, `sequence_scope TEXT`, `next_author_seq INT NOT NULL` · **PK `(community_id, sequence_scope)`** | §7.5 |
 | `local_outbox` | §11.2 | — |
-| `local_read_state`, `local_thread_read_state`, `local_channel_pref`, `local_community_pref`, `local_navigation`, `local_relay_consent`, `local_device_pref`, `local_participant_volume`, `local_blob_cache`, `local_blob_staging` | §6.15 | — |
+| `local_read_state`, `local_thread_read_state`, `local_channel_pref`, `local_community_pref`, `local_navigation`, `local_relay_consent`, `local_ack_mismatch`, `local_device_pref`, `local_participant_volume`, `local_blob_cache`, `local_blob_staging` | §6.15 | — |
 | `invite_secrets` | `invite_public_key BLOB PK`, `community_id TEXT`, `secret BLOB`, `label TEXT` | Só dos convites criados nesta instalação |
 | `dm_conversations` | §31.12 | **Emenda de 2026-09-01.** Enumeração autoritativa de conversas diretas; carrega `self_high_water`, que é o que impede o fork de §31.13 |
 | `dm_local_read_state`, `dm_prefs` | §31.12 | Não-lidas de DM (A28) e a política local de contato (§31.9) |
@@ -2389,6 +2390,7 @@ o `communityId` no nome. Quem escreve é sempre o `projector`, único escritor d
 | `op_version` | `OP_VERSION` de `opCodec` (§7.2) | idem — é a versão de protocolo que materializou esta `view.db` |
 | `fold_panic:<communityId>` | `seq` do registro que fez o `fold` lançar (§8.5) | na **mesma transação** do lote em que o pânico aconteceu; some no `wipe` da reprojeção |
 | `interpreted_seq:<communityId>` | `interpretedSeq` do último lote commitado | na **mesma transação** dos efeitos de cada lote (§10.5 passo 4) |
+| `fold_alarm:<communityId>` | `{badSignature, badHostSignature}` — quantos registros do log saíram `REJECTED`/`E_BAD_SIGNATURE` e `IGNORED`/`E_BAD_HOST_SIGNATURE` (§24.5, L-18) | **Emenda de 2026-12-01.** Na **mesma transação** do lote que os trouxe, só quando há algum; some na reprojeção, que reconta do zero. Por estar no lote com `interpreted_seq`, a retomada pelo snapshot (que exige marcador igual ao snapshot, §10.6) herda o valor exato, e nada é contado duas vezes. Contador e não tabela: `rejected_records` é podado em `REJECTED_LOG_MAX` e não guarda o `IGNORED`, e um alarme não pode sumir porque outras recusas o empurraram para fora |
 | `dm_interpreted:<conversationId>` | `{ordSum, loLength, hiLength}` do último lote commitado (§31.12) | na **mesma transação** dos efeitos de cada lote |
 | `dm_fold_panic:<conversationId>` | `ordSum` do registro que fez o `dmFold` lançar (§31.7.1) | na **mesma transação** do lote em que o pânico aconteceu |
 
@@ -4291,7 +4293,7 @@ type CoreStatus = {
 | `query.timeouts` | `{communityId, cursor?, limit=25}` | `{ items: [{ target: UserRef, by: UserRef, at, until, reason?, expired: boolean }], nextCursor?, hasMore }` — exige `view_audit_log` ou `timeout_members`; `expired` é calculado contra o `hostTs` do último registro |
 | `query.search` | §23.1 | `{ messages: [{...MessageDto, channelId, channelName, snippet}], channels: [...], members: UserRef[], partial: boolean, partialReason?: 'host-offline'\|'catching-up'\|'stalled'\|'partial-interpretation' }` |
 | `query.outbox` | `{communityId?}` | `{ items: [{ opId, clientRef?, communityId, channelId?, channelName?, kind, kindLabel, state, attempts, enqueuedAt, nextAttemptAt, lastError?, droppedReason?, preview: { content?: string, emoji?: string, targetMessageId?: string } }], counts:{queued,sending,failed} }` — **`preview` é o que permite a UI redesenhar a fila ao reabrir** (fecha `F-16`). **Emenda de 2026-09-05:** `enqueuedAt` é o `created_at` do item em `local_outbox` (§11.2) — o instante em que a op foi enfileirada NESTA máquina. Sem ele o renderer não tinha carimbo honesto para a bolha redesenhada e inventava a época zero, com separador de data de 1970 na conversa. Não é `hostTs` nem substitui: enquanto a op não foi observada na réplica, o log não tem instante nenhum a dar |
-| `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21 |
+| `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[], integrity:[{communityId, ackMismatch, badSignature, badHostSignature}]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21. `integrity` traz só as comunidades com algo a mostrar: `ackMismatch` de §25.6/U-22 e as duas contagens de §24.5/L-18. Muda com o núcleo vivo, então a aba Rede relê a consulta ao abrir |
 | `query.hostStatus` | `{communityId}` | `{ status: HostStatus, lastSeenAt?, inactiveDays, replication: {state, lag}, attempt? }` — **emenda de 2026-08-23:** `lastSeenAt`/`inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum com o host (réplica que nunca o viu não tem dias para contar, e inventar zero seria mentir); `inactiveDays` é derivado na leitura do LS (§22.2 emendado); `attempt` só existe acima de zero |
 | `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04` |
 | `query.selfModeration` | `{communityId}` | `{ banned: boolean, bannedAt?, kicked: boolean, timeoutUntil?, byLabel?, reason? }` — alimenta a tela de §18.4 |
@@ -7010,6 +7012,23 @@ sinal de host adversário ou de corrupção. A resposta normativa: (a) registrar
 — um falso positivo desconectaria o usuário da comunidade dele. **LIMITAÇÃO DECLARADA
 (L-18):** não há pontuação de pares nem banimento automático de peer. É alarme, não defesa.
 
+**Emenda de 2026-12-01 — o alarme passa a existir.** Nenhuma das três respostas tinha código:
+o `fold` produzia os dois motivos e ninguém os olhava. Ficou assim:
+
+- **(a)** O projetor avisa **depois do commit** do lote (um lote abortado por bloco ausente é
+  refeito, e avisar antes contaria duas vezes), e a composição registra em `warn`, escopo
+  `fold`, com `communityId`, `seq`, `kind` — ausente quando nem o `Op` decodificou — e o
+  motivo em `code`.
+- **(b)** A contagem mora em `meta.fold_alarm:<communityId>` (§10.3.1), gravada na transação
+  do lote. Não sai de `rejected_records`: aquela tabela é podada em `REJECTED_LOG_MAX` e não
+  guarda o `IGNORED`, e `E_BAD_HOST_SIGNATURE` é `IGNORED` no estágio 1 — um alarme não pode
+  sumir porque outras recusas o empurraram para fora. Chega à tela por `query.preferences` →
+  `network.integrity` (§15.6), e 3.1 → Rede a mostra por comunidade (`frontend.md` §10 3.1).
+- **(c)** Nada desconecta: a interpretação segue até o fim do log, e o teste prova isso.
+
+Mudou o projetor, que é L1: o `foldBuildId` muda e a atualização reprojeta — o que é também o
+que preenche a contagem de quem já tinha o histórico interpretado.
+
 ---
 
 ## 25. Segurança
@@ -7127,6 +7146,19 @@ multiplexa STUN/TURN quando em modo host) e as sockets do `RTCPeerConnection` no
   correspondente e conta `outbox.ackMismatch`.
   Uma contagem persistente é exibida em 3.1 → Rede como "o host confirmou N operações que
   não aparecem no histórico". Delta U-22.
+
+  **Emenda de 2026-12-01 — de onde a contagem sai, e o que ela conta.** A detecção existia
+  (§11.6) e a contagem não: era um contador em memória, e o `acked_seq` que provava a mentira
+  era apagado no mesmo passo, quando o item voltava a `queued`. Agora a reconciliação grava
+  `(communityId, opId, ackedSeq)` em `local_ack_mismatch` (§6.15) **antes** de reescrever a
+  linha, uma vez por op — o mesmo item desmentido de novo depois do reenvio é a mesma
+  operação. A tabela some com a comunidade (§18.4 passo 6).
+
+  O que a tela mostra é o que a frase diz, no presente: as ops desmentidas que **continuam**
+  fora do histórico. Uma que o reenvio acabou fazendo aparecer em `observed_ops` sai da conta;
+  uma cujo `ackedSeq` a réplica ainda não alcançou — durante uma reprojeção, por exemplo — não
+  entra, porque a ausência dela ainda não foi conferida. Chega por `query.preferences` →
+  `network.integrity` (§15.6).
 - **Truncamento:** o Hypercore assina o comprimento; truncar muda a chave de comprimento e é
   **detectável por toda réplica**. O núcleo emite `community.forked` e para de appendar.
 - Nenhuma das duas é **impedível**. Está declarado.
