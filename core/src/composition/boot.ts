@@ -156,6 +156,7 @@ import sodium from 'sodium-native';
 import { executeWipe } from './wipe.ts';
 import { escopoDeConfirmacao } from '../l3/ipcMain/index.ts';
 import { NdjsonLogger, MetricsRegistry, serieId, type LoggerPort } from './logger.ts';
+import { VigiaDeEspaco, type EstadoDoEspaco, type VigiaDeEspacoDeps } from './espacoEmDisco.ts';
 import { isAvatarColor, checkDisplayName } from '../l1/fold/index.ts';
 import type { DiagnosticsMetricsPort, MetricsSnapshot } from '../l2/diagnostics/index.ts';
 import {
@@ -263,6 +264,14 @@ export type BootDeps = {
   readFile?(): Promise<Buffer | null>;
   /** §18.6 — depois do wipe o núcleo reinicia: quem sai é o processo (injetável em teste). */
   exit?(): void;
+  /**
+   * §15.2 (emenda de 2026-12-01, B65) — o núcleo pede para sair limpo e voltar: o espaço em
+   * disco voltou e os cores precisam ser reabertos. O shell drena (§18.7) e sai com código 0;
+   * o main sobe o núcleo de novo sem gastar a cota de reinícios. Ausente: fecha e `exit`.
+   */
+  reiniciar?(): void;
+  /** B65 — cadência, `statfs` e relógio do vigia do disco, para rig. */
+  readonly vigiaDeEspaco?: Partial<Pick<VigiaDeEspacoDeps, 'cadenciaMs' | 'livre' | 'agendar' | 'cancelar' | 'folgaBytes'>>;
   /** §10.8 — o flock composto é do shell; o wipe é quem o libera por último. */
   readonly lock?: { release(): void };
   /**
@@ -633,6 +642,11 @@ export class CoreRuntime {
   /** §24.3 — o registro central que os desfechos da fila também alimentam. */
   metricsSink: { inc(name: string, by?: number): void } | null = null;
   /**
+   * B65 (emenda de 2026-12-01) — o vigia do disco: classifica a falha de escrita, põe o núcleo
+   * em `full` e pede o reinício de §15.2 quando a folga volta. Anexado pelo `bootCore`.
+   */
+  espaco: VigiaDeEspaco | null = null;
+  /**
    * §17.3 — o STUN/TURN desta instalação, um por processo porque a socket é uma só. Nasce
    * na primeira comunidade hospedada que encontrar socket; `null` sem rede (suíte unitária)
    * ou com o DHT ainda desligado.
@@ -744,6 +758,11 @@ export class CoreRuntime {
     const base = this.fanout.fromOutbox(communityId);
     return (ev) => {
       const d = ev.data as Record<string, unknown>;
+      // `outbox.changed` é sinal de redesenho, um por passe de flush: no log seria ruído.
+      if (ev.topic === 'outbox.changed') {
+        base(ev);
+        return;
+      }
       this.logger?.info('outbox', ev.topic.replace('message.', ''), {
         communityId,
         ...(typeof d.opId === 'string' ? { opId: d.opId } : {}),
@@ -1219,6 +1238,7 @@ export class CoreRuntime {
     }
     this.#open.clear();
     // §22.5 — nenhum job sobrevive ao fechamento do escopo dele.
+    this.espaco?.fechar();
     this.jobs?.stop();
     this.jobs = null;
     this.loops?.stop();
@@ -1344,6 +1364,9 @@ export class CoreRuntime {
     const projector = new Projector(deps.view, core, {
       foldBuildId: deps.foldBuildId,
       now,
+      // B65 — o lote do `view.db` que falha por disco cheio põe o núcleo em `full` em vez de
+      // virar rejeição solta no processo.
+      onFailure: (err) => void this.espaco?.classificar(err),
       // §27.2 — `P2P_PROJECTOR_BATCH`, `P2P_DS_SNAPSHOT_INTERVAL`, `P2P_REPROJECT_PROGRESS_SEQ`
       // e `P2P_REJECTED_LOG_MAX`. O ritmo da projeção, nunca o resultado dela (§1.5).
       batch: this.config.projectorBatch,
@@ -1479,11 +1502,14 @@ export class CoreRuntime {
 
     if (isHost && keyPair !== null && 'append' in core) {
       // ── Modo host: as decisões de §17.4/§17.5 são tomadas aqui ──────────────────────
+      const espaco = this.espaco;
       const admission = new HostAdmission({
         core: core as WritableCoreHandle,
         state: projector.ds,
         makeHostRecord: hostRecordSigner(keyPair.secretKey),
         now,
+        // §11.4 passo 5 (emenda de 2026-12-01, B65) — `E_STORAGE_FULL` só quando faltou espaço.
+        ...(espaco !== null ? { classificarFalha: (err: unknown) => espaco.classificar(err) } : {}),
         // §27.2 — `P2P_GROUP_COMMIT_WINDOW_MS`, `P2P_GROUP_COMMIT_MAX`, `P2P_HOST_QUEUE_DEPTH`.
         groupWindowMs: this.config.groupCommitWindowMs,
         groupMax: this.config.groupCommitMax,
@@ -2032,6 +2058,34 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   // §24.3 — o registro central que o `metrics.flush` comete e o `diag.*` serve.
   const metricas = new MetricsRegistry();
 
+  // B65 (emenda de 2026-12-01) — o vigia do disco nasce antes de tudo que escreve, porque é
+  // ele quem classifica a falha de escrita de qualquer um (IPC, host, projeção, réplica). O
+  // evento sai pelo fan-out, que só existe adiante: até lá, a transição fica só no log.
+  let emitirEspaco: ((estado: EstadoDoEspaco) => void) | null = null;
+  const espaco = new VigiaDeEspaco({
+    dir: deps.dataDir,
+    folgaBytes: config.storageResumeFreeBytes,
+    ...(deps.vigiaDeEspaco ?? {}),
+    aoMudar: (estado) => {
+      if (estado === 'full') logger.error('storage', 'storage.full', { code: 'E_STORAGE_FULL' });
+      else logger.warn('storage', `storage.${estado}`);
+      emitirEspaco?.(estado);
+    },
+    aoRecuperar: () => {
+      // §15.2 — o núcleo sai limpo e o main o sobe de novo (código 0, fora da cota de
+      // reinícios); o núcleo novo reabre todos os cores. Quem drena e sai é o shell.
+      if (deps.reiniciar !== undefined) {
+        deps.reiniciar();
+        return;
+      }
+      void runtime
+        .close()
+        .catch(() => {})
+        .then(() => (deps.exit ?? (() => process.exit(0)))());
+    },
+  });
+  const classificarFalha = (err: unknown): Promise<'E_STORAGE_FULL' | 'E_INTERNAL' | null> => espaco.classificar(err);
+
   // §27.2 — `IPC_SUB_WINDOW`/`IPC_STALE_MS` são configuração operacional, e estavam mortas:
   // o `IpcServer` nascia sem elas e usava os próprios defaults, então mexer no `config` não
   // mexia em nada. §15.3 emendado — `escopoDeConfirmacao` é injetado porque a tabela mora em
@@ -2043,6 +2097,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     subWindow: config.ipcSubWindow,
     staleMs: config.ipcStaleMs,
     escopoDeConfirmacao,
+    classificarFalha,
     ...(deps.buildChannel !== undefined ? { buildChannel: deps.buildChannel } : {}),
     identityStatus: {
       get isLoaded(): boolean {
@@ -2051,6 +2106,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     },
   });
   const fanout = new EventFanout(ipc);
+  // §15.5 (emenda de 2026-12-01, B65) — `core.storage{state}`, por transição.
+  emitirEspaco = (estado) => fanout.emit({ topic: 'core.storage', data: { state: estado } });
   const search = new SearchService({ view: deps.view, clock: { now } });
 
   const dispatchers = new Map<string, MediaDispatcher>();
@@ -2115,6 +2172,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     swarm: deps.swarm,
     dataDir: deps.dataDir,
     clock: now,
+    // B65 — o anexo que não cabe com a folga é recusado antes de gravar o primeiro bloco.
+    cabeNoDisco: (bytes) => espaco.cabe(bytes),
     // §27.2 — lidos do ambiente desde a fase 9 e nunca entregues: o manager nascia com os
     // próprios defaults, e mexer na variável não mudava nada (B82).
     ttlMs: config.stagingTicketTtlMs,
@@ -2203,6 +2262,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     now,
   });
   const runtime = new CoreRuntime({ deps, config, ipc, fanout, client, search, succession, blobs, router, dispatchers, open: abertas });
+  runtime.espaco = espaco;
   runtime.logger = logger;
   runtime.metricsSink = metricas;
 
@@ -2489,7 +2549,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       'host.inactivity': () => {
         runtime.hostStatus?.runInactivity();
       },
-      'staging.gc': () => {
+      'staging.gc': async () => {
+        // B65 — em `full` o armazenamento pode estar travado e a poda falharia; ela espera o
+        // núcleo reaberto, que a roda logo no boot (abaixo).
+        if (espaco.estado === 'ok') await blobs.limparStagingAbandonado();
         blobs.staging.gcOrphan({
           now: now(),
           hasReference: (row) => stagingReferenciado(deps.view, deps.manifest, blobs, row),
@@ -2533,6 +2596,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       },
     },
   });
+  // B65 (emenda de 2026-12-01) — a poda do stage abandonado roda também no boot, e não só no
+  // período de 24 h do job: é o núcleo reaberto depois do disco cheio que devolve o espaço
+  // que o anexo interrompido ocupou, e esperar um dia por ele manteria o disco cheio.
+  void blobs.limparStagingAbandonado().catch(() => {});
 
   // ── Loops permanentes de §22.1 com corpo em código (presença/digitando) ────────────
   // A escolha de presença é da identidade (`identity.setPresence`, §15.4): o comando fixa
@@ -2563,7 +2630,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
             const estado = runtime.hostStatus?.statusOf(c.communityId) ?? 'unknown';
             if (estado !== 'online' && estado !== 'connecting') continue;
           }
-          await c.outbox.flush().catch(() => {});
+          // B65 — o `manifest.db` sem espaço (`SQLITE_FULL`) morria calado aqui.
+          await c.outbox.flush().catch((err: unknown) => void espaco.classificar(err));
         }
       },
       // §22.1 outbox.reconcile — OUTBOX_RECONCILE_MS; o boot e o cameBack disparam fora da
@@ -2760,6 +2828,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     if (dmMontado || identityOf() === null) return;
     dmMontado = true;
     const dmRuntime = await criarDmRuntime({
+      aoFalharEscrita: (err) => void espaco.classificar(err),
       manifest: deps.manifest,
       view: deps.view,
       swarm: deps.swarm,
@@ -2917,7 +2986,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         viewSchemaVersion: Number(VIEW_SCHEMA_VERSION),
         keystore: servicoIdentidade?.keystoreKind() ?? 'insecure-fallback',
         buildChannel: deps.buildChannel ?? 'prod',
+        // §15.6 (emenda de 2026-12-01, B65) — quem assina `core.storage` depois de uma
+        // transição lê o estado aqui: eventos não são replay.
+        storage: espaco.estado,
       }),
+      // B65 — o "Tentar agora" da faixa: confere o volume já, sem esperar a cadência.
+      storageCheck: async () => ({ state: await espaco.conferirAgora() }),
       reproject: async (communityId?: string) => {
         if (runtime.phase !== 'ready') return { ok: false as const, code: 'E_BUSY' };
         const alvos =
@@ -3072,7 +3146,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // fica "saindo" (fora do recorte de escrita) e o giro de `outbox.flush` a encerra quando
       // a réplica vê a própria saída projetada.
       leave: (cid) => leave(cid),
-      create: async (input: CreateCommunityInput) => await createCommunity({ ...depsAdmissao, coresDir }, input),
+      create: async (input: CreateCommunityInput) =>
+        await createCommunity({ ...depsAdmissao, coresDir, classificarFalha }, input),
       // §15.4 "Comunidade" — as três superfícies que faltavam: ativação (residência de
       // §8.1, escolha local), encerramento (⏱ main-confirmed, draining de §18.7) e
       // esquecimento (main-confirmed, réplica left/removed antes do retain_until).

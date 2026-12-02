@@ -2764,6 +2764,29 @@ core**. O contrato é:
    promessas com `{seq, hostTs}`. Se falhar, descarta o grupo inteiro, restaura o `DS` anterior
    e resolve todos os itens com `E_STORAGE_FULL` ou `E_INTERNAL`; nenhum ACK é emitido.
 
+**Emenda de 2026-12-01 (B65) — de que o append falhou.** O passo 5 admitia os dois códigos e
+não dizia qual. Fica: **`E_STORAGE_FULL` só quando faltou espaço**, e "faltou espaço" vale em
+dois casos:
+
+- o próprio erro diz — `ENOSPC`, `EDQUOT`, `EFBIG`, `SQLITE_FULL`, ou a causa do sistema
+  operacional no texto;
+- o armazenamento recusa **sem dizer por quê** e o volume do `dataDir` está abaixo de
+  `P2P_STORAGE_RESUME_FREE_BYTES` (§27.2). É o caso do RocksDB sob o `hypercore`, que devolve
+  `Batch was not applied` sem errno; no Windows a causa vem em texto traduzido.
+
+Qualquer outra falha de escrita é `E_INTERNAL` (§20.3 regra 2). A mesma regra vale na criação
+de comunidade (§19.1); nas escritas de fundo — projeção, conversa direta, réplica e fila —,
+que não têm a quem responder mas acendem o estado abaixo; e na fronteira IPC-R, por onde
+nenhum código fora de §20 passa (`SQLITE_FULL` cru vira `E_STORAGE_FULL`).
+
+O que se mediu, com o volume cheio de verdade (tmpfs) contra o núcleo compilado: o RocksDB
+**guarda** o erro e recusa toda escrita seguinte mesmo depois que o espaço volta — tentar de
+novo não solta, esperar não solta; só fechar e reabrir o core. O SQLite (`manifest.db`,
+`view.db`) volta sozinho. Por isso a primeira falha de espaço põe o núcleo em
+`storage: 'full'` (§15.6, evento `core.storage` de §15.5), e a saída é o reinício de §15.2
+(emenda B65). Reaberto, o log estava íntegro e a fila saiu inteira, em ordem e sem
+duplicata.
+
 **Propriedades que isso dá, e que v1 não tinha:**
 
 - A validação lê `ds` **na cabeça do log**, não uma projeção atrasada. A janela de `DS-01`
@@ -3236,6 +3259,18 @@ lateral. Quem preferir `hyperblobs` numa implementação alternativa continua sa
 nada nesta seção depende de como os bytes se dividem dentro do core, desde que a faixa do
 `blobId` devolva os bytes cujo hash está na mensagem.
 
+**Emenda de 2026-12-01 (B65) — o anexo que não cabe, e o que morre no meio.** Ao passo 5:
+
+- **Antes do primeiro bloco**, o núcleo confere se o volume comporta as cópias que vai
+  gravar — os blocos no core de blobs **e** a cópia do store local, duas quando grava no
+  core — e ainda deixa `P2P_STORAGE_RESUME_FREE_BYTES` (§27.2) livre. Se não couber, recusa
+  com `E_STORAGE_FULL` sem gravar nada e marca a linha de staging `failed`. Sem resposta do
+  sistema operacional sobre o espaço, quem decide é a escrita.
+- A faixa já gravada vai para `blob_ranges` **a cada lote** de `STAGE_BATCH_BLOCKS`, e o
+  `stage` que morre no meio marca a linha `failed` com ela. Antes, a faixa só era gravada no
+  fim, e os blocos de um `stage` interrompido ficavam no core sem ninguém que os achasse.
+  Quem os solta é §13.5.
+
 ### 13.3 Origem do caminho — ticket, nunca string
 
 **O núcleo recusa qualquer `path` vindo do renderer, sempre.** O único caminho aceito é o
@@ -3342,6 +3377,18 @@ state}`. No boot:
 - `state = 'done'` e sem mensagem referenciando em `STAGING_ORPHAN_MS` (24 h) → `core.clear`
   dos blocos locais e remoção da linha. Como o core é **do próprio membro**, um staging
   abandonado custa disco dele, não da comunidade.
+
+**Emenda de 2026-12-01 (B65) — o staging abandonado, e a retomada que nunca existiu.** A
+retomada "do `bytesWritten`" acima nunca foi ligada ao boot; o que existe, e passa a ser a
+regra, é: o mesmo ticket refaz um `writing` **do começo**. E o que um `stage` interrompido
+deixou no core é solto assim:
+
+- No boot e a cada `staging.gc` (§22.4), a linha `failed` com faixa e a linha `writing` que
+  não está em andamento neste processo têm os blocos soltos com `core.clear`. A `failed` sai;
+  a `writing` fica, sem a faixa, para o ticket refazê-la.
+- A linha só muda quando o `clear` confirma. Com o armazenamento travado (§11.4, emenda B65)
+  o `clear` falha, e a poda espera o núcleo reaberto; em `storage: 'full'` o `staging.gc` nem
+  tenta.
 
 ### 13.6 Abertura, tipo e quarentena
 
@@ -3485,9 +3532,10 @@ escreveu em v3. `meta.op_version` (§10.3.1) decide a reprojeção no upgrade.
 - **Disco cheio é desfecho nomeado, não caso patológico.** Com a cota fora, `E_STORAGE_FULL`
   no `blob.stage` passa a ser o desfecho esperado de quem anexa arquivo grande: entra na linha
   de `blob.stage` em §15.4, é distinguido de falha de leitura (`E_FILE_UNREADABLE`) pelo
-  `errno` (`ENOSPC`/`EDQUOT`/`EFBIG`), e a UI tem frase própria para ele. Segue **aberto** o
-  que `T-09` (item 12) já registrava: o comportamento de `E_STORAGE_FULL` durante o append do
-  log — não do blob — só está definido para a criação da comunidade (§11.1).
+  `errno` (`ENOSPC`/`EDQUOT`/`EFBIG`), e a UI tem frase própria para ele. **Fechado em
+  2026-12-01 (B65)** o que `T-09` (item 12) registrava — o comportamento de `E_STORAGE_FULL`
+  durante o append do log, não do blob: o desfecho está em §11.4 e o reinício que destrava o
+  armazenamento em §15.2 (emendas B65).
 - **O staging não carrega o arquivo na memória.** §13.2 passo 5 passa a hashear
   incrementalmente (BLAKE2b `init`/`update`/`final`, mesmo domínio `blob-hash/1`) e a appendar
   as fatias em lotes de `STAGE_BATCH_BLOCKS` (64 × 64 KiB = 4 MiB de pico). Enquanto havia
@@ -3908,11 +3956,35 @@ Sem (b), o caso (c) seria indecidível: a ausência na fila é aceite só para q
 op entrou (§11.6 regra 4), e quem perdeu a resposta não sabe. É por isso que §11.2 ganhou
 `local_outbox_accepted`.
 
+**Emenda de 2026-12-01 (B65) — o reinício pedido pelo próprio núcleo.** O disco cheio deixa o
+armazenamento dos cores travado até ele ser reaberto (§11.4, emenda B65), e reabrir todos os
+cores é exatamente o que um núcleo novo faz. A regra:
+
+1. Em `storage: 'full'`, o núcleo confere o volume do `dataDir` a cada
+   `CONFERENCIA_DE_ESPACO_MS` (§27.4).
+2. Ele reinicia quando o espaço livre passa do que havia **na falha** somado a
+   `P2P_STORAGE_RESUME_FREE_BYTES` (§27.2). Medir só contra a folga repetiria a falha: o
+   RocksDB recusa mesmo com espaço sobrando, porque reserva espaço adiantado para o log.
+3. Ao reiniciar, emite `core.storage {state:'recovering'}` e sai pelo encerramento limpo do
+   item (d) acima — `draining` de §3.3 e barreira de §18.7 inteiros, código 0, **fora** da
+   cota de 3 reinícios em 60 s. O main sobe `epoch+1` como em toda saída limpa, e o núcleo
+   novo reabre todos os cores; a fila sai pelo caminho normal.
+4. O reinício acontece **sempre**, depois de um episódio. Com o disco cheio, qualquer escrita
+   de fundo (réplica, log de escrita adiantada, compactação) pode ter falhado sem que ninguém
+   a observasse, e só reabrir garante que nenhum core ficou travado.
+5. `core.storageCheck` (§15.4) confere na hora, sem esperar a cadência — é o "Tentar agora"
+   da tela. Dois pedidos ao mesmo tempo produzem **um** reinício só, e uma falha nova depois
+   do pedido não reabre o episódio.
+
+O que **não** entra: falha de escrita que não é falta de espaço (disco com defeito,
+permissão) segue `E_INTERNAL`, sem faixa e sem reinício — reiniciar não a resolveria, e ela é
+bug até prova em contrário (§20.3 regra 2).
+
 ### 15.3 Classes de autorização de comando (fecha `T-20`, `T-19`)
 
 | Classe | Quem pode | Comandos |
 |---|---|---|
-| `open` | Renderer, sempre | Todas as queries, `core.status` |
+| `open` | Renderer, sempre | Todas as queries, `core.status`, `core.storageCheck` (emenda de 2026-12-01, B65) |
 | `standard` | Renderer, com identidade criada | Escritas de domínio, mídia, preferências, blobs |
 | `main-confirmed` | Renderer **com `authToken`** emitido pelo main após confirmação nativa | `identity.wipe`, `identity.export`, `identity.import`, `community.end`, `core.reproject`, `blob.reveal` de `archive`, `community.assumeHost`, `dm.forget` (§31.16.1) |
 
@@ -3982,6 +4054,7 @@ Coluna **Cl.** = classe de autorização · **A** = assíncrono por contrato (ou
 | `identity.wipe` | `{}` | main-confirmed | `{}` (o núcleo reinicia) | `E_WIPE_INCOMPLETE` |
 | `identity.acceptInsecureKeystore` | `{}` | open | `{}` | `E_VALIDATION` |
 | `core.status` | `{}` | open | §15.6 `CoreStatus` | — |
+| `core.storageCheck` | `{}` | open | `{state: 'ok'\|'full'\|'recovering'}` — confere o volume na hora e, havendo a folga, pede o reinício de §15.2 (emenda de 2026-12-01, B65). Fora de `full`, responde o estado sem conferir | — |
 | `core.reproject` | `{communityId?}` | main-confirmed | `{}` | `E_BUSY` |
 | `core.shutdown` | `{}` | standard | `{drainedMs, pendingOps, replicatedTo}` | — |
 
@@ -4244,6 +4317,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `core.restarted` | `{epoch, attempt}` | Reinício após crash |
 | `core.reprojecting` | `{communityId, done, total}` | Reprojeção longa |
 | `core.clockSuspect` | `{communityId, skewMs}` | §11.4 — por transição: ao entrar em suspeita com o atraso, ao sair com `skewMs: 0` (emenda de 2026-12-01, B82) |
+| `core.storage` | `{state: 'ok'\|'full'\|'recovering'}` | §15.2 — por transição: ao entrar em `full` e ao passar a `recovering` (emenda de 2026-12-01, B65). A volta a `ok` é o núcleo novo, que nasce assim |
 | `community.joined` / `community.left` | `{communityId, reason?}` | — |
 | `community.changed` | `{communityId, fields[]}` | `community.update`, `assumeHost` |
 | `community.ended` | `{communityId}` | — |
@@ -4259,7 +4333,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `message.accepted` | `{opId, clientRef, messageId, seq, channelId}` | **Emitido pela reconciliação** (§11.6), depois de `messages.appended` |
 | `message.failed` | `{opId, clientRef, code, retryInMs?, terminal:bool}` | — |
 | `message.dropped` | `{opId, clientRef, reason, channelId}` | §11.7 |
-| `outbox.changed` | `{communityId, queued, sending, failed}` | — |
+| `outbox.changed` | `{communityId, queued, sending, failed}` | Depois de cada passada da fila que mexeu em algum item; `sending` conta também `awaiting-confirmation`. **Emenda de 2026-12-01 (B65):** o evento estava declarado e §11.6 contava com ele ("o `outbox.changed` que acompanha a retentativa"), mas ninguém o emitia |
 | `outbox.flushed` | `{communityId, delivered}` | Fila esvaziou |
 | `invites.changed` | `{communityId, invitePublicKeys[]}` | **Novo** — fecha `F-34`/`C-4`/`C-6` |
 | `auditLog.changed` | `{communityId, fromSeq, toSeq}` | **Novo** — fecha `F-34`/`P-14` |
@@ -4367,6 +4441,7 @@ type CoreStatus = {
   manifestSchemaVersion: number, viewSchemaVersion: number
   keystore: 'secure' | 'insecure-fallback'
   buildChannel: 'prod' | 'dev'
+  storage: 'ok' | 'full' | 'recovering'   // emenda de 2026-12-01 (B65), §15.2
 }
 ```
 
@@ -6709,7 +6784,8 @@ Template: **Entrada · Sequência · Regras · Persistência · Resultado · Fal
 permissões; o cargo base recebe `send_messages`, `attach_files`, `add_reactions`,
 `voice_speak` (R-27b) — e **nunca** pode receber as 11 permissões de gestão, moderação e menção global que R-11 proíbe (§8.3).
 **Falhas:** disco cheio no append → `E_STORAGE_FULL`, os cores e a linha de manifesto são
-descartados. `swarm.join` falhar **não impede** a criação: a comunidade existe e funciona
+descartados (emenda de 2026-12-01, B65: `E_STORAGE_FULL` só por falta de espaço, pela regra
+de §11.4; outra falha de escrita é `E_INTERNAL`, com o mesmo descarte). `swarm.join` falhar **não impede** a criação: a comunidade existe e funciona
 localmente, em `hosting-degraded`. **Criar comunidade nunca depende de rede.**
 
 ### 19.2 Boot
@@ -7095,6 +7171,7 @@ reconectam em fase depois de o host voltar e produzem avalanche exatamente no pi
 | Blob baixado, cache acima de `BLOB_CACHE_MAX_BYTES` | LRU por `verified_at` |
 | Blob de comunidade removida | Apagado com o `removed.purge` |
 | Staging órfão > `STAGING_ORPHAN_MS` | `core.clear` dos blocos + remove a linha |
+| Staging abandonado — `failed` com faixa, `writing` fora de andamento | `core.clear` dos blocos no boot e a cada `staging.gc`; a linha só muda quando o `clear` confirma (emenda de 2026-12-01, B65, §13.5) |
 
 `core.clear()` libera **blocos locais**; não apaga o dado da rede.
 
@@ -7686,6 +7763,7 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 | `P2P_DM_PENDING_MAX` | 100 | 0–1 000 | Conversas em `pending-in` simultâneas (§31.9) |
 | `P2P_DM_PENDING_MAX_RECORDS` | 32 | 1–256 | Registros replicados de um par ainda não aceito (§31.9) |
 | `P2P_DM_STORAGE_WARN_BYTES` | 1 GiB | ≥ 16 MiB | Acima disso numa conversa, a UI avisa e oferece bloquear ou esquecer. **Não trunca** (§31.18; o que se mede está lá, emenda de 2026-12-01) |
+| `P2P_STORAGE_RESUME_FREE_BYTES` | 64 MiB | ≥ 16 MiB | Folga do disco (emenda de 2026-12-01, B65). Abaixo dela, a recusa do armazenamento sem causa declarada é disco cheio (§11.4); em `storage: 'full'`, é o espaço que precisa aparecer além do que havia na falha para o núcleo reiniciar (§15.2); e é o que o `blob.stage` deixa livre (§13.2). **Não aparece na UI** |
 
 **Emenda de 2026-11-28 — botões de desenvolvimento do shell.** Não são configuração
 operacional: valem **só fora do pacote** (`app.isPackaged` falso), e o produto empacotado os
@@ -7750,9 +7828,11 @@ tenha de passar por esta lista em vez de aparecer sem dono.
 | `PRAZO_EXTRA_COM_TURN_MS` | 45 s | §17.3 — a extensão única quando há relay em jogo (renderer) |
 | `REPETIR_OFERTA_MS` | 3 s | §17.3 — a repetição da oferta a um par que não responde (renderer) |
 | `ACEITES_LEMBRADOS_POR_COMUNIDADE` | 100 | §11.2 (emenda de 2026-12-01, B18) — quantos aceites `local_outbox_accepted` guarda por comunidade. Quem lê é a primeira `query.outbox` depois do `hello`; o número só precisa passar das escritas aceitas nesse intervalo |
+| `CONFERENCIA_DE_ESPACO_MS` | 5 s | §15.2 (emenda de 2026-12-01, B65) — a cadência com que o núcleo em `storage: 'full'` confere o volume do `dataDir` |
 
 **Nomes de fora do Uniduni** — citados porque o comportamento deles importa aqui:
-`FILE_SHARE_DELETE` (Windows, §18.6) · `SQLITE_CORRUPT_VTAB` (SQLite, §10.3).
+`FILE_SHARE_DELETE` (Windows, §18.6) · `SQLITE_CORRUPT_VTAB` (SQLite, §10.3) · `SQLITE_FULL`
+(SQLite, §11.4, emenda de 2026-12-01, B65).
 
 **Nomes que saíram** — citados em texto histórico, sem valor vigente: `SHARE_MAX_VIEWERS`
 (§17.5, emenda de 2026-08-26, §90).

@@ -46,7 +46,13 @@ describe("bolhaDaFila — o recorte de F-16", () => {
       // §15.6 `enqueuedAt` — o instante do enfileiramento, não a época zero.
       timestamp: new Date(1_757_030_400_000).toISOString(),
       deliveryState: "queued",
+      semEspaco: false,
     });
+  });
+
+  it("B65 — a retentativa que voltou E_STORAGE_FULL marca a bolha: o host está sem espaço", () => {
+    expect(bolhaDaFila(item({ clientRef: "b-9", channelId: "ch-1", lastError: "E_STORAGE_FULL" }))?.semEspaco).toBe(true);
+    expect(bolhaDaFila(item({ clientRef: "b-9", channelId: "ch-1", lastError: "E_HOST_UNAVAILABLE" }))?.semEspaco).toBe(false);
   });
 
   it("o carimbo da bolha é o do enfileiramento — nunca 1970", () => {

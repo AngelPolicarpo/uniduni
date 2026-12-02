@@ -465,6 +465,41 @@ export class StagingManager {
     this.#manifest.raw.prepare("UPDATE local_blob_staging SET state = 'failed' WHERE ticket_id = ?").run(ticketId);
   }
 
+  /**
+   * B65 (emenda de 2026-12-01) — a faixa gravada **até aqui**, a cada lote. Antes ela só era
+   * escrita no `markDone`, e um stage que morria no meio (disco cheio é o caso) deixava no
+   * core blocos que nenhum `core.clear` sabia achar: o espaço que encheu o disco nunca voltava.
+   */
+  registrarFaixa(ticketId: string, ranges: { readonly blockOffset: number; readonly blockLength: number }): void {
+    this.#manifest.raw.prepare('UPDATE local_blob_staging SET blob_ranges = ? WHERE ticket_id = ?').run(JSON.stringify(ranges), ticketId);
+  }
+
+  /**
+   * B65 — poda os blocos de stage abandonado: `failed` com faixa (o stage morreu no meio) e
+   * `writing` que não está em voo neste processo (morreu com o processo anterior). O
+   * `failed` sai depois da poda; o `writing` fica, sem a faixa, porque §13.5 ainda o retoma
+   * do zero pelo mesmo ticket. A linha só muda quando o `clear` confirma — com o
+   * armazenamento travado ele falha, e a poda espera o núcleo reaberto.
+   */
+  async limparAbandonados(opts: {
+    readonly emVoo: (ticketId: string) => boolean;
+    readonly clear: (row: StagingRow) => Promise<boolean>;
+  }): Promise<number> {
+    let podados = 0;
+    const candidatos = [
+      ...this.listByState('failed'),
+      ...this.listByState('writing').filter((r) => !opts.emVoo(r.ticketId)),
+    ].filter((r) => r.blobRanges !== null && r.blobRanges.blockLength > 0);
+    for (const row of candidatos) {
+      const ok = await opts.clear(row).catch(() => false);
+      if (!ok) continue;
+      if (row.state === 'failed') this.remove(row.ticketId);
+      else this.#manifest.raw.prepare('UPDATE local_blob_staging SET blob_ranges = NULL WHERE ticket_id = ?').run(row.ticketId);
+      podados++;
+    }
+    return podados;
+  }
+
   remove(ticketId: string): void {
     this.#manifest.raw.prepare('DELETE FROM local_blob_staging WHERE ticket_id = ?').run(ticketId);
   }
@@ -755,6 +790,12 @@ export type BlobManagerOptions = {
   startInterval?(fn: () => void, ms: number): () => void;
   /** Eventos de §15.5 produzidos aqui saem por esta porta — quem monta o grafo liga o fan-out. */
   onEvent?(ev: BlobEvent): void;
+  /**
+   * B65 (emenda de 2026-12-01) — o volume comporta `bytes` e ainda deixa a folga de §27.2?
+   * O `blob.stage` pergunta antes de gravar: encher o disco com um anexo que não cabe
+   * travaria o armazenamento de todos os cores. Ausente = quem decide é a escrita.
+   */
+  cabeNoDisco?(bytes: number): Promise<boolean>;
 };
 
 export type StageResult = {
@@ -791,6 +832,7 @@ export class BlobManager {
   readonly #openReader: ((blobsCoreKey: Buffer) => Promise<BlobsReaderPort | null> | BlobsReaderPort | null) | null;
   readonly #timeoutMs: number;
   readonly #onEvent: ((ev: BlobEvent) => void) | null;
+  readonly #cabeNoDisco: ((bytes: number) => Promise<boolean>) | null;
   readonly #hostKeyOf: ((communityId: string) => Buffer | null) | null;
   readonly #progressMs: number;
   readonly #startInterval: (fn: () => void, ms: number) => () => void;
@@ -851,6 +893,7 @@ export class BlobManager {
     this.#openReader = opts.openReader ?? null;
     this.#timeoutMs = opts.downloadTimeoutMs ?? 20_000;
     this.#onEvent = opts.onEvent ?? null;
+    this.#cabeNoDisco = opts.cabeNoDisco ?? null;
     this.#hostKeyOf = opts.hostKeyOf ?? null;
     this.#progressMs = opts.progressIntervalMs ?? BLOB_PROGRESS_MS;
     this.#startInterval =
@@ -940,10 +983,23 @@ export class BlobManager {
    * comunidade. Sem core local anexado (ou sem cabo com `clearRange`), não há o que podar —
    * e a linha do staging é removida do mesmo jeito, porque o registro em si já não serve.
    */
-  async clearLocalRange(communityId: string, startBlock: number, endBlock: number): Promise<void> {
+  async clearLocalRange(communityId: string, startBlock: number, endBlock: number): Promise<boolean> {
     const writer = this.#locais.get(communityId);
-    if (writer?.clearRange === undefined) return;
+    if (writer?.clearRange === undefined) return false;
     await writer.clearRange(startBlock, endBlock);
+    return true;
+  }
+
+  /** B65 — a poda de stage abandonado (`StagingManager.limparAbandonados`) no core local. */
+  async limparStagingAbandonado(): Promise<number> {
+    return await this.staging.limparAbandonados({
+      emVoo: (ticketId) => this.#stagingEmVoo.has(ticketId),
+      clear: async (row) => {
+        if (row.communityId === null || row.blobRanges === null) return false;
+        const { blockOffset, blockLength } = row.blobRanges;
+        return await this.clearLocalRange(row.communityId, blockOffset, blockOffset + blockLength - 1);
+      },
+    });
   }
 
   /**
@@ -1163,14 +1219,29 @@ export class BlobManager {
     sodium.crypto_generichash_init(hashState, null, 32);
     sodium.crypto_generichash_update(hashState, Buffer.from('blob-hash/1', 'utf8'));
     const escreveNoCore = escritor !== null && escritor.key.equals(blobsCoreKey);
+    // B65 (emenda de 2026-12-01) — o anexo é gravado duas vezes (os blocos no core e a cópia
+    // do store local, adiante), e as duas têm de caber com a folga de §27.2. Recusar aqui não
+    // grava nada; descobrir no meio enche o disco e trava o armazenamento de todos os cores.
+    if (this.#cabeNoDisco !== null) {
+      const precisa = fileSize + (escreveNoCore ? fileSize : 0);
+      if (!(await this.#cabeNoDisco(precisa))) {
+        await fd.close();
+        this.staging.markFailed(ticketId);
+        throw Object.assign(new Error('O anexo não cabe no disco'), { code: 'E_STORAGE_FULL' });
+      }
+    }
     let blockOffsetInicial: number | null = null;
     let blocos = 0;
+    let blocosGravados = 0;
     let lote: Buffer[] = [];
     const descarregaLote = async (): Promise<void> => {
       if (lote.length === 0 || !escreveNoCore || escritor === null) return;
       const off = await escritor.appendBlocks(lote);
       if (blockOffsetInicial === null) blockOffsetInicial = off;
+      blocosGravados += lote.length;
       lote = [];
+      // B65 — a faixa até aqui, para a poda achar os blocos se o resto falhar.
+      this.staging.registrarFaixa(ticketId, { blockOffset: blockOffsetInicial, blockLength: blocosGravados });
     };
     try {
       const buf = Buffer.alloc(chunkSize);
@@ -1192,6 +1263,14 @@ export class BlobManager {
         this.staging.updateProgress(ticketId, bytesWritten, null);
       }
       await descarregaLote();
+    } catch (err) {
+      // B65 — o stage morreu no meio (disco cheio, quase sempre): a linha vira `failed` com
+      // a faixa gravada até aqui, e a poda de §22.4 devolve o espaço. Se nem o `manifest.db`
+      // aceitar a marca, a linha fica `writing` com a faixa — a poda também a acha.
+      try {
+        this.staging.markFailed(ticketId);
+      } catch {}
+      throw err;
     } finally {
       await fd.close();
     }

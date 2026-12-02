@@ -43,6 +43,10 @@ const FRASES: Record<string, string> = {
   // estourado) é quem diz.
   E_CORE_RESTARTED: "O núcleo reiniciou antes de responder. Confira se a mudança aconteceu antes de tentar de novo.",
   E_TIMEOUT: "A resposta demorou demais. Confira se a mudança aconteceu antes de tentar de novo.",
+  // §11.4 passo 5 (emenda de 2026-12-01, B65) — a escrita não foi gravada porque faltou
+  // espaço: no host, quando a mudança vai até ele; aqui, quando é o disco desta máquina (e aí
+  // a faixa do shell diz o resto).
+  E_STORAGE_FULL: "Faltou espaço em disco e a mudança não foi gravada.",
   // §7.2 regra 5 — a comunidade tem registro de versão mais nova; escrever espera a atualização.
   E_VERSION_UNSUPPORTED: "Seu aplicativo está desatualizado para esta comunidade. Atualize para escrever aqui.",
 };

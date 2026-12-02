@@ -295,6 +295,8 @@ export interface BolhaDaFila {
   /** ISO do `enqueuedAt` de §15.6 — o instante do enfileiramento, não o do log. */
   timestamp: string;
   deliveryState: Message["deliveryState"];
+  /** B65 — a última tentativa voltou `E_STORAGE_FULL`: o host está sem espaço em disco. */
+  semEspaco: boolean;
 }
 
 /**
@@ -339,6 +341,7 @@ export function bolhaDaFila(item: OutboxItem): BolhaDaFila | null {
     content,
     timestamp: iso(item.enqueuedAt),
     deliveryState,
+    semEspaco: item.lastError === "E_STORAGE_FULL",
   };
 }
 

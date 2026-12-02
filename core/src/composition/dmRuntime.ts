@@ -74,6 +74,8 @@ function recusar(code: string, extra: Record<string, unknown> = {}): never {
 }
 
 export type DmRuntimeDeps = {
+  /** B65 — a falha de escrita da projeção da conversa vai para o vigia do disco. */
+  readonly aoFalharEscrita?: (err: unknown) => void;
   readonly manifest: ManifestDb;
   readonly view: ViewDb;
   readonly swarm: Swarm;
@@ -501,6 +503,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         now,
         onEvent: eventosDoProjetor(a.conversationId),
         onPanic: (ordSum, kind) => deps.onEvent('dmFold.panic', { conversationId: a.conversationId, ordSum, kind }),
+        ...(deps.aoFalharEscrita !== undefined ? { onFailure: deps.aoFalharEscrita } : {}),
         ...(corte !== null ? { base: () => estadoDoCorte(corte, identidadeDaConversa) } : {}),
       },
     );

@@ -165,6 +165,13 @@ interface MessageState {
   /** Última recusa/descarte por bolha — o código nomeado de §20, para a linha mostrar. */
   errosPorRef: Record<string, string>;
   /**
+   * B65 (emenda de 2026-12-01) — bolhas da fila cuja última tentativa voltou com
+   * `E_STORAGE_FULL`: o host recusou por disco cheio e a op segue enfileirada (§11.9). A
+   * linha diz isso em vez de "será enviada quando voltar", que acusaria o host de sumir.
+   * Substituído a cada `aplicarFila`, como a própria fila.
+   */
+  semEspacoPorRef: Record<string, true>;
+  /**
    * Reações projetadas que `MessageDto` não carrega — vêm de `query.message`
    * por demanda (§15.6.1) e servem de base ao toggle otimista.
    */
@@ -255,7 +262,15 @@ interface MessageState {
   marcarFalha: (ref: string, motivo: string) => void;
   /** Redesenho da fila a partir de `query.outbox`; substitui o conjunto anterior. */
   aplicarFila: (
-    bolhas: Array<{ ref: string; opId: string; channelId: string; content: string; timestamp: string; deliveryState: Message["deliveryState"] }>,
+    bolhas: Array<{
+      ref: string;
+      opId: string;
+      channelId: string;
+      content: string;
+      timestamp: string;
+      deliveryState: Message["deliveryState"];
+      semEspaco?: boolean;
+    }>,
   ) => void;
   /**
    * O desfecho que o evento não entregou, lido da fila (§11.6, emenda de 2026-09-06).
@@ -340,6 +355,19 @@ function semEmAberto(emAberto: MessageState["emAbertoPorRef"], ref: string): Mes
  * No envio era pior: "Tentar novamente" sem `opId` mandava uma mensagem NOVA, e a comunidade
  * recebia duas.
  */
+/**
+ * B65 (emenda de 2026-12-01) — a recusa SÍNCRONA de uma escrita com fila só sai por
+ * `E_STORAGE_FULL` quando o disco desta máquina não aceitou nem o enfileiramento; o texto do
+ * núcleo é inglês ("disk is full") e não é frase para a linha. O resto segue como vinha.
+ */
+const FALHA_NOMEADA: Readonly<Record<string, string>> = {
+  E_STORAGE_FULL: "sem espaço em disco nesta máquina",
+};
+
+function motivoDaFalha(e: unknown): string {
+  return FALHA_NOMEADA[codigoDoErro(e)] ?? (e instanceof Error ? e.message : String(e));
+}
+
 const DESFECHO_EM_ABERTO: Readonly<Record<string, string>> = {
   E_CORE_RESTARTED: "o núcleo reiniciou antes de registrar",
   E_TIMEOUT: "a resposta demorou e a ação não foi registrada",
@@ -441,7 +469,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       .then((r) => set((s) => ({ opIdPorRef: { ...s.opIdPorRef, [ref]: r.opId } })))
       .catch((e: unknown) => {
         if (deixouEmAberto(ref, channelId, e)) return;
-        get().marcarFalha(ref, e instanceof Error ? e.message : String(e));
+        get().marcarFalha(ref, motivoDaFalha(e));
       });
   }
 
@@ -510,7 +538,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       if (deixouEmAberto(ref, entrada.channelId, e)) return;
       set((state) => ({
         ...withOverride(state, ref, { deliveryState: "failed" }),
-        errosPorRef: { ...state.errosPorRef, [ref]: e instanceof Error ? e.message : String(e) },
+        errosPorRef: { ...state.errosPorRef, [ref]: motivoDaFalha(e) },
       }));
     }
   }
@@ -533,6 +561,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   opIdPorRef: {},
   aceitasRefs: {},
   errosPorRef: {},
+  semEspacoPorRef: {},
   remoteReactions: {},
   anexosRemotos: {},
   reatoresPorChip: {},
@@ -892,10 +921,12 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     set((state) => {
       const filaPorCanal: Record<string, Message[]> = {};
       const opIdPorRef = { ...state.opIdPorRef };
+      const semEspacoPorRef: Record<string, true> = {};
       for (const b of bolhas) {
         // Já observada na réplica: a linha real vem por `query.messages`.
         if (state.aceitasRefs[b.ref] !== undefined) continue;
         opIdPorRef[b.ref] = b.opId;
+        if (b.semEspaco === true) semEspacoPorRef[b.ref] = true;
         const lista = filaPorCanal[b.channelId] ?? [];
         filaPorCanal[b.channelId] = [
           ...lista,
@@ -916,7 +947,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
           },
         ];
       }
-      return { filaPorCanal, opIdPorRef };
+      return { filaPorCanal, opIdPorRef, semEspacoPorRef };
     });
   },
 
@@ -1074,6 +1105,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       opIdPorRef: {},
       aceitasRefs: {},
       errosPorRef: {},
+      semEspacoPorRef: {},
       remoteReactions: {},
       anexosRemotos: {},
       reatoresPorChip: {},

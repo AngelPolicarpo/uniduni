@@ -7,6 +7,7 @@ import { assinarDeepLinks } from "./live/deeplink";
 import { DeepLinkMensagem } from "./features/channel/DeepLinkMensagem";
 import { HostExitListener } from "./features/host/HostExitGuard";
 import { UpdateNotificationBanner } from "./components/shell/UpdateNotificationBanner";
+import { DiscoCheioBanner } from "./components/shell/DiscoCheioBanner";
 import { TitleBar } from "./components/shell/TitleBar";
 import { LimiteDeErro } from "./components/shell/LimiteDeErro";
 import { WindowResizeHandles } from "./components/shell/WindowResizeHandles";
@@ -42,6 +43,7 @@ function App() {
         <WindowResizeHandles />
         <TitleBar />
         <UpdateNotificationBanner />
+        <DiscoCheioBanner />
 
         <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
           {/*

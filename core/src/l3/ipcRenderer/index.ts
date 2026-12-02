@@ -63,6 +63,13 @@ export class IpcServer {
    * token de `community.end` da comunidade A não encerrar a B.
    */
   readonly #escopoDeConfirmacao: (cmd: string, arg: unknown) => string | null;
+  /**
+   * §20 (emenda de 2026-12-01, B65) — o catálogo é fonte única, e uma escrita que morre no
+   * armazenamento trazia o código cru (`SQLITE_FULL`) até a tela. Quem compõe traduz a falha
+   * de armazenamento para `E_STORAGE_FULL`/`E_INTERNAL` e põe o núcleo em `full`; o que não é
+   * falha de armazenamento volta `null` e segue como antes.
+   */
+  readonly #classificarFalha: ((err: unknown) => Promise<string | null>) | undefined;
   readonly #handlers = new Map<string, { handler: Handler; authClass: AuthClass }>();
   readonly #subs = new Map<number, SubEntry>();
   #nextSubId = 1;
@@ -76,6 +83,7 @@ export class IpcServer {
     subWindow?: number;
     staleMs?: number;
     escopoDeConfirmacao?: (cmd: string, arg: unknown) => string | null;
+    classificarFalha?: (err: unknown) => Promise<string | null>;
   }) {
     this.#epoch = opts.epoch;
     this.#port = opts.port;
@@ -85,6 +93,7 @@ export class IpcServer {
     this.#subWindow = opts.subWindow ?? 256;
     this.#staleMs = opts.staleMs ?? 3000;
     this.#escopoDeConfirmacao = opts.escopoDeConfirmacao ?? (() => null);
+    this.#classificarFalha = opts.classificarFalha;
     this.#port.onMessage((frame) => {
       void this.#handleFrame(frame);
     });
@@ -314,6 +323,15 @@ export class IpcServer {
         code: e.code ?? 'E_INTERNAL',
         message: e.message ?? 'Erro interno',
       };
+      // Só o que não é código do catálogo passa pela tradução: uma recusa nomeada
+      // (`E_STORAGE_FULL` do anexo, `E_VALIDATION`…) já disse o que tinha a dizer.
+      if (this.#classificarFalha !== undefined && !(e.code ?? '').startsWith('E_')) {
+        const traduzido = await this.#classificarFalha(err).catch(() => null);
+        if (traduzido !== null) {
+          errPayload.code = traduzido;
+          errPayload.message = traduzido === 'E_STORAGE_FULL' ? 'disk is full' : 'Erro interno';
+        }
+      }
       if (e.field !== undefined) errPayload.field = e.field;
       if (e.details !== undefined) errPayload.details = e.details;
       if (e.retryAfterMs !== undefined) errPayload.retryAfterMs = e.retryAfterMs;

@@ -3,7 +3,23 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-01: **B18** fechou, e a linha estava velha. O que §61.4
+Não normativo. Atualizado em 2026-12-01: **B65** fechou — o disco cheio, não o B65 de §106 (o
+delta de UX da conversa direta, fechado em setembro), que dividia o número. Com o volume cheio de
+verdade (tmpfs) contra o núcleo compilado, o RocksDB sob o `hypercore` **guarda** o erro de espaço
+e recusa toda escrita seguinte mesmo depois que o espaço volta: o host que encheu o disco uma vez
+recusava a comunidade inteira até alguém reiniciar o app, a réplica do membro parava sem aviso, e
+a tela dizia "enviando" para sempre. Só reabrir o core solta; o SQLite volta sozinho. Agora a
+falha é classificada — `E_STORAGE_FULL` só quando faltou espaço (o erro diz, ou o volume está
+abaixo da folga de `P2P_STORAGE_RESUME_FREE_BYTES`), `E_INTERNAL` no resto —, o núcleo entra em
+`storage: 'full'` com faixa no shell, e quando a folga aparece além do que havia na falha ele
+pede o reinício limpo de §15.2, fora da cota, e o núcleo novo reabre os cores. "Tentar agora"
+confere na hora. Medido de ponta a ponta no mesmo disco: cheio, faixa, espaço de volta, um
+reinício em 5 s, a fila entregue uma vez e em ordem. Consertados no caminho: `outbox.changed`
+estava declarado e ninguém o emitia; o `blob.stage` não conferia se o arquivo cabia e deixava no
+core os blocos de um stage interrompido, sem ninguém que os achasse; e a retomada "do
+`bytesWritten`" de §13.5 nunca existiu — o texto agora diz o que o código faz. A seção *A
+observar* ficou vazia e saiu. Emendas em §11.4, §13.2, §13.5, §13.8, §15.2–§15.6, §19.1, §22.4,
+§27.2 e §27.4; `frontend.md` §9 2.1 e §12. Antes dele, **B18** fechou, e a linha estava velha. O que §61.4
 deixou "a observar" — o override de reação que valia até o fim da sessão — tinha saído em
 `cd450b2`; o que sobrava era a escrita **em voo no instante do reinício**. O núcleo grava a op na
 fila antes de responder, e o renderer tratava o `E_CORE_RESTARTED` como recusa: a reação sumia
@@ -515,14 +531,6 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 |---|---|---|---|
 | B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita nunca é passado. As três variáveis dele (`P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS`, `P2P_BG_ROTATION_MS`) já são lidas e chegam ao swarm desde o B82, declaradas sem efeito até aqui — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
 | B9 | Residência `light` efetiva no projector. Exige um `MessageLookup` injetado no `fold` — que hoje não existe — e mexe na assinatura do módulo mais puro e mais testado do sistema, com o teste de determinismo de §28.4 no caminho | A medida de G9. §8.1 estima 24 MiB por 200 mil mensagens e marca "a medir em G9"; nada mais no caminho depende disto | §8.1, §57.3 |
-
-### A observar
-
-Sintomas com repro possível nesta máquina: o próximo passo é investigar, não esperar.
-
-| # | Item | Referência |
-|---|---|---|
-| B65 | `E_STORAGE_FULL` **durante o append do log** (não do blob) só está definido para a criação da comunidade (§11.1). Sem a cota de anexos (§122), encher o disco deixou de ser caso raro, e o append sem desfecho nomeado é a próxima parada silenciosa. Repro: `blob.stage` + `message.send` com o volume do `dataDir` quase cheio | §122.5, `historico/threat-model-seguranca.md` T-09 item 12, §11.1 |
 
 ### Qualidade
 

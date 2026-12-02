@@ -163,6 +163,8 @@ export type DmProjectorOptions = {
    * um estado novo — o `dmFold` é copy-on-write, mas o projetor substitui `#state` inteiro.
    */
   readonly base?: () => DmState;
+  /** B65 (emenda de 2026-12-01) — o lote disparado pelo `append` falhou (disco cheio). */
+  readonly onFailure?: (err: unknown) => void;
 };
 
 /** Os dois cores da conversa. `null` enquanto aquele lado não existir (§31.9, `pending-in`). */
@@ -213,6 +215,7 @@ export class DmProjector {
       fold: opts.fold ?? dmFoldRecord,
       onEvent: opts.onEvent ?? (() => {}),
       onPanic: opts.onPanic ?? (() => {}),
+      onFailure: opts.onFailure ?? (() => {}),
     };
   }
 
@@ -262,7 +265,7 @@ export class DmProjector {
     if (this.#off.length > 0) return;
     for (const o of DM_ORIGINS) {
       const core = this.#cores[o];
-      if (core !== null) this.#off.push(core.onAppend(() => void this.catchUp()));
+      if (core !== null) this.#off.push(core.onAppend(() => void this.catchUp().catch((err: unknown) => this.#opts.onFailure(err))));
     }
   }
 

@@ -244,6 +244,12 @@ function avisar(erro: unknown, quando: string): void {
     useToastStore.getState().showToast(incerto, "warning");
     return;
   }
+  // B65 (emenda de 2026-12-01) — a conversa direta grava no core desta máquina (§31.10): o
+  // disco cheio é o daqui, e a faixa do shell diz o resto.
+  if (code === "E_STORAGE_FULL") {
+    useToastStore.getState().showToast(`${quando}: faltou espaço em disco nesta máquina.`, "error");
+    return;
+  }
   useToastStore.getState().showToast(quando, "error");
 }
 

@@ -64,6 +64,21 @@ export type OutboxOutcomeEvent =
         readonly reason: DropReason;
         readonly channelId: string | null;
       };
+    }
+  | {
+      /**
+       * §15.5 — a linha da tabela existia e o renderer a assinava, mas nada a produzia
+       * (emenda de 2026-12-01, B65). É o que leva o `lastError` de uma retentativa até a
+       * tela: sem ele, a bolha do membro cujo host encheu o disco ficava "enviando" sem
+       * motivo até alguém reabrir a comunidade.
+       */
+      readonly topic: 'outbox.changed';
+      readonly data: {
+        readonly communityId: string;
+        readonly queued: number;
+        readonly sending: number;
+        readonly failed: number;
+      };
     };
 
 export type OutboxMetrics = {
@@ -247,7 +262,20 @@ export class Outbox {
       this.metrics.attempts++;
     }
     const results = await Promise.all(batches.map((batch) => this.#submitBatch(batch)));
-    return results.reduce((sum, n) => sum + n, 0);
+    const tocados = results.reduce((sum, n) => sum + n, 0);
+    if (tocados > 0) this.#emitChanged();
+    return tocados;
+  }
+
+  /** §15.5 `outbox.changed{communityId, queued, sending, failed}` — depois de um passe que mexeu na fila. */
+  #emitChanged(): void {
+    const counts = { queued: 0, sending: 0, failed: 0 };
+    for (const r of this.#manifest.all(this.#communityId)) {
+      if (r.state === 'queued') counts.queued += 1;
+      else if (r.state === 'sending' || r.state === 'awaiting-confirmation') counts.sending += 1;
+      else if (r.state === 'failed') counts.failed += 1;
+    }
+    this.#onOutcome({ topic: 'outbox.changed', data: { communityId: this.#communityId, ...counts } });
   }
 
   async #submitBatch(batch: readonly OutboxRow[]): Promise<number> {

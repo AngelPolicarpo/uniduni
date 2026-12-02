@@ -246,6 +246,11 @@ export type CreateCommunityDeps = {
   now(): number;
   /** Criação do core; sobrescrita em teste para não tocar disco. */
   createCoreImpl?(storagePath: string, keyPair: KeyPair): Promise<WritableCoreHandle>;
+  /**
+   * §19.1 × §11.4 passo 5 (emenda de 2026-12-01, B65) — de que a gravação da gênese falhou:
+   * `E_STORAGE_FULL` só quando faltou espaço. Sem o gancho, o desfecho antigo.
+   */
+  classificarFalha?(err: unknown): Promise<'E_STORAGE_FULL' | 'E_INTERNAL' | null>;
 };
 
 export type CreateCommunityInput = {
@@ -336,10 +341,12 @@ export async function createCommunity(deps: CreateCommunityDeps, input: CreateCo
         : await createCore(path.join(deps.coresDir, lote.communityId), pairs.log);
     // §19.1 passo 5 / §10.7.1 — uma chamada, que já commita. Ou os 6 entram, ou nenhum.
     await core.append(lote.blocks);
-  } catch {
+  } catch (err) {
     if (core !== null) await core.close().catch(() => {});
     deps.manifest.deleteCommunity(lote.communityId);
-    return { ok: false, code: 'E_STORAGE_FULL' };
+    const code =
+      deps.classificarFalha === undefined ? 'E_STORAGE_FULL' : ((await deps.classificarFalha(err).catch(() => null)) ?? 'E_INTERNAL');
+    return { ok: false, code };
   }
   // O armazenamento é exclusivo: fecha o cabo da criação para que o runtime reabra o core
   // pela chave gravada (§5.3 passo 5), pelo mesmo caminho de todo boot.

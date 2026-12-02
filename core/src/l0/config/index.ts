@@ -98,6 +98,13 @@ export type AppConfig = {
   readonly dmPendingMax: number;
   readonly dmPendingMaxRecords: number;
   readonly dmStorageWarnBytes: number;
+  /**
+   * §27.2 (emenda de 2026-12-01, B65) — a folga de disco. Uma escrita que falha com o volume
+   * abaixo dela é `E_STORAGE_FULL`; o núcleo em `full` só reinicia quando aparece esta folga
+   * além do que havia na falha; e o `blob.stage` recusa antes de gravar o anexo que a comeria.
+   * Nunca aparece na tela.
+   */
+  readonly storageResumeFreeBytes: number;
 };
 
 type Campo = keyof AppConfig;
@@ -227,6 +234,7 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_DM_PENDING_MAX: int('dmPendingMax', 100, 0, 1_000),
   P2P_DM_PENDING_MAX_RECORDS: int('dmPendingMaxRecords', 32, 1, 256),
   P2P_DM_STORAGE_WARN_BYTES: int('dmStorageWarnBytes', GiB, 16 * MiB, SEM_TETO),
+  P2P_STORAGE_RESUME_FREE_BYTES: int('storageResumeFreeBytes', 64 * MiB, 16 * MiB, SEM_TETO),
 };
 
 /** §27.2 — `config.invalid{key, given, used, source}`: o que foi pedido, e o que valeu. */

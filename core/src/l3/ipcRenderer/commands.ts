@@ -342,6 +342,8 @@ export type CoreCommandDeps = {
     reproject(communityId?: string): Promise<{ ok: true } | { ok: false; code: string }>;
     shutdown(budgetMs?: number): Promise<{ drainedMs: number; pendingOps: number; replicatedTo: number }>;
     wipe(): Promise<{ ok: true } | { ok: false; code: string; stage?: string }>;
+    /** B65 — confere o volume já; com a folga de volta, o núcleo pede o reinício de §15.2. */
+    storageCheck?(): Promise<{ state: string }>;
   };
   /**
    * Identidade de §15.4/§5.5/§6.1. Os argumentos chegam como estão no fio (`unknown`) —
@@ -427,6 +429,15 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const core = deps.core;
     if (core === undefined) refuse('E_UNKNOWN_COMMAND');
     return core.status();
+  });
+
+  // §15.4 (emenda de 2026-12-01, B65) — o "Tentar agora" da faixa de disco cheio. Open, como
+  // `core.status`: não escreve nada, e o reinício que ele pode antecipar é o mesmo que a
+  // cadência do vigia faria sozinha segundos depois. Disco cheio não espera identidade.
+  server.register('core.storageCheck', 'open', async () => {
+    const check = deps.core?.storageCheck;
+    if (check === undefined) refuse('E_UNKNOWN_COMMAND');
+    return await check();
   });
 
   // §18.7 — reabrir o estado a partir do log; main-confirmed porque congela o núcleo

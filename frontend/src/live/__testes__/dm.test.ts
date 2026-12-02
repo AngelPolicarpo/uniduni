@@ -257,6 +257,22 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
     expect(toast.showToast).not.toHaveBeenCalledWith("A mensagem não foi escrita", "error");
   });
 
+  // B65 (emenda de 2026-12-01) — a conversa direta grava no core desta máquina (§31.10); o
+  // disco cheio é o daqui, e o aviso diz isso em vez de só "não foi escrita".
+  it("disco cheio nesta máquina tem motivo no aviso", async () => {
+    api.dmSend.mockRejectedValue(Object.assign(new Error("disk is full"), { code: "E_STORAGE_FULL" }));
+    useDmStore.setState({
+      ativa: "c1",
+      porConversa: { c1: { mensagens: [], temMais: false, recarregando: false } },
+    });
+
+    expect(await enviarMensagem("c1", "oi")).toBe(false);
+    expect(toast.showToast).toHaveBeenCalledWith(
+      "A mensagem não foi escrita: faltou espaço em disco nesta máquina.",
+      "error",
+    );
+  });
+
   it("envio que resolve recarrega a conversa — a mensagem já está no log", async () => {
     api.dmSend.mockResolvedValue({ messageId: "m9", ordSum: 9 });
     api.dmMessages.mockResolvedValue({ messages: [msg("m9", 9)], hasMore: false, sync: "synced" });

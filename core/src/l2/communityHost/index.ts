@@ -38,6 +38,12 @@ export type HostAdmissionOptions = {
    * as submissões da hora, e o aviso é um só.
    */
   readonly onClockSuspect?: (skewMs: number | null) => void;
+  /**
+   * §11.4 passo 5 (emenda de 2026-12-01, B65) — de que o append falhou: `E_STORAGE_FULL` só
+   * quando faltou espaço, `E_INTERNAL` no resto. Quem compõe responde pelo `statfs` do volume
+   * (o RocksDB não traz errno) e põe o núcleo em `full`. Sem o gancho, o desfecho antigo.
+   */
+  readonly classificarFalha?: (err: unknown) => Promise<'E_STORAGE_FULL' | 'E_INTERNAL' | null>;
 };
 
 /** §27.2 `P2P_HOST_CLOCK_ALARM_MS` no default. */
@@ -79,6 +85,7 @@ export class HostAdmission {
   readonly #queueDepth: number;
   readonly #clockAlarmMs: number;
   readonly #onClockSuspect: ((skewMs: number | null) => void) | undefined;
+  readonly #classificarFalha: HostAdmissionOptions['classificarFalha'];
   #clockSkewMs: number | null = null;
   readonly metrics: HostMetrics = {
     admitted: 0,
@@ -106,6 +113,7 @@ export class HostAdmission {
     this.#queueDepth = options.queueDepth ?? 512;
     this.#clockAlarmMs = options.clockAlarmMs ?? HOST_CLOCK_ALARM_MS_DEFAULT;
     this.#onClockSuspect = options.onClockSuspect;
+    this.#classificarFalha = options.classificarFalha;
   }
 
   get state(): DecisionState {
@@ -232,9 +240,13 @@ export class HostAdmission {
       });
       this.metrics.admitted += group.pending.length;
       for (const pending of group.pending) pending.resolve({ ok: true, seq: pending.seq, hostTs: pending.hostTs });
-    } catch {
+    } catch (err) {
       this.metrics.appendFailures++;
-      for (const pending of group.pending) pending.resolve({ ok: false, code: 'E_STORAGE_FULL' });
+      const code =
+        this.#classificarFalha === undefined
+          ? 'E_STORAGE_FULL'
+          : ((await this.#classificarFalha(err).catch(() => null)) ?? 'E_INTERNAL');
+      for (const pending of group.pending) pending.resolve({ ok: false, code });
     }
   }
 

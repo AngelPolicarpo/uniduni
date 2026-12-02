@@ -60,7 +60,15 @@ export interface CoreStatus {
   viewSchemaVersion: number;
   keystore: "secure" | "insecure-fallback";
   buildChannel: "prod" | "dev";
+  /**
+   * §15.6 (emenda de 2026-12-01, B65) — `full`: uma escrita falhou por falta de espaço e o
+   * núcleo parou de gravar até o disco ter folga; `recovering`: a folga voltou e o núcleo está
+   * saindo para reabrir o armazenamento (§15.2). Ausente em núcleo anterior à emenda.
+   */
+  storage?: EstadoDoEspaco;
 }
+
+export type EstadoDoEspaco = "ok" | "full" | "recovering";
 
 /** §6.1 — `offline` NUNCA é publicado; ausência é que significa offline. */
 export type Presence = "online" | "idle" | "dnd" | "invisible";

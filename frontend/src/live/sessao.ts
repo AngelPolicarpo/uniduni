@@ -17,7 +17,7 @@ import { conectar, pontePresente } from "../ipc/bridge";
 import { codigoDoErro, IpcCommandError } from "../ipc/frames";
 import { useIdentityStore } from "../store/identityStore";
 import type { MotivoDeResync } from "../ipc/client";
-import type { CoreStatus, IdentityDto, Presence } from "../ipc/dto";
+import type { CoreStatus, EstadoDoEspaco, IdentityDto, Presence } from "../ipc/dto";
 
 export type EstadoDaSessao =
   | "inicial"
@@ -41,6 +41,11 @@ interface Sessao {
   reconectar(): Promise<void>;
   criarIdentidade(arg: { displayName: string; avatarColor: number }): Promise<void>;
   aceitarCofreInseguro(): Promise<void>;
+  /**
+   * B65 — o "Tentar agora" da faixa de disco cheio. O núcleo confere o volume já; com a
+   * folga de volta, ele mesmo reinicia (§15.2), e a tela segue pelo ciclo de sempre.
+   */
+  conferirEspaco(): Promise<void>;
   importarIdentidade(passphrase: string): Promise<void>;
   definirPresenca(presence: Presence): Promise<void>;
   /** §15.4 — `community.create`; ⏱ no fio, mas daqui parece await normal. */
@@ -221,6 +226,11 @@ export const useSessao = create<Sessao>((set, get) => ({
     await api.identityAcceptInsecureKeystore();
   },
 
+  async conferirEspaco() {
+    const r = await api.coreStorageCheck();
+    aplicarEspaco(r.state);
+  },
+
   async importarIdentidade(passphrase) {
     await api.identityImport({ passphrase });
     await get().recarregar();
@@ -265,6 +275,18 @@ export function assinarCicloDoNucleo(): void {
     const epoch = (data as { epoch?: number })?.epoch;
     if (typeof epoch === "number") cliente.handleCoreEpoch(epoch);
   });
+  // §15.5 (emenda de 2026-12-01, B65) — por transição; o estado de quem chega depois vem
+  // em `core.status`, que o `recarregar` já lê.
+  cliente.subscribe("core.storage", (data) => {
+    const state = (data as { state?: unknown })?.state;
+    if (state === "ok" || state === "full" || state === "recovering") aplicarEspaco(state);
+  });
+}
+
+function aplicarEspaco(storage: EstadoDoEspaco): void {
+  const atual = useSessao.getState().status;
+  if (atual === null || atual.storage === storage) return;
+  useSessao.setState({ status: { ...atual, storage } });
 }
 
 export function mensagemDeErro(e: unknown): string {

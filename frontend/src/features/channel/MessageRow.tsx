@@ -72,6 +72,24 @@ function DeliveryStatus({
   const communityName = useCommunityStore(
     (state) => selectCommunity(state, communityId)?.name ?? "o host",
   );
+  const hospedadaAqui = useCommunityStore(
+    (state) => selectCommunity(state, communityId)?.isHostedByMe === true,
+  );
+  const semEspaco = useMessageStore((state) => state.semEspacoPorRef[message.id] === true);
+
+  // B65 (emenda de 2026-12-01) — o host recusou por disco cheio e a mensagem segue na fila
+  // (§11.9). Vale para "queued" e para "sending": o estado da fila muda a cada retentativa,
+  // o motivo não. Quando o host é esta máquina, a faixa do shell já diz o resto.
+  if (semEspaco && (message.deliveryState === "queued" || message.deliveryState === "sending")) {
+    return (
+      <p className="mt-0.5 flex items-center gap-1 text-meta text-text-tertiary">
+        <Clock size={12} strokeWidth={2} aria-hidden="true" />
+        {hospedadaAqui
+          ? "Pendente — o disco desta máquina está cheio"
+          : `Pendente — ${communityName} está sem espaço em disco; será enviada quando houver espaço`}
+      </p>
+    );
+  }
 
   if (message.deliveryState === "queued") {
     return (

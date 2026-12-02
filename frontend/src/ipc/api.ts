@@ -26,6 +26,7 @@ import type {
   CommunityDetail,
   CommunityListItem,
   CoreStatus,
+  EstadoDoEspaco,
   FileItem,
   HostStatusDto,
   IdentityDto,
@@ -160,6 +161,9 @@ export const api = {
   /* ── Núcleo e identidade (§15.4 "Identidade e app") ───────────────────────── */
 
   coreStatus: () => req<CoreStatus>("core.status"),
+
+  /** B65 — o "Tentar agora" da faixa de disco cheio: o núcleo confere o volume já. */
+  coreStorageCheck: () => req<{ state: EstadoDoEspaco }>("core.storageCheck"),
 
   identity: () => req<IdentityDto | null>("query.identity"),
 

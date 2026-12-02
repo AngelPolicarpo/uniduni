@@ -510,6 +510,13 @@ async function boot(): Promise<void> {
     },
     lock: { release: () => lock.release() },
     exit: () => process.exit(0),
+    // §15.2 (emenda de 2026-12-01, B65) — o disco encheu e o espaço voltou: os cores precisam
+    // ser reabertos, e o caminho é o mesmo do `shutdown` — dreno de §18.7, rede por último,
+    // código 0. O main sobe o núcleo de novo sem gastar a cota de reinícios.
+    reiniciar: () => {
+      log('espaço em disco de volta — reiniciando o núcleo para reabrir os cores');
+      void drenarESair();
+    },
     buildChannel: config.p2pBuildChannel,
     config,
     redeForaDoPadrao: redeForaDoPadrao(bootstrapDaRede),

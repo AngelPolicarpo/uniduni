@@ -399,6 +399,11 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
   const offConnection = backend.onConnection((conn) => {
     vivas.add(conn);
     const stream = conn.stream as unknown as object;
+    // B65 (emenda de 2026-12-01) — a réplica que não consegue gravar o bloco baixado derruba a
+    // conexão inteira com o erro do armazenamento, e o hypercore não avisa ninguém mais (o
+    // "TODO: notify the user" dele). Reconectar não solta: o core fica travado até reabrir.
+    // É aqui que o membro com disco cheio deixa de parar em silêncio.
+    conn.stream.on('error', (err: unknown) => void deps.runtime.espaco?.classificar(err));
     conn.stream.once('close', () => {
       vivas.delete(conn);
       // O manager esquece as marcações de replicação deste mux — se o par voltar, será

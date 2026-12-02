@@ -172,6 +172,12 @@ export type ProjectorOptions = {
    * `meta.fold_alarm` (§10.3.1). Nunca desconecta nada: é alarme, não defesa.
    */
   readonly onSecurityAlarm?: (alarmes: readonly AlarmeDeAssinatura[]) => void;
+  /**
+   * B65 (emenda de 2026-12-01) — o lote disparado pelo `append` falhou (o `view.db` sem
+   * espaço é o caso que se conhece). O lote é transação: nada foi meio aplicado, e o
+   * `interpretedSeq` não andou. Sem este gancho a rejeição ficava solta no processo.
+   */
+  readonly onFailure?: (err: unknown) => void;
 };
 
 export class Projector {
@@ -204,6 +210,7 @@ export class Projector {
       onEvent: opts.onEvent ?? (() => {}),
       onPanic: opts.onPanic ?? (() => {}),
       onSecurityAlarm: opts.onSecurityAlarm ?? (() => {}),
+      onFailure: opts.onFailure ?? (() => {}),
     };
   }
 
@@ -265,7 +272,7 @@ export class Projector {
   /** §10.5 passo 6 — passa a reagir a `append` do core. */
   start(): void {
     if (this.#offAppend === null) {
-      this.#offAppend = this.#core.onAppend(() => void this.catchUp());
+      this.#offAppend = this.#core.onAppend(() => void this.catchUp().catch((err: unknown) => this.#opts.onFailure(err)));
     }
   }
 
