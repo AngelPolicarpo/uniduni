@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { createCore, type WritableCoreHandle } from '../src/l0/corestore/index.ts';
-import { ManifestDb, type OutboxRow } from '../src/l0/manifest/index.ts';
+import { ACEITES_LEMBRADOS_POR_COMUNIDADE, ManifestDb, type OutboxRow } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { HostAdmission } from '../src/l2/communityHost/index.ts';
 import { Outbox, type OutboxObservation, type SubmitResult } from '../src/l2/outbox/index.ts';
@@ -185,6 +185,60 @@ describe('outbox — reconciliação e recuperação', () => {
 
       manifest.purgeCommunityData(COMMUNITY, []);
       assert.deepEqual(manifest.listAckMismatches(), [], 'esquecer a comunidade leva o registro junto');
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
+  // B18 — §11.6 (emenda de 2026-12-01). A escrita cuja resposta se perdeu num reinício do
+  // núcleo só tem o `clientRef` para ser achada. Se ela já saiu da fila, a ausência só vira
+  // "aceita" com o aceite lembrado — e lembrado em disco, porque quem lê é o núcleo NOVO.
+  // Verificado por mutação: voltar a `remove` simples na reconciliação derruba este caso.
+  it('B18 — o aceite com clientRef fica lembrado, sobrevive à reabertura e é podado por comunidade', () => {
+    const { dir, db } = tempPath();
+    let manifest = new ManifestDb(db);
+    try {
+      add(manifest, 'aceita', 'ch-a', 1);
+      // Sem `clientRef`, ninguém do lado da tela procura por ela: não há o que lembrar.
+      manifest.enqueue({
+        opId: 'sem-ref', communityId: COMMUNITY, channelId: 'ch-a', sequenceScope: 'channel:ch-a',
+        kind: 1, authorSeq: 2, envelope: Buffer.from('sem-ref'), clientRef: null, now: 0,
+      });
+      const outbox = new Outbox({
+        manifest,
+        communityId: COMMUNITY,
+        submit: async () => null,
+        observation: observation({
+          observedOp: () => ({ seq: 7 }),
+          resolveTarget: () => ({ messageId: 'msg-7', channelId: 'ch-a' }),
+        }),
+        now: () => 5_000,
+        random: () => 0.5,
+      });
+      assert.equal(outbox.reconcile().removed, 2);
+      assert.equal(manifest.all(COMMUNITY).length, 0);
+      assert.deepEqual(manifest.listAccepted(COMMUNITY), [
+        { client_ref: 'ref-aceita', op_id: 'aceita', message_id: 'msg-7', channel_id: 'ch-a', accepted_at: 5_000 },
+      ]);
+
+      manifest.close();
+      manifest = new ManifestDb(db);
+      assert.equal(manifest.listAccepted(COMMUNITY).length, 1, 'o núcleo novo lê o que o velho lembrou');
+
+      // A poda guarda as mais novas, no teto de §27.4.
+      for (let i = 0; i < ACEITES_LEMBRADOS_POR_COMUNIDADE + 5; i++) {
+        const row = add(manifest, `lote-${i}`, 'ch-a', 10 + i);
+        manifest.removeAccepted(row, null, 6_000 + i);
+      }
+      const lembradas = manifest.listAccepted(COMMUNITY);
+      assert.equal(lembradas.length, ACEITES_LEMBRADOS_POR_COMUNIDADE);
+      assert.equal(lembradas[0]!.op_id, 'lote-5');
+      assert.equal(lembradas.at(-1)!.op_id, `lote-${ACEITES_LEMBRADOS_POR_COMUNIDADE + 4}`);
+      assert.equal(lembradas.at(-1)!.message_id, null);
+
+      manifest.purgeCommunityData(COMMUNITY, []);
+      assert.deepEqual(manifest.listAccepted(COMMUNITY), [], 'esquecer a comunidade leva os aceites junto');
     } finally {
       manifest.close();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });

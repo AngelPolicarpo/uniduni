@@ -348,12 +348,15 @@ export class Outbox {
       if (item.state === 'dropped') continue;
       const observed = this.#observation.observedOp(item.op_id);
       if (observed !== null) {
-        this.#manifest.remove(item.local_seq);
-        this.metrics.removedByObservation++;
-        removed++;
         // DS-31 — o desfecho aceito é emitido AQUI, pela reconciliação, depois de
         // `messages.appended`; o `seq` exibido é o observado na réplica, nunca o do ACK.
         const alvo = this.#observation.resolveTarget?.(item) ?? null;
+        // §11.6 (emenda de 2026-12-01, B18) — sair da fila e lembrar o aceite são uma
+        // transação só: o evento abaixo pode não ter ninguém ouvindo (núcleo recém-subido),
+        // e é a lista que responde ao renderer cuja escrita ficou sem resposta.
+        this.#manifest.removeAccepted(item, alvo, now);
+        this.metrics.removedByObservation++;
+        removed++;
         if (alvo !== null) {
           this.#onOutcome({
             topic: 'message.accepted',

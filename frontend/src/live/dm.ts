@@ -219,11 +219,29 @@ export function assinarDm(): void {
 
 /* ─── Os comandos (§31.16.1) ──────────────────────────────────────────────── */
 
+/**
+ * §15.2 passo 5 (emenda de 2026-12-01, B18) — os dois códigos em que o comando pode ter sido
+ * executado sem a resposta chegar: o núcleo reiniciou com ele em voo, ou a resposta estourou o
+ * prazo e o núcleo seguiu processando (§15.1 r. 6). A conversa direta não tem fila nem
+ * `clientRef` (§31.10) para dizer o que aconteceu; quem diz é a conversa relida — o reinício
+ * a relê sozinho (§15.2 4d), e o evento do núcleo a relê no outro caso. Afirmar "não foi
+ * escrita" ali era mentir na metade das vezes, e convidar a mandar a mesma mensagem duas vezes.
+ */
+const DESFECHO_INCERTO: Readonly<Record<string, string>> = {
+  E_CORE_RESTARTED: "O núcleo reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
+  E_TIMEOUT: "A resposta demorou e não dá para saber se aconteceu. Confira na conversa antes de repetir.",
+};
+
 function avisar(erro: unknown, quando: string): void {
   const code = (erro as { code?: string })?.code;
   // §31.9 regra 4 — o teto de pendentes tem superfície própria; os demais viram toast.
   if (code === "E_LIMIT_EXCEEDED") {
     useDmStore.getState().setPendentesNoTeto(true);
+    return;
+  }
+  const incerto = code !== undefined ? DESFECHO_INCERTO[code] : undefined;
+  if (incerto !== undefined) {
+    useToastStore.getState().showToast(incerto, "warning");
     return;
   }
   useToastStore.getState().showToast(quando, "error");
@@ -324,8 +342,11 @@ export async function esquecerConversa(conversationId: string): Promise<void> {
 /**
  * §31.10 — **síncrono, com o registro já no log**. Não há `opId`, não há desfecho por
  * evento e não há o que retentar: ou a promessa resolve e a mensagem é final, ou ela
- * rejeita e nada foi escrito. Por isso o erro vira toast e não uma linha "falhou" na
- * conversa — uma linha assim seria um estado de outbox, e §31.11 não declara nenhum.
+ * rejeita e nada foi escrito — **exceto** quando a rejeição é a resposta perdida
+ * (`E_CORE_RESTARTED`, `E_TIMEOUT`), em que o registro pode estar no log e quem diz é a
+ * conversa relida (`DESFECHO_INCERTO`, B18). Por isso o erro vira toast e não uma linha
+ * "falhou" na conversa — uma linha assim seria um estado de outbox, e §31.11 não declara
+ * nenhum. O texto fica no compositor nos dois casos: apagá-lo perderia o que não foi escrito.
  */
 export async function enviarMensagem(
   conversationId: string,

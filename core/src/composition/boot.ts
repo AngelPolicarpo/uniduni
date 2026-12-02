@@ -3182,6 +3182,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         cid === undefined
           ? (deps.manifest.listCommunities() as Array<{ community_id: string }>).flatMap((r) => deps.manifest.all(r.community_id))
           : deps.manifest.all(cid),
+      // §11.2/§15.6 (emenda de 2026-12-01, B18) — os aceites lembrados, com o mesmo recorte.
+      outboxAccepted: (cid) =>
+        (cid === undefined
+          ? (deps.manifest.listCommunities() as Array<{ community_id: string }>).map((r) => r.community_id)
+          : [cid]
+        ).flatMap((c) => deps.manifest.listAccepted(c).map((r) => ({ ...r, community_id: c }))),
       comunidadesRows: () => deps.manifest.listCommunities() as Array<Record<string, unknown>>,
     }),
     // §15.4 preferências locais — escrita direta no LS (§6.15), sem host e sem fila;

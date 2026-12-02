@@ -310,6 +310,21 @@ export interface OutboxItem {
 export interface OutboxDto {
   items: OutboxItem[];
   counts: { queued: number; sending: number; failed: number };
+  /**
+   * §15.6 (emenda de 2026-12-01, B18) — os aceites que o núcleo lembra (`local_outbox_accepted`).
+   * É o que separa "já foi aceita" de "nunca entrou" para a escrita cuja resposta se perdeu.
+   */
+  accepted: OutboxAccepted[];
+}
+
+/** §15.6 (emenda de 2026-12-01, B18) — uma op desta instalação que saiu da fila por aceite. */
+export interface OutboxAccepted {
+  clientRef: string;
+  opId: string;
+  communityId: string;
+  /** A mensagem criada (envio) ou o alvo (editar, fixar, apagar, reagir, abrir thread). */
+  messageId?: string;
+  channelId?: string;
 }
 
 /**

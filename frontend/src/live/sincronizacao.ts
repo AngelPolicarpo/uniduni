@@ -50,7 +50,7 @@ import {
   guardarCameraLocal,
   guardarCameraRecebida,
 } from "./cameraStreams";
-import { useMessageStore } from "../store/messageStore";
+import { marcarLeituraDaFila, useMessageStore } from "../store/messageStore";
 import { useDownloadStore } from "../store/downloadStore";
 import { useModerationStore } from "../store/moderationStore";
 import { reenviarPreferencias, useSettingsStore } from "../store/settingsStore";
@@ -538,6 +538,9 @@ export async function sincronizarMensagens(communityId: string, channelId: strin
  */
 export async function sincronizarFila(communityId: string): Promise<void> {
   await comExclusao(`fila:${communityId}`, async () => {
+    // B18 — a marca vem ANTES da consulta: só a escrita que ficou em aberto antes dela pode
+    // ser julgada por esta resposta.
+    const lidaEm = marcarLeituraDaFila();
     const dto = await api.outbox(communityId).catch(() => null);
     if (dto === null) return;
     const store = useMessageStore.getState();
@@ -552,8 +555,10 @@ export async function sincronizarFila(communityId: string): Promise<void> {
     // observação na réplica.
     const vivas = new Set<string>();
     const desfeitas: Array<{ ref: string; motivo: string }> = [];
+    const opIds = new Map<string, string>();
     for (const item of dto.items) {
       if (item.clientRef === undefined) continue;
+      opIds.set(item.clientRef, item.opId);
       if (item.state === "dropped") desfeitas.push({ ref: item.clientRef, motivo: `descartada (${item.droppedReason ?? "sem motivo"})` });
       else vivas.add(item.clientRef);
     }
@@ -562,7 +567,9 @@ export async function sincronizarFila(communityId: string): Promise<void> {
         .filter((c) => c.communityId === communityId)
         .map((c) => c.id),
     );
-    store.reconciliarPelaFila({ vivas, desfeitas, canais });
+    // §15.2 passo 5 (emenda de 2026-12-01, B18) — `opIds` e `accepted` respondem pela escrita
+    // cuja resposta se perdeu: entrou, já foi aceita, ou nunca entrou.
+    store.reconciliarPelaFila({ vivas, desfeitas, canais, opIds, aceitas: dto.accepted, lidaEm });
   });
 }
 

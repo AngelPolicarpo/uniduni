@@ -38,6 +38,22 @@ export type OutboxRow = {
   readonly dropped_reason: DropReason | null;
 };
 
+/** §11.2 (emenda de 2026-12-01, B18) — uma linha de `local_outbox_accepted`. */
+export type OutboxAcceptedRow = {
+  readonly client_ref: string;
+  readonly op_id: string;
+  readonly message_id: string | null;
+  readonly channel_id: string | null;
+  readonly accepted_at: number;
+};
+
+/**
+ * §27.4 — quantos aceites `local_outbox_accepted` guarda por comunidade. Quem lê é a primeira
+ * `query.outbox` do renderer depois de um reinício, que vem logo depois do `hello`: o número só
+ * precisa passar das escritas aceitas nesse intervalo.
+ */
+export const ACEITES_LEMBRADOS_POR_COMUNIDADE = 100;
+
 export type EnqueueInput = {
   readonly opId: string;
   readonly communityId: string;
@@ -224,6 +240,20 @@ CREATE TABLE IF NOT EXISTS local_ack_mismatch (
   acked_seq INTEGER NOT NULL,
   detected_at INTEGER NOT NULL,
   PRIMARY KEY (community_id, op_id)
+);
+
+-- §11.2/§11.6 (emenda de 2026-12-01, B18) — o aceite de cada op desta instalação que tinha
+-- 'client_ref', gravado na MESMA transação que tira a linha de 'local_outbox'. Sem ele, a
+-- escrita cuja resposta se perdeu num reinício do núcleo tinha desfecho ambíguo: ausência da
+-- fila podia ser "aceita" ou "nunca entrou". Guarda as últimas ACEITES_LEMBRADOS_POR_COMUNIDADE.
+CREATE TABLE IF NOT EXISTS local_outbox_accepted (
+  community_id TEXT NOT NULL,
+  client_ref TEXT NOT NULL,
+  op_id TEXT NOT NULL,
+  message_id TEXT,
+  channel_id TEXT,
+  accepted_at INTEGER NOT NULL,
+  PRIMARY KEY (community_id, client_ref)
 );
 
 CREATE TABLE IF NOT EXISTS local_device_pref (
@@ -526,6 +556,43 @@ export class ManifestDb {
     this.#db.prepare('DELETE FROM local_outbox WHERE local_seq = ?').run(localSeq);
   }
 
+  /**
+   * §11.6 (emenda de 2026-12-01, B18) — a remoção por observação na réplica. Tira a linha da
+   * fila e, se ela tinha `client_ref`, grava o aceite em `local_outbox_accepted`, na MESMA
+   * transação: um crash entre as duas escritas deixaria a op fora da fila e fora da lista, e é
+   * essa ambiguidade que a lista existe para desfazer. Poda as mais antigas da comunidade.
+   */
+  removeAccepted(
+    row: Pick<OutboxRow, 'local_seq' | 'community_id' | 'client_ref' | 'op_id'>,
+    alvo: { readonly messageId: string; readonly channelId: string | null } | null,
+    at: number,
+  ): void {
+    const tx = this.#db.transaction(() => {
+      this.#db.prepare('DELETE FROM local_outbox WHERE local_seq = ?').run(row.local_seq);
+      if (row.client_ref === null) return;
+      this.#db
+        .prepare(
+          'INSERT OR REPLACE INTO local_outbox_accepted(community_id, client_ref, op_id, message_id, channel_id, accepted_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(row.community_id, row.client_ref, row.op_id, alvo?.messageId ?? null, alvo?.channelId ?? null, at);
+      this.#db
+        .prepare(
+          'DELETE FROM local_outbox_accepted WHERE community_id = ? AND rowid NOT IN (SELECT rowid FROM local_outbox_accepted WHERE community_id = ? ORDER BY rowid DESC LIMIT ?)',
+        )
+        .run(row.community_id, row.community_id, ACEITES_LEMBRADOS_POR_COMUNIDADE);
+    });
+    tx();
+  }
+
+  /** §15.6 `query.outbox` → `accepted` — os aceites lembrados da comunidade, do mais antigo ao mais novo. */
+  listAccepted(communityId: string): OutboxAcceptedRow[] {
+    return this.#db
+      .prepare(
+        'SELECT client_ref, op_id, message_id, channel_id, accepted_at FROM local_outbox_accepted WHERE community_id = ? ORDER BY rowid',
+      )
+      .all(communityId) as OutboxAcceptedRow[];
+  }
+
   metaGet(key: string): string | null {
     const row = this.#db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     return row?.value ?? null;
@@ -757,6 +824,7 @@ export class ManifestDb {
         'DELETE FROM local_community_pref WHERE community_id = ?',
         'DELETE FROM local_relay_consent WHERE community_id = ?',
         'DELETE FROM local_ack_mismatch WHERE community_id = ?',
+        'DELETE FROM local_outbox_accepted WHERE community_id = ?',
         'DELETE FROM local_participant_volume WHERE community_id = ?',
         'DELETE FROM member_blobs_core WHERE community_id = ?',
         'DELETE FROM invite_secrets WHERE community_id = ?',

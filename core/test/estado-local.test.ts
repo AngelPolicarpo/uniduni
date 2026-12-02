@@ -490,6 +490,52 @@ describe('§53 preferências locais — escrita no LS sem host e sem fila (§15.
       await r.close();
     }
   });
+
+  // B18 — §15.2 passo 5 e §15.6 (emenda de 2026-12-01). A resposta destes comandos é ignorada
+  // de propósito: é o renderer que perdeu a resposta num reinício e só tem o `clientRef`. A
+  // fila diz pendente; depois do aceite, `accepted` diz aceita e com que mensagem; o que
+  // nunca entrou não aparece em lugar nenhum.
+  it('B18 — query.outbox responde pelo clientRef: pendente, aceita (com a mensagem) ou nunca entrou', async () => {
+    const r = await rig('fila-aceites');
+    try {
+      const { communityId, defaultChannelId } = await r.comunidadeNova();
+      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'raiz', mentions: [] });
+      const raiz = r.ultimaMensagem(communityId, defaultChannelId).id;
+      await r.request('message.send', { communityId, channelId: defaultChannelId, content: 'perdi a resposta', mentions: [], clientRef: 'ref-envio' });
+      await r.request('message.react', { communityId, messageId: raiz, emoji: '👍', present: true, clientRef: 'ref-reacao' });
+
+      type Fila = {
+        items: Array<{ clientRef?: string; opId: string }>;
+        accepted: Array<{ clientRef: string; opId: string; communityId: string; messageId?: string; channelId?: string }>;
+      };
+      const antes = (await r.request('query.outbox', { communityId })).data as Fila;
+      assert.deepEqual(antes.items.map((i) => i.clientRef).sort(), ['ref-envio', 'ref-reacao']);
+      assert.deepEqual(antes.accepted.filter((a) => a.clientRef.startsWith('ref-')), []);
+      const opIds = new Map(antes.items.map((i) => [i.clientRef, i.opId]));
+
+      const c = r.runtime.get(communityId)!;
+      await c.outbox!.flush();
+      await r.espera(communityId);
+      c.outbox!.reconcile();
+
+      const depois = (await r.request('query.outbox', { communityId })).data as Fila;
+      assert.deepEqual(depois.items, []);
+      const porRef = new Map(depois.accepted.map((a) => [a.clientRef, a]));
+      const envio = porRef.get('ref-envio')!;
+      assert.equal(envio.opId, opIds.get('ref-envio'));
+      assert.equal(envio.messageId, r.ultimaMensagem(communityId, defaultChannelId).id, 'o aceite traz a mensagem projetada');
+      assert.equal(envio.channelId, defaultChannelId);
+      assert.equal(envio.communityId, communityId);
+      assert.equal(porRef.get('ref-reacao')!.messageId, raiz, 'na reação, a mensagem é o alvo');
+      assert.equal(porRef.has('ref-fantasma'), false, 'o que nunca entrou não está em lugar nenhum');
+
+      // Sem recorte, a mesma lista sai com a comunidade de cada item.
+      const tudo = (await r.request('query.outbox', {})).data as Fila;
+      assert.ok(tudo.accepted.some((a) => a.clientRef === 'ref-envio' && a.communityId === communityId));
+    } finally {
+      await r.close();
+    }
+  });
 });
 
 describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)', { timeout: 120_000 }, () => {

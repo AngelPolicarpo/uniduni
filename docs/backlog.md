@@ -3,7 +3,22 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-01: **B48** fechou, e era maior do que a linha dizia. A
+Não normativo. Atualizado em 2026-12-01: **B18** fechou, e a linha estava velha. O que §61.4
+deixou "a observar" — o override de reação que valia até o fim da sessão — tinha saído em
+`cd450b2`; o que sobrava era a escrita **em voo no instante do reinício**. O núcleo grava a op na
+fila antes de responder, e o renderer tratava o `E_CORE_RESTARTED` como recusa: a reação sumia
+com "Não foi possível reagir", era entregue depois, e todo mundo a via menos quem reagiu (o chip
+não voltava, porque o aceite chegava para um alvo esquecido); no envio, a bolha "falhou" e
+"Tentar novamente" sem `opId` mandava uma segunda mensagem. Reproduzido na store real com o erro
+que o cliente IPC produz. Agora a escrita fica **em aberto**, com o otimismo de pé, até a fila do
+núcleo novo dizer pelo `clientRef`: na fila (pendente), aceita, ou nunca entrou — só aí é falha.
+Para "aceita" ser distinguível de "nunca entrou", a reconciliação passou a lembrar o aceite em
+`local_outbox_accepted`, na mesma transação, e `query.outbox` o devolve em `accepted`. `E_TIMEOUT`
+segue a mesma regra. Consertados no caminho: a conversa direta dizia "A mensagem não foi escrita"
+e as escritas de estrutura diziam "Tente de novo" nesses dois códigos, quando a ação podia ter
+acontecido; e o apagar descartado que só a fila contava deixava a mensagem escondida para sempre.
+O L1 não mudou: não há reprojeção. Emendas em §11.2, §11.6, §15.2, §15.6 e §27.4; `frontend.md`
+§9 2.1. Antes dele, **B48** fechou, e era maior do que a linha dizia. A
 reprodução com host e dois membros reais sobre DHT local — host morto com `kill -9` no meio de
 uma chamada em modo fila, nada em voo, e de volta pelo mesmo disco — mostrou que não era a fila:
 os membros perdiam a sessão de voz **sem evento nenhum**, em qualquer modo de fala. Nada chegava
@@ -507,7 +522,6 @@ Sintomas com repro possível nesta máquina: o próximo passo é investigar, nã
 
 | # | Item | Referência |
 |---|---|---|
-| B18 | Chips de reação otimistas através de respawn de epoch | §61.4 |
 | B65 | `E_STORAGE_FULL` **durante o append do log** (não do blob) só está definido para a criação da comunidade (§11.1). Sem a cota de anexos (§122), encher o disco deixou de ser caso raro, e o append sem desfecho nomeado é a próxima parada silenciosa. Repro: `blob.stage` + `message.send` com o volume do `dataDir` quase cheio | §122.5, `historico/threat-model-seguranca.md` T-09 item 12, §11.1 |
 
 ### Qualidade

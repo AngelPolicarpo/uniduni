@@ -2682,6 +2682,25 @@ classificação da tabela é por domínio). Nenhuma outra op de não-mensagem en
 Índices: `idx_outbox_ready(community_id, state, next_attempt_at)`,
 `idx_outbox_channel(community_id, channel_id)`.
 
+**Emenda de 2026-12-01 (B18) — `local_outbox_accepted`, o aceite lembrado.** A remoção por
+observação (§11.6) apagava junto o `client_ref`, e com ele a única chave que a tela tem para
+a escrita cuja resposta se perdeu num reinício (§15.2, emenda B18). Fica, no mesmo
+`manifest.db`:
+
+| Coluna | Tipo | Notas |
+|---|---|---|
+| `community_id` | `TEXT NOT NULL` | Chave, com `client_ref` |
+| `client_ref` | `TEXT NOT NULL` | Só op com `client_ref` é lembrada: sem ele, ninguém do lado da tela procura por ela |
+| `op_id` | `TEXT NOT NULL` | — |
+| `message_id` | `TEXT` | A mensagem criada (envio) ou o alvo (editar, fixar, apagar, reagir, abrir thread); nulo para outros `kind`s |
+| `channel_id` | `TEXT` | — |
+| `accepted_at` | `INT NOT NULL` | Informativo |
+
+Guarda as `ACEITES_LEMBRADOS_POR_COMUNIDADE` (§27.4) mais recentes de cada comunidade; quem
+lê é a primeira `query.outbox` depois do `hello`, e o número só precisa passar das escritas
+aceitas nesse intervalo. Esquecer a comunidade (§18.4 passo 6) leva a tabela junto. É
+metadado local, como `local_outbox`: não viaja no log, e não muda o L1.
+
 ### 11.3 Máquina de estados da outbox (fecha `DR-24`)
 
 ```
@@ -2897,6 +2916,14 @@ Regras normativas que decorrem:
    otimismo de uma operação que a outbox ia reaplicar segundos depois — texto voltando ao
    antigo, aviso de erro, e a edição reaparecendo sozinha. Quem redesenha a linha nesse caso
    é o `outbox.changed` que acompanha a retentativa.
+5. **Emenda de 2026-12-01 (B18) — a remoção por observação lembra o aceite.** O ramo de
+   remoção acima tira a linha de `local_outbox` e, se ela tinha `client_ref`, grava
+   `{client_ref, op_id, message_id, channel_id}` em `local_outbox_accepted` (§11.2) **na
+   mesma transação** — um crash entre as duas escritas deixaria a op fora da fila e fora da
+   lista, que é exatamente a ambiguidade que a lista desfaz. A regra 4 vale para quem sabe
+   que a op entrou; para quem perdeu a resposta do comando, a ausência na fila só é aceite se
+   o `clientRef` estiver em `accepted` (§15.6), e é "nunca entrou" se não estiver (§15.2,
+   emenda B18).
 
 ### 11.7 Descarte com motivo nomeado
 
@@ -3842,6 +3869,45 @@ botão de sempre continua valendo. Câmera, tela e música nascem limpos como no
 manual — a voz é o que volta sozinha. A conversa direta (§31.15, `dm.callJoin`) não
 entra aqui: escopo de comunidade, par ainda em chamada do outro lado.
 
+**Emenda de 2026-12-01 (B18) — o passo 5 visto do renderer: a escrita em voo tem desfecho
+EM ABERTO.** O passo 5 diz o que o núcleo faz com a escrita perdida — nada, ela está na fila
+— e calava o que a tela faz com o `E_CORE_RESTARTED` que o passo 4a entrega por ela. O
+renderer o tratava como recusa, e as duas metades da conta estavam erradas: o comando grava a
+op na fila **antes** de responder, e a resposta morre se o processo cai nesse intervalo ou
+se chega depois do aviso do main (dois canais, sem ordem entre eles; o quadro da época velha é
+descartado por §15.1 r. 1). A reação sumia com "Não foi possível reagir", a op era entregue
+depois, e todo mundo via a reação menos quem reagiu; no envio, a bolha "falhou" oferecia
+"Tentar novamente" sem `opId`, que só pode ser **enviar de novo** — a comunidade recebia duas
+mensagens.
+
+A regra:
+
+1. Numa escrita de mensagem com fila (§15.4: `message.send/edit/delete/pin/react`,
+   `thread.create`), `E_CORE_RESTARTED` não é recusa nem aceite. O otimismo fica como está,
+   sem aviso, e a bolha segue "enviando".
+2. Quem decide é a **primeira leitura de `query.outbox` feita depois da falha**, pelo
+   `clientRef`: (a) presente na resposta ⇒ a op entrou; é uma escrita pendente comum, com o
+   `opId` dali, e o descarte também segue o caminho de sempre; (b) presente em `accepted`
+   (§15.6) ⇒ entrou e já foi aceita, com o `messageId` dali — é o `message.accepted` que não
+   chegou; (c) em nenhum dos dois ⇒ **nunca entrou**, e só então é falha nomeada, com o
+   otimismo desfeito. "Tentar novamente" em (a) é o reenvio do mesmo `opId` (§15.1 r. 7); em
+   (c) é enviar de novo, e agora isso está certo, porque não existe envelope.
+3. Uma leitura que **saiu antes** da falha não decide nada: a resposta dela não sabe do
+   comando. Antes do `hello` do núcleo novo não há leitura que responda (`E_NO_PORT`), e o
+   `hello` só sai no fim do boot (§3.3), então a leitura que decide é do núcleo novo.
+4. `E_TIMEOUT` numa dessas escritas segue a mesma regra: o núcleo continua processando
+   (§15.1 r. 6), e ele atende os pedidos na ordem de chegada, então a leitura feita depois do
+   prazo estourado já reflete o comando. O evento que chegar antes dela fecha o caso como
+   sempre fechou.
+5. Fora da fila não há `clientRef` que responda. A conversa direta (§31.10) e as escritas de
+   estrutura, cargo e comunidade (síncronas, A25) **não afirmam** falha nesses dois códigos:
+   o aviso diz que a resposta se perdeu e pede para conferir antes de repetir. A tela relida
+   — sozinha, no reinício (passo 4d); pelo evento, no prazo estourado — é quem diz.
+
+Sem (b), o caso (c) seria indecidível: a ausência na fila é aceite só para quem **sabe** que a
+op entrou (§11.6 regra 4), e quem perdeu a resposta não sabe. É por isso que §11.2 ganhou
+`local_outbox_accepted`.
+
 ### 15.3 Classes de autorização de comando (fecha `T-20`, `T-19`)
 
 | Classe | Quem pode | Comandos |
@@ -4326,7 +4392,7 @@ type CoreStatus = {
 | `query.bans` | `{communityId, cursor?, limit=25}` | `{ items: [{ target: UserRef, by: UserRef, at, reason? }], nextCursor?, hasMore }` — exige `view_audit_log` ou `ban_members` |
 | `query.timeouts` | `{communityId, cursor?, limit=25}` | `{ items: [{ target: UserRef, by: UserRef, at, until, reason?, expired: boolean }], nextCursor?, hasMore }` — exige `view_audit_log` ou `timeout_members`; `expired` é calculado contra o `hostTs` do último registro |
 | `query.search` | §23.1 | `{ messages: [{...MessageDto, channelId, channelName, snippet}], channels: [...], members: UserRef[], partial: boolean, partialReason?: 'host-offline'\|'catching-up'\|'stalled'\|'partial-interpretation' }` |
-| `query.outbox` | `{communityId?}` | `{ items: [{ opId, clientRef?, communityId, channelId?, channelName?, kind, kindLabel, state, attempts, enqueuedAt, nextAttemptAt, lastError?, droppedReason?, preview: { content?: string, emoji?: string, targetMessageId?: string } }], counts:{queued,sending,failed} }` — **`preview` é o que permite a UI redesenhar a fila ao reabrir** (fecha `F-16`). **Emenda de 2026-09-05:** `enqueuedAt` é o `created_at` do item em `local_outbox` (§11.2) — o instante em que a op foi enfileirada NESTA máquina. Sem ele o renderer não tinha carimbo honesto para a bolha redesenhada e inventava a época zero, com separador de data de 1970 na conversa. Não é `hostTs` nem substitui: enquanto a op não foi observada na réplica, o log não tem instante nenhum a dar |
+| `query.outbox` | `{communityId?}` | `{ items: [{ opId, clientRef?, communityId, channelId?, channelName?, kind, kindLabel, state, attempts, enqueuedAt, nextAttemptAt, lastError?, droppedReason?, preview: { content?: string, emoji?: string, targetMessageId?: string } }], counts:{queued,sending,failed} }` — **`preview` é o que permite a UI redesenhar a fila ao reabrir** (fecha `F-16`). **Emenda de 2026-09-05:** `enqueuedAt` é o `created_at` do item em `local_outbox` (§11.2) — o instante em que a op foi enfileirada NESTA máquina. Sem ele o renderer não tinha carimbo honesto para a bolha redesenhada e inventava a época zero, com separador de data de 1970 na conversa. Não é `hostTs` nem substitui: enquanto a op não foi observada na réplica, o log não tem instante nenhum a dar. **Emenda de 2026-12-01 (B18):** a resposta ganha `accepted: [{ clientRef, opId, communityId, messageId?, channelId? }]` — os aceites lembrados em `local_outbox_accepted` (§11.2), com o mesmo recorte de `communityId`. É o que separa "já foi aceita" de "nunca entrou" para a escrita cuja resposta se perdeu (§15.2, emenda B18); `messageId` é a mensagem criada no envio e o alvo nas demais |
 | `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[], integrity:[{communityId, ackMismatch, badSignature, badHostSignature}], invalidConfig:[{key, given, used, source}]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21. `integrity` traz só as comunidades com algo a mostrar: `ackMismatch` de §25.6/U-22 e as duas contagens de §24.5/L-18. Muda com o núcleo vivo, então a aba Rede relê a consulta ao abrir. **Emenda de 2026-12-01 (B82):** `invalidConfig` é o `config.invalid` de §27.2 — o que a configuração pediu fora da faixa ou ilegível, o que valeu e de onde veio; fixo desde o boot |
 | `query.hostStatus` | `{communityId}` | `{ status: HostStatus, lastSeenAt?, inactiveDays, replication: {state, lag}, attempt? }` — **emenda de 2026-08-23:** `lastSeenAt`/`inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum com o host (réplica que nunca o viu não tem dias para contar, e inventar zero seria mentir); `inactiveDays` é derivado na leitura do LS (§22.2 emendado); `attempt` só existe acima de zero |
 | `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04` |
@@ -7683,6 +7749,7 @@ tenha de passar por esta lista em vez de aparecer sem dono.
 | `PRAZO_DE_CONEXAO_MS` | 20 s | §17.3 — quanto a malha espera um par conectar (renderer) |
 | `PRAZO_EXTRA_COM_TURN_MS` | 45 s | §17.3 — a extensão única quando há relay em jogo (renderer) |
 | `REPETIR_OFERTA_MS` | 3 s | §17.3 — a repetição da oferta a um par que não responde (renderer) |
+| `ACEITES_LEMBRADOS_POR_COMUNIDADE` | 100 | §11.2 (emenda de 2026-12-01, B18) — quantos aceites `local_outbox_accepted` guarda por comunidade. Quem lê é a primeira `query.outbox` depois do `hello`; o número só precisa passar das escritas aceitas nesse intervalo |
 
 **Nomes de fora do Uniduni** — citados porque o comportamento deles importa aqui:
 `FILE_SHARE_DELETE` (Windows, §18.6) · `SQLITE_CORRUPT_VTAB` (SQLite, §10.3).

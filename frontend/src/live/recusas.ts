@@ -37,8 +37,12 @@ const FRASES: Record<string, string> = {
   E_RATE_LIMITED: "Ações demais em pouco tempo. Espere um instante.",
   E_VALIDATION: "Algum campo está fora do permitido.",
   E_NOT_FOUND: "Não encontrado.",
-  E_CORE_RESTARTED: "O núcleo reiniciou. Tente de novo.",
-  E_TIMEOUT: "A resposta demorou demais. Tente de novo.",
+  // §15.2 passo 5 / §15.1 r. 6 (emenda de 2026-12-01, B18) — a resposta se perdeu, não a
+  // ação: ela pode ter acontecido. "Tente de novo" convidava a repetir o que talvez já
+  // estivesse feito; a tela relida (o reinício relê sozinho, o evento relê no prazo
+  // estourado) é quem diz.
+  E_CORE_RESTARTED: "O núcleo reiniciou antes de responder. Confira se a mudança aconteceu antes de tentar de novo.",
+  E_TIMEOUT: "A resposta demorou demais. Confira se a mudança aconteceu antes de tentar de novo.",
   // §7.2 regra 5 — a comunidade tem registro de versão mais nova; escrever espera a atualização.
   E_VERSION_UNSUPPORTED: "Seu aplicativo está desatualizado para esta comunidade. Atualize para escrever aqui.",
 };

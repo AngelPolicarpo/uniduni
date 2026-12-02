@@ -239,6 +239,24 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
     expect(toast.showToast).toHaveBeenCalledWith("A mensagem não foi escrita", "error");
   });
 
+  // B18 — §15.2 passo 5 (emenda de 2026-12-01). O envio é síncrono com o log: se o núcleo
+  // reiniciou com ele em voo, a mensagem pode estar escrita. Dizer que não foi era convidar a
+  // mandá-la de novo. Verificado por mutação: tirar o ramo do desfecho incerto derruba o caso.
+  it("resposta perdida não é \"não foi escrita\": o aviso manda conferir antes de repetir", async () => {
+    api.dmSend.mockRejectedValue(Object.assign(new Error("x"), { code: "E_CORE_RESTARTED" }));
+    useDmStore.setState({
+      ativa: "c1",
+      porConversa: { c1: { mensagens: [], temMais: false, recarregando: false } },
+    });
+
+    expect(await enviarMensagem("c1", "oi")).toBe(false);
+    expect(toast.showToast).toHaveBeenCalledWith(
+      "O núcleo reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
+      "warning",
+    );
+    expect(toast.showToast).not.toHaveBeenCalledWith("A mensagem não foi escrita", "error");
+  });
+
   it("envio que resolve recarrega a conversa — a mensagem já está no log", async () => {
     api.dmSend.mockResolvedValue({ messageId: "m9", ordSum: 9 });
     api.dmMessages.mockResolvedValue({ messages: [msg("m9", 9)], hasMore: false, sync: "synced" });

@@ -21,7 +21,7 @@
 // ela. É confidencialidade **local** (L-10) — a réplica integral está no disco de quem
 // pergunta; o que a fronteira protege é a superfície, não o arquivo.
 
-import type { ManifestDb, OutboxRow } from '../l0/manifest/index.ts';
+import type { ManifestDb, OutboxAcceptedRow, OutboxRow } from '../l0/manifest/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
 import type { DecisionState } from '../l1/fold/index.ts';
 import { hierarchyTargetOf } from '../l1/fold/targets.ts';
@@ -156,6 +156,11 @@ export type QueryReadDeps = {
    * todas quando sem recorte. É o que `query.outbox` lê; o preview sai do envelope.
    */
   outboxRows?(communityId?: string): OutboxRow[];
+  /**
+   * §11.2/§15.6 (emenda de 2026-12-01, B18) — os aceites lembrados (`local_outbox_accepted`),
+   * com o mesmo recorte de `outboxRows`.
+   */
+  outboxAccepted?(communityId?: string): Array<OutboxAcceptedRow & { readonly community_id: string }>;
   /** Enumeração autoritativa de participação (§10.2 `communities`), na ordem bruta. */
   comunidadesRows?(): Array<Record<string, unknown>>;
   /** §25.5/U-21 — o que o shell declarou fora do default (ver `BootDeps.redeForaDoPadrao`). */
@@ -1229,7 +1234,17 @@ export function queryReadPorts(deps: QueryReadDeps) {
         else if (r.state === 'sending' || r.state === 'awaiting-confirmation') counts.sending += 1;
         else if (r.state === 'failed') counts.failed += 1;
       }
-      return { items, counts };
+      // §15.6 (emenda de 2026-12-01, B18) — o aceite que o evento pode não ter entregue. Sem
+      // isto, a escrita cuja resposta se perdeu num reinício do núcleo e que já saiu da fila
+      // era indistinguível da que nunca entrou nela.
+      const accepted = (deps.outboxAccepted?.(a.communityId) ?? []).map((r) => ({
+        clientRef: r.client_ref,
+        opId: r.op_id,
+        communityId: r.community_id,
+        ...(r.message_id !== null ? { messageId: r.message_id } : {}),
+        ...(r.channel_id !== null ? { channelId: r.channel_id } : {}),
+      }));
+      return { items, counts, accepted };
     },
 
     /**
