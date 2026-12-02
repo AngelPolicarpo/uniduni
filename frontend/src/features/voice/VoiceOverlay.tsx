@@ -49,6 +49,7 @@ export function VoiceOverlay() {
   // §16.4 (emenda de 2026-08-28) — a fila de karaokê e suas ações.
   const fila = useVoiceStore((state) => state.fila);
   const motivoDaFila = useVoiceStore((state) => state.motivoDaFila);
+  const avisoDaFila = useVoiceStore((state) => state.avisoDaFila);
   const entrarNaFila = useVoiceStore((state) => state.entrarNaFila);
   const sairDaFila = useVoiceStore((state) => state.sairDaFila);
   const moderarFila = useVoiceStore((state) => state.moderarFila);
@@ -101,7 +102,8 @@ export function VoiceOverlay() {
 
   const local = participants.find((p) => p.identityId === localId);
   const sharing = Boolean(local?.sharingScreen);
-  const connecting = stage === "connecting";
+  // Reconectando (B48) desenha como conectando: a grade é só quem está voltando.
+  const connecting = stage === "connecting" || stage === "reconnecting";
 
   // §9, 2.3 — um peer que não conecta comigo mas conecta com os outros: a
   // chamada segue, e a interface diz de quem se trata em vez de deixar a
@@ -283,6 +285,7 @@ export function VoiceOverlay() {
         <FilaKaraokê
           fila={fila}
           motivo={motivoDaFila}
+          aviso={avisoDaFila}
           communityId={communityId}
           localId={localId}
           podeModerar={podeModerarFila}

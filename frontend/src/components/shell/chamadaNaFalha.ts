@@ -43,7 +43,8 @@ export function chamadaNaFalha(voz: Voz, dm: Dm): ChamadaNaFalha | null {
   if (dm.estado === "chamando" || dm.estado === "na-chamada") {
     return { origem: "conversa", mudo: dm.mudo, camera: dm.cameraLigada, tela: dm.telaLigada };
   }
-  if (voz.channelId === null || voz.stage === "failed") return null;
+  // Reconectando (B48): a malha fechou e nada desta máquina está capturado até a volta.
+  if (voz.channelId === null || voz.stage === "failed" || voz.stage === "reconnecting") return null;
   const eu = voz.localId?.toLowerCase();
   const local = voz.participants.find((p) => p.identityId.toLowerCase() === eu);
   return {

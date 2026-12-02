@@ -156,6 +156,12 @@ export interface MediaDispatcher {
   queueLeave(a: { channelId: string }): Promise<QueueAck>;
   queueModerate(a: QueueModerateArgs): Promise<QueueAck>;
   /**
+   * §17.4 (emenda de 2026-12-01, B48) — o canal de §16.1 com o host caiu. Só existe em modo
+   * membro: a sessão de voz é do host, e o host a desfaz quando a conexão cai (`dropPeer`);
+   * quem fica precisa saber no mesmo instante, e não no próximo método que por acaso falhe.
+   */
+  hostChannelDown?(): void;
+  /**
    * §16.3 `voice.queueChanged` — ingere o instantâneo da fila para `query.voiceQueue`
    * (§15.6) reconstruir. Em modo host é no-op: o estado vivo é local.
    */
@@ -647,8 +653,9 @@ function decodeBody(body: Uint8Array): Record<string, unknown> {
 /**
  * Dispatcher de quem **não** hospeda: cada superfície de §15.4 vira o método de §16.2 que a
  * tabela nomeia, e a decisão continua sendo do host. A sessão de voz corrente é o estado
- * client-side que §29.2 pedia: nasce no `voiceJoin`, morre no `voiceLeave` e em qualquer
- * `E_SESSION_GONE` — inclusive o que chega de um `voice.revoked` do host (§17.4).
+ * client-side que §29.2 pedia: nasce no `voiceJoin`, morre no `voiceLeave`, no
+ * `voice.revoked` do host (§17.4) e quando o host a perde sem revogar — queda do canal,
+ * silêncio, ou `E_SESSION_GONE` sobre ela (emenda de 2026-12-01, B48; ver `perderSessao`).
  */
 export function remoteMediaDispatcher(
   port: RpcCallPort,
@@ -692,29 +699,62 @@ export function remoteMediaDispatcher(
   const mint = opts.mintToken ?? (() => crypto.randomBytes(32).toString('hex'));
   const onSessionLost = opts.onSessionLost ?? (() => {});
 
-  async function call(method: string, arg: Record<string, unknown>): Promise<Record<string, unknown> | MediaFail> {
+  /**
+   * §17.4 (emenda de 2026-12-01, B48) — a sessão de voz deste nó deixou de existir no host
+   * sem que revogação nenhuma o dissesse. Três caminhos levam aqui: o canal de §16.1 caiu
+   * (`hostChannelDown`), um método voltou `E_HOST_UNAVAILABLE`, ou o host respondeu
+   * `E_SESSION_GONE` sobre a sessão de voz que este nó ainda tinha por viva.
+   *
+   * O terceiro era silencioso, porque se supunha que a revogação já o tivesse anunciado. Não
+   * tem como: a revogação viaja no MESMO cabo ordenado que a resposta, e quando ela chega
+   * primeiro `forgetSession` já zerou a sessão — `tinhaSessao` é falso e nada se repete. Se
+   * a sessão ainda está aqui, nenhuma revogação veio, e quem responde é um host que nunca a
+   * conheceu (reiniciou) ou que a desfez enquanto este nó estava sem cabo. Medido em B48:
+   * host morto com `kill -9` e de volta pelo mesmo disco, e os membros ficavam na chamada
+   * da tela, com toda ação respondida em silêncio por `E_SESSION_GONE`.
+   *
+   * Anunciar uma vez, e só com chamada para perder: o estado zera ANTES do aviso, então a
+   * resposta de um pedido que estava em voo encontra `sessionId === null` e não repete.
+   */
+  function perderSessao(): void {
+    const tinhaSessao = sessionId !== null;
+    sessionId = null;
+    capture = null;
+    // §17.5 — o token do Modo Música é da SESSÃO de voz, como o de tela. Ele ficava de
+    // fora de toda limpeza (aqui, no `forgetSession` e no `voiceLeave`), e sobrevivia à
+    // revogação e à queda do host: dentro da TTL, `capture.authorize{music}` seguia
+    // concedendo a captura de áudio do sistema sem chamada nenhuma para transmiti-la.
+    musica = null;
+    seguranca = null;
+    pares = [];
+    filasConhecidas.clear();
+    if (tinhaSessao) onSessionLost('host-unavailable');
+  }
+
+  /**
+   * `daSessaoDeVoz` diz se o `E_SESSION_GONE` DESTE método fala da sessão de voz deste nó.
+   * Não é o caso de todos: os métodos de tela respondem `E_SESSION_GONE` sobre a sessão de
+   * TELA (`shareJoin` numa transmissão que acabou, `shareReport` em voo quando o
+   * apresentador parou), e `voiceMute` o responde quando o ALVO saiu da chamada. Até
+   * 2026-12-01 qualquer `E_SESSION_GONE` zerava a sessão de voz local, e quem clicava em
+   * "assistir" no instante em que a transmissão acabava saía da chamada no núcleo sem saber
+   * — o renderer seguia nela, e todo comando seguinte morria no `sessionId === null` daqui.
+   */
+  async function call(
+    method: string,
+    arg: Record<string, unknown>,
+    daSessaoDeVoz = false,
+  ): Promise<Record<string, unknown> | MediaFail> {
     const r = await port.call(method, encodeBody(arg));
     if (!r.ok) {
-      // O host disse que a sessão acabou (ou sumiu): o estado local não pode sobreviver a isso.
-      if (r.code === 'E_SESSION_GONE' || r.code === 'E_HOST_UNAVAILABLE') {
-        const tinhaSessao = sessionId !== null;
-        sessionId = null;
-        capture = null;
-        // §17.5 — o token do Modo Música é da SESSÃO de voz, como o de tela. Ele ficava de
-        // fora de toda limpeza (aqui, no `forgetSession` e no `voiceLeave`), e sobrevivia à
-        // revogação e à queda do host: dentro da TTL, `capture.authorize{music}` seguia
-        // concedendo a captura de áudio do sistema sem chamada nenhuma para transmiti-la.
-        musica = null;
-        seguranca = null;
-        pares = [];
-        filasConhecidas.clear();
-        // Só o silêncio do host precisa ser anunciado, e só se havia chamada para perder.
-        if (tinhaSessao && r.code === 'E_HOST_UNAVAILABLE') onSessionLost('host-unavailable');
-      }
+      if (r.code === 'E_HOST_UNAVAILABLE' || (r.code === 'E_SESSION_GONE' && daSessaoDeVoz)) perderSessao();
       return { ok: false, code: r.code };
     }
     return decodeBody(r.body);
   }
+
+  /** O `channelId` é o da chamada corrente — só então o `E_SESSION_GONE` da fila é dela. */
+  const daChamada = (channelId: string): boolean => seguranca !== null && seguranca.channelId === channelId;
 
   const failed = (v: Record<string, unknown> | MediaFail): v is MediaFail => v['ok'] === false;
 
@@ -730,6 +770,10 @@ export function remoteMediaDispatcher(
       filasConhecidas.clear();
     },
 
+    hostChannelDown() {
+      perderSessao();
+    },
+
     async voiceJoin({ channelId }) {
       const r = await call('voiceJoin', { channelId });
       if (failed(r)) return r;
@@ -743,19 +787,25 @@ export function remoteMediaDispatcher(
     async voiceLeave(arg?: { sessionId?: string }) {
       if (sessionId === null) return { ok: true }; // mesmo no-op nomeado do modo host
       if (arg?.sessionId !== undefined && arg.sessionId !== sessionId) return { ok: true };
-      const r = await call('voiceLeave', { sessionId });
+      // O estado local sai ANTES do pedido: quem sai não perde a chamada, deixa-a. Com o host
+      // mudo, o `E_HOST_UNAVAILABLE` da resposta anunciaria `voice.failed` a quem acabou de
+      // clicar em "sair" — e a tela, que já voltou ao repouso, entraria em "Reconectando".
+      const saindo = sessionId;
       sessionId = null;
       seguranca = null;
+      pares = [];
+      filasConhecidas.clear();
       // Sair da chamada leva os dois tokens de captura junto: sem sessão não há audiência,
       // e §17.4 é explícita — "sem sessão não existe token".
       capture = null;
       musica = null;
+      const r = await call('voiceLeave', { sessionId: saindo });
       return failed(r) ? r : { ok: true };
     },
 
     async voiceSetSelf(patch) {
       if (sessionId === null) return { ok: false, code: 'E_SESSION_GONE' };
-      const r = await call('voiceState', { ...patch });
+      const r = await call('voiceState', { ...patch }, true);
       return failed(r) ? r : { ok: true };
     },
 
@@ -769,13 +819,17 @@ export function remoteMediaDispatcher(
 
     async voiceSignal(a) {
       if (sessionId === null) return { ok: false, code: 'E_SESSION_GONE' };
-      const r = await call('voiceSignal', {
-        sessionId,
-        toPeerKey: a.peerKey,
-        ticketId: a.ticketId,
-        ...(a.sdp !== undefined ? { sdp: a.sdp } : {}),
-        ...(a.ice !== undefined ? { ice: a.ice } : {}),
-      });
+      const r = await call(
+        'voiceSignal',
+        {
+          sessionId,
+          toPeerKey: a.peerKey,
+          ticketId: a.ticketId,
+          ...(a.sdp !== undefined ? { sdp: a.sdp } : {}),
+          ...(a.ice !== undefined ? { ice: a.ice } : {}),
+        },
+        true,
+      );
       return failed(r) ? r : { ok: true };
     },
 
@@ -814,14 +868,24 @@ export function remoteMediaDispatcher(
     async refreshSession() {
       if (sessionId === null || seguranca === null) return { ok: false as const, code: 'E_SESSION_GONE' };
       // O mesmo `voiceJoin` idempotente de §21.2: devolve a sessão existente com tickets e
-      // credencial TURN frescos. O `call` já derruba o estado local em `E_SESSION_GONE`/
-      // `E_HOST_UNAVAILABLE`, que é o desfecho certo para sessão que acabou de morrer.
+      // credencial TURN frescos. O `call` já derruba o estado local em `E_HOST_UNAVAILABLE`,
+      // que é o desfecho certo para sessão que acabou de morrer.
+      const anterior = sessionId;
       const r = await call('voiceJoin', { channelId: seguranca.channelId });
       if (failed(r)) return r;
       const joined = mediaWire.decodeVoiceJoin(r);
       sessionId = joined.sessionId;
       pares = joined.roster.map((p) => p.keyHex);
       seguranca = { sessionId: joined.sessionId, channelId: joined.channelId, tickets: joined.tickets };
+      if (joined.sessionId !== anterior) {
+        // §17.4 (emenda de 2026-12-01, B48) — o `voiceJoin` "idempotente" só devolve a MESMA
+        // sessão a quem o host ainda conhece. Sessão nova aqui é a velha perdida: o host a
+        // esqueceu e acabou de criar outra. A malha do renderer é da velha e não serve à
+        // nova, então a troca não pode ser silenciosa — mas a sessão nova fica: é ela que o
+        // `voice.join` da reentrada vai encontrar, e é com ela que um `voice.leave` sai.
+        onSessionLost('host-unavailable');
+        return { ok: false as const, code: 'E_SESSION_GONE' };
+      }
       return { ok: true as const, sessionId: joined.sessionId, iceServers: joined.iceServers };
     },
 
@@ -832,7 +896,9 @@ export function remoteMediaDispatcher(
     },
 
     async shareStart({ channelId, quality }) {
-      const r = await call('shareStart', { channelId, ...(quality !== undefined ? { quality } : {}) });
+      // O `E_SESSION_GONE` de `shareStart` é "quem apresenta não está na chamada deste canal"
+      // — sobre o canal da chamada corrente, é a sessão de voz que se perdeu.
+      const r = await call('shareStart', { channelId, ...(quality !== undefined ? { quality } : {}) }, daChamada(channelId));
       if (failed(r)) return r;
       const started = String(r['sessionId'] ?? '');
       // §17.4 emendado: o host autorizou a sessão; o token de captura nasce AQUI, porque é
@@ -853,7 +919,11 @@ export function remoteMediaDispatcher(
       // §16.2 `shareQuality` (emenda de 2026-08-22). O efeito mensurável é do apresentador,
       // que aprende o perfil pelo `quality` de `share.health` (§15.5, §17.5).
       const r = await call('shareQuality', { sessionId: a.sessionId, quality: a.quality });
-      if (failed(r)) return r;
+      if (failed(r)) {
+        // A transmissão acabou no host: o token de captura dela morre aqui, não a chamada.
+        if (r.code === 'E_SESSION_GONE' && capture?.sessionId === a.sessionId) capture = null;
+        return r;
+      }
       return { ok: true, applied: r['applied'] === true };
     },
 
@@ -872,24 +942,32 @@ export function remoteMediaDispatcher(
       // que guarda o perfil pedido por cada espectador — o apresentador membro mede e
       // manda, e recebe de volta o veredito por `share.health` (§16.3).
       const r = await call('shareReport', { sessionId: a.sessionId, samples: a.samples });
-      return failed(r) ? r : { ok: true };
+      if (failed(r)) {
+        if (r.code === 'E_SESSION_GONE' && capture?.sessionId === a.sessionId) capture = null;
+        return r;
+      }
+      return { ok: true };
     },
 
     async queueJoin({ channelId }) {
       if (sessionId === null) return { ok: false, code: 'E_SESSION_GONE' };
-      const r = await call('voiceQueueJoin', { channelId });
+      const r = await call('voiceQueueJoin', { channelId }, daChamada(channelId));
       return failed(r) ? r : { ok: true };
     },
 
     async queueLeave({ channelId }) {
       if (sessionId === null) return { ok: false, code: 'E_SESSION_GONE' };
-      const r = await call('voiceQueueLeave', { channelId });
+      const r = await call('voiceQueueLeave', { channelId }, daChamada(channelId));
       return failed(r) ? r : { ok: true };
     },
 
     async queueModerate(a) {
       if (sessionId === null) return { ok: false, code: 'E_SESSION_GONE' };
-      const r = await call('voiceQueueModerate', { channelId: a.channelId, action: a.action, ...(a.targetKey !== undefined ? { targetKey: a.targetKey } : {}), ...(a.seconds !== undefined ? { seconds: a.seconds } : {}) });
+      const r = await call(
+        'voiceQueueModerate',
+        { channelId: a.channelId, action: a.action, ...(a.targetKey !== undefined ? { targetKey: a.targetKey } : {}), ...(a.seconds !== undefined ? { seconds: a.seconds } : {}) },
+        daChamada(a.channelId),
+      );
       return failed(r) ? r : { ok: true };
     },
 

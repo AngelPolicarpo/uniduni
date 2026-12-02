@@ -21,6 +21,8 @@ interface FilaEstadoUI {
 interface FilaKaraokêProps {
   fila: FilaEstadoUI | null;
   motivo: string | null;
+  /** §16.4 (emenda de 2026-12-01, B48) — o lugar que se perdeu com a queda da chamada. */
+  aviso?: string | null;
   communityId: string;
   localId: string;
   podeModerar: boolean;
@@ -82,6 +84,7 @@ function AcaoDeFila({
 export function FilaKaraokê({
   fila,
   motivo,
+  aviso = null,
   communityId,
   localId,
   podeModerar,
@@ -136,6 +139,13 @@ export function FilaKaraokê({
       {motivo !== null && (
         <p role="alert" className="mt-1 text-meta text-feedback-danger">
           {motivo}
+        </p>
+      )}
+
+      {/* Não é erro de ninguém aqui — é o que a queda levou. Tom de aviso, não de perigo. */}
+      {aviso !== null && motivo === null && (
+        <p role="status" className="mt-1 text-meta text-feedback-warning">
+          {aviso}
         </p>
       )}
 

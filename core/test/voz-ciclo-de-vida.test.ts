@@ -290,11 +290,16 @@ describe('§86.10 os quatro que ficaram abertos em §86.9 (B33–B36)', { timeou
     await dispatcher.voiceSetSelf({ muted: false });
     assert.deepEqual(perdidas, ['host-unavailable']);
 
-    // E `E_SESSION_GONE` NÃO passa por aqui: o host respondeu, e esse caminho já tem sinal
-    // próprio (`voice.revoked`). Avisar duas vezes faria a UI competir consigo mesma.
+    // ~~E `E_SESSION_GONE` NÃO passa por aqui: o host respondeu, e esse caminho já tem sinal
+    // próprio (`voice.revoked`).~~ **Emenda de 2026-12-01 (B48):** passa, quando a sessão
+    // ainda está aqui — então nenhuma revogação veio, e o host que respondeu reiniciou ou a
+    // desfez com o cabo caído (medido: a chamada ficava de pé na tela, muda, sem aviso). O
+    // que não se repete é o aviso da revogação: ela chega antes pelo mesmo cabo ordenado e
+    // `forgetSession` já zerou a sessão — esse caso está em `voz-sessao-perdida.test.ts`.
     assert.equal((await dispatcher.voiceJoin({ communityId: 'c', channelId: 'ch' })).ok, true);
     codigo = 'E_SESSION_GONE';
     await dispatcher.voiceSetSelf({ muted: true });
-    assert.deepEqual(perdidas, ['host-unavailable']);
+    assert.deepEqual(perdidas, ['host-unavailable', 'host-unavailable']);
+    assert.equal(dispatcher.currentSessionId(), null);
   });
 });

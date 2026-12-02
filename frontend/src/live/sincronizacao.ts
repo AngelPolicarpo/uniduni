@@ -736,14 +736,33 @@ function configurarEscritaDeMensagem(): void {
  * manual (nascem limpos) — a voz é o que volta sozinha.
  */
 export function reentrarVozSePreciso(motivo: MotivoResync): void {
-  if (motivo.tipo !== "epoch") return;
   const voz = useVoiceStore.getState();
+  // §17.4 (emenda de 2026-12-01, B48) — a chamada que espera o host voltar não tem ninguém
+  // dentro para derrubar: qualquer resync é ocasião de tentar, e é também a rede de
+  // segurança do `host.statusChanged` perdido numa janela estourada (`stale`).
+  if (voz.stage === "reconnecting") {
+    voz.voltarAChamada();
+    return;
+  }
+  if (motivo.tipo !== "epoch") return;
   if (voz.channelId === null || voz.communityId === null || voz.localId === null) return;
   // Chamada encerrada PELO HOST não volta sozinha. Os três ids continuam preenchidos ali de
   // propósito — é deles que o banner de §9, 2.3 tira o "por quê" —, e olhar só para eles
   // fazia um `epoch` posterior apagar o banner e tentar `voice.join` num canal morto.
   if (voz.terminadaPeloHost) return;
   voz.retryJoin();
+}
+
+/**
+ * §17.4 (emenda de 2026-12-01, B48) — `host.statusChanged` com `online` para a comunidade da
+ * chamada que está em "Reconectando": tenta voltar. Qualquer outro estado não muda nada — a
+ * chamada continua esperando, sem prazo inventado, até a pessoa sair ou o host voltar.
+ */
+export function voltarSeOHostVoltou(dado: { communityId?: string; status?: string }): void {
+  if (dado.status !== "online") return;
+  const voz = useVoiceStore.getState();
+  if (voz.stage !== "reconnecting" || voz.communityId !== dado.communityId) return;
+  voz.voltarAChamada();
 }
 
 /**
@@ -1576,10 +1595,20 @@ function configurarVoz(): void {
     if (dado.sessionId !== undefined && malha.sessionId !== dado.sessionId) return;
     if (dado.sessionId !== undefined && malha.entrando) return;
     const razao = dado.reason;
+    // §17.4 (emenda de 2026-12-01, B48) — o host perdeu a sessão (o canal com ele caiu, ou
+    // ele reiniciou): a chamada não acaba, espera para voltar sozinha — a mesma decisão de
+    // B43 para o núcleo local. O store fecha a malha e faz a primeira tentativa na hora.
+    if (razao === "host-unavailable" && useVoiceStore.getState().perdeuOHost()) {
+      console.log("[voz] o host perdeu a sessão da chamada — reconectando");
+      return;
+    }
     console.log("[voz] chamada encerrada pelo host:", razao ?? "sem motivo");
     encerrarMalha();
     useVoiceStore.getState().encerradaPeloHost(motivoDaChamada(razao));
   });
+
+  // §17.4 (emenda de 2026-12-01, B48) — o host voltou: é a vez da chamada que espera por ele.
+  cliente.subscribe("host.statusChanged", (d) => voltarSeOHostVoltou(d as { communityId?: string; status?: string }));
 
   // §15.5 `relay.consentRequested` — requisição de consentimento voluntário de relay (§17.7).
   cliente.subscribe("relay.consentRequested", (d) => {

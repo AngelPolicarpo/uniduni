@@ -28,7 +28,13 @@ import { motivoDoErroDeMicrofone } from "../live/voz";
 
 /* ─── Tipos ──────────────────────────────────────────────────────── */
 
-export type VoiceStage = "connecting" | "connected" | "failed";
+/**
+ * `reconnecting` — §17.4 (emenda de 2026-12-01, B48): o host perdeu a sessão desta chamada
+ * (o canal com ele caiu, ou ele reiniciou) e a chamada espera para voltar sozinha. Não é
+ * `failed`: nada falhou de quem está aqui, e a volta não pede clique. Não é `connecting`:
+ * não há com quem conectar enquanto o host não volta.
+ */
+export type VoiceStage = "connecting" | "connected" | "failed" | "reconnecting";
 
 /** O que o store precisa da malha — nada de WebRTC atravessa esta fronteira. */
 export interface PortaDeMalha {
@@ -129,6 +135,42 @@ export interface PortaDeFila {
 }
 
 let portaDeFila: PortaDeFila | null = null;
+
+/**
+ * §17.4 (emenda de 2026-12-01, B48) — a volta da chamada depois de o host perder a sessão.
+ * `geracaoDaVolta` invalida a tentativa em voo quando a chamada muda de dono (entrar em outro
+ * canal, sair, nova perda); `voltaPedidaDeNovo` guarda o "o host voltou" que chega enquanto
+ * uma tentativa ainda está a caminho, para que a falha dela não deixe a chamada parada.
+ */
+let geracaoDaVolta = 0;
+let voltaEmCurso = false;
+let voltaPedidaDeNovo = false;
+
+function esquecerVolta(): void {
+  geracaoDaVolta++;
+  voltaEmCurso = false;
+  voltaPedidaDeNovo = false;
+}
+
+/** O host só pode ainda não ter voltado: a chamada continua esperando. */
+function falhaPassageira(e: unknown): boolean {
+  const codigo = codigoDoErro(e);
+  return codigo === "E_HOST_UNAVAILABLE" || codigo === "E_TIMEOUT";
+}
+
+/** §16.4 — o que a fila diz a quem tinha lugar nela e o perdeu com a queda (B48). */
+export const AVISO_DE_LUGAR_PERDIDO =
+  "Você perdeu o seu lugar na fila quando a chamada caiu. Entre de novo para pedir a vez.";
+
+/** Esta instalação estava na fila — com a vez ou esperando. */
+function estouNaFila(
+  fila: { items: ReadonlyArray<{ keyHex: string }>; turn: { keyHex: string } | null } | null,
+  localId: string | null,
+): boolean {
+  if (fila === null || localId === null) return false;
+  const eu = localId.toLowerCase();
+  return fila.turn?.keyHex.toLowerCase() === eu || fila.items.some((i) => i.keyHex.toLowerCase() === eu);
+}
 
 /**
  * A preferência de §8, 1.1 precisa virar efeito ao entrar, não só ícone: sem isto,
@@ -318,6 +360,19 @@ interface VoiceState {
   /** §16.4 — por que a entrada na fila foi recusada, em português (§20.1). */
   motivoDaFila: string | null;
   /**
+   * §16.4 (emenda de 2026-12-01, B48) — esta instalação tinha lugar na fila e o perdeu quando a
+   * chamada caiu. A fila é efêmera: morre com o host, e quem cai da chamada sai dela. Sem esta
+   * frase, quem estava com a vez voltava mudo, sem vez e sem saber por quê — o "todos mudos
+   * sem evento nomeado" de B48. Sai quando a pessoa volta para a fila ou deixa a chamada.
+   */
+  avisoDaFila: string | null;
+  /**
+   * Havia lugar na fila quando a chamada caiu ou foi refeita, e a fila de depois ainda não
+   * chegou. É a fila REAL que decide o aviso: refazer a chamada contra um host que manteve a
+   * sessão devolve o lugar, e aí não houve perda nenhuma a anunciar.
+   */
+  lugarNaFilaAntes: boolean;
+  /**
    * §17.4 — a chamada foi encerrada PELO HOST e o banner explicativo está de pé. Distingue
    * o "failed com motivo" do host do "failed" de uma entrada que não deu certo: só o
    * segundo pode voltar sozinho num resync de epoch (B43).
@@ -374,6 +429,19 @@ interface VoiceState {
   falhouAoConectar: (motivo: string) => void;
   join: (channel: Channel, localId: string) => void;
   retryJoin: () => void;
+  /**
+   * §17.4 (emenda de 2026-12-01, B48) — `voice.failed{host-unavailable}`: o host perdeu a
+   * sessão desta chamada. Em vez de encerrá-la, a chamada passa a `reconnecting` e tenta
+   * voltar na hora. Devolve `false` quando não há chamada a reconectar — fora de chamada, ou
+   * já encerrada pelo host com motivo —, e aí quem chamou segue o encerramento de sempre.
+   */
+  perdeuOHost: () => boolean;
+  /**
+   * Uma tentativa de volta, se a chamada está em `reconnecting`. Falha passageira (o host
+   * ainda não voltou) mantém a espera; recusa nomeada (canal apagado, sem permissão) vira
+   * `failed` com o motivo. Quem chama de novo é o `host.statusChanged` de "online".
+   */
+  voltarAChamada: () => void;
   leave: () => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
@@ -605,6 +673,8 @@ const IDLE = {
     turn: { keyHex: string; endsAt: number } | null;
   } | null,
   motivoDaFila: null as string | null,
+  avisoDaFila: null as string | null,
+  lugarNaFilaAntes: false,
   /**
    * §17.4 — a chamada acabou porque o HOST a encerrou (canal apagado, comunidade
    * encerrada). Fica ligada junto com o banner explicativo, que preserva `channelId`/
@@ -729,6 +799,8 @@ export const useVoiceStore = create<VoiceState>()(
           },
         ];
 
+        // Entrar em outra chamada (ou na mesma, pelo clique) encerra a espera pela volta.
+        esquecerVolta();
         set({
           channelId: channel.id,
           communityId: channel.communityId,
@@ -751,6 +823,8 @@ export const useVoiceStore = create<VoiceState>()(
           musicaErro: null,
           fila: null,
           motivoDaFila: null,
+          avisoDaFila: null,
+          lugarNaFilaAntes: false,
           cameraSeq: 0,
           telaSeq: 0,
           consentRequest: null,
@@ -805,6 +879,12 @@ export const useVoiceStore = create<VoiceState>()(
           capturaDaTela: CAPTURA_LIVRE,
           cameraSeq: state.cameraSeq + 1,
           telaSeq: state.telaSeq + 1,
+          // §16.4 (B48) — a fila desenhada era a da sessão antiga. Ela some até a reconsulta
+          // da entrada trazer a de agora, e é essa que decide se o lugar se perdeu.
+          fila: null,
+          motivoDaFila: null,
+          avisoDaFila: null,
+          lugarNaFilaAntes: state.lugarNaFilaAntes || estouNaFila(state.fila, state.localId),
           // **O roster ANTIGO não sobrevive à sessão antiga.** O `map` que estava aqui só
           // corrigia as flags do participante local e mantinha todos os outros — pessoas de
           // uma sessão que o host já esqueceu, desenhadas como se estivessem na chamada. O
@@ -832,7 +912,79 @@ export const useVoiceStore = create<VoiceState>()(
         // sessão que acabou. Sem porta de malha (teste, Storybook) nada mais pararia.
         void portaDeTela?.parar().catch(() => undefined);
         void portaDeMalha?.sair().catch(() => undefined);
+        esquecerVolta();
         set({ ...IDLE });
+      },
+
+      perdeuOHost: () => {
+        const st = get();
+        if (st.channelId === null || st.communityId === null || st.localId === null) return false;
+        if (st.terminadaPeloHost) return false;
+        esquecerVolta();
+        // A mídia local morre com a sessão (§17.5 item 1): a malha fecha, e câmera, tela e
+        // música nascem desligadas na volta, como em toda reentrada (item 3).
+        limparTodosTimeoutsDeTela();
+        void portaDeCamera?.desligar().catch(() => undefined);
+        void portaDeTela?.parar().catch(() => undefined);
+        void portaDeMalha?.sair().catch(() => undefined);
+        set((state) => ({
+          stage: "reconnecting" as VoiceStage,
+          motivoDaFalha: null,
+          erroDeMicrofone: null,
+          erroDeCamera: null,
+          cameraPendente: false,
+          musicaAtiva: false,
+          musicaErro: null,
+          shares: [],
+          shareSessionId: null,
+          capturaDaTela: CAPTURA_LIVRE,
+          cameraSeq: state.cameraSeq + 1,
+          telaSeq: state.telaSeq + 1,
+          fixadoId: null,
+          // Quem estava na chamada estava numa sessão que o host não tem mais: até a volta,
+          // a grade mostra só quem está reconectando, como no `retryJoin`.
+          participants: state.participants
+            .filter((p) => p.identityId === state.localId)
+            .map((p) => ({ ...p, speaking: false, cameraOn: false, sharingScreen: false, connectionToMe: "ok" as MeshStatus })),
+          fila: null,
+          motivoDaFila: null,
+          avisoDaFila: null,
+          lugarNaFilaAntes: state.lugarNaFilaAntes || estouNaFila(state.fila, state.localId),
+        }));
+        get().voltarAChamada();
+        return true;
+      },
+
+      voltarAChamada: () => {
+        const { stage, channelId, communityId, localId } = get();
+        if (stage !== "reconnecting" || channelId === null || communityId === null || localId === null) return;
+        if (voltaEmCurso) {
+          voltaPedidaDeNovo = true;
+          return;
+        }
+        voltaEmCurso = true;
+        voltaPedidaDeNovo = false;
+        const minha = geracaoDaVolta;
+        const tentativa = portaDeMalha?.entrar({ communityId, channelId, localId }) ?? Promise.resolve();
+        void tentativa
+          .then(() => {
+            if (minha !== geracaoDaVolta) return;
+            // A grade sai de "Reconectando" para o caminho normal da entrada: o par que
+            // conectar (ou o roster de quem está sozinho) leva a `connected`.
+            if (get().stage === "reconnecting") set({ stage: "connecting" });
+            aplicarPreferenciaDeAudio(get());
+          })
+          .catch((e: unknown) => {
+            if (minha !== geracaoDaVolta || get().stage !== "reconnecting") return;
+            if (falhaPassageira(e)) return;
+            // Recusa que nova tentativa não muda: a espera acaba, com o motivo na tela.
+            set({ stage: "failed", motivoDaFalha: motivoDaEntrada(e) });
+          })
+          .finally(() => {
+            if (minha !== geracaoDaVolta) return;
+            voltaEmCurso = false;
+            if (voltaPedidaDeNovo) get().voltarAChamada();
+          });
       },
 
       configurarVoz: (porta) => {
@@ -855,7 +1007,7 @@ export const useVoiceStore = create<VoiceState>()(
           return {
             fixadoId: fixadoContinua ? state.fixadoId : null,
             stage:
-              sozinho && (state.stage === "connecting" || state.stage === "failed")
+              sozinho && (state.stage === "connecting" || state.stage === "reconnecting" || state.stage === "failed")
                 ? ("connected" as VoiceStage)
                 : state.stage,
             // Ficar sozinho porque o outro saiu apaga o "não foi possível conectar": não
@@ -914,7 +1066,7 @@ export const useVoiceStore = create<VoiceState>()(
           // disso, a chamada está de pé — e deixar a tela dizendo que falhou enquanto o
           // áudio já toca é a mesma mentira de "Conectando…" para sempre, ao contrário.
           stage:
-            estado === "ok" && (state.stage === "connecting" || state.stage === "failed")
+            estado === "ok" && (state.stage === "connecting" || state.stage === "reconnecting" || state.stage === "failed")
               ? "connected"
               : state.stage,
           // O motivo da falha não sobrevive à recuperação: o banner sairia com a chamada viva.
@@ -1067,7 +1219,16 @@ export const useVoiceStore = create<VoiceState>()(
         // Fila de OUTRO canal não entra aqui: "voz é uma só", e a fila exibida é a do
         // canal em chamada.
         if (fila.channelId !== get().channelId) return;
-        set({ fila, motivoDaFila: null });
+        const st = get();
+        // §16.4 (B48) — a fila real decide o aviso: quem está nela não perdeu nada (e quem
+        // volta a ela apaga a frase); quem tinha lugar antes da queda e não está, perdeu.
+        const estou = estouNaFila(fila, st.localId);
+        set({
+          fila,
+          motivoDaFila: null,
+          avisoDaFila: estou ? null : st.lugarNaFilaAntes ? AVISO_DE_LUGAR_PERDIDO : st.avisoDaFila,
+          lugarNaFilaAntes: false,
+        });
       },
 
       entrarNaFila: async () => {

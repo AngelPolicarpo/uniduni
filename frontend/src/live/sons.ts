@@ -310,7 +310,9 @@ function observarVoz(): () => void {
     // e nada mais. Quando as pessoas saem DE VERDADE e sobro sozinho, `aplicarRoster`
     // resolve a chamada para `connected` (é a regra de "ficar sozinho não é falhar"), e
     // o caso cai no diff normal, que é onde ele deve cair.
-    if (agora.size === 0 && estado.stage === "connecting") {
+    // §17.4 (B48) — a perda da sessão pelo host faz o mesmo recorte, com `reconnecting`: a
+    // sala não saiu, foi a chamada que caiu e vai voltar.
+    if (agora.size === 0 && (estado.stage === "connecting" || estado.stage === "reconnecting")) {
       rosterConhecido = null;
       return;
     }

@@ -688,7 +688,7 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 **Conteúdo mockado:** `Sala de Estudos` com Rafael, Diego, Bianca conectados (dataset §2); Diego com anel de fala ativo no momento inicial da tela.
 **Ações:** mutar/desmutar microfone, ensurdecer/desensurdecer, ativar câmera, compartilhar tela (abre 2.4), sair do canal, ajustar volume individual por participante (slider no popover de perfil, 1.4, quando aberto durante a chamada).
 **Interações:** clicar num tile abre popover de perfil (1.4) com slider de volume adicional específico da chamada.
-**Estados:** conectando (skeleton dos tiles + banner `conn-reconnecting` "Conectando…") · conectado normal · peer com problema pontual de conexão (ícone de sinal fraco só no tile dele, não afeta os demais) · mesh parcialmente degradado (um peer específico não conecta com Ana mas conecta com os outros — banner "Conexão instável com Diego Alves", `conn-degraded`) · saindo.
+**Estados:** conectando (skeleton dos tiles + banner `conn-reconnecting` "Conectando…") · reconectando (o host perdeu a sessão — emenda de 2026-12-01 abaixo) · conectado normal · peer com problema pontual de conexão (ícone de sinal fraco só no tile dele, não afeta os demais) · mesh parcialmente degradado (um peer específico não conecta com Ana mas conecta com os outros — banner "Conexão instável com Diego Alves", `conn-degraded`) · saindo.
 
 > **Emenda de 2026-08-26 (§91) — "Conectando…" é banner, e sozinho não é conectando.**
 > Os três estados da chamada moram no mesmo lugar e falam a mesma língua: "Conectando…"
@@ -700,6 +700,23 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 > leitura que a malha já fazia ao não armar o prazo de L-11 nesse caso. Quem entrava
 > primeiro num canal ficava em "Conectando…" para sempre, com o próprio tile preso em
 > esqueleto — nunca se via na grade da chamada em que já estava.
+
+> **Emenda de 2026-12-01 (B48) — reconectando: o host perdeu a chamada, e ela volta sozinha.**
+> Quando quem hospeda cai ou reinicia, a sessão da chamada morre no host (`backend-v2.md`
+> §17.4, emenda de 2026-12-01). A chamada **não** acaba na tela: ela entra num quarto estado,
+> *reconectando*, com o banner `conn-reconnecting` *"A conexão com quem hospeda caiu.
+> Reconectando à chamada…"*, a grade reduzida a quem está voltando (esqueleto, como em
+> conectando), câmera, tela e música desligadas. A volta é automática: tenta na hora e de novo
+> quando o host volta a ficar online, sem clique. A frase não promete prazo — ninguém mediu
+> quanto um host leva para voltar —, e quem não quiser esperar sai pelo botão de sempre. Uma
+> recusa que nova tentativa não muda (canal excluído, sem permissão) encerra a espera no banner
+> de falha, com o motivo.
+>
+> No canal em modo fila, quem tinha lugar na fila e voltou sem ele lê, no painel da fila, *"Você
+> perdeu o seu lugar na fila quando a chamada caiu. Entre de novo para pedir a vez."*, em tom de
+> aviso — não é erro de ninguém, é o que a queda levou (`backend-v2.md` §16.4). Era o "todos
+> mudos" sem explicação: a fila morre com o host, e quem tinha a vez voltava mudo e sem saber
+> por quê.
 **Feedback visual:** anel de fala reflete quem está falando em tempo real (no mock, simula ciclando entre participantes).
 **Navegação:** o painel da chamada (detalhado em 2.3.1) permite voltar a navegar canais de texto sem sair da chamada.
 **Responsividade:** **Mobile** grade vira lista vertical compacta com carrossel horizontal se >4 participantes.

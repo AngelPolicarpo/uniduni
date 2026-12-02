@@ -825,7 +825,18 @@ export class CoreRuntime {
     // queda (avisada pelo MESMO transporte, que aceita vários ouvintes) vira
     // `reconnecting`/`offline` na máquina de §15.6.
     this.hostStatus?.channelAttached(a.communityId);
-    a.transport.onDown(() => this.hostStatus?.channelDown(a.communityId));
+    a.transport.onDown(() => {
+      this.hostStatus?.channelDown(a.communityId);
+      // §17.4 (emenda de 2026-12-01, B48) — a sessão de voz é do host, e o host a desfaz
+      // quando a conexão cai (`detach` → `dropPeer`). A queda é a mesma dos dois lados: quem
+      // ficou precisa saber agora, e não no próximo método que por acaso falhe. Com o host
+      // morto e nada em voo, esse método não vinha — medido: nenhum evento de voz durante a
+      // queda nem depois da volta, e a chamada de pé na tela respondendo `E_SESSION_GONE`.
+      //
+      // Não há corrida com a reconexão: o transporte só abre canal novo para o host depois
+      // que o velho está `down` (`transport.ts`), então esta queda é sempre a do canal vivo.
+      this.#dispatchers.get(a.communityId)?.hostChannelDown?.();
+    });
     // §16.3 fluxo obrigatório — hello ANTES de qualquer outro método na conexão nova. A
     // queda anterior falhou os pendentes e esvaziou a fila, então este frame sai primeiro;
     // o loop de HELLO_INTERVAL_MS renova daí em diante.
@@ -942,35 +953,36 @@ export class CoreRuntime {
     // instantâneo de boas-vindas, quem abre o aplicativo com uma chamada já em curso vê a
     // sala vazia até alguém entrar ou sair: `voice.occupancyChanged` só é emitido por
     // mudança de roster, e §15.6 não dá produtor de ocupação a quem não hospeda (`RT-05`).
+    const avisar = (topico: string, dado: Record<string, unknown>): void => {
+      server.notify(topico, new Uint8Array(Buffer.from(JSON.stringify(dado), 'utf8')));
+    };
+    const comChamada = new Set<string>();
     for (const sessao of host.voice.activeSessions()) {
+      comChamada.add(sessao.channelId);
       const chaves = sessao.participants.map((p) => p.keyHex);
       // §16.4 — a fila também é NÍVEL: quem conecta no meio de um turno vê a fila como
-      // ela está, não como estava quando a última mudança aconteceu.
+      // ela está, não como estava quando a última mudança aconteceu. Em canal no modo fila
+      // vai **mesmo vazia** (emenda de 2026-12-01, B48): quem volta de uma queda pode trazer
+      // a fila de antes, e só "não há ninguém na fila" a corrige.
       const estadoFila = host.fila.estadoDe(sessao.channelId);
-      if (estadoFila.itens.length > 0 || estadoFila.turno !== null) {
-        server.notify(
-          'voice.queueChanged',
-          new Uint8Array(
-            Buffer.from(
-              JSON.stringify({ channelId: sessao.channelId, ...filaParaOFio(estadoFila) }),
-              'utf8',
-            ),
-          ),
-        );
+      const emModoFila = c.projector.ds.channels.get(sessao.channelId)?.speechMode === SPEECH_MODE.queue;
+      if (emModoFila || estadoFila.itens.length > 0 || estadoFila.turno !== null) {
+        avisar('voice.queueChanged', { channelId: sessao.channelId, ...filaParaOFio(estadoFila) });
       }
-      server.notify(
-        'voice.occupancyChanged',
-        new Uint8Array(
-          Buffer.from(
-            JSON.stringify({
-              channelId: sessao.channelId,
-              count: chaves.length,
-              firstKeys: chaves.slice(0, VOICE_OCCUPANCY_FIRST_KEYS),
-            }),
-            'utf8',
-          ),
-        ),
-      );
+      avisar('voice.occupancyChanged', {
+        channelId: sessao.channelId,
+        count: chaves.length,
+        firstKeys: chaves.slice(0, VOICE_OCCUPANCY_FIRST_KEYS),
+      });
+    }
+    // §17.6 (emenda de 2026-12-01, B48) — e o canal SEM chamada também é nível: zero. O
+    // instantâneo só cobria canais com sessão viva, e quem reconecta traz na barra lateral a
+    // ocupação de antes da queda. Depois de um host que reiniciou não há sessão nenhuma, e a
+    // sala continuava mostrando quem estava nela — medido: nenhum `voice.occupancyChanged`
+    // chegava aos membros que voltaram.
+    for (const [channelId, canal] of c.projector.ds.channels) {
+      if (canal.type !== CHANNEL_TYPE.voice || canal.deletedAt !== undefined || comChamada.has(channelId)) continue;
+      avisar('voice.occupancyChanged', { channelId, count: 0, firstKeys: [] });
     }
     return {
       detach: () => {

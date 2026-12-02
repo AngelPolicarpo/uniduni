@@ -3,7 +3,26 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-01: **B82** fechou. A configuração operacional de §27.2
+Não normativo. Atualizado em 2026-12-01: **B48** fechou, e era maior do que a linha dizia. A
+reprodução com host e dois membros reais sobre DHT local — host morto com `kill -9` no meio de
+uma chamada em modo fila, nada em voo, e de volta pelo mesmo disco — mostrou que não era a fila:
+os membros perdiam a sessão de voz **sem evento nenhum**, em qualquer modo de fala. Nada chegava
+na queda nem na volta, `query.voiceQueue` repetia de quem era a vez, e toda ação depois da volta
+era respondida `E_SESSION_GONE` e engolida pelo núcleo; a chamada ficava de pé na tela, muda. A
+§17.4 contava com "o primeiro método que volta `E_HOST_UNAVAILABLE`", que não vem para quem só
+espera a vez, e com a revogação, que um host recém-reiniciado nunca fez. Agora a sessão do membro
+morre com o canal de §16.1, com `voice.failed{host-unavailable}`, e o `E_SESSION_GONE` sobre sessão
+não revogada também é perda anunciada. A chamada não acaba: entra em "Reconectando à chamada…" e
+volta sozinha quando o host volta — decisão do operador, a mesma de B43, que fecha o ponto que B43
+deixou aberto. Quem tinha lugar na fila e voltou sem ele lê por quê; a fila continua efêmera.
+Consertados no caminho: um `E_SESSION_GONE` da sessão de **tela** (assistir uma transmissão que
+acabou de acabar) ou de `voiceMute` (alvo que saiu) zerava a sessão de voz do membro em silêncio;
+sair com o host mudo anunciava perda; a renovação podia trocar de sessão sem avisar; e o
+instantâneo de conexão não dizia "zero" para canal de voz sem chamada nem "fila vazia" para canal
+em modo fila, então quem voltava de uma queda via a sala e a fila de antes. Teste novo com o host
+num processo filho morto de verdade (`core/test/voz-host-reinicia.test.ts`). O L1 não mudou: não
+há reprojeção. Emendas em §15.5, §16.3, §16.4, §17.2, §17.4 e §17.6; `frontend.md` §9 2.3.
+No mesmo dia, **B82** fechou. A configuração operacional de §27.2
 passou a existir de ponta a ponta. As variáveis da tabela moram num registro só, que o shell
 resolve uma vez no boot — ambiente, depois `<userData>/config.json`, depois o default —, e cada
 valor chega ao módulo que o aplica. Valor fora da faixa é ajustado ao limite mais próximo; valor
@@ -488,7 +507,6 @@ Sintomas com repro possível nesta máquina: o próximo passo é investigar, nã
 
 | # | Item | Referência |
 |---|---|---|
-| B48 | Fila de karaokê pós-respawn do host: a fila é efêmera (§6.16) e ninguém a re-anuncia — quem estava no turno fica "todos mudos" sem evento nomeado explicando. Repro: respawn do núcleo host com canal em modo fila. **A metade que era do roster fechou em 2026-09-05** (§16.4, emenda): quem sai da chamada sai da fila, então o "todos mudos" por titular fantasma não acontece mais. O que resta aqui é o caso do respawn, em que a fila inteira some junto com o host | §97.4, §6.16, §16.4 |
 | B18 | Chips de reação otimistas através de respawn de epoch | §61.4 |
 | B65 | `E_STORAGE_FULL` **durante o append do log** (não do blob) só está definido para a criação da comunidade (§11.1). Sem a cota de anexos (§122), encher o disco deixou de ser caso raro, e o append sem desfecho nomeado é a próxima parada silenciosa. Repro: `blob.stage` + `message.send` com o volume do `dataDir` quase cheio | §122.5, `historico/threat-model-seguranca.md` T-09 item 12, §11.1 |
 

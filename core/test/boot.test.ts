@@ -19,11 +19,13 @@ import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
 import { HostAdmission } from '../src/l2/communityHost/index.ts';
+import { ShareHostSessions } from '../src/l2/shareStar/index.ts';
+import { VoiceHostSessions } from '../src/l2/voiceCoordinator/index.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { RpcClient } from '../src/l3/rpcClient/index.ts';
 import { RpcServer } from '../src/l3/rpcServer/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
-import { hostRecordSigner, storeCommunitySeed, wireHostRpc } from '../src/composition/ports.ts';
+import { hostRecordSigner, storeCommunitySeed, voiceStateOf, wireHostMediaRpc, wireHostRpc } from '../src/composition/ports.ts';
 import { MemoryRpcChannel, rpcPair, tempDir } from './helpers/composition.ts';
 import { T0, World, genesis, joinMember, makeRecord } from './helpers/world.ts';
 
@@ -58,7 +60,16 @@ type Rig = Awaited<ReturnType<typeof bootRig>>;
  * (para não pagar hypercore em disco), o relógio da cadência e o transporte de §16.1 —
  * exatamente as costuras que a fase do transporte real preenche.
  */
-async function bootRig(opts: { readonly hosted: boolean }) {
+async function bootRig(opts: {
+  readonly hosted: boolean;
+  /** §6.6 — o modo de fala do canal de voz do rig (ausente = livre). */
+  readonly speechMode?: number;
+  /**
+   * Modo membro: o host remoto também serve a mídia de §16.2 (voz e tela), com os módulos
+   * de produto. Sem isto ele só admite ops — basta à outbox, não a uma chamada.
+   */
+  readonly midiaNoHost?: boolean;
+}) {
   const dir = tempDir('boot');
   const pares = deriveCommunityKeyPairs(SEED);
   const world = new World(pares.log);
@@ -69,7 +80,13 @@ async function bootRig(opts: { readonly hosted: boolean }) {
     kind: 'channel.create',
     author: g.founder,
     hostTs: T0 + 120,
-    payload: { categoryId: g.categoryId, type: 1, name: 'voz', readOnlyForRoleIds: [] },
+    payload: {
+      categoryId: g.categoryId,
+      type: 1,
+      name: 'voz',
+      readOnlyForRoleIds: [],
+      ...(opts.speechMode !== undefined ? { speechMode: opts.speechMode } : {}),
+    },
   });
   const voiceChannelId = world.id('channel', g.founder, world.authorSeq.get(g.founder.publicKey.toString('hex'))!);
   // O cargo base de §19.1 nasce com quatro permissões e `voice_share_screen` não é uma
@@ -157,6 +174,30 @@ async function bootRig(opts: { readonly hosted: boolean }) {
       admission,
       hello: { hostVersion: 'x', opVersion: OP_VERSION, coreLength: core.length, memberCount: 2, capabilities: [] },
     });
+    if (opts.midiaNoHost === true) {
+      const relogio = { now: () => T0 + 1_000 };
+      const voz = new VoiceHostSessions({
+        hostSecretKey: g.founder.secretKey,
+        hostTurnSecret: Buffer.alloc(32, 7),
+        clock: relogio,
+        ttlMs: MEDIA_TICKET_TTL_MS,
+        isVoiceChannelType: (type) => type === 1,
+      });
+      wireHostMediaRpc(server, {
+        peerKeyHex: ana.publicKey.toString('hex'),
+        stateFor: () => voiceStateOf(runtime.get(communityId)!.projector.ds),
+        voice: voz,
+        share: new ShareHostSessions({
+          hostSecretKey: g.founder.secretKey,
+          clock: relogio,
+          ttlMs: MEDIA_TICKET_TTL_MS,
+          captureTokenTtlMs: 60_000,
+          isVoiceChannelType: (type) => type === 1,
+          voiceParticipants: () => null,
+        }),
+        fila: { entrar: () => ({ ok: true as const }), sair: () => undefined, moderar: () => ({ ok: true as const }) },
+      });
+    }
     runtime.attachHostChannel({ communityId, transport: memberSide });
     hostRemoto = { channel: memberSide, admission };
   }
@@ -487,6 +528,99 @@ describe('§44 boot — mapa conexão↔membro (§43.3, §16.3 regra 4)', () => 
       assert.equal(ocupacao.data['channelId'], rig.voiceChannelId);
       assert.equal(ocupacao.data['count'], 1);
       assert.deepEqual(ocupacao.data['firstKeys'], [rig.ana.publicKey.toString('hex')]);
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  it('o canal de voz SEM chamada também vai no instantâneo, como zero (§17.6, emenda de 2026-12-01)', async () => {
+    // Quem reconecta traz na barra lateral a ocupação de antes da queda. Depois de um host
+    // que reiniciou não há sessão nenhuma, e só "zero" a corrige — o instantâneo cobria
+    // apenas canais com sessão viva, e a sala seguia mostrando quem estava nela.
+    const rig = await bootRig({ hosted: true });
+    try {
+      const [ladoBeaHost, ladoBea] = rpcPair();
+      const clienteBea = new RpcClient({ protocol: 'community', transport: ladoBea, role: 'member' });
+      const paraBea: Array<{ topic: string; data: Record<string, unknown> }> = [];
+      clienteBea.onNotify((topic, body) => {
+        paraBea.push({ topic, data: JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown> });
+      });
+      rig.runtime.attachMemberConnection({ communityId: rig.communityId, peerKeyHex: rig.bea.publicKey.toString('hex'), transport: ladoBeaHost });
+      await tick(20);
+
+      const ocupacoes = paraBea.filter((n) => n.topic === 'voice.occupancyChanged');
+      assert.deepEqual(
+        ocupacoes.map((n) => n.data),
+        [{ channelId: rig.voiceChannelId, count: 0, firstKeys: [] }],
+        'um zero por canal de voz, e só por canal de voz',
+      );
+      assert.equal(paraBea.some((n) => n.topic === 'voice.queueChanged'), false, 'sem sessão não há fila');
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  it('em modo fila, a fila vai no instantâneo MESMO vazia (§16.4, emenda de 2026-12-01)', async () => {
+    // Quem volta de uma queda pode trazer a fila de antes — "a Ana tem a vez" —, e só "não
+    // há ninguém na fila" a corrige. O instantâneo só saía com alguém na fila.
+    const rig = await bootRig({ hosted: true, speechMode: 1 });
+    try {
+      const [ladoAnaHost, ladoAna] = rpcPair();
+      rig.runtime.attachMemberConnection({ communityId: rig.communityId, peerKeyHex: rig.ana.publicKey.toString('hex'), transport: ladoAnaHost });
+      const clienteAna = new RpcClient({ protocol: 'community', transport: ladoAna, role: 'member' });
+      const r = await clienteAna.call('voiceJoin', new Uint8Array(Buffer.from(JSON.stringify({ channelId: rig.voiceChannelId }), 'utf8')));
+      assert.ok(r.ok);
+      await tick(20);
+
+      const [ladoBeaHost, ladoBea] = rpcPair();
+      const clienteBea = new RpcClient({ protocol: 'community', transport: ladoBea, role: 'member' });
+      const paraBea: Array<{ topic: string; data: Record<string, unknown> }> = [];
+      clienteBea.onNotify((topic, body) => {
+        paraBea.push({ topic, data: JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown> });
+      });
+      rig.runtime.attachMemberConnection({ communityId: rig.communityId, peerKeyHex: rig.bea.publicKey.toString('hex'), transport: ladoBeaHost });
+      await tick(20);
+
+      const fila = paraBea.find((n) => n.topic === 'voice.queueChanged');
+      assert.ok(fila, `a fila vazia do canal em modo fila não veio: ${JSON.stringify(paraBea.map((n) => n.topic))}`);
+      assert.deepEqual(fila.data, { channelId: rig.voiceChannelId, open: true, items: [], turn: null });
+    } finally {
+      await rig.cleanup();
+    }
+  });
+});
+
+describe('§17.4 (emenda de 2026-12-01, B48) — membro: a queda do canal com o host encerra a chamada com nome', () => {
+  it('o canal cai com a chamada de pé: `voice.failed{host-unavailable}` no ato, e a fila velha some', async () => {
+    // O medido: host morto com `kill -9`, nada em voo. Nenhum evento de voz chegava — nem na
+    // queda, nem na volta —, e a chamada ficava de pé na tela, com toda ação respondida em
+    // silêncio. A queda do canal é o único sinal que sempre existe; é dele que a perda sai.
+    const rig = await bootRig({ hosted: false, midiaNoHost: true, speechMode: 1 });
+    try {
+      await rig.subscribe('voice.failed');
+      const entrada = await rig.request('voice.join', { communityId: rig.communityId, channelId: rig.voiceChannelId });
+      assert.ok(entrada.ok, `voice.join recusou: ${JSON.stringify(entrada)}`);
+
+      rig.hostRemoto!.channel.drop();
+      await tick(20);
+
+      const falhas = rig.eventos.filter((e) => e.topic === 'voice.failed');
+      assert.deepEqual(falhas.map((e) => e.data), [{ communityId: rig.communityId, reason: 'host-unavailable' }]);
+      const fila = await rig.request('query.voiceQueue', { communityId: rig.communityId, channelId: rig.voiceChannelId });
+      // "Sem fila conhecida" atravessa a IPC-R como objeto vazio (`commands.ts`).
+      assert.deepEqual(fila.data, {}, 'a fila de antes não sobrevive à sessão');
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  it('fora de chamada, a queda do canal não produz `voice.failed`', async () => {
+    const rig = await bootRig({ hosted: false, midiaNoHost: true });
+    try {
+      await rig.subscribe('voice.failed');
+      rig.hostRemoto!.channel.drop();
+      await tick(20);
+      assert.deepEqual(rig.eventos.filter((e) => e.topic === 'voice.failed'), []);
     } finally {
       await rig.cleanup();
     }

@@ -4205,7 +4205,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `unread.changed` | `{communityId, channelId?, threadId?, unreadCount, pendingMentions}` | Recalculado |
 | `voice.occupancyChanged` | `{communityId, channelId, count, firstKeys[]}` | **Novo** — alimenta a sidebar (fecha `RT-05`) |
 | `voice.roster` | `{communityId, channelId, participants[]}` | Só a participantes |
-| `voice.failed` | `{reason, sessionId?}` | Falha total. **Emenda de 2026-08-26:** `reason` é o motivo da revogação que encerrou a sessão inteira (§17.4) — `channel-deleted`, `community-ended` — ou `host-unavailable`, quando quem perdeu a sessão foi o **próprio nó** por silêncio do host (§17.4). O tópico entrou na tabela fechada de §16.3, sem a qual ele não descia ao membro. `sessionId` não viaja no caso `host-unavailable`: quem o emite é o núcleo local, sobre uma sessão que já deixou de existir para ele |
+| `voice.failed` | `{reason, sessionId?}` | Falha total. **Emenda de 2026-08-26:** `reason` é o motivo da revogação que encerrou a sessão inteira (§17.4) — `channel-deleted`, `community-ended` — ou `host-unavailable`, quando quem perdeu a sessão foi o **próprio nó** por silêncio do host (§17.4). O tópico entrou na tabela fechada de §16.3, sem a qual ele não descia ao membro. `sessionId` não viaja no caso `host-unavailable`: quem o emite é o núcleo local, sobre uma sessão que já deixou de existir para ele. **Emenda de 2026-12-01 (B48):** `host-unavailable` também sai quando o canal de §16.1 com o host cai e quando o host responde `E_SESSION_GONE` sobre a sessão de voz que ninguém revogou (§17.4, itens 1 a 3) — e, com chamada de pé, o renderer **não** a encerra por ele: passa a reconectar e volta sozinho (item 5) |
 | `voice.revoked` | `{communityId, targetKey, sessionId}` | Moderação (§17.4) |
 | `voice.signal` | `{peerKey, ticketId, sdp?, ice?}` | Sinalização recebida |
 | `voice.tickets` | `{communityId, sessionId, tickets[], iceServers?}` | **Novo (2026-08-22)** — renovação de §17.4 na cadência `MEDIA_TICKET_TTL_MS/3`, empurrada pelo núcleo. **Emenda de 2026-08-30:** ganha `iceServers` **opcional** — a credencial TURN vence junto do ticket (§17.3) e não tem evento próprio, então a renovação embute o `voiceJoin` idempotente (§21.2) e traz a lista com a credencial recém-costurada. O renderer a aplica por `setConfiguration` nas conexões vivas — sem isto, chamada que dependia de relay morria no vencimento da credencial, com o `Allocate` novo a responder 401. Ausente = sem renovação a anunciar (a renovação de tickets falhou, ou a sessão não tem TURN anunciado) |
@@ -4614,8 +4614,8 @@ protocolo novo: sem `id`, sem resposta e sem retentativa.
 | `share.started` / `share.stopped` | `{sessionId, presenterKey, channelId}` | idem |
 | `share.viewersChanged` | `{sessionId, viewerCount}` | idem |
 | `share.failed` | `{sessionId, reason}` | `share.failed` — **Emenda de 2026-08-26:** mesma omissão de `voice.failed`. É por aqui que o espectador revogado (§17.5) descobre que a tela acabou **para ele**; só ao alvo |
-| `voice.occupancyChanged` | `{channelId, count, firstKeys[≤5]}` | `voice.occupancyChanged` — **Emenda de 2026-08-26:** §15.5 e §17.6 sempre mandaram a ocupação a **todos os membros conectados** (é o que alimenta os avatares inline da sidebar, `RT-05`), e a tabela desta seção não a listava. Pela regra 2, o tópico morria no `notify` do host: a ocupação nunca saía da máquina de quem hospeda, e **para quem não hospeda a sala de voz aparecia sempre vazia**, mesmo com gente dentro — `query.structure` não tem produtor de ocupação fora do host (§15.6). Terceira ocorrência da mesma omissão, depois de `voice.failed` e `share.failed`. Vai também **como instantâneo** na conexão de um membro novo: ocupação é NÍVEL, não sequência, e quem chega no meio de uma chamada não viu nenhuma das mudanças anteriores |
-| `voice.queueChanged` | `{channelId, open, items[], turn}` | `voice.queueChanged` — **novo (2026-08-28, §16.4)**: a fila de karaokê mudou. Vai a todos os membros conectados do canal (não só aos da sessão: a fila é visível a quem assiste sem estar na chamada), e como instantâneo na conexão, pela mesma regra de NÍVEL da ocupação |
+| `voice.occupancyChanged` | `{channelId, count, firstKeys[≤5]}` | `voice.occupancyChanged` — **Emenda de 2026-08-26:** §15.5 e §17.6 sempre mandaram a ocupação a **todos os membros conectados** (é o que alimenta os avatares inline da sidebar, `RT-05`), e a tabela desta seção não a listava. Pela regra 2, o tópico morria no `notify` do host: a ocupação nunca saía da máquina de quem hospeda, e **para quem não hospeda a sala de voz aparecia sempre vazia**, mesmo com gente dentro — `query.structure` não tem produtor de ocupação fora do host (§15.6). Terceira ocorrência da mesma omissão, depois de `voice.failed` e `share.failed`. Vai também **como instantâneo** na conexão de um membro novo: ocupação é NÍVEL, não sequência, e quem chega no meio de uma chamada não viu nenhuma das mudanças anteriores. **Emenda de 2026-12-01 (B48):** o instantâneo inclui, com `count: 0` e `firstKeys: []`, todo canal de voz **sem** chamada. Ele só cobria canais com sessão viva, e quem reconecta traz a ocupação de antes da queda — depois de um host que reiniciou não há sessão nenhuma, e a barra lateral seguia mostrando quem estava na sala (medido: nenhuma ocupação chegava a quem voltou) |
+| `voice.queueChanged` | `{channelId, open, items[], turn}` | `voice.queueChanged` — **novo (2026-08-28, §16.4)**: a fila de karaokê mudou. Vai a todos os membros conectados do canal (não só aos da sessão: a fila é visível a quem assiste sem estar na chamada), e como instantâneo na conexão, pela mesma regra de NÍVEL da ocupação. **Emenda de 2026-12-01 (B48):** em canal com chamada e `speechMode = 1`, o instantâneo vai **mesmo com a fila vazia** — só ele corrige quem volta de uma queda trazendo a fila de antes |
 | `share.health` | `{sessionId, viewers[]}` | idem — **só ao apresentador** (§17.5). **Emenda de 2026-08-25:** `viewers[]` é a **audiência autorizada** da sessão, não só quem já rendeu amostra — é por aqui que o apresentador descobre A QUEM servir, já que `share.viewersChanged` manda só a contagem. `rttMs`/`lossPct` são **omitidos** enquanto aquele espectador não foi medido; zerá-los faria a UI exibir "0 ms" como medida e a degradação ler uma perda que ninguém observou |
 | `presence.changed` | `{entries[]}` | idem |
 | `typing.changed` | `{channelId, identityKeys[]}` | idem |
@@ -4753,6 +4753,31 @@ titular ausente perde a vez no ato e o próximo PRESENTE é promovido.** É uma 
 gatilho por verbo: qualquer caminho que mude o roster passa por ela, inclusive os que ainda
 não existem. A reconciliação é idempotente e só emite `voice.queueChanged` quando muda algo
 — a própria imposição de turno produz um roster novo, e um evento por giro seria ruído.
+
+**Emenda de 2026-12-01 (B48) — a fila depois que o host cai.**
+
+A fila continua efêmera e continua morrendo com o host: esta emenda não a reconstrói.
+Persisti-la contrariaria §6.16, e refazê-la a partir do que cada membro lembra seria uma
+corrida pela ordem, com o prazo do turno sem dono. O que faltava era o resto da sala saber.
+
+Medido antes desta emenda: com o host morto e de volta, quem tinha a vez e quem esperava
+ficavam na chamada da tela, mudos, com a fila de antes desenhada e nenhum evento explicando
+— a sessão do membro morria em silêncio (§17.4, emenda de 2026-12-01). Com a sessão passando
+a morrer com nome e a chamada voltando sozinha (§17.4, itens 1 a 5), fica normativo:
+
+1. **A fila conhecida morre com a sessão** no membro: `query.voiceQueue` deixa de devolver a
+   fila de antes no instante da perda.
+2. **O instantâneo de conexão vai mesmo vazio** em canal com chamada no modo fila (§16.3). A
+   fila vazia é um estado, e só ela corrige quem chega trazendo outra.
+3. **Quem tinha lugar e voltou sem ele lê por quê**, no painel da fila: *"Você perdeu o seu
+   lugar na fila quando a chamada caiu. Entre de novo para pedir a vez."* Quem decide é a fila
+   **real** depois da volta, não a suposição: uma reentrada contra um host que manteve a
+   sessão devolve o lugar, e aí não há perda a anunciar. A frase sai quando a pessoa volta para
+   a fila, sai da chamada ou entra em outra. Quem não estava na fila não lê nada — o modo fila
+   já o deixava sem vez antes da queda.
+4. **O primeiro a entrar na fila recomeçada volta a ter a vez**, pela regra do primeiro turno
+   automático desta seção. Não há prioridade para quem a tinha antes: o host que voltou não
+   sabe quem era, e nenhum membro é testemunha confiável disso.
 
 ---
 
@@ -4970,7 +4995,8 @@ Fica normativo:
    direta (DM) segue a mesma exclusão mútua por troca automática — atender ou iniciar uma DM
    encerra a chamada de comunidade ativa, e entrar num canal de comunidade encerra a DM ativa.
 3. **Reentrar é começar de novo, e a interface precisa dizê-lo.** A reentrada por epoch
-   (`B43`) ou por "Tentar novamente" limpa o transporte inteiro — conexões fechadas, vídeo
+   (`B43`), a volta depois de o host perder a sessão (`B48`, emenda de 2026-12-01 em §17.4)
+   ou o "Tentar novamente" limpa o transporte inteiro — conexões fechadas, vídeo
    local zerado, mistura encerrada. Câmera, Modo Música e transmissão de tela **nascem
    desligados**, e o estado que a tela lê nasce desligado com eles. Restaurar é gesto de
    quem está na chamada, nunca adivinhação: religar a câmera pede a permissão do sistema
@@ -5420,7 +5446,63 @@ uma instalação só — o núcleo fora da chamada e o renderer ainda dentro del
 O nó emite `voice.failed{reason:'host-unavailable'}` no instante em que esquece a sessão.
 Vale só para o silêncio do host: `E_SESSION_GONE` é o host **respondendo** que a sessão
 acabou, e esse caminho já tem sinal próprio na revogação — anunciar duas vezes o mesmo
-encerramento faz duas superfícies competirem pela mesma tela.
+encerramento faz duas superfícies competirem pela mesma tela. **Emendado em 2026-12-01
+(B48), abaixo:** o "primeiro método" pode não existir, e a revogação nem sempre vem.
+
+**Emenda de 2026-12-01 (B48) — a sessão do membro morre com o canal, e a chamada volta
+sozinha.**
+
+O que foi medido. Host morto com `kill -9` no meio de uma chamada em modo fila, nada em voo,
+e de volta pelo mesmo disco (DHT local, dois membros reais). Os membros não receberam evento
+de voz **nenhum** — nem quando o transporte percebeu a queda (13 a 16 s depois, nesta
+máquina), nem quando o host voltou. `query.voiceQueue` seguia dizendo de quem era a vez, e
+toda ação depois da volta foi respondida `E_SESSION_GONE` e engolida pelo núcleo. A chamada
+ficava de pé na tela, muda, sem ninguém poder falar nem entrar na fila. As duas frases acima
+explicam por quê: quem espera a vez na fila não chama método nenhum, então o "primeiro
+método que volta `E_HOST_UNAVAILABLE`" não vem; e o host que respondeu `E_SESSION_GONE`
+depois da volta é um processo novo, que nunca revogou nada.
+
+Fica normativo:
+
+1. **O membro perde a sessão quando o canal de §16.1 com o host cai**, no ato, com
+   `voice.failed{reason:'host-unavailable'}`. É o critério que o host já aplica do lado dele —
+   a queda da conexão corrente tira o par da chamada (`dropPeer`) —, e a queda é a mesma dos
+   dois lados. Não há corrida com a reconexão: o transporte só abre canal novo para o host
+   depois que o velho está caído, então a queda que chega é sempre a do canal vivo.
+2. **`E_SESSION_GONE` sobre a sessão de voz que este nó ainda tem por viva é perda, e é
+   anunciada** da mesma forma. A revogação, quando existe, viaja no mesmo cabo ordenado que a
+   resposta e chega antes: a sessão local já não existe e nada se repete. Se ela ainda existe,
+   nenhuma revogação veio — o host reiniciou, ou desfez a sessão enquanto o cabo estava caído.
+   Vale só para os métodos cujo `E_SESSION_GONE` fala da sessão de voz: `voiceState`,
+   `voiceSignal`, e `voiceQueueJoin`/`voiceQueueLeave`/`voiceQueueModerate`/`shareStart` sobre
+   o canal da chamada corrente. Os métodos de tela respondem `E_SESSION_GONE` sobre a sessão de
+   **tela** (`shareJoin` numa transmissão que acabou, `shareReport` em voo quando o
+   apresentador parou), e `voiceMute` o responde quando o **alvo** saiu da chamada: esses não
+   tocam a sessão de voz. Até aqui qualquer `E_SESSION_GONE` a zerava em silêncio, e quem
+   clicava em "assistir" no instante em que a transmissão acabava saía da chamada no núcleo
+   sem saber.
+3. **O `voiceJoin` idempotente que devolve outra sessão é a velha perdida.** A renovação de
+   tickets o usa para refrescar a credencial; se a sessão que volta não é a corrente, o host
+   a esqueceu e criou outra. A perda é anunciada, e a sessão nova fica — é ela que a
+   reentrada encontra, e é com ela que um `voice.leave` sai.
+4. **Sair não é perder.** O estado local sai antes do pedido de `voiceLeave`: com o host
+   mudo, a resposta `E_HOST_UNAVAILABLE` não pode anunciar perda a quem acabou de clicar em
+   sair.
+5. **A chamada volta sozinha** — decisão do operador, a mesma de B43 para o núcleo local, e
+   ela fecha o ponto que a emenda de B43 deixou aberto (a volta quando é o canal que cai, sem
+   respawn do núcleo). Com chamada de pé, `voice.failed{host-unavailable}` não encerra a
+   chamada no renderer: ela passa a **reconectando** (`frontend.md` §9, 2.3), a malha fecha
+   e o `voice.join` idempotente é tentado na hora, de novo a cada `host.statusChanged` com
+   `online` da comunidade da chamada, e em qualquer resync de §15.2(4). Falha passageira
+   (`E_HOST_UNAVAILABLE`, `E_TIMEOUT`) mantém a espera; recusa nomeada (canal excluído, sem
+   permissão, banido) encerra a espera com o motivo, como em B43. **Não há prazo:** ninguém
+   mediu quanto um host leva para voltar, e a espera dura até ele voltar ou a pessoa sair.
+   A volta é reentrada, e vale para ela o item 3 de §17.2 ("reentrar é começar de novo"):
+   câmera, tela e música nascem desligadas.
+6. **O que isto não muda.** A perda depende de o transporte perceber a queda. Um host que
+   morre sem fechar nada é percebido pelo tempo de vida da conexão (os 13 a 16 s medidos aqui);
+   até lá a chamada segue como estava, e a malha direta entre membros pode continuar de pé. A
+   fila de karaokê continua efêmera (§16.4): o que a volta traz é a chamada, não o lugar na fila.
 
 **Emenda de 2026-09-05 — quem detecta a queda renegocia, iniciador ou não.**
 
@@ -5448,9 +5530,12 @@ tile fica verde e a chamada é muda para sempre naquele par.
 epoch de §15.2(4d) com chamada de voz ativa, o renderer reexecuta o `voice.join`
 idempotente (nova sessão) — decisão do operador "voltar sozinho". Se o re-join falhar
 (canal excluído, sem permissão, host inalcançável), vira `failed` com o motivo, e o
-"Tentar novamente" continua valendo. O que continua sem decisão é a volta do canal de
+"Tentar novamente" continua valendo. ~~O que continua sem decisão é a volta do canal de
 §16.1 quando é o transporte que cai sem respawn do núcleo: sem epoch não há resync, e
-a reconstrução de ICE de `live/voz.ts` segue sendo o caminho.
+a reconstrução de ICE de `live/voz.ts` segue sendo o caminho.~~ **Decidido em 2026-12-01
+(B48):** a queda do canal com o host é perda da sessão, e a chamada volta sozinha quando o
+host volta — emenda logo acima, item 5. A reconstrução de ICE de `live/voz.ts` continua
+sendo o caminho quando é o **par** que cai, e não o host.
 
 **Emenda de 2026-08-26 — a oferta que chega antes do ticket, e a repetição que a salva.**
 Os passos 2 a 4 descrevem o estado final e não descrevem a **entrada**, que tem uma corrida
@@ -6002,7 +6087,7 @@ Fecha `F-13` e `T-28` na parte de arquitetura; a capacidade continua `BENCHMARK 
 |---|---|---|
 | `presence` | O host agrega e emite **um delta consolidado** a cada `PRESENCE_TICK_MS` (2 s), só para membros com conexão ativa. Não há reemissão por evento individual | TTL 45 s, refresh 15 s; rate limit por autor: 1 publicação / 5 s |
 | `typing` | Só para quem chamou `subscribeChannel{channelId, on:true}` — tipicamente as pessoas com aquele canal aberto | TTL 5 s, refresh 3 s; rate limit por autor: 1 / 2 s por canal |
-| `voiceOccupancy` | A **todos** os membros conectados, agregado por canal (contagem + até 5 chaves) — é o que alimenta os avatares inline da sidebar | Emitido a cada mudança, coalescido em 1 s, **e como instantâneo na conexão de cada membro** (emenda de 2026-08-26: ocupação é NÍVEL, não sequência; quem abre o aplicativo com uma chamada em curso não viu mudança nenhuma e ficaria vendo a sala vazia até alguém entrar ou sair, já que §15.6 não dá produtor de ocupação a quem não hospeda). **Emenda de 2026-08-26:** a janela é de **borda de ataque** — a primeira mudança sai na hora e as seguintes esperam o fim da janela, quando sai só o último estado daquele canal. Atrasar em um segundo o avatar de quem acabou de entrar trocaria um defeito por outro; e ocupação é **nível**, não sequência, então quem chega no meio da janela só precisa do valor final. A coalescência não existia: o host emitia por mudança de roster, e uma saída em massa — host que volta, ou a varredura de vivacidade de §17.4 pegando vários — virava um evento por participante para toda a comunidade conectada |
+| `voiceOccupancy` | A **todos** os membros conectados, agregado por canal (contagem + até 5 chaves) — é o que alimenta os avatares inline da sidebar | Emitido a cada mudança, coalescido em 1 s, **e como instantâneo na conexão de cada membro** — que inclui, desde a emenda de 2026-12-01 (B48), o zero de todo canal de voz sem chamada (§16.3) (emenda de 2026-08-26: ocupação é NÍVEL, não sequência; quem abre o aplicativo com uma chamada em curso não viu mudança nenhuma e ficaria vendo a sala vazia até alguém entrar ou sair, já que §15.6 não dá produtor de ocupação a quem não hospeda). **Emenda de 2026-08-26:** a janela é de **borda de ataque** — a primeira mudança sai na hora e as seguintes esperam o fim da janela, quando sai só o último estado daquele canal. Atrasar em um segundo o avatar de quem acabou de entrar trocaria um defeito por outro; e ocupação é **nível**, não sequência, então quem chega no meio da janela só precisa do valor final. A coalescência não existia: o host emitia por mudança de roster, e uma saída em massa — host que volta, ou a varredura de vivacidade de §17.4 pegando vários — virava um evento por participante para toda a comunidade conectada |
 | `voiceRoster` | Só a participantes da sessão | A cada mudança. **Emenda de 2026-08-26:** a coluna dizia só "a cada mudança" e não dizia o que **tira** alguém do roster quando ele não avisa que saiu. Participante sem pedido recebido há mais de `VOICE_LIVENESS_MS` (3 × `P2P_HELLO_INTERVAL_MS`) sai da sessão como se tivesse chamado `voice.leave` (§17.4). Sem esse controle o roster era a única entidade efêmera de §6.16 **sem correção por TTL** — presença tem 45 s, digitando tem 5 s, e a chamada não tinha nenhum |
 | `shareHealth` | **Só ao apresentador** | 2 s |
 

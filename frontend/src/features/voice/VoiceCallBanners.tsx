@@ -74,6 +74,18 @@ export function VoiceCallBanners({
           Conectando…
         </StatusBanner>
       )}
+
+      {/*
+        §17.4 (emenda de 2026-12-01, B48) — o host perdeu a sessão desta chamada (caiu, ou
+        reiniciou). A chamada espera e volta sozinha quando o host voltar; quem não quiser
+        esperar sai pelo botão de sempre. Sem prazo na frase: ninguém mediu quanto um host
+        leva para voltar, e a espera dura o que a pessoa quiser.
+      */}
+      {stage === "reconnecting" && (
+        <StatusBanner tone="reconnecting" inset>
+          A conexão com quem hospeda caiu. Reconectando à chamada…
+        </StatusBanner>
+      )}
     </>
   );
 }
