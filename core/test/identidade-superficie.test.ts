@@ -342,6 +342,29 @@ describe('§56.2 identity.update — **A**, uma op por comunidade (§15.4, §11.
   });
 });
 
+describe('§16.3 identity.update — a comunidade com host em outra versão fica de fora (emenda de 2026-12-02, B15)', () => {
+  it('a troca de perfil pula a comunidade em vez de recusar em todas', async () => {
+    // A mesma regra que o B72 deu à interpretação parcial: uma comunidade em que esta
+    // instalação não escreve não pode recusar a troca de nome em todas as outras.
+    const r = await rigHost('update-versao');
+    try {
+      const a = await r.io.request('community.create', { name: 'Outra versão', iconColor: 1 });
+      const b = await r.io.request('community.create', { name: 'Mesma versão', iconColor: 2 });
+      assert.ok(a.ok && b.ok);
+      const cidA = (a.data as Record<string, unknown>)['communityId'] as string;
+      const cidB = (b.data as Record<string, unknown>)['communityId'] as string;
+      r.runtime.hostStatus!.noteSubmit(cidA, [{ ok: false, code: 'E_VERSION_UNSUPPORTED' }]);
+
+      const upd = await r.io.request('identity.update', { displayName: 'Nome Novo' });
+      assert.ok(upd.ok, JSON.stringify(upd));
+      const queued = (upd.data as { queued: Array<{ communityId: string }> }).queued;
+      assert.deepEqual(queued.map((q) => q.communityId), [cidB]);
+    } finally {
+      await r.fechar();
+    }
+  });
+});
+
 describe('§56.3 identity.setPresence — tabela fechada de §6.1 e invisible sem publicação', () => {
   it('status inválido recusa; dnd publica no refresh; invisible para de publicar', async () => {
     const r = await rigHost('presenca');

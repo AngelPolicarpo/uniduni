@@ -7,8 +7,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { comunidade } from "../adaptadores";
-import { motivoDaRecusa } from "../recusas";
+import { comunidade, statusDoHost } from "../adaptadores";
+import { dicaSemHost, motivoDaRecusa, OFFLINE_HINT, VERSION_HINT } from "../recusas";
 import { selectEscritaSuspensa, useCommunityStore } from "../../store/communityStore";
 import type { CommunityListItem } from "../../ipc/dto";
 
@@ -36,8 +36,12 @@ describe("a comunidade que este aplicativo não lê por inteiro", () => {
     expect(comunidade(item(false)).partialInterpretation).toBeUndefined();
   });
 
-  it("a recusa do núcleo diz o que fazer", () => {
-    expect(motivoDaRecusa("E_VERSION_UNSUPPORTED")).toContain("Atualize");
+  it("a recusa do núcleo não escolhe um lado: ela vale também quando é o host que está atrás", () => {
+    // §16.3 (emenda de 2026-12-02, B15) — a mesma recusa vem do host em outra versão, e aí
+    // "Atualize" seria falso. Quem diz o que fazer é a faixa do canal, que sabe o caso.
+    const frase = motivoDaRecusa("E_VERSION_UNSUPPORTED");
+    expect(frase).toContain("versões diferentes");
+    expect(frase).not.toContain("Atualize");
   });
 });
 
@@ -61,6 +65,43 @@ describe("um seletor só decide onde não se escreve — canal, thread e menu da
 
   it("comunidade íntegra escreve", () => {
     expect(semear({})).toBeNull();
+  });
+
+  it("host em outra versão suspende (§16.3, emenda de 2026-12-02, B15), atrás das duas de cima", () => {
+    const incompativel = { connectionHealth: { ...comunidade(item(false)).connectionHealth, hostStatus: "incompatible" } };
+    expect(semear(incompativel)).toBe("versao-diferente");
+    expect(semear({ ...incompativel, partialInterpretation: true })).toBe("desatualizado");
+    expect(semear({ ...incompativel, endedAt: 1 })).toBe("historico");
+  });
+});
+
+describe("o gatilho desligado diz o porquê certo (U-02/U-23, emenda de 2026-12-02, B15)", () => {
+  it("host em outra versão está conectado: a dica fala de versão, não de conexão", () => {
+    expect(dicaSemHost("incompatible")).toBe(VERSION_HINT);
+    expect(VERSION_HINT).not.toContain("conectado");
+  });
+
+  it("offline, conectando e reconectando seguem com a dica de conexão", () => {
+    for (const s of ["offline", "connecting", "reconnecting"] as const) expect(dicaSemHost(s)).toBe(OFFLINE_HINT);
+  });
+});
+
+describe("§15.6 — os nove estados do host viram cinco na tela (emenda de 2026-12-02, B15)", () => {
+  it("cada um no seu: conectar não é reconectar, e versão diferente não é offline", () => {
+    expect(statusDoHost("online")).toBe("online");
+    expect(statusDoHost("unknown")).toBe("connecting");
+    expect(statusDoHost("connecting")).toBe("connecting");
+    expect(statusDoHost("reconnecting")).toBe("reconnecting");
+    expect(statusDoHost("incompatible")).toBe("incompatible");
+  });
+
+  it("os que o modo histórico explica caem em offline", () => {
+    for (const s of ["offline", "ended", "unauthorized", "forked"] as const) expect(statusDoHost(s)).toBe("offline");
+    expect(statusDoHost(undefined)).toBe("offline");
+  });
+
+  it("chega ao `Community` pelo adaptador", () => {
+    expect(comunidade({ ...item(false), hostStatus: "incompatible" }).connectionHealth.hostStatus).toBe("incompatible");
   });
 });
 

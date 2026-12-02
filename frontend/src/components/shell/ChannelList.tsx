@@ -13,7 +13,7 @@ import {
 } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useUiStore } from "../../store/uiStore";
-import { OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost } from "../../live/recusas";
 import type { Category, Community } from "../../domain/types";
 
 
@@ -24,7 +24,8 @@ interface CategorySectionProps {
   activeChannelId: string | undefined;
   canManage: boolean;
   hostOnline: boolean;
-  communityName: string;
+  /** Por que o "+" está desligado; começa pelo nome da comunidade, nos dois casos. */
+  motivoSemHost: string;
   onToggle: () => void;
   onSelectChannel: (channelId: string) => void;
   onJoinVoice: (channelId: string) => void;
@@ -36,7 +37,7 @@ function CategorySection({
   activeChannelId,
   canManage,
   hostOnline,
-  communityName,
+  motivoSemHost,
   onToggle,
   onSelectChannel,
   onJoinVoice,
@@ -95,7 +96,7 @@ function CategorySection({
             label={
               hostOnline
                 ? `Criar canal em ${category.name}`
-                : `${communityName} está offline — a estrutura de canais ${OFFLINE_HINT}`
+                : motivoSemHost
             }
             side="top"
           >
@@ -117,7 +118,7 @@ function CategorySection({
               aria-label={
                 hostOnline
                   ? `Criar canal em ${category.name}`
-                  : `Criar canal em ${category.name} — ${communityName} está offline, a estrutura de canais ${OFFLINE_HINT}`
+                  : `Criar canal em ${category.name} — ${motivoSemHost}`
               }
               className={cn(
                 "grid size-6 shrink-0 place-items-center rounded-sm",
@@ -232,7 +233,14 @@ export function ChannelList({
   const canManage = useHasPermission(community.id, "manage_channels");
   // O afinador de §19.1 derruba o host sem tocar no espelho, então a
   // verdade está no `connectionStore`, não em `community` (§12).
-  const hostOnline = useHostStatus(community) === "online";
+  const hostStatus = useHostStatus(community);
+  const hostOnline = hostStatus === "online";
+  // §16.3 (emenda de 2026-12-02, B15) — com o host em outra versão ele está conectado, e
+  // "está offline" seria falso; o botão fica desligado do mesmo jeito.
+  const motivoSemHost =
+    hostStatus === "incompatible"
+      ? `${community.name}: a estrutura de canais ${dicaSemHost(hostStatus)}`
+      : `${community.name} está offline — a estrutura de canais ${dicaSemHost(hostStatus)}`;
 
   return (
     <div
@@ -270,7 +278,7 @@ export function ChannelList({
             label={
               hostOnline
                 ? "Criar canal"
-                : `${community.name} está offline — a estrutura de canais ${OFFLINE_HINT}`
+                : motivoSemHost
             }
             side="top"
           >
@@ -281,7 +289,7 @@ export function ChannelList({
               aria-label={
                 hostOnline
                   ? "Criar canal"
-                  : `Criar canal — ${community.name} está offline, a estrutura de canais ${OFFLINE_HINT}`
+                  : `Criar canal — ${motivoSemHost}`
               }
               className={cn(
                 "grid size-8 shrink-0 place-items-center rounded-md",
@@ -321,7 +329,7 @@ export function ChannelList({
             activeChannelId={activeChannelId}
             canManage={canManage}
             hostOnline={hostOnline}
-            communityName={community.name}
+            motivoSemHost={motivoSemHost}
             onToggle={() =>
               toggleCategoryCollapsed(community.id, category.id)
             }

@@ -10,7 +10,7 @@ import {
   sincronizarMembros,
   sincronizarModeracao,
 } from "../../live/sincronizacao";
-import { OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost } from "../../live/recusas";
 import { useCommunityStore, selectCommunity } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
@@ -190,7 +190,7 @@ export function ModerationDialog({
             variant="danger"
             onClick={() => void apply()}
             disabled={aplicando || semHost}
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaSemHost(hostStatus) : undefined}
           >
             {TITLE[kind]}
           </Button>

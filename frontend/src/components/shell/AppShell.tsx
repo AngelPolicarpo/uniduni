@@ -147,8 +147,11 @@ export function AppShell() {
     // §11, B4 (exceções): voz precisa do host de pé — bloqueia com mensagem
     // clara em vez de tentar e falhar em silêncio.
     if (hostStatus !== "online") {
+      // §16.3 — com versões diferentes o host está online; dizer o contrário era o B15.
       showToast(
-        `Voz precisa que ${activeCommunity?.name ?? "o host"} esteja online`,
+        hostStatus === "incompatible"
+          ? `Voz indisponível: este aplicativo e o de quem hospeda ${activeCommunity?.name ?? "a comunidade"} usam versões diferentes`
+          : `Voz precisa que ${activeCommunity?.name ?? "o host"} esteja online`,
         "error",
       );
       return;

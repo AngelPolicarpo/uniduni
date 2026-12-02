@@ -191,7 +191,6 @@ export function montarImpacto(args: {
             iconColor: "accent",
             hostPeerId: "",
             isHostedByMe: true,
-            createdAt: "",
             memberCount: nucleo.onlineCount,
             categoryIds: [],
             roleIds: [],

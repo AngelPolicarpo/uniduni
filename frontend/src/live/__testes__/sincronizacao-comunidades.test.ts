@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
   structure: vi.fn<() => Promise<unknown>>(),
   community: vi.fn<() => Promise<unknown>>(),
   roles: vi.fn<() => Promise<unknown>>(),
+  messages: vi.fn<() => Promise<unknown>>(),
+  thread: vi.fn<() => Promise<unknown>>(),
+  threadUnread: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("../../ipc/api", () => ({
@@ -25,9 +28,10 @@ vi.mock("../../ipc/api", () => ({
   cliente: { subscribe: vi.fn(), onResync: vi.fn(), handleCoreEpoch: vi.fn() },
 }));
 
-import { sincronizarComunidade, sincronizarComunidades } from "../sincronizacao";
+import { relerMensagensDaComunidade, sincronizarComunidade, sincronizarComunidades } from "../sincronizacao";
 import { comunidade } from "../adaptadores";
 import { useCommunityStore } from "../../store/communityStore";
+import { useMessageStore } from "../../store/messageStore";
 import type { Community } from "../../domain/types";
 import type { CommunityListItem } from "../../ipc/dto";
 
@@ -179,5 +183,88 @@ describe("sincronizarComunidade — poda de canais excluídos e fallback de ativ
     expect(s.remote.channels["ch-geral"]).toBeDefined();
     // Canal ativo da comunidade atualizou para ch-geral
     expect(s.activeChannelByCommunity[A.id]).toBe("ch-geral");
+  });
+});
+
+describe("sincronizarComunidade — a ficha de §6.2 chega inteira (emenda de 2026-12-02, B15)", () => {
+  const ficha = (sobre: Record<string, unknown> = {}) => ({
+    id: A.id,
+    name: A.name,
+    hostRef: { key: "host-key" },
+    memberCount: 7,
+    createdAt: Date.UTC(2026, 0, 2),
+    description: "do que se trata",
+    ...sobre,
+  });
+
+  it("descrição, data de criação e contagem de membros vêm do detalhe", async () => {
+    semear([A], A.id);
+    api.structure.mockResolvedValue(null);
+    api.roles.mockResolvedValue(null);
+    api.community.mockResolvedValue(ficha());
+
+    await sincronizarComunidade(A.id);
+
+    const c = useCommunityStore.getState().remote.communities[A.id]!;
+    expect(c.description).toBe("do que se trata");
+    expect(c.createdAt).toBe(new Date(Date.UTC(2026, 0, 2)).toISOString());
+    expect(c.memberCount).toBe(7);
+  });
+
+  it("descrição apagada some; campo que o detalhe não trouxe não vira `undefined`", async () => {
+    semear([{ ...A, description: "velha", memberCount: 3 }], A.id);
+    api.structure.mockResolvedValue(null);
+    api.roles.mockResolvedValue(null);
+    api.community.mockResolvedValue(ficha({ description: undefined, memberCount: undefined, createdAt: undefined }));
+
+    await sincronizarComunidade(A.id);
+
+    const c = useCommunityStore.getState().remote.communities[A.id]!;
+    expect(c.description).toBeUndefined();
+    expect(c.memberCount).toBe(3);
+  });
+
+  it("a lista do rail não apaga o que o detalhe trouxe", async () => {
+    semear([{ ...A, description: "do que se trata", createdAt: "2026-01-02T00:00:00.000Z" }], A.id);
+    api.communities.mockResolvedValue([item(A.id, A.name)]);
+
+    await sincronizarComunidades();
+
+    const c = useCommunityStore.getState().remote.communities[A.id]!;
+    expect(c.description).toBe("do que se trata");
+    expect(c.createdAt).toBe("2026-01-02T00:00:00.000Z");
+  });
+});
+
+describe("relerMensagensDaComunidade — ban e revogação chegam sem `message.updated` (§18.2, B15)", () => {
+  it("relê a página do canal aberto e as threads lidas da comunidade, e só elas", async () => {
+    semear([A, B], A.id);
+    useCommunityStore.setState({
+      activeChannelByCommunity: { [A.id]: "ch-a" },
+      remote: {
+        ...useCommunityStore.getState().remote,
+        channels: {
+          "ch-a": { id: "ch-a", communityId: A.id } as never,
+          "ch-b": { id: "ch-b", communityId: B.id } as never,
+        },
+      },
+    });
+    const raiz = (channelId: string) => ({ id: `r-${channelId}`, channelId }) as never;
+    useMessageStore.setState({
+      threadLeituras: {
+        "t-a": { root: raiz("ch-a"), respostas: [], total: 0 },
+        "t-b": { root: raiz("ch-b"), respostas: [], total: 0 },
+      },
+    });
+    api.messages.mockResolvedValue({ messages: [] });
+    api.thread.mockResolvedValue(null);
+    api.threadUnread.mockResolvedValue(null);
+
+    relerMensagensDaComunidade(A.id);
+    await vi.waitFor(() => expect(api.messages).toHaveBeenCalled());
+
+    expect(api.messages).toHaveBeenCalledWith(expect.objectContaining({ communityId: A.id, channelId: "ch-a" }));
+    expect(api.thread).toHaveBeenCalledTimes(1);
+    expect(api.thread).toHaveBeenCalledWith({ communityId: A.id, threadId: "t-a" });
   });
 });

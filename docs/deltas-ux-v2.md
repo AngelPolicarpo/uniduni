@@ -362,6 +362,7 @@
 | **Por quê** | `L-22`: `member.leave` é a única op de não-mensagem que enfileira, porque o efeito local não depende do host. Se o host nunca voltar, os demais continuam vendo a pessoa no roster. |
 | **Texto obrigatório** | (host offline) "Você vai sair agora neste computador. Como quem hospeda está offline, as outras pessoas só vão ver sua saída quando ela voltar." |
 | **Emenda de 2026-11-30 (B72)** | O texto passa a ser verdade: a saída é entregue quando o host volta (`backend-v2.md` §11.1, emenda de 2026-11-30) — antes ela nunca saía da fila, nem com o host online. E ganha o segundo caso de L-22, que tem precedência sobre o de host offline: (aplicativo desatualizado para a comunidade, §7.2 regra 5) "Você vai sair agora neste computador. Como este aplicativo está desatualizado para esta comunidade, as outras pessoas só vão ver sua saída depois que você atualizar e abrir o aplicativo de novo." |
+| **Emenda de 2026-12-02 (B15)** | O terceiro caso de L-22: o host está conectado, mas em outra versão (`backend-v2.md` §16.3, emenda de 2026-12-02). A saída também fica pendente, e dizer "quem hospeda está offline" seria falso. O estado `incompatible` só sai com o processo seguinte, por isso a frase pede para abrir o aplicativo de novo. (host em outra versão) "Você vai sair agora neste computador. Como este aplicativo e o de quem hospeda usam versões diferentes, as outras pessoas só vão ver sua saída quando as duas ficarem iguais e você abrir o aplicativo de novo." A precedência é: aplicativo desatualizado, host em outra versão, host offline. |
 
 ---
 

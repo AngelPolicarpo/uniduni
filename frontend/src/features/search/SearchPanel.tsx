@@ -16,6 +16,7 @@ import { SearchResults } from "./SearchResults";
 import type { Selectable } from "./SearchResults";
 import { useSearchQuery } from "./useSearchQuery";
 import type { Channel, Community } from "../../domain/types";
+import { useHostStatus } from "../../store/connectionStore";
 
 /** Uma frase por causa de `partial` (§23.1/RT-11) — o fio nomeia, a tela explica. */
 const MOTIVO_PARCIAL: Record<string, string> = {
@@ -24,6 +25,13 @@ const MOTIVO_PARCIAL: Record<string, string> = {
   "stalled": "Resultado parcial — esta réplica está sem avançar há um tempo",
   "partial-interpretation": "Resultado parcial — parte do log ainda não foi interpretada",
 };
+
+/**
+ * §16.3 (emenda de 2026-12-02, B15) — o núcleo diz `host-offline` para todo host que não está
+ * `online`, e com o host em outra versão ele está conectado: "o host está offline" seria falso.
+ */
+const MOTIVO_HOST_EM_OUTRA_VERSAO =
+  "Buscando só no histórico salvo neste dispositivo — este aplicativo e o de quem hospeda usam versões diferentes";
 
 export interface SearchPanelProps {
   community: Community;
@@ -43,6 +51,7 @@ export interface SearchPanelProps {
  * `SearchFilterBar` e a lista de `SearchResults`.
  */
 export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
+  const hostStatus = useHostStatus(community);
   const scope = useUiStore((state) => state.searchScope);
   const closeSearch = useUiStore((state) => state.closeSearch);
   const highlightMessage = useUiStore((state) => state.highlightMessage);
@@ -247,8 +256,9 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
 
         {erro === null && results.partial && results.partialReason !== undefined && (
           <StatusBanner tone={results.partialReason === "host-offline" ? "offline" : "reconnecting"}>
-            {MOTIVO_PARCIAL[results.partialReason] ??
-              "Resultado parcial desta réplica"}
+            {(results.partialReason === "host-offline" && hostStatus === "incompatible"
+              ? MOTIVO_HOST_EM_OUTRA_VERSAO
+              : MOTIVO_PARCIAL[results.partialReason]) ?? "Resultado parcial desta réplica"}
           </StatusBanner>
         )}
 

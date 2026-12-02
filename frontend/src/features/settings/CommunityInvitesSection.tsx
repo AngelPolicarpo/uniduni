@@ -9,7 +9,8 @@ import { linkDeConvite } from "../../mocks/dataset";
 import { copiarTexto } from "../../lib/copiar";
 import { api } from "../../ipc/api";
 import { mensagemDeErro } from "../../live/sessao";
-import { OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost } from "../../live/recusas";
+import { useHostStatus } from "../../store/connectionStore";
 import { sincronizarConvites } from "../../live/sincronizacao";
 import { useFindMember, useInvites } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
@@ -48,6 +49,7 @@ export function CommunityInvitesSection({
   community: Community;
   semHost?: boolean;
 }) {
+  const dicaHost = dicaSemHost(useHostStatus(community));
   const findMember = useFindMember();
   const invites = useInvites(community.id);
   const showToast = useToastStore((state) => state.showToast);
@@ -171,7 +173,7 @@ export function CommunityInvitesSection({
                   size="sm"
                   loading={revogando === invite.invitePublicKey}
                   disabled={semHost || (revogando !== null && revogando !== invite.invitePublicKey)}
-                  title={semHost ? OFFLINE_HINT : undefined}
+                  title={semHost ? dicaHost : undefined}
                   onClick={() => void revogarConvite(invite)}
                 >
                   Revogar
@@ -210,7 +212,7 @@ export function CommunityInvitesSection({
           size="sm"
           className="self-start"
           disabled={semHost}
-          title={semHost ? OFFLINE_HINT : undefined}
+          title={semHost ? dicaHost : undefined}
           onClick={() => setCreatingInvite(true)}
         >
           Criar novo convite
@@ -245,7 +247,7 @@ export function CommunityInvitesSection({
               <Button
                 loading={criandoConvite}
                 disabled={semHost || criandoConvite}
-                title={semHost ? OFFLINE_HINT : undefined}
+                title={semHost ? dicaHost : undefined}
                 onClick={() => void criarConvite()}
               >
                 Criar convite

@@ -1029,6 +1029,13 @@ hierarquia. Deletar já deletada é sucesso idempotente sem nova entrada de audi
 `[hostTs − 24 h, hostTs + 24 h]` faz a op **não ter efeito** (`R-2`) — carimbo retroativo
 de sete dias, que v1 aceitava, foi removido.
 
+**Emenda de 2026-12-02 (B15) — o aviso.** A linha com `clockSkewed` mostra `hostTs` e uma
+marca neutra, "horário de chegada", cujo detalhe dá o `authorTs` declarado. O aviso **não culpa
+o relógio de ninguém**: `authorTs` é o instante em que a op foi selada, no envio, então a
+mensagem que esperou na fila mais que `CLOCK_SKEW_MS` com o host offline também é marcada — e
+essa é a causa comum. Texto em `frontend.md` §9 2.1 (emenda de 2026-12-02). Antes a tela lia só
+`authorTs` e descartava a marca.
+
 **Ciclo (o `fold` só conhece dois estados; os outros quatro são do cliente):**
 ```
 cliente:  composer → queued → sending → awaiting-confirmation → (removido)
@@ -4449,7 +4456,7 @@ type CoreStatus = {
 |---|---|---|
 | `query.identity` | `{}` | `{key, displayName, handle, avatarColor, presence, createdAt} \| null` |
 | `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation, clockSkewMs? }]` na ordem de entrada. **Emenda de 2026-12-01 (B82):** `clockSkewMs` é o atraso do relógio de §11.4, só em comunidade hospedada aqui e só em suspeita |
-| `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c) |
+| `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c). **Emenda de 2026-12-02 (B15):** `...community` é a ficha inteira de §6.2 — `description` e `iconEmoji` quando existem, `createdAt` e `memberCount` (membros `active`). A resposta trazia só parte: a descrição salva em Configurações voltava vazia ao formulário, e encerrar a comunidade pedia "Confirme mais uma vez: undefined pessoas perdem" |
 | `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite |
 | `query.messages` | `{communityId, channelId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: MessageDto[], nextCursor?, hasMore, replication: ReplicationState }` |
 | `query.message` | `{communityId, messageId}` | `MessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto, thread?: ThreadRefDto } \| null` |
@@ -4470,7 +4477,7 @@ type CoreStatus = {
 | `query.outbox` | `{communityId?}` | `{ items: [{ opId, clientRef?, communityId, channelId?, channelName?, kind, kindLabel, state, attempts, enqueuedAt, nextAttemptAt, lastError?, droppedReason?, preview: { content?: string, emoji?: string, targetMessageId?: string } }], counts:{queued,sending,failed} }` — **`preview` é o que permite a UI redesenhar a fila ao reabrir** (fecha `F-16`). **Emenda de 2026-09-05:** `enqueuedAt` é o `created_at` do item em `local_outbox` (§11.2) — o instante em que a op foi enfileirada NESTA máquina. Sem ele o renderer não tinha carimbo honesto para a bolha redesenhada e inventava a época zero, com separador de data de 1970 na conversa. Não é `hostTs` nem substitui: enquanto a op não foi observada na réplica, o log não tem instante nenhum a dar. **Emenda de 2026-12-01 (B18):** a resposta ganha `accepted: [{ clientRef, opId, communityId, messageId?, channelId? }]` — os aceites lembrados em `local_outbox_accepted` (§11.2), com o mesmo recorte de `communityId`. É o que separa "já foi aceita" de "nunca entrou" para a escrita cuja resposta se perdeu (§15.2, emenda B18); `messageId` é a mensagem criada no envio e o alvo nas demais |
 | `query.preferences` | `{}` | `{ device:{microphoneId?, cameraId?, outputId?, inputVolume, outputVolume}, notifications:{enabled, byCommunity:[{communityId, level}]}, channels:[{channelId, muted}], relayConsent:[{communityId, decision, at}], participantVolumes:[{communityId, identityKey, volume}], network:{thirdPartyStun:{enabled, servers[], source:'default'\|'user'\|'env'}, nonDefault[], integrity:[{communityId, ackMismatch, badSignature, badHostSignature}], invalidConfig:[{key, given, used, source}]} }` — fecha `RT-02`. **Emenda de 2026-12-01 (B29, B81):** `network` é o que 3.1 → Rede desenha. `thirdPartyStun` é a chave de §17.2 já resolvida nas três origens — `servers` é a lista **configurada**, preenchida também com a chave desligada, porque a tela nomeia quem deixou de ser contatado; o que a rede contata é `servers` só quando `enabled`. `nonDefault` é o indicador de §25.5/U-21. `integrity` traz só as comunidades com algo a mostrar: `ackMismatch` de §25.6/U-22 e as duas contagens de §24.5/L-18. Muda com o núcleo vivo, então a aba Rede relê a consulta ao abrir. **Emenda de 2026-12-01 (B82):** `invalidConfig` é o `config.invalid` de §27.2 — o que a configuração pediu fora da faixa ou ilegível, o que valeu e de onde veio; fixo desde o boot |
 | `query.hostStatus` | `{communityId}` | `{ status: HostStatus, lastSeenAt?, inactiveDays, replication: {state, lag}, attempt? }` — **emenda de 2026-08-23:** `lastSeenAt`/`inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum com o host (réplica que nunca o viu não tem dias para contar, e inventar zero seria mentir); `inactiveDays` é derivado na leitura do LS (§22.2 emendado); `attempt` só existe acima de zero |
-| `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04` |
+| `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04`. **Emenda de 2026-12-02 (B15):** `deleted` cobre também a mensagem oculta por ban (§18.2) — o link não diz se ela existe; revogado o ban, ele volta a resolver `ok` |
 | `query.selfModeration` | `{communityId}` | `{ banned: boolean, bannedAt?, kicked: boolean, timeoutUntil?, byLabel?, reason? }` — alimenta a tela de §18.4 |
 | `query.voiceQueue` | `{communityId, channelId}` | `{ open, items: [{keyHex, displayName, queuedAt}], turn: {keyHex, displayName, endsAt} \| null } \| null` — **novo (2026-08-28)**; `null` quando o canal não tem fila (sem sessão ou `speechMode ≠ 1`). É a consulta que reconstrói `voice.queueChanged` (§16.3 regra 1). `displayName` vem da leitura, não da fila: a fila guarda só chave |
 
@@ -4483,7 +4490,8 @@ type MessageDto = {
   content: string | null                     // null quando tombstonada
   authorTs: Ms, hostTs: Ms, clockSkewed: boolean   // fecha F-33/M-17
   editedAt?: Ms, pinned: boolean
-  replyTo?: { messageId, author: UserRef, excerpt: string | null, deleted: boolean }
+  replyTo?: { messageId, author: UserRef, excerpt: string | null, deleted: boolean,
+             hiddenByBan: boolean }   // emenda de 2026-12-02 (B15), §18.2
   threadId?: string, threadReplyCount?: number
   mentions: { identityKeys: Key[], roleIds: string[], everyone: boolean }
   mentionsMe: boolean
@@ -4521,6 +4529,10 @@ Comportamento definido, não inventado. **Emenda de 2026-11-30 (B75):** o texto 
 apagada" — o mesmo da própria linha apagada (`frontend.md` §9 2.1) e da conversa direta —, e
 a citação vem deste `replyTo`, não de procurar a citada no trecho carregado: a citada pode
 estar fora da janela de §23.3, e a UI que só procurava ali não citava nada.
+
+**Emenda de 2026-12-02 (B15) — citação de mensagem oculta.** A citada oculta por ban (§18.2)
+vem com `excerpt: null` e `hiddenByBan: true`, e **não** é `deleted`: a UI cita "Mensagem
+oculta", e o trecho volta se o ban for revogado. Antes o trecho vinha inteiro, para todo mundo.
 
 **Extração de links (fecha `DR-38`):** o `fold` extrai do `content`, no efeito de
 `message.send`/`message.edit`, todas as ocorrências que casem
@@ -4810,6 +4822,16 @@ processo seguinte — o aplicativo recém-atualizado ficava somente-leitura por 
 velha. No boot, ao abrir a fila, todo item `queued`/`failed` selado em outra versão vira
 `dropped/client-outdated`, o mesmo desfecho que o `hello` incompatível daria; quem tem dono
 sela de novo (a saída pendente de §11.1 sela outra; a mensagem volta a ser enviável pela UI).
+
+**Emenda de 2026-12-02 (B15) — a trava continua valendo depois do `hello`.** Drenar a fila no
+`hello` não bastava: o que se escrevia depois entrava, saía, voltava recusado e morria como
+`client-outdated`, sem a pessoa saber por quê. Enquanto a comunidade está `incompatible` — até
+o processo seguinte, como acima —, a ponte de submissão recusa **na hora** com
+`E_VERSION_UNSUPPORTED` toda escrita local, nos caminhos A e ⏱, antes de reservar `authorSeq`.
+A exceção é a mesma da trava de §7.2 regra 5: `member.leave` passa e fica pendente até haver
+host compatível (§11.1), e `identity.update` pula a comunidade em vez de recusar a troca de
+perfil em todas as outras. A tela mostra o estado próprio, não "offline" (`frontend.md` §9 2.1,
+emenda de 2026-12-02).
 
 ### 16.4 A fila de karaokê — turn-taking do modo fila (emenda de 2026-08-28)
 
@@ -6431,6 +6453,25 @@ fechado. A tabela não muda; o que mudou foi passar a ser verdade.
 
 Ban oculta as mensagens do alvo; revogar o ban as reexibe. Isso é decisão fechada e a UX de
 v1 sugeria remoção permanente — delta U-15.
+
+**Emenda de 2026-12-02 (B15) — onde a ocultação vale.** É regra de **leitura** das consultas
+("sair da listagem é assunto da query, não do contador", §8.4), e vale para todo mundo, quem
+modera inclusive:
+
+1. `query.messages`, `query.thread` (respostas e participantes), `query.pinned`, `query.files`
+   e `query.links` não devolvem mensagem com `hiddenByBan`.
+2. **A exceção é a raiz de thread com ao menos uma resposta à mostra.** Ela continua na página
+   e em `query.thread`, com `hiddenByBan: true`, e a UI não mostra o conteúdo — sem ela a
+   conversa à mostra perde a âncora. Quem a escreveu não entra entre os participantes.
+3. A citação de uma oculta vem sem trecho (§15.6.1), e o link de §3.5 para ela responde
+   `deleted` (§15.6).
+4. Revogar o ban devolve tudo, porque nada foi apagado: o `fold` só troca a marca.
+5. O ban e a revogação emitem só `members.changed` — são N mensagens, e o `patchScope` não as
+   notifica uma a uma. A UI relê o canal aberto e as threads já lidas da comunidade.
+6. O contador da thread (`reply_count`) continua contando as respostas ocultas (§8.4).
+
+Antes a tela escondia pela lista de `query.bans`, que só responde a quem modera: o membro comum
+via tudo, e a citação, os fixados, os links e os arquivos vazavam também para quem moderava.
 
 ### 18.3 O que o ban **não** faz
 

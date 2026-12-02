@@ -2121,6 +2121,9 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     helloIntervalMs: config.helloIntervalMs,
     replicationWatchMs: config.replicationWatchMs,
     replicationStallMs: config.replicationStallMs,
+    // §16.3 — `incompatible` é do acompanhamento de conexão; a ponte de escrita só pergunta.
+    // `runtime` nasce depois do cliente, e a pergunta só é feita numa escrita, já com ele de pé.
+    versaoIncompativel: (cid: string): boolean => runtime.hostStatus?.statusOf(cid) === 'incompatible',
     // §14.5/§22.1 — as transições do watchdog (`community.replication`, `accessRevoked`,
     // `forked`) entram no mesmo fan-out, com a comunidade por rota. O log de §24.1 acompanha:
     // a transição é um dos produtores declarados desta fatia.
@@ -3050,9 +3053,9 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
               };
               for (const cid of abertas.keys()) {
                 // Quem saiu não manda mais o perfil para lá; e a comunidade em que esta réplica
-                // não escreve (§7.2 regra 5, emenda de 2026-11-30) fica de fora em vez de
-                // recusar a troca de nome em TODAS as outras.
-                if (client.isLeaving(cid) || client.writeStateFor(cid)?.partialInterpretation === true) continue;
+                // não escreve (§7.2 regra 5, emenda de 2026-11-30; §16.3, emenda de 2026-12-02)
+                // fica de fora em vez de recusar a troca de nome em TODAS as outras.
+                if (client.isLeaving(cid) || client.escritaSuspensaPorVersao(cid)) continue;
                 const r = client.submitQueued(cid, { kindName: IDENTITY_UPDATE_KIND, payload });
                 if (!r.ok) return { ok: false as const, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
                 queued.push({ communityId: cid, opId: r.opId });

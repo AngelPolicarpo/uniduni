@@ -77,19 +77,26 @@ export function presenca(p: Presence | undefined): PresenceStatus {
 }
 
 /**
- * §15.6 `HostStatus` tem nove valores; o mock tem três. Os quatro terminais
- * (`ended`, `unauthorized`, `incompatible`, `forked`) não têm aparência no mock e caem em
- * `offline` — que é o vizinho honesto: em todos eles não há host de quem esperar resposta.
- * O que se perde é a explicação, e ela está registrada como lacuna de UX.
+ * §15.6 `HostStatus` (nove valores) → o que a tela desenha (emenda de 2026-12-02, B15).
+ *
+ * - `unknown`/`connecting` são a primeira conexão da sessão: "Conectando". Antes caíam em
+ *   `reconnecting`, e a abertura do app dizia "Reconectando…" sem ter havido perda.
+ * - `incompatible` (§16.3) tem aparência própria: o host está de pé e fala outra versão. Antes
+ *   caía em `offline`, e a tela dizia "está offline" com o compositor aberto.
+ * - `ended` e `unauthorized` caem em `offline`: a explicação deles é o modo histórico, que
+ *   chega por `endedAt`/`removedReason`. `forked` não tem produtor (B70).
  */
 export function statusDoHost(s: HostStatus | undefined): HostStatusMock {
   switch (s) {
     case "online":
       return "online";
-    case "connecting":
-    case "reconnecting":
     case "unknown":
+    case "connecting":
+      return "connecting";
+    case "reconnecting":
       return "reconnecting";
+    case "incompatible":
+      return "incompatible";
     default:
       return "offline";
   }
@@ -167,15 +174,14 @@ export function comunidade(c: CommunityListItem, detalhe?: CommunityDetail, estr
     name: c.name,
     ...(c.iconEmoji !== undefined ? { iconEmoji: c.iconEmoji } : {}),
     iconColor: corDeAvatar(c.iconColor),
-    // §15.6 não declara `description` em `query.community`; o mock a exibe em
-    // Configurações. Campo sem fonte fica AUSENTE — lacuna registrada.
+    // §6.2 — `description` e `createdAt` vêm de `query.community` (`{ ...community }`), não da
+    // lista do rail. Sem o detalhe, ficam ausentes; quem os traz é `sincronizarComunidade`.
+    ...(detalhe?.description !== undefined ? { description: detalhe.description } : {}),
+    ...(detalhe !== undefined ? { createdAt: iso(detalhe.createdAt) } : {}),
     // `hostPeerId` do mock é identificação de quem hospeda; no fio isso é `hostRef.key`, que
     // só `query.community` traz. Sem detalhe carregado, fica a própria comunidade.
     hostPeerId: detalhe?.hostRef.key ?? c.id,
     isHostedByMe: c.isHostedByMe,
-    // §15.6 não declara data de criação da comunidade em lugar nenhum. O mock exige o campo;
-    // a época zero é visivelmente "sem data" e não finge uma. Lacuna registrada.
-    createdAt: iso(0),
     memberCount: c.memberCount,
     categoryIds: (estrutura?.categories ?? []).map((cat) => cat.id),
     // Os cargos da comunidade vêm de query.roles e são populados por sincronizarComunidade
@@ -252,9 +258,18 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
     // §15.6.1 — `null` é tombstone, e a linha diz isso por `deleted` (B75). Aqui morava a
     // nota de U-20 escrita como conteúdo: a linha apagada saía com a barra de ações inteira,
     // e editar abria o editor com a nota dentro. A nota é do modal de apagar.
-    content: m.content ?? "",
+    // A oculta por ban chega com o texto; nenhuma superfície da tela o usa (links, cópia,
+    // citação), então ele não entra.
+    content: m.hiddenByBan ? "" : (m.content ?? ""),
     ...(m.deleted || m.content === null ? { deleted: true } : {}),
-    timestamp: iso(m.hostTs),
+    // §18.2 — o núcleo só devolve a oculta quando ela ancora uma thread com resposta à mostra.
+    ...(m.hiddenByBan ? { hiddenByBan: true } : {}),
+    // §6.7 — "a UI exibe `authorTs`; se `clockSkewed`, exibe `hostTs` com o aviso" (emenda de
+    // 2026-12-02, B15). A marca acende também para a mensagem que esperou mais de
+    // `CLOCK_SKEW_MS` na fila, porque `authorTs` é o instante do envio — o aviso não culpa o
+    // relógio de ninguém.
+    timestamp: iso(m.clockSkewed ? m.hostTs : m.authorTs),
+    ...(m.clockSkewed ? { horarioDeclarado: iso(m.authorTs) } : {}),
     edited: m.editedAt !== undefined,
     pinned: m.pinned,
     ...(m.replyTo !== undefined ? { replyToId: m.replyTo.messageId } : {}),
@@ -262,7 +277,14 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
     // A citação projetada. Sem `author` a citada não está projetada aqui, e não há o que
     // citar — o mesmo desfecho de antes, quando a UI procurava só no trecho carregado.
     ...(m.replyTo?.author !== undefined
-      ? { replyTo: { authorId: m.replyTo.author.key, excerpt: m.replyTo.excerpt, deleted: m.replyTo.deleted } }
+      ? {
+          replyTo: {
+            authorId: m.replyTo.author.key,
+            excerpt: m.replyTo.excerpt,
+            deleted: m.replyTo.deleted,
+            ...(m.replyTo.hiddenByBan ? { hiddenByBan: true } : {}),
+          },
+        }
       : {}),
     ...(m.threadId !== undefined ? { threadId: m.threadId } : {}),
     ...(m.threadReplyCount !== undefined ? { threadReplyCount: m.threadReplyCount } : {}),

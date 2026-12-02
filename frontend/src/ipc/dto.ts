@@ -126,6 +126,10 @@ export interface CommunityDetail extends CommunityListItem {
   successorKeys: Key[];
   /** U-18c — só existe em continuação com a origem replicada aqui (L-23, §18.8.1). */
   pendingReentry?: UserRef[];
+  /** §6.2 — ausente quando a comunidade nunca teve descrição. */
+  description?: string;
+  /** §6.2 — `hostTs` do registro `seq=0`. */
+  createdAt: Ms;
 }
 
 export interface ChannelDto {
@@ -225,7 +229,14 @@ export interface MessageDto {
    * §15.6.1 — a citação sobrevive à remoção do alvo (`excerpt: null`, `deleted: true`), e
    * `author` fica ausente quando a citada não está projetada aqui.
    */
-  replyTo?: { messageId: string; author?: UserRef; excerpt: string | null; deleted: boolean };
+  replyTo?: {
+    messageId: string;
+    author?: UserRef;
+    excerpt: string | null;
+    deleted: boolean;
+    /** §18.2 (emenda de 2026-12-02, B15) — a citada está oculta por ban; `excerpt` vem `null`. */
+    hiddenByBan: boolean;
+  };
   threadId?: string;
   threadReplyCount?: number;
   mentions: { identityKeys: Key[]; roleIds: string[]; everyone: boolean };

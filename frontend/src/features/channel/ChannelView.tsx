@@ -22,7 +22,7 @@ import type { Channel, Community, Message } from "../../domain/types";
  * desabilitado nem some sem explicação.
  */
 /** Por que o composer saiu do lugar — cada causa tem a sua frase. */
-type MotivoSomenteLeitura = "cargo" | "historico" | "desatualizado";
+type MotivoSomenteLeitura = "cargo" | "historico" | "desatualizado" | "versao-diferente";
 
 const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
   cargo: "Só moderadores podem postar aqui",
@@ -31,6 +31,9 @@ const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
   // encerrada ou de que a pessoa foi removida, onde ninguém posta.
   historico: "Não dá mais para escrever nesta comunidade",
   desatualizado: "Escrever aqui está suspenso até você atualizar o aplicativo",
+  // §16.3 — o núcleo não sabe qual dos dois lados está atrás; "atualize" seria falso quando
+  // é o host.
+  "versao-diferente": "Escrever aqui está suspenso até as versões ficarem iguais",
 };
 
 function ReadOnlyNotice({ motivo }: { motivo: MotivoSomenteLeitura }) {
@@ -90,6 +93,7 @@ export function ChannelView({
   const suspensa = useCommunityStore((state) => selectEscritaSuspensa(state, community.id));
   const removida = suspensa === "historico";
   const desatualizado = suspensa === "desatualizado";
+  const versaoDiferente = suspensa === "versao-diferente";
   const porCargo = useCommunityStore((state) => selectIsChannelReadOnly(state, channel));
   const readOnly = suspensa !== null || porCargo;
   const motivoSomenteLeitura: MotivoSomenteLeitura = suspensa ?? "cargo";
@@ -127,6 +131,15 @@ export function ChannelView({
         </StatusBanner>
       )}
 
+      {/* §16.3 (emenda de 2026-12-02, B15) — o host está de pé e fala outra versão. Antes esta
+          comunidade aparecia "offline", com o compositor aberto e cada envio descartado. */}
+      {versaoDiferente && (
+        <StatusBanner tone="degraded">
+          Este aplicativo e o de quem hospeda {community.name} usam versões diferentes do
+          Uniduni. Dá para ler o que já está aqui, mas não escrever, até as duas ficarem iguais.
+        </StatusBanner>
+      )}
+
       {/* §11.4 (fecha `DS-29`) — só para quem hospeda: o relógio desta máquina atrás do log. */}
       {!removida && community.isHostedByMe && community.clockSkewMs !== undefined && (
         <StatusBanner tone="degraded">
@@ -152,6 +165,11 @@ export function ChannelView({
           ninguém — o núcleo saiu do swarm daquela comunidade no passo 1 de §18.4. */}
       {!removida && hostStatus === "reconnecting" && (
         <StatusBanner tone="reconnecting">Reconectando…</StatusBanner>
+      )}
+      {/* §15.6 `unknown`/`connecting` (emenda de 2026-12-02, B15) — a primeira conexão da
+          sessão. Dizia "Reconectando…" na abertura do app, sem ter havido perda nenhuma. */}
+      {!removida && hostStatus === "connecting" && (
+        <StatusBanner tone="reconnecting">Conectando a {community.name}…</StatusBanner>
       )}
 
       <MessageList channel={channel} readOnly={readOnly} onReply={setReplyTo} />

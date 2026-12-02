@@ -10,7 +10,8 @@ import { Toggle } from "../../components/ui/Toggle";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 import { api } from "../../ipc/api";
 import { numeroDaCor } from "../../ipc/cores";
-import { OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost } from "../../live/recusas";
+import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { AVATAR_BG_CLASS } from "../../lib/avatar";
 import { PERMISSION_GROUPS } from "../../mocks/dataset";
@@ -96,6 +97,7 @@ export function RoleEditor({
   onBack,
   onDeleted,
 }: RoleEditorProps) {
+  const dicaHost = dicaSemHost(useHostStatus(community));
   const showToast = useToastStore((state) => state.showToast);
   /**
    * §20.3 (regra 8): a tela não oferece o que o `fold` já recusa. Três eixos independentes
@@ -313,6 +315,7 @@ export function RoleEditor({
                  `E_BASE_ROLE_REQUIRED`, então nem se oferece. */
               removivel={!selected.isDefault}
               semHost={semHost}
+              dicaHost={dicaHost}
               ocupado={ocupado}
               onRemove={() =>
                 comRecusa(async () => {
@@ -347,7 +350,7 @@ export function RoleEditor({
         onClick={salvar}
         loading={ocupado}
         disabled={!sujo || semHost || motivoBloqueio !== null || draft.name.trim() === ""}
-        title={motivoBloqueio ?? (semHost ? OFFLINE_HINT : undefined)}
+        title={motivoBloqueio ?? (semHost ? dicaHost : undefined)}
       >
         Salvar alterações
       </Button>
@@ -396,7 +399,7 @@ export function RoleEditor({
             variant="danger"
             loading={ocupado}
             disabled={semHost}
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaHost : undefined}
             onClick={() =>
               comRecusa(async () => {
                 await api.roleDelete({ communityId: community.id, roleId: selected.id });
@@ -429,6 +432,7 @@ function MembroDoCargo({
   member,
   removivel,
   semHost,
+  dicaHost,
   ocupado,
   onRemove,
 }: {
@@ -436,6 +440,7 @@ function MembroDoCargo({
   member: Member;
   removivel: boolean;
   semHost: boolean;
+  dicaHost: string;
   ocupado: boolean;
   onRemove: () => void;
 }) {
@@ -450,7 +455,7 @@ function MembroDoCargo({
             variant="ghost"
             size="sm"
             disabled={semHost || ocupado}
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaHost : undefined}
             onClick={onRemove}
           >
             Remover

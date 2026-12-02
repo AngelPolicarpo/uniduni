@@ -124,6 +124,14 @@ export function CommunityDangerZone({
                 desatualizado para esta comunidade, as outras pessoas só vão ver sua
                 saída depois que você atualizar e abrir o aplicativo de novo.
               </p>
+            ) : community.connectionHealth.hostStatus === "incompatible" ? (
+              // §16.3 (emenda de 2026-12-02, B15) — o host está online, e dizer "offline" era
+              // falso. `incompatible` só sai com o processo novo (`saidaPendente.ts`).
+              <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
+                Você vai sair agora neste computador. Como este aplicativo e o de quem
+                hospeda usam versões diferentes, as outras pessoas só vão ver sua saída
+                quando as duas ficarem iguais e você abrir o aplicativo de novo.
+              </p>
             ) : semHost && (
               <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
                 Você vai sair agora neste computador. Como quem hospeda está

@@ -8,7 +8,7 @@ import { api } from "../../ipc/api";
 import { numeroDaCor } from "../../ipc/cores";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { motivoDaRecusa, OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
 import { useHostStatus } from "../../store/connectionStore";
 import {
   selectLocalTopPosition,
@@ -120,7 +120,7 @@ export function RolesTab({ community }: RolesTabProps) {
           size="sm"
           leadingIcon={<Plus size={16} strokeWidth={2} aria-hidden="true" />}
           disabled={semHost || ocupado}
-          title={semHost ? OFFLINE_HINT : undefined}
+          title={semHost ? dicaSemHost(hostStatus) : undefined}
           onClick={() =>
             comRecusa(async () => {
               // Cargo novo nasce vazio e no fundo — quem posiciona é o `fold` (§8.5).
@@ -144,7 +144,7 @@ export function RolesTab({ community }: RolesTabProps) {
           mover={moverCargo}
           minhaPosicao={minhaPosicao}
           desabilitado={semHost || ocupado}
-          {...(semHost ? { motivoDesabilitado: OFFLINE_HINT } : {})}
+          {...(semHost ? { motivoDesabilitado: dicaSemHost(hostStatus) } : {})}
           roles={roles}
           selectedId={selected.id}
           onSelect={(roleId) => {

@@ -72,13 +72,13 @@ describe("o adaptador diz que a linha foi apagada, em vez de escrever a nota com
   });
 
   it("a citação projetada atravessa — é ela que cita fora do trecho carregado", () => {
-    const m = mensagem(dto({ replyTo: { messageId: "m-0", author: RAFAEL, excerpt: "a pergunta", deleted: false } }), null);
+    const m = mensagem(dto({ replyTo: { messageId: "m-0", author: RAFAEL, excerpt: "a pergunta", deleted: false, hiddenByBan: false } }), null);
     expect(m.replyToId).toBe("m-0");
     expect(m.replyTo).toEqual({ authorId: "k-rafael", excerpt: "a pergunta", deleted: false });
   });
 
   it("citada que não está projetada aqui (sem `author`) não vira citação", () => {
-    const m = mensagem(dto({ replyTo: { messageId: "m-0", excerpt: null, deleted: false } }), null);
+    const m = mensagem(dto({ replyTo: { messageId: "m-0", excerpt: null, deleted: false, hiddenByBan: false } }), null);
     expect(m.replyToId).toBe("m-0");
     expect(m.replyTo).toBeUndefined();
   });
@@ -158,16 +158,17 @@ describe("a citação de uma apagada diz o que houve", () => {
       authorId: "k-rafael",
       texto: null,
       apagada: true,
+      oculta: false,
     });
   });
 
   it("citada na tela e viva: o conteúdo dela, com o que a sessão editou", () => {
-    expect(citacaoDe(resposta(), linha({ content: "editada" }))).toEqual({ authorId: "k-rafael", texto: "editada", apagada: false });
+    expect(citacaoDe(resposta(), linha({ content: "editada" }))).toEqual({ authorId: "k-rafael", texto: "editada", apagada: false, oculta: false });
   });
 
   it("citada fora da tela: quem cita é o `replyTo` projetado", () => {
     const fora = resposta({ replyTo: { authorId: "k-rafael", excerpt: "lá atrás", deleted: false } });
-    expect(citacaoDe(fora, undefined)).toEqual({ authorId: "k-rafael", texto: "lá atrás", apagada: false });
+    expect(citacaoDe(fora, undefined)).toEqual({ authorId: "k-rafael", texto: "lá atrás", apagada: false, oculta: false });
     const apagadaFora = resposta({ replyTo: { authorId: "k-rafael", excerpt: null, deleted: true } });
     expect(citacaoDe(apagadaFora, undefined)?.apagada).toBe(true);
   });

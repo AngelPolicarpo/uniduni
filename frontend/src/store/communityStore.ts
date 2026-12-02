@@ -439,7 +439,9 @@ export function selectCommunity(
  * Por que esta instalação não escreve nesta comunidade, por cargo nenhum — ou `null`.
  *
  * - `historico`: modo histórico (§18.4 passo 5, U-16) ou comunidade encerrada (§18.5, U-17);
- * - `desatualizado`: a réplica viu registro de uma versão mais nova (§7.2 regra 5).
+ * - `desatualizado`: a réplica viu registro de uma versão mais nova (§7.2 regra 5);
+ * - `versao-diferente`: o host fala outra versão de protocolo (§16.3, `incompatible` — emenda
+ *   de 2026-12-02, B15). Vem depois de `desatualizado` porque aquele diz o que fazer.
  *
  * O núcleo recusa toda escrita nos dois casos. Um seletor só para o canal, a thread e o menu
  * da mensagem concordarem: antes o canal sabia do modo histórico, e a thread e o menu, não —
@@ -449,11 +451,12 @@ export function selectCommunity(
 export function selectEscritaSuspensa(
   state: State,
   communityId: string | null,
-): "historico" | "desatualizado" | null {
+): "historico" | "desatualizado" | "versao-diferente" | null {
   const c = selectCommunity(state, communityId);
   if (c === undefined) return null;
   if (c.removedReason !== undefined || c.endedAt !== undefined) return "historico";
-  return c.partialInterpretation === true ? "desatualizado" : null;
+  if (c.partialInterpretation === true) return "desatualizado";
+  return c.connectionHealth.hostStatus === "incompatible" ? "versao-diferente" : null;
 }
 
 export function selectJoinedCommunities(state: State): Community[] {

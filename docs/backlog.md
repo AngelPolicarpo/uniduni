@@ -3,7 +3,23 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-01: **B65** fechou — o disco cheio, não o B65 de §106 (o
+Não normativo. Atualizado em 2026-12-02: **B15** fechou, e a linha estava velha — não era o
+mock que inventava os estados, eram dados que o núcleo já entregava e a tela lia errado ou não
+lia. O host em outra versão aparecia como offline com o compositor aberto, e o núcleo aceitava a
+escrita depois do `hello` incompatível para ela morrer na fila como `client-outdated`; agora a
+recusa vem na hora, com faixa e texto próprios, e sair continua possível. Toda abertura dizia
+"Reconectando…"; agora diz "Conectando a…". A mensagem oculta por ban sumia só para quem modera,
+porque a tela escondia pela lista de `query.bans`: o membro comum via tudo, e a citação, os
+fixados, os links e os arquivos vazavam para todos. Agora a ocultação é regra das consultas,
+para todo mundo, com a raiz de thread com resposta à mostra marcada "Mensagem oculta", e o ban e
+a revogação releem a tela. `clockSkewed` era descartado; agora a linha mostra a chegada ao host
+com a marca "horário de chegada", num texto que não culpa o relógio — a mensagem que esperou na
+fila também acende. `query.community` não trazia `description`, `createdAt`, `iconEmoji` nem
+`memberCount`: a descrição salva voltava vazia ao formulário e encerrar pedia "undefined pessoas
+perdem". Configurações ganhou o editor de ícone que §10 3.1b já mandava ter. `forked` segue no
+**B70**. Emendas em §6.7, §15.6, §15.6.1, §16.3 e §18.2; `frontend.md` §4 e §9 2.1; U-29.
+
+Atualizado antes em 2026-12-01: **B65** fechou — o disco cheio, não o B65 de §106 (o
 delta de UX da conversa direta, fechado em setembro), que dividia o número. Com o volume cheio de
 verdade (tmpfs) contra o núcleo compilado, o RocksDB sob o `hypercore` **guarda** o erro de espaço
 e recusa toda escrita seguinte mesmo depois que o espaço volta: o host que encheu o disco uma vez
@@ -477,7 +493,6 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | B52 | **TURN sobre a conexão UDX que já atravessa — a resposta comum às três lacunas de B30.** O produto já mantém, entre cada membro e o host, um canal autenticado que atravessa NAT e CGNAT (é por ele que passa a sinalização de voz); §17.3 o ignora e pede ao renderer que abra um caminho novo pela via que não funciona. A proposta: TURN em `127.0.0.1` servido pelo núcleo local, encapsulado na UDX até o host. Endereço e credencial **deixam de existir** como problema, e o RTT para seleção já é observado. Custa um salto a mais, e faz o núcleo encaminhar ciphertext — o que muda o sentido de uma frase de §17.2 ("o núcleo nunca vê mídia"), embora não a propriedade (DTLS-SRTP segue ponta a ponta) | O aval para mexer em §17.2/§17.7 e a decisão sobre o custo do salto. A proposta está escrita e argumentada; falta ser decidida | §99, §17.7, B30 |
 | B51 | **O serviço STUN/TURN do host é IPv4-only, e IPv6 é a travessia de CGNAT que não custa servidor.** `xorAddress` escreve família `0x01` fixa, o decodificador recusa `0x02`, o parser faz `split('.')` e a socket relayada abre `udp4`. A restrição não nasce ali: o endereço público vem de `dht.host`/`dht.port` do `hyperdht`, que é IPv4. Um par IPv6↔IPv6 já fecha sem nada disso — o que não existe é o host **servindo** em IPv6, e o Brasil passou de 50% de adoção | A decisão de escopo. **Verificado em §99**: `dht-rpc` fixa `family: 4` em `localIP()` e em `lookup()`, então servir em IPv6 exige mexer no transporte upstream — não é correção neste repositório | §99.5, L-15, §17.3 |
 | B30 | **O voluntário de relay não tem endereço nem credencial no protocolo.** A parte implementável saiu em §95: consentimento persistido, kinds 60/61 no log, `DecisionState.relays` com entradas. O que sobra são **três decisões de protocolo**: §6.14 carrega chave/prazo/posse e nenhum endereço; §16.3 tem tabela fechada sem tópico de relay; e a credencial do TURN do host deriva do `hostTurnSecret`, que o voluntário não tem. "Seleção por menor RTT" pressupõe a lista de candidatos com endereço, que é o que falta | A forma dos três em §17.7/§16.3 — é superfície de protocolo, não detalhe de implementação. A **prova**, depois disso, continua dependendo de CGNAT real — que **§123 não mediu**, e que saiu da lista de bloqueios sem deixar de ser verdade (§123.2 item 1). **`B52` propõe uma resposta comum às três**, aproveitando a conexão UDX que já atravessa | §17.7, §6.14, §16.3, L-11, B52 |
-| B15 | Divergências de aparência: `hostStatus` 9×3, `hiddenByBan`, `clockSkewed`, `createdAt`/`description` sem fonte | Qual é a fonte de cada um desses estados. Hoje a UI mostra o que o mock inventou, e escolher a fonte é decisão de produto | §60.5 |
 | B70 | **`blocked` e `forked` continuam sem produtor.** §14.5 declara os dois estados e o `communityClient` tem os marcadores (`markBlocked`, `markForked`), mas ninguém os chama: nada liga evento de conflito do Hypercore v10 a `forked`, e não existe critério de detecção de `gap` para `blocked`. `unauthorized` fechou em `074201f` (a recusa de §14.3(1) passou a viajar); estes dois não, e por razões diferentes — `forked` precisa saber qual evento do hypercore vale como conflito, e `blocked` precisa de um critério que §14.5 não dá ("o core anuncia comprimento maior do que o disponível em qualquer par" não diz como se observa isso nem por quanto tempo) | A forma dos dois critérios em §14.5 — é texto normativo, não detalhe de implementação | `074201f`, §14.5, §5.5 L-4 |
 
 ### Máquina, rede ou sessão que não existe aqui

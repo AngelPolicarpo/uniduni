@@ -24,8 +24,16 @@ import { useIdentityStore } from "../../store/identityStore";
 import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
+import { Tooltip } from "../../components/ui/Tooltip";
 import type { Message } from "../../domain/types";
-import { citacaoDe, TEXTO_MENSAGEM_APAGADA, type Citacao } from "./citacao";
+import {
+  citacaoDe,
+  DETALHE_MENSAGEM_OCULTA,
+  TEXTO_MENSAGEM_APAGADA,
+  TEXTO_MENSAGEM_OCULTA,
+  type Citacao,
+} from "./citacao";
+import { marcaDeHorario } from "./horario";
 
 /** §9, 2.1 responsividade — no toque a barra de ações vem por long-press. */
 const LONG_PRESS_MS = 500;
@@ -145,6 +153,8 @@ function ReplyPreview({
       </span>
       {citacao.apagada ? (
         <span className="truncate text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</span>
+      ) : citacao.oculta ? (
+        <span className="truncate text-text-tertiary italic">{TEXTO_MENSAGEM_OCULTA}</span>
       ) : (
         <span className="truncate text-text-tertiary">{citacao.texto}</span>
       )}
@@ -221,7 +231,12 @@ export function MessageRow({
   // §9 2.1, emenda de 2026-11-30 (B75) — a linha apagada fica, marcada, e sem ação nenhuma:
   // o `fold` recusa toda escrita sobre ela (`E_MESSAGE_DELETED`, R-8).
   const apagada = message.deleted === true;
+  // §18.2 (emenda de 2026-12-02, B15) — a oculta por ban só chega aqui quando ancora uma
+  // thread com resposta à mostra. Fica como a apagada: marcada, sem conteúdo nem ação.
+  const oculta = !apagada && message.hiddenByBan === true;
+  const semAcao = apagada || oculta;
   const citacao = citacaoDe(message, repliedTo);
+  const marcaHorario = marcaDeHorario(message);
 
   function cancelLongPress() {
     window.clearTimeout(longPress.current);
@@ -232,10 +247,10 @@ export function MessageRow({
       id={`msg-${message.id}`}
       onContextMenu={(event) => {
         event.preventDefault();
-        if (!apagada) setMenuOpen(true);
+        if (!semAcao) setMenuOpen(true);
       }}
       onPointerDown={(event) => {
-        if (event.pointerType !== "touch" || apagada) return;
+        if (event.pointerType !== "touch" || semAcao) return;
         longPress.current = window.setTimeout(
           () => setMenuOpen(true),
           LONG_PRESS_MS,
@@ -257,7 +272,7 @@ export function MessageRow({
         message.deliveryState === "sending" && "opacity-60",
       )}
     >
-      {!editing && !hideActions && !apagada && (
+      {!editing && !hideActions && !semAcao && (
         <MessageActions
           message={message}
           communityId={communityId}
@@ -327,6 +342,10 @@ export function MessageRow({
 
         {apagada ? (
           <p className="text-body text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</p>
+        ) : oculta ? (
+          <p className="text-body text-text-tertiary italic" title={DETALHE_MENSAGEM_OCULTA}>
+            {TEXTO_MENSAGEM_OCULTA}
+          </p>
         ) : editing ? (
           <MessageEditor
             message={message}
@@ -348,7 +367,18 @@ export function MessageRow({
           />
         ))}
 
-        {!apagada && (
+        {/* §6.7 — marcado, nunca corrigido e nunca escondido (a gramática da conversa direta). */}
+        {marcaHorario !== null && !semAcao && (
+          <p className="mt-0.5 flex">
+            <Tooltip label={marcaHorario.detalhe}>
+              <span className="rounded-sm bg-conn-degraded/15 px-1 py-px text-caption text-text-secondary">
+                {marcaHorario.rotulo}
+              </span>
+            </Tooltip>
+          </p>
+        )}
+
+        {!semAcao && (
           <ReactionBar
             message={message}
             communityId={communityId}

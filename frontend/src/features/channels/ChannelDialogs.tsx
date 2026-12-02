@@ -8,7 +8,7 @@ import { channelName } from "../../lib/channelName";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { motivoDaRecusa, OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
 import {
   useCategories,
   useCategory,
@@ -433,7 +433,7 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
               semHost ||
               (value.readOnly && value.canPostRoleIds.length === 0)
             }
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaSemHost(hostStatus) : undefined}
           >
             Salvar alterações
           </Button>
@@ -552,7 +552,7 @@ function DeleteChannelDialog({
             onClick={() => void handleDelete()}
             loading={deleting}
             disabled={semHost}
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaSemHost(hostStatus) : undefined}
           >
             Excluir canal
           </Button>
@@ -640,7 +640,7 @@ function CategoryNameModal({
             type="submit"
             loading={salvando}
             disabled={name.trim().length === 0 || semHost}
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaSemHost(hostStatus) : undefined}
           >
             {category ? "Salvar" : "Criar categoria"}
           </Button>
@@ -730,7 +730,7 @@ function DeleteCategoryDialog({
               onClick={() => void finish(moveTo)}
               loading={excluindo}
               disabled={semHost}
-              title={semHost ? OFFLINE_HINT : undefined}
+              title={semHost ? dicaSemHost(hostStatus) : undefined}
             >
               Mover os canais e excluir a categoria
             </Button>
@@ -739,7 +739,7 @@ function DeleteCategoryDialog({
             variant="danger"
             loading={excluindo}
             disabled={(inside > 0 && wouldEmptyCommunity) || semHost}
-            title={semHost ? OFFLINE_HINT : undefined}
+            title={semHost ? dicaSemHost(hostStatus) : undefined}
             onClick={() => void finish()}
           >
             {inside === 0

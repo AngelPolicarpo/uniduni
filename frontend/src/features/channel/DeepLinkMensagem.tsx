@@ -100,12 +100,15 @@ export function DeepLinkMensagem() {
 
   if (resultado.status === "deleted") {
     return (
-      <Modal open onClose={fechar} title="Esta mensagem não existe mais" size="sm">
+      <Modal open onClose={fechar} title="Esta mensagem não está disponível" size="sm">
         <div className="flex flex-col gap-6">
           <p className="text-body text-text-secondary">
-            {/* `deleted` cobre a mensagem apagada (pelo autor ou pela moderação) e a de
-                canal apagado (§15.6, emenda de 2026-11-28): a frase não pode escolher um. */}
-            A mensagem foi apagada, ou o canal em que ela estava.
+            {/* `deleted` cobre a mensagem apagada (pelo autor ou pela moderação), a de canal
+                apagado (§15.6, emenda de 2026-11-28) e a oculta por ban (emenda de 2026-12-02,
+                B15): a frase não pode escolher um. A oculta volta se o ban for revogado, então o
+                título não diz "não existe mais". */}
+            A mensagem foi apagada ou ocultada pela moderação, ou o canal em que ela estava foi
+            apagado.
           </p>
           <div className="flex justify-end">
             <Button onClick={fechar}>Fechar</Button>

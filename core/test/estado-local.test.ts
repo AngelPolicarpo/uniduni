@@ -739,3 +739,168 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
     }
   });
 });
+
+// ─── B15 (emenda de 2026-12-02) — o que a tela mostrava sem o núcleo dizer ──────────────────
+//
+// A ocultação por ban (§18.2) é regra de LEITURA: "sair da listagem é assunto da query, não do
+// contador" (§8.4). Até aqui as consultas devolviam a oculta como qualquer outra, e a tela a
+// escondia pela lista de `query.bans` — que só responde a quem modera. O membro comum via tudo,
+// e a citação, os fixados, os links, os arquivos e o link de §3.5 vazavam também para quem
+// moderava. Mesma exceção declarada do topo: a linha é marcada oculta direto na `view.db`, e a
+// regra sob teste é a consulta; quem produz a marca é o `fold` (`hideMessagesOf`).
+describe('B15 — a mensagem oculta por ban sai das consultas (§18.2, §8.4)', { timeout: 120_000 }, () => {
+  type Msg = { id: string; hiddenByBan: boolean; replyTo?: Record<string, unknown> };
+  async function pagina(r: Awaited<ReturnType<typeof rig>>, communityId: string, channelId: string): Promise<Msg[]> {
+    return ((await r.request('query.messages', { communityId, channelId })).data as { messages: Msg[] }).messages;
+  }
+
+  it('sai da página, dos fixados, dos links, dos arquivos e do link; a raiz de thread com resposta à mostra fica, marcada', async () => {
+    const r = await rig('b15-ocultas');
+    try {
+      const { communityId, defaultChannelId: canal } = await r.comunidadeNova();
+      const estranho = chaveEstranha(15);
+      const mandar = async (content: string): Promise<{ id: string; seq: number; opId: string }> => {
+        const enviado = await r.enviar(communityId, 'message.send', { channelId: canal, content, mentions: [] });
+        return { ...r.ultimaMensagem(communityId, canal), opId: enviado['opId'] as string };
+      };
+      const raiz = await mandar('a raiz');
+      const fixada = await mandar('a fixada');
+      const comLink = await mandar('veja https://exemplo.org/b15');
+      const viva = await mandar('a que fica');
+      await r.enviar(communityId, 'message.pin', { messageId: fixada.id, pinned: true });
+      await r.enviar(communityId, 'thread.create', { rootMessageId: raiz.id });
+      const threadId = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()][0]!;
+      await r.enviar(communityId, 'message.send', { channelId: canal, content: 'resposta', mentions: [], threadId });
+      const resposta = r.ultimaMensagem(communityId, canal);
+      r.view
+        .prepare(
+          'INSERT INTO attachments(community_id, message_id, owner_key, blobs_core_key, blob_id, name, size_bytes, kind, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(communityId, fixada.id, Buffer.from(estranho, 'hex'), Buffer.alloc(32, 9),
+          JSON.stringify({ byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 3 }), 'a.txt', 3, 0, Buffer.alloc(32, 8));
+      const ids = async (): Promise<string[]> => (await pagina(r, communityId, canal)).map((m) => m.id);
+      const ref = (opId: string): string => Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(opId, 'hex')]).toString('base64url');
+
+      // Antes do ban, tudo listado — a base de comparação.
+      assert.ok((await ids()).includes(fixada.id));
+      assert.equal(((await r.request('query.pinned', { communityId, channelId: canal })).data as { items: unknown[] }).items.length, 1);
+      assert.equal(((await r.request('query.links', { communityId, channelId: canal })).data as { items: unknown[] }).items.length, 1);
+      assert.equal(((await r.request('query.files', { communityId, channelId: canal })).data as { items: unknown[] }).items.length, 1);
+
+      // O ban de quem escreveu a raiz, a fixada e a do link.
+      for (const m of [raiz, fixada, comLink]) r.disfarcado(m.id, { authorKey: estranho, hidden: true });
+
+      const depois = await pagina(r, communityId, canal);
+      assert.deepEqual(depois.map((m) => m.id), [raiz.id, viva.id, resposta.id], 'só a raiz oculta fica, porque a resposta está à mostra');
+      assert.equal(depois.find((m) => m.id === raiz.id)?.hiddenByBan, true, 'e vai marcada, para a tela não mostrar o conteúdo');
+      assert.deepEqual(((await r.request('query.pinned', { communityId, channelId: canal })).data as { items: unknown[] }).items, []);
+      assert.deepEqual(((await r.request('query.links', { communityId, channelId: canal })).data as { items: unknown[] }).items, []);
+      assert.deepEqual(((await r.request('query.files', { communityId, channelId: canal })).data as { items: unknown[] }).items, []);
+      assert.deepEqual((await r.request('query.resolveMessageLink', { ref: ref(fixada.opId) })).data, { status: 'deleted' });
+
+      // A thread: a raiz fica (ancora a conversa), mas quem a escreveu não é participante.
+      const thread = (await r.request('query.thread', { communityId, threadId })).data as {
+        root: Msg;
+        replies: Msg[];
+        participants: Array<{ key: string }>;
+      };
+      assert.equal(thread.root.hiddenByBan, true);
+      assert.deepEqual(thread.replies.map((m) => m.id), [resposta.id]);
+      assert.ok(!thread.participants.some((p) => p.key === estranho), 'o autor da raiz oculta não aparece como participante');
+
+      // A resposta também oculta: a raiz perde o motivo de ficar, e a thread fica sem resposta à mostra.
+      r.disfarcado(resposta.id, { hidden: true });
+      assert.deepEqual(await ids(), [viva.id]);
+      const vazia = (await r.request('query.thread', { communityId, threadId })).data as { replies: Msg[] };
+      assert.deepEqual(vazia.replies, []);
+
+      // Revogado o ban, tudo volta — a ocultação é reversível (§18.2) e a consulta só lê a marca.
+      for (const m of [raiz, fixada, comLink, resposta]) r.disfarcado(m.id, { hidden: false });
+      assert.deepEqual(await ids(), [raiz.id, fixada.id, comLink.id, viva.id, resposta.id]);
+      assert.equal(((await r.request('query.resolveMessageLink', { ref: ref(fixada.opId) })).data as { status: string }).status, 'ok');
+    } finally {
+      await r.close();
+    }
+  });
+
+  it('a citação de uma oculta não leva o trecho, e diz que está oculta; revogado o ban, o trecho volta', async () => {
+    const r = await rig('b15-citacao');
+    try {
+      const { communityId, defaultChannelId: canal } = await r.comunidadeNova();
+      await r.enviar(communityId, 'message.send', { channelId: canal, content: 'texto que o ban esconde', mentions: [] });
+      const citada = r.ultimaMensagem(communityId, canal);
+      await r.enviar(communityId, 'message.send', { channelId: canal, content: 'respondendo', mentions: [], replyToId: citada.id });
+      const resposta = r.ultimaMensagem(communityId, canal);
+      const citacao = async (): Promise<Record<string, unknown> | undefined> =>
+        (await pagina(r, communityId, canal)).find((m) => m.id === resposta.id)?.replyTo;
+
+      assert.equal((await citacao())?.['excerpt'], 'texto que o ban esconde');
+      assert.equal((await citacao())?.['hiddenByBan'], false);
+
+      r.disfarcado(citada.id, { authorKey: chaveEstranha(16), hidden: true });
+      const oculta = await citacao();
+      assert.equal(oculta?.['excerpt'], null, 'o trecho vazava para todo mundo');
+      assert.equal(oculta?.['hiddenByBan'], true);
+      assert.equal(oculta?.['deleted'], false, 'oculta não é apagada: a tela não pode dizer "Mensagem apagada"');
+
+      r.disfarcado(citada.id, { hidden: false });
+      assert.equal((await citacao())?.['excerpt'], 'texto que o ban esconde');
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe('B15 — `query.community` entrega a ficha de §6.2 (emenda de 2026-12-02)', { timeout: 120_000 }, () => {
+  it('descrição, data de criação, emoji e contagem de membros atravessam, e a edição volta', async () => {
+    // A descrição salva em Configurações era gravada no log e voltava vazia no formulário, e
+    // `memberCount` sem valor fazia encerrar pedir "undefined pessoas perdem".
+    const r = await rig('b15-comunidade');
+    try {
+      const criada = await r.request('community.create', { name: 'Ficha', iconColor: 2, iconEmoji: '🌱', description: 'do que se trata' });
+      assert.ok(criada.ok, JSON.stringify(criada));
+      const { communityId } = criada.data as { communityId: string };
+      await r.espera(communityId);
+      const ficha = async (): Promise<Record<string, unknown>> => (await r.request('query.community', { communityId })).data as Record<string, unknown>;
+      const criadaEm = (r.view.prepare('SELECT created_at AS c FROM communities WHERE community_id = ?').get(communityId) as { c: number }).c;
+
+      const antes = await ficha();
+      assert.equal(antes['description'], 'do que se trata');
+      assert.equal(antes['iconEmoji'], '🌱');
+      assert.equal(antes['createdAt'], criadaEm);
+      assert.equal(antes['memberCount'], 1);
+
+      const editada = await r.request('community.update', { communityId, description: 'outra coisa' });
+      assert.ok(editada.ok, JSON.stringify(editada));
+      await r.espera(communityId);
+      assert.equal((await ficha())['description'], 'outra coisa');
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe('B15 — §16.3 na composição: o host em outra versão suspende a escrita (emenda de 2026-12-02)', { timeout: 120_000 }, () => {
+  it('a recusa vem do comando, numa comunidade só', async () => {
+    const r = await rig('b15-versao');
+    try {
+      const a = await r.comunidadeNova();
+      const b = await r.comunidadeNova();
+      // O mesmo sinal que o `hello` incompatível e a recusa da fila dão (`boot.ts`).
+      r.runtime.hostStatus!.noteSubmit(a.communityId, [{ ok: false, code: 'E_VERSION_UNSUPPORTED' }]);
+      assert.equal(r.runtime.hostStatus!.statusOf(a.communityId), 'incompatible');
+
+      const envio = await r.request('message.send', { communityId: a.communityId, channelId: a.defaultChannelId, content: 'oi', mentions: [] });
+      assert.equal(envio.code, 'E_VERSION_UNSUPPORTED');
+      const categoria = (await r.estrutura(a.communityId)).categories[0]!.id;
+      const canal = await r.request('channel.create', { communityId: a.communityId, categoryId: categoria, name: 'novo', type: CHANNEL_TYPE.text });
+      assert.equal(canal.code, 'E_VERSION_UNSUPPORTED');
+      const outra = await r.request('message.send', { communityId: b.communityId, channelId: b.defaultChannelId, content: 'oi', mentions: [] });
+      assert.ok(outra.ok, 'a outra comunidade segue escrevendo');
+      // A troca de perfil que pula a comunidade está em `identidade-superficie.test.ts`, que
+      // tem a identidade ligada no boot.
+    } finally {
+      await r.close();
+    }
+  });
+});

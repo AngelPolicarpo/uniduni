@@ -38,7 +38,8 @@ import {
 } from "../../live/sincronizacao";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
-import { motivoDaRecusa, OFFLINE_HINT } from "../../live/recusas";
+import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import type {
   Community,
@@ -147,6 +148,7 @@ export interface ModerationTabProps {
  * isso com todas as letras.
  */
 export function ModerationTab({ community, semHost = false }: ModerationTabProps) {
+  const dicaHost = dicaSemHost(useHostStatus(community));
   const showToast = useToastStore((state) => state.showToast);
   const [tab, setTab] = useState("log");
   const [typeFilter, setTypeFilter] = useState<ModerationActionType | "all">(
@@ -349,7 +351,7 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
                           variant="ghost"
                           size="sm"
                           disabled={semHost}
-                          title={semHost ? OFFLINE_HINT : undefined}
+                          title={semHost ? dicaHost : undefined}
                           onClick={() => void revogar(ban.identityId, ban.label)}
                         >
                           Revogar banimento
@@ -389,7 +391,7 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
                           variant="ghost"
                           size="sm"
                           disabled={semHost}
-                          title={semHost ? OFFLINE_HINT : undefined}
+                          title={semHost ? dicaHost : undefined}
                           onClick={() => void removerTimeout(timeout.identityId, timeout.label)}
                         >
                           Remover timeout

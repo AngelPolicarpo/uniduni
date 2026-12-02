@@ -1027,15 +1027,22 @@ export function queryUserRef(
 }
 
 /**
- * Recorte entregue de `query.community` (§15.6): só os campos com fonte real hoje.
- * `memberCount`, `unread`, `notificationLevel`, `hostStatus`, `inactiveDays`,
- * `iconEmoji?` e `partialInterpretation` aguardam seus subsistemas e ficam AUSENTES —
- * registrados em `docs/sequenciamento-pos-fase-0.md`.
+ * Recorte entregue de `query.community` (§15.6): os campos da ficha de §6.2 que o `fold`
+ * guarda, mais o que é do leitor. `memberCount`, `unread`, `notificationLevel`, `hostStatus`,
+ * `inactiveDays` e `partialInterpretation` moram em `query.communities`, que é quem a tela lê
+ * para o rail.
  */
 export interface QueryCommunityView {
   readonly id: string;
   readonly name: string;
+  readonly iconEmoji?: string;
   readonly iconColor: number;
+  /** §6.2 — opcional; ausente quando a comunidade nunca teve descrição. */
+  readonly description?: string;
+  /** §6.2 — `hostTs` do registro `seq=0`. */
+  readonly createdAt: number;
+  /** §6.2 — membros ativos não banidos. */
+  readonly memberCount: number;
   readonly endedAt?: number;
   readonly originCommunityId?: string;
   readonly isHost: boolean;
@@ -1097,7 +1104,16 @@ export function queryCommunityPort(opts: {
     const view: QueryCommunityView = {
       id: ds.communityId,
       name: ds.community.name,
+      ...(ds.community.iconEmoji !== undefined ? { iconEmoji: ds.community.iconEmoji } : {}),
       iconColor: ds.community.iconColor,
+      // §6.2 / §15.6 `{ ...community }` (emenda de 2026-12-02, B15) — os dois estavam no `fold`
+      // e não atravessavam: a descrição salva em Configurações voltava vazia no formulário.
+      ...(ds.community.description !== undefined ? { description: ds.community.description } : {}),
+      createdAt: ds.community.createdAt,
+      // A tela copiava `memberCount` daqui por cima do que `query.communities` trouxe, e o
+      // campo não vinha: depois de abrir a comunidade, encerrar pedia "Confirme mais uma vez:
+      // undefined pessoas perdem".
+      memberCount: [...ds.members.values()].filter((m) => m.state === 'active').length,
       ...(ds.community.endedAt !== undefined ? { endedAt: ds.community.endedAt } : {}),
       ...(originId !== undefined ? { originCommunityId: originId } : {}),
       isHost: hostHex === selfKeyHex,

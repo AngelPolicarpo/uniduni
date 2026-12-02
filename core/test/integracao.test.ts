@@ -125,7 +125,7 @@ describe('rpc §16 — escrita ponta a ponta: outbox → rpc → host → répli
    * codec/assinatura injetados pela porta (`opCodecSignPort`). O mesmo cabo serve ao
    * caminho A (outbox) e ao ⏱ (submitOp), e à superfície IPC-R de mensagens.
    */
-  async function submissionRig(opts?: { readonly limits?: SubmissionLimits }) {
+  async function submissionRig(opts?: { readonly limits?: SubmissionLimits; readonly versaoIncompativel?: () => boolean }) {
     const dir = tempDir('ponte');
     const g = genesis();
     const ana = joinMember(g, 'ana-ponte');
@@ -231,6 +231,7 @@ describe('rpc §16 — escrita ponta a ponta: outbox → rpc → host → répli
         opVersion: OP_VERSION,
         limits: opts?.limits ?? SUBMISSION_LIMITS,
       },
+      ...(opts?.versaoIncompativel !== undefined ? { versaoIncompativel: opts.versaoIncompativel } : {}),
     });
     client.addCommunity({ communityId, core, projector, outbox, hostSubmit: rpcHostSubmitPort(rpc) });
 
@@ -910,6 +911,37 @@ describe('rpc §16 — escrita ponta a ponta: outbox → rpc → host → répli
       // Sair não depende do estado que falta — e prender a pessoa até atualizar seria pior.
       const saida = (await r.ipc.request('community.leave', { communityId: r.communityId })) as { leftLocally: boolean };
       assert.equal(saida.leftLocally, true);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it('§16.3 — host em outra versão: nada é escrito nem enviado, mas sair continua possível (emenda de 2026-12-02, B15)', async () => {
+    // O `hello` incompatível limpava a fila daquele instante e mais nada: o que se escrevia
+    // depois entrava, saía, voltava recusado e morria como `client-outdated`. A recusa agora é
+    // na hora, nos dois caminhos, e sem queimar `authorSeq`.
+    let incompativel = false;
+    const r = await submissionRig({ versaoIncompativel: () => incompativel });
+    try {
+      const contador = (): number =>
+        (r.manifest.raw.prepare("SELECT next_author_seq AS n FROM local_author_seq WHERE community_id = ? AND sequence_scope = 'community'").get(r.communityId) as { n: number }).n;
+      assert.equal(r.client.escritaSuspensaPorVersao(r.communityId), false);
+      incompativel = true;
+      assert.equal(r.client.escritaSuspensaPorVersao(r.communityId), true);
+      const antes = contador();
+
+      await assert.rejects(
+        r.ipc.request('message.send', { communityId: r.communityId, channelId: r.channelId, content: 'oi', mentions: [] }),
+        (e: NodeJS.ErrnoException) => e.code === 'E_VERSION_UNSUPPORTED',
+      );
+      assert.equal(r.manifest.all(r.communityId).length, 0, 'nada entrou na fila');
+      const sinc = await r.client.submitSync(r.communityId, { kindName: 'channel.create', payload: { name: 'novo', type: 0 } });
+      assert.deepEqual(sinc, { ok: false, code: 'E_VERSION_UNSUPPORTED' });
+      assert.equal(contador(), antes, 'a recusa veio antes de reservar número');
+
+      // Sair não depende da versão do host; a saída fica pendente até haver host compatível.
+      const saida = r.client.submitQueued(r.communityId, { kindName: 'member.leave', payload: {} });
+      assert.ok(saida.ok, JSON.stringify(saida));
     } finally {
       r.cleanup();
     }

@@ -87,6 +87,11 @@ export type CommunityClientOptions = {
   readonly onEvent?: (ev: WatchdogEvent) => void;
   /** Assinatura/código da ponte de submissão — ausente ⇒ comunidade somente leitura. */
   readonly signing?: SubmissionSigning;
+  /**
+   * §16.3 — o host desta comunidade fala outra versão de protocolo (`hostStatus`
+   * `incompatible`). Quem sabe é a composição, que acompanha a conexão; daqui só se pergunta.
+   */
+  readonly versaoIncompativel?: (communityId: string) => boolean;
 };
 
 export type CommunityHandle = {
@@ -206,6 +211,7 @@ export class CommunityClient {
   readonly #watchMs: number;
   readonly #onEvent: (ev: WatchdogEvent) => void;
   #signing: SubmissionSigning | undefined;
+  readonly #versaoIncompativel: (communityId: string) => boolean;
   readonly #communities = new Map<string, PerCommunity>();
   /**
    * §11.1 (emenda de 2026-11-30, B72) — comunidades que a pessoa deixou e cujo `member.leave`
@@ -223,6 +229,7 @@ export class CommunityClient {
     this.#watchMs = opts.replicationWatchMs ?? DEFAULT_WATCH_MS;
     this.#onEvent = opts.onEvent ?? (() => {});
     this.#signing = opts.signing;
+    this.#versaoIncompativel = opts.versaoIncompativel ?? (() => false);
   }
 
   /**
@@ -416,6 +423,17 @@ export class CommunityClient {
 
   // ── Ponte de submissão assinada de ops (§19.3, item 1 de §29.2) ─────────────────────
 
+  /**
+   * A escrita local nesta comunidade está suspensa por versão: a réplica viu registro que não
+   * sabe ler (§7.2 regra 5), ou o host fala outra versão de protocolo (§16.3). Nos dois casos
+   * só a saída passa — ela não depende do estado que falta, e fica pendente até haver host
+   * compatível (§11.1).
+   */
+  escritaSuspensaPorVersao(communityId: string): boolean {
+    if (this.#versaoIncompativel(communityId)) return true;
+    return this.#communities.get(communityId)?.handle.projector.ds.partialInterpretation === true;
+  }
+
   /** Recorte estrutural do DS corrente — autorização de comando e leitura de estado. */
   writeStateFor(communityId: string): WriteStatePort | null {
     const entry = this.#communities.get(communityId);
@@ -438,6 +456,12 @@ export class CommunityClient {
     if (this.#saindo.has(communityId) && input.kindName !== MEMBER_LEAVE_KIND) return { ok: false, code: 'E_NOT_FOUND' };
     if (outbox === undefined || signing === undefined) {
       return { ok: false, code: 'E_INTERNAL' }; // composição: comunidade de escrita sem fila é bug
+    }
+    // §16.3 (emenda de 2026-12-02, B15) — "o cliente entra em somente-leitura" e "nunca envia
+    // op que o host não entende". O `hello` incompatível só limpava a fila daquele instante: o
+    // que se escrevia depois entrava, saía, voltava recusado e morria como `client-outdated`.
+    if (this.#versaoIncompativel(communityId) && input.kindName !== MEMBER_LEAVE_KIND) {
+      return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
     }
     const prepared = prepareSubmission({
       binding: { outbox },
@@ -478,6 +502,8 @@ export class CommunityClient {
     if (entry === undefined || this.#saindo.has(communityId)) return { ok: false, code: 'E_NOT_FOUND' };
     if (outbox === undefined || signing === undefined) return { ok: false, code: 'E_INTERNAL' };
     if (hostSubmit === undefined) return { ok: false, code: 'E_HOST_UNAVAILABLE' };
+    // §16.3 — a mesma trava do caminho A: o host recusaria, e a recusa queimaria o `authorSeq`.
+    if (this.#versaoIncompativel(communityId)) return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
     const prepared = prepareSubmission({
       binding: { outbox },
       signing,

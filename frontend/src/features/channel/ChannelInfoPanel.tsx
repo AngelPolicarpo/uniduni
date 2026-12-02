@@ -110,14 +110,20 @@ export function ChannelInfoPanel({
   const hostOffline = useHostStatus(community) === "offline";
   const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
 
-  const pinned = useMemo(
-    () => messages.filter((message) => message.pinned).reverse(),
+  // §18.2 (emenda de 2026-12-02, B15) — a raiz de thread oculta por ban fica no canal, marcada,
+  // mas não é listada: nem fixada, nem com anexo, nem com link.
+  const visiveis = useMemo(
+    () => messages.filter((message) => message.hiddenByBan !== true),
     [messages],
+  );
+  const pinned = useMemo(
+    () => visiveis.filter((message) => message.pinned).reverse(),
+    [visiveis],
   );
 
   const attachments = useMemo(() => {
     const found: { attachment: Attachment; message: Message }[] = [];
-    for (const message of messages)
+    for (const message of visiveis)
       // `message.attachments` só tem conteúdo na bolha PRÓPRIA: §15.6.1 não põe
       // anexo na lista do canal, e o adaptador zera o campo em toda mensagem
       // projetada. O anexo real vem da hidratação de `query.message` — sem
@@ -126,11 +132,11 @@ export function ChannelInfoPanel({
       for (const attachment of anexosDaMensagem(message, anexosRemotos[message.id]))
         found.push({ attachment, message });
     return found.reverse();
-  }, [messages, anexosRemotos]);
+  }, [visiveis, anexosRemotos]);
 
   const links = useMemo(() => {
     const found: LinkEntry[] = [];
-    for (const message of messages) {
+    for (const message of visiveis) {
       const urls = urlsDaMensagem(message.content);
       for (let i = 0; i < urls.length; i += 1) {
         const url = urls[i]!;
@@ -148,7 +154,7 @@ export function ChannelInfoPanel({
     }
     // §9, 2.1.2 e docs/deltas-ux-v2.md:511 — lista até 8 links web mais recentes.
     return found.reverse().slice(0, 8);
-  }, [messages]);
+  }, [visiveis]);
 
   function jumpTo(message: Message) {
     setActiveChannel(community.id, channel.id);

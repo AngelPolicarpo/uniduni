@@ -71,7 +71,14 @@ export interface QueryMessageDto {
    * `author` fica **ausente** no único caso em que não há autor a nomear: a mensagem citada
    * não está projetada aqui (réplica que ainda não a viu, ou `view.db` reprojetando).
    */
-  readonly replyTo?: { readonly messageId: string; readonly author?: QueryUserRef; readonly excerpt: string | null; readonly deleted: boolean };
+  readonly replyTo?: {
+    readonly messageId: string;
+    readonly author?: QueryUserRef;
+    readonly excerpt: string | null;
+    readonly deleted: boolean;
+    /** §18.2 (emenda de 2026-12-02, B15) — a citada está oculta por ban; `excerpt` vem `null`. */
+    readonly hiddenByBan: boolean;
+  };
   readonly threadId?: string;
   readonly threadReplyCount?: number;
   readonly mentions: { readonly identityKeys: readonly string[]; readonly roleIds: readonly string[]; readonly everyone: boolean };
@@ -325,17 +332,22 @@ export function queryReadPorts(deps: QueryReadDeps) {
     let replyTo: QueryMessageDto['replyTo'];
     if (replyToId !== undefined) {
       const alvo = view
-        .prepare('SELECT id, author_key AS authorKey, content, deleted_at AS deletedAt FROM messages WHERE community_id = ? AND id = ?')
-        .get(communityId, replyToId) as { id: string; authorKey: Uint8Array; content: string | null; deletedAt: number | null } | undefined;
+        .prepare('SELECT id, author_key AS authorKey, content, deleted_at AS deletedAt, hidden_by_ban AS hiddenByBan FROM messages WHERE community_id = ? AND id = ?')
+        .get(communityId, replyToId) as { id: string; authorKey: Uint8Array; content: string | null; deletedAt: number | null; hiddenByBan: number } | undefined;
       // F-47/M-7 — a citação de mensagem removida continua existindo, com `excerpt: null`.
+      // §18.2 (emenda de 2026-12-02, B15) — a de mensagem oculta por ban também, sem o trecho:
+      // a citação mostrava a todo mundo o texto que a linha escondia. É leitura, então volta
+      // sozinha quando o ban é revogado.
+      const oculta = alvo !== undefined && Number(alvo.hiddenByBan) === 1;
       replyTo =
         alvo === undefined
-          ? { messageId: replyToId, excerpt: null, deleted: false }
+          ? { messageId: replyToId, excerpt: null, deleted: false, hiddenByBan: false }
           : {
               messageId: alvo.id,
               author: ref(estado, Buffer.from(alvo.authorKey).toString('hex')),
-              excerpt: alvo.deletedAt === null ? excerto(alvo.content) : null,
+              excerpt: alvo.deletedAt === null && !oculta ? excerto(alvo.content) : null,
               deleted: alvo.deletedAt !== null,
+              hiddenByBan: oculta,
             };
     }
 
@@ -368,6 +380,15 @@ export function queryReadPorts(deps: QueryReadDeps) {
       ...(msgref !== undefined ? { ref: msgref } : {}),
     };
   }
+
+  /**
+   * Linha que entra numa listagem de canal (§18.2, emenda de 2026-12-02): não oculta por ban,
+   * ou raiz de uma thread que ainda tem resposta à mostra. Usa o alias `m` da consulta.
+   */
+  const VISIVEL_OU_RAIZ_COM_RESPOSTA =
+    '(m.hidden_by_ban = 0 OR EXISTS (SELECT 1 FROM threads t JOIN messages r ON r.community_id = t.community_id AND r.thread_id = t.id ' +
+    'WHERE t.community_id = m.community_id AND t.root_message_id = m.id AND r.id != m.id ' +
+    'AND r.hidden_by_ban = 0 AND r.deleted_at IS NULL AND r.orphaned = 0))';
 
   const COLUNAS =
     'id, seq, channel_id AS channelId, author_key AS authorKey, content, author_ts AS authorTs, host_ts AS hostTs, ' +
@@ -509,8 +530,16 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const ordem = direcao === 'before' ? 'DESC' : 'ASC';
       const params: unknown[] = [a.communityId, a.channelId];
       if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
+      // §18.2 / §8.4 ("sair da listagem é assunto da query, não do contador"), emenda de
+      // 2026-12-02 (B15): a mensagem oculta por ban sai da página. A tela escondia só por
+      // `query.bans`, que responde a quem modera — o membro comum continuava vendo tudo. Fica
+      // a raiz de thread com resposta visível, para a conversa dos outros continuar
+      // alcançável; ela vai com `hiddenByBan` e a tela a desenha sem conteúdo.
       const linhas = view
-        .prepare(`SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND channel_id = ? ${condicao}ORDER BY seq ${ordem}, id ${ordem} LIMIT ?`)
+        .prepare(
+          `SELECT ${COLUNAS} FROM messages m WHERE community_id = ? AND channel_id = ? AND ${VISIVEL_OU_RAIZ_COM_RESPOSTA} ` +
+            `${condicao}ORDER BY seq ${ordem}, id ${ordem} LIMIT ?`,
+        )
         .all(...params, n + 1) as Linha[];
 
       const hasMore = linhas.length > n;
@@ -564,7 +593,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
       if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
       const linhas = view
         .prepare(
-          `SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND channel_id = ? AND pinned = 1 ` +
+          `SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND channel_id = ? AND pinned = 1 AND hidden_by_ban = 0 ` +
             `${cursor === null ? '' : 'AND (seq < ? OR (seq = ? AND id < ?)) '}ORDER BY seq DESC, id DESC LIMIT ?`,
         )
         .all(...params, n + 1) as Linha[];
@@ -589,7 +618,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
         .prepare(
           'SELECT m.id, m.seq, m.host_ts AS hostTs, m.author_key AS authorKey FROM messages m ' +
             'JOIN attachments a ON a.community_id = m.community_id AND a.message_id = m.id ' +
-            `WHERE m.community_id = ? AND m.channel_id = ? AND m.deleted_at IS NULL ` +
+            `WHERE m.community_id = ? AND m.channel_id = ? AND m.deleted_at IS NULL AND m.hidden_by_ban = 0 ` +
             `${cursor === null ? '' : 'AND (m.seq < ? OR (m.seq = ? AND m.id < ?)) '}ORDER BY m.seq DESC, m.id DESC LIMIT ?`,
         )
         .all(...params, n + 1) as Array<{ id: string; seq: number; hostTs: number; authorKey: Uint8Array }>;
@@ -619,7 +648,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
         .prepare(
           'SELECT l.message_id AS messageId, l.idx, l.url, l.host, l.seq, m.host_ts AS hostTs, m.author_key AS authorKey ' +
             'FROM message_links l JOIN messages m ON m.community_id = l.community_id AND m.id = l.message_id ' +
-            `WHERE l.community_id = ? AND m.channel_id = ? AND m.deleted_at IS NULL ` +
+            `WHERE l.community_id = ? AND m.channel_id = ? AND m.deleted_at IS NULL AND m.hidden_by_ban = 0 ` +
             `${cursor === null ? '' : 'AND (l.seq < ? OR (l.seq = ? AND l.message_id < ?)) '}ORDER BY l.seq DESC, l.message_id DESC, l.idx ASC LIMIT ?`,
         )
         .all(...params, n + 1) as Array<{ messageId: string; idx: number; url: string; host: string; seq: number; hostTs: number; authorKey: Uint8Array }>;
@@ -658,14 +687,18 @@ export function queryReadPorts(deps: QueryReadDeps) {
       // respostas são todos os OUTROS registros do recorte.
       const respostas = view
         .prepare(
-          `SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND thread_id = ? AND id != ? ` +
+          `SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND thread_id = ? AND id != ? AND hidden_by_ban = 0 ` +
             `${cursor === null ? '' : 'AND (seq > ? OR (seq = ? AND id > ?)) '}ORDER BY seq ASC, id ASC LIMIT ?`,
         )
         .all(a.communityId, a.threadId, cabeca.rootMessageId, ...(cursor === null ? [] : [cursor.seq, cursor.seq, cursor.id]), n + 1) as Linha[];
       const hasMore = respostas.length > n;
       const pagina = hasMore ? respostas.slice(0, n) : respostas;
       const ultima = pagina[pagina.length - 1];
-      const participantes = new Set<string>([Buffer.from(raiz['authorKey'] as Uint8Array).toString('hex')]);
+      // §18.2 — a raiz oculta continua (é o que ancora a conversa), mas quem a escreveu não
+      // aparece entre os participantes, como as respostas ocultas não aparecem.
+      const participantes = new Set<string>(
+        Number(raiz['hiddenByBan'] ?? 0) === 1 ? [] : [Buffer.from(raiz['authorKey'] as Uint8Array).toString('hex')],
+      );
       for (const r of pagina) participantes.add(Buffer.from(r['authorKey'] as Uint8Array).toString('hex'));
       const leitura = manifest.getThreadReadState(a.communityId, a.threadId);
       return {
@@ -1450,13 +1483,16 @@ export function queryReadPorts(deps: QueryReadDeps) {
         | { seq: number }
         | undefined;
       if (observada === undefined) return { status: 'not-synced' as const, communityId };
-      const msg = view.prepare('SELECT id, channel_id AS channelId, deleted_at AS deletedAt, orphaned FROM messages WHERE community_id = ? AND seq = ?').get(communityId, observada.seq) as
-        | { id: string; channelId: string; deletedAt: number | null; orphaned: number }
+      const msg = view
+        .prepare('SELECT id, channel_id AS channelId, deleted_at AS deletedAt, orphaned, hidden_by_ban AS hiddenByBan FROM messages WHERE community_id = ? AND seq = ?')
+        .get(communityId, observada.seq) as
+        | { id: string; channelId: string; deletedAt: number | null; orphaned: number; hiddenByBan: number }
         | undefined;
       if (msg === undefined) return { status: 'not-synced' as const, communityId };
       // §15.6 (emenda de 2026-11-28, B69): mensagem de canal apagado também é `deleted` —
-      // `ok` mandava a tela abrir um canal que não existe.
-      if (msg.deletedAt !== null || Number(msg.orphaned) === 1) return { status: 'deleted' as const };
+      // `ok` mandava a tela abrir um canal que não existe. A oculta por ban também (emenda de
+      // 2026-12-02, B15): `ok` levava a um canal em que a linha não está.
+      if (msg.deletedAt !== null || Number(msg.orphaned) === 1 || Number(msg.hiddenByBan) === 1) return { status: 'deleted' as const };
       return { status: 'ok' as const, communityId, channelId: msg.channelId, messageId: msg.id, seq: observada.seq };
     },
   };

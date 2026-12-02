@@ -1,3 +1,5 @@
+import type { HostStatus } from "../domain/types";
+
 /**
  * Recusa nomeada → frase em português (§20.1: "o texto em português é do renderer").
  *
@@ -47,8 +49,12 @@ const FRASES: Record<string, string> = {
   // espaço: no host, quando a mudança vai até ele; aqui, quando é o disco desta máquina (e aí
   // a faixa do shell diz o resto).
   E_STORAGE_FULL: "Faltou espaço em disco e a mudança não foi gravada.",
-  // §7.2 regra 5 — a comunidade tem registro de versão mais nova; escrever espera a atualização.
-  E_VERSION_UNSUPPORTED: "Seu aplicativo está desatualizado para esta comunidade. Atualize para escrever aqui.",
+  // §7.2 regra 5 e §16.3 — a recusa vem nos dois casos: a réplica viu registro de versão mais
+  // nova, ou o host fala outra versão (emenda de 2026-12-02, B15). No segundo, o núcleo não
+  // sabe qual lado está atrás, e "atualize" seria falso quando é o host. A faixa do canal diz o
+  // que fazer em cada caso.
+  E_VERSION_UNSUPPORTED:
+    "Este aplicativo e esta comunidade estão em versões diferentes do Uniduni. Escrever aqui fica suspenso até elas ficarem iguais.",
 };
 
 export function motivoDaRecusa(code: string): string {
@@ -61,3 +67,15 @@ export function motivoDaRecusa(code: string): string {
  * síncrona e não enfileira, então oferecer o botão seria prometer o que não se cumpre.
  */
 export const OFFLINE_HINT = "só muda com o host conectado";
+
+/**
+ * §16.3 (emenda de 2026-12-02, B15) — com o host em outra versão o gatilho fica desligado pela
+ * mesma razão (a escrita não sai daqui), mas o host está conectado, e "só muda com o host
+ * conectado" seria falso.
+ */
+export const VERSION_HINT = "só muda quando este aplicativo e o de quem hospeda estiverem na mesma versão";
+
+/** O porquê do gatilho desligado, dito pelo estado do host que o desligou. */
+export function dicaSemHost(hostStatus: HostStatus): string {
+  return hostStatus === "incompatible" ? VERSION_HINT : OFFLINE_HINT;
+}

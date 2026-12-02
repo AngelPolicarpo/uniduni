@@ -142,13 +142,20 @@ export async function sincronizarComunidades(): Promise<void> {
   const store = useCommunityStore.getState();
   const communities: Record<string, Community> = { ...store.remote.communities };
   for (const c of lista) {
-    // Preserva o que a estrutura já preencheu (`categoryIds`), senão trocar de tela
-    // esvaziaria a lista de canais até a próxima consulta.
+    // Preserva o que a estrutura e o detalhe já preencheram (`categoryIds`, a descrição),
+    // senão trocar de tela esvaziaria a lista de canais até a próxima consulta — e a
+    // descrição, que só `query.community` traz, sumiria a cada volta do rail.
     const anterior = communities[c.id];
     communities[c.id] = {
       ...comunidade(c),
       ...(anterior !== undefined
-        ? { categoryIds: anterior.categoryIds, roleIds: anterior.roleIds, hostPeerId: anterior.hostPeerId }
+        ? {
+            categoryIds: anterior.categoryIds,
+            roleIds: anterior.roleIds,
+            hostPeerId: anterior.hostPeerId,
+            ...(anterior.description !== undefined ? { description: anterior.description } : {}),
+            ...(anterior.createdAt !== undefined ? { createdAt: anterior.createdAt } : {}),
+          }
         : {}),
     };
   }
@@ -268,12 +275,23 @@ export async function sincronizarComunidade(communityId: string): Promise<void> 
 
     const communities = { ...store.remote.communities };
     if (anterior !== undefined) {
-      communities[communityId] = {
+      const atualizada: Community = {
         ...anterior,
         ...(estrutura !== null ? { categoryIds: estrutura.categories.map((c) => c.id) } : {}),
         ...(cargos !== null ? { roleIds: lista.map((r) => r.id) } : {}),
-        ...(detalhe !== null ? { hostPeerId: detalhe.hostRef.key, memberCount: detalhe.memberCount } : {}),
+        ...(detalhe !== null ? { hostPeerId: detalhe.hostRef.key } : {}),
+        // Campo ausente não sobrescreve: era assim que `memberCount` virava `undefined` e o
+        // encerrar pedia "Confirme mais uma vez: undefined pessoas perdem" (B15).
+        ...(typeof detalhe?.memberCount === "number" ? { memberCount: detalhe.memberCount } : {}),
+        ...(typeof detalhe?.createdAt === "number" ? { createdAt: new Date(detalhe.createdAt).toISOString() } : {}),
       };
+      // §6.2 — a descrição é opcional, e apagá-la é escrever vazio: ausente no detalhe é
+      // "não há", não "não sei".
+      if (detalhe !== null) {
+        if (detalhe.description !== undefined) atualizada.description = detalhe.description;
+        else delete atualizada.description;
+      }
+      communities[communityId] = atualizada;
     }
     store.aplicarRemoto({ categories, channels, roles, communities });
 
@@ -531,6 +549,40 @@ export async function sincronizarMensagens(communityId: string, channelId: strin
   });
 }
 
+/** `query.thread` → a leitura que o painel mescla com a página do canal (§15.6). */
+function lerThread(communityId: string, threadId: string): void {
+  void api
+    .thread({ communityId, threadId })
+    .then((dto) => {
+      if (dto === null) return;
+      const eu = useCommunityStore.getState().remote.euId;
+      useMessageStore.getState().aplicarThreadRemota(threadId, {
+        root: dto.root ? adaptarMensagem(dto.root, eu) : undefined,
+        respostas: dto.replies.map((m) => adaptarMensagem(m, eu)),
+        total: dto.replyCount,
+      });
+    })
+    .catch(() => {});
+}
+
+/**
+ * §18.2 (emenda de 2026-12-02, B15) — o ban oculta e a revogação reexibe as mensagens da pessoa
+ * sem `message.updated` nenhum: o `fold` emite `members.changed` (são N mensagens, e o
+ * `patchScope` não notifica uma a uma). Relê o que está na tela da comunidade — a página do
+ * canal aberto e as threads já lidas nela —, que é o que a consulta decide mostrar.
+ */
+export function relerMensagensDaComunidade(communityId: string): void {
+  const comunidades = useCommunityStore.getState();
+  const canal = comunidades.activeChannelByCommunity[communityId];
+  if (canal !== undefined) void sincronizarMensagens(communityId, canal);
+  for (const [threadId, leitura] of Object.entries(useMessageStore.getState().threadLeituras)) {
+    const channelId = leitura.root?.channelId;
+    if (channelId === undefined) continue;
+    if (comunidades.remote.channels[channelId]?.communityId !== communityId) continue;
+    lerThread(communityId, threadId);
+  }
+}
+
 /**
  * `query.outbox` → a fila redesenhada (F-16). Só viram bolhas os itens desta
  * instalação com `clientRef` e preview de conteúdo; o resto da fila (ops de
@@ -702,18 +754,7 @@ function configurarEscritaDeMensagem(): void {
     },
     /** §15.6 — respostas além da janela de 50 do canal e o total do fio. */
     observarThread(communityId, threadId) {
-      void api
-        .thread({ communityId, threadId })
-        .then((dto) => {
-          if (dto === null) return;
-          const eu = useCommunityStore.getState().remote.euId;
-          useMessageStore.getState().aplicarThreadRemota(threadId, {
-            root: dto.root ? adaptarMensagem(dto.root, eu) : undefined,
-            respostas: dto.replies.map((m) => adaptarMensagem(m, eu)),
-            total: dto.replyCount,
-          });
-        })
-        .catch(() => {});
+      lerThread(communityId, threadId);
     },
     /** §9 2.2 — a abertura do painel marca leitura; a reconsulta tira o badge. */
     marcarThreadLida(communityId, threadId) {
@@ -843,7 +884,11 @@ export function assinarSincronizacao(): void {
     if (daAtiva(d)) void sincronizarComunidade(ativa()!);
   });
   cliente.subscribe("members.changed", (d) => {
-    if (daAtiva(d)) void sincronizarMembros(ativa()!);
+    if (!daAtiva(d)) return;
+    const cid = ativa()!;
+    void sincronizarMembros(cid);
+    // §18.2 — ban e revogação chegam por aqui; o nome de quem escreveu também.
+    relerMensagensDaComunidade(cid);
   });
   cliente.subscribe("invites.changed", (d) => {
     if (daAtiva(d)) void sincronizarConvites(ativa()!);

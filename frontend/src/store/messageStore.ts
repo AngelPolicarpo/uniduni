@@ -1307,6 +1307,9 @@ export function anexosDaMensagem(message: Message, remoto: Attachment | undefine
   // §6.9/§13.7 — o tombstone tira o anexo junto. A hidratação feita antes da deleção fica
   // no mapa até a próxima, e sem esta guarda a aba Arquivos seguia listando o arquivo.
   if (message.deleted === true) return [];
+  // §18.2 (emenda de 2026-12-02, B15) — a oculta por ban também não mostra anexo, nem aqui
+  // nem na aba Arquivos.
+  if (message.hiddenByBan === true) return [];
   if (remoto === undefined) return message.attachments;
   if (message.attachments.some((a) => a.id === remoto.id)) return message.attachments;
   return [...message.attachments, remoto];

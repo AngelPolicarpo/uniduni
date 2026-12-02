@@ -45,7 +45,13 @@ export interface Identity {
 
 /* ─── Saúde de conexão P2P (§5.4, §12) ───────────────────────────── */
 
-export type HostStatus = "online" | "offline" | "reconnecting";
+/**
+ * §15.6 `HostStatus`, no recorte que a tela desenha (emenda de 2026-12-02, B15). `connecting` é
+ * a primeira conexão da sessão (`unknown`/`connecting`); `reconnecting`, a volta depois de uma
+ * perda; `incompatible`, o host falando outra versão de protocolo (§16.3). `ended` e
+ * `unauthorized` têm aparência própria por `endedAt`/`removedReason`, e caem aqui em `offline`.
+ */
+export type HostStatus = "online" | "offline" | "connecting" | "reconnecting" | "incompatible";
 export type MeshStatus = "ok" | "degraded" | "failed";
 
 export interface ConnectionHealth {
@@ -107,7 +113,8 @@ export interface Community {
   hostPeerId: string;
   /** §2 `souEuOHost` — a comunidade roda na máquina da identidade local. */
   isHostedByMe: boolean;
-  createdAt: string;
+  /** §6.2 — `hostTs` do registro `seq=0`. Ausente até `query.community` responder. */
+  createdAt?: string;
   memberCount: number;
   categoryIds: string[];
   roleIds: string[];
@@ -280,13 +287,30 @@ export interface Message {
    * foi apagada. Só a mensagem projetada tem; a bolha otimista cita pelo `replyToId`, cuja
    * citada está na tela. É o que cita quando a citada está fora do trecho carregado.
    */
-  replyTo?: { authorId: string; excerpt: string | null; deleted: boolean };
+  replyTo?: {
+    authorId: string;
+    excerpt: string | null;
+    deleted: boolean;
+    /** §18.2 (emenda de 2026-12-02, B15) — a citada está oculta por ban: a citação diz isso. */
+    hiddenByBan?: boolean;
+  };
   /**
    * §15.6.1 — tombstonada. A linha continua no lugar (o registro existe: respostas o citam
    * e a thread que ele enraíza continua), mas sem conteúdo, anexo, reação nem ação —
    * `frontend.md` §9 2.1, emenda de 2026-11-30 (B75).
    */
   deleted?: boolean;
+  /**
+   * §18.2 (emenda de 2026-12-02, B15) — oculta por ban. O núcleo só a devolve quando ela é a
+   * raiz de uma thread com resposta à mostra; a linha fica, sem conteúdo nem ação, para a
+   * conversa dos outros continuar alcançável.
+   */
+  hiddenByBan?: boolean;
+  /**
+   * §6.7 — presente quando o núcleo marcou `clockSkewed`: o horário que quem escreveu declarou
+   * (`authorTs`). `timestamp` passa a ser o de chegada (`hostTs`), e a linha leva a marca.
+   */
+  horarioDeclarado?: string;
   /**
    * §3.5 — o MSGREF que o núcleo deu à mensagem (`MessageDto.ref`). É o que "Copiar link"
    * copia; a bolha otimista não tem — ainda não há op observada a que ele aponte.

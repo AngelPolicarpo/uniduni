@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { Hash } from "lucide-react";
 import { MessageRow } from "./MessageRow";
@@ -8,7 +8,6 @@ import {
   isSameDay,
 } from "../../lib/format";
 import { useChannelMessages, useNaoLidasPorThread, useThreadRoots } from "../../store/messageStore";
-import { useBans } from "../../store/moderationStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import type { Channel, Message } from "../../domain/types";
@@ -90,14 +89,10 @@ export interface MessageListProps {
  * thread entram com o restante de 2.1/2.2.
  */
 export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
-  const allMessages = useChannelMessages(channel.id);
-  const bans = useBans(channel.communityId);
-  // §11, D12 passo 3: banir remove as mensagens da pessoa do canal.
-  const messages = useMemo(() => {
-    if (bans.length === 0) return allMessages;
-    const banned = new Set(bans.map((ban) => ban.identityId));
-    return allMessages.filter((message) => !banned.has(message.authorId));
-  }, [allMessages, bans]);
+  // §11, D12 passo 3: banir remove as mensagens da pessoa do canal. Quem tira é a página de
+  // `query.messages` (§18.2, emenda de 2026-12-02, B15): aqui o filtro era pela lista de
+  // `query.bans`, que só responde a quem modera — o membro comum continuava vendo tudo.
+  const messages = useChannelMessages(channel.id);
   const threadRoots = useThreadRoots();
   const naoLidasPorThread = useNaoLidasPorThread(channel.id);
   const highlightedId = useUiStore((state) => state.highlightedMessageId);
