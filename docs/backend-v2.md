@@ -9068,6 +9068,45 @@ Saída de `desynced` — **duas, e a escolha entre elas é de G14**:
    identidade nova — porque o `conversationId` e o `dmCoreSeed` são derivados e não há como
    pedir um core novo para o mesmo par.
 
+**Emenda de 2026-12-04 — a saída de `desynced` ligada.** O G14 respondeu à pergunta de (1)
+(`ACHADO-G14-01`, em `hypercore@11.35.2`), e o B57 decidiu o caso que (1) não cobre
+(`ACHADO-G14-05`, `sequenciamento-pos-fase-0.md` §103.1). Faltava o fio: a porta `recompor`
+nunca foi implementada e a saída não tinha quem a chamasse, então uma conversa `desynced`
+nunca saía do estado. Fica decidido:
+
+1. **Quando.** A tentativa acontece no contato: quando o canal `p2p-dm/1` se apresenta e o meu
+   core entra no mux. Não há botão nem tela de aceite de perda — (2) não existe em v1, porque
+   (1) se sustentou. Sem contato, a conversa espera, como §103.1 já declarava.
+2. **O mecanismo, medido em `hypercore@11.35.1`** (o do núcleo; o gate mediu o 11.35.2) com
+   dois núcleos de produto e o transporte real. No primeiro `sync` do par, o hypercore pede
+   sozinho a atualização assinada, e a árvore do core encurtado volta ao comprimento que o par
+   tem, assinada pela minha própria chave. O append seguinte vai para o índice certo, sem
+   conflito em lado nenhum — inclusive quando o par já limpou os blocos (§31.19), porque quem
+   decide o índice do próximo append é a árvore, não o bloco.
+3. **Os três desfechos de §103.1**, sobre o que o par disse ter do meu core. Só conta o par
+   que já mandou `sync` (antes disso ele aparece com comprimento zero) e na mesma fork.
+   - `restaurado` — a árvore chegou ao que o par tem, e isso cobre `self_high_water`. A marca
+     fica onde está.
+   - `inexistente` — a árvore chegou ao que o par tem, e a marca está acima: o que falta não
+     está em lugar nenhum que se alcance. A marca desce para `core.length`.
+   - `indisponivel` — nenhum par disse o que tem dentro do prazo da tentativa, ou disse ter
+     mais do que chegou. A conversa continua `desynced`, e a próxima conexão tenta de novo. O
+     segundo caso **nunca** vira `inexistente`: baixar a marca abaixo do que o par tem e
+     appendar ali é o fork de `ACHADO-G14-02`. O prazo limita uma tentativa; não é ritmo de
+     produto e não aparece na tela.
+4. **Os blocos voltam depois da árvore**, em background, para a projeção — a partir da marca
+   de esquecimento (§31.19 regra 1). Pedir do zero traria de volta ao disco o que a pessoa
+   mandou esquecer.
+5. **O desfecho vale para a conversa como ela está ao fim da espera.** O `dmHello` do mesmo
+   canal chega durante a espera, vincula o core do par e remonta a conversa. Por isso a
+   decisão é tomada sobre a conversa e a linha do manifesto relidas depois da espera, e não
+   vale se, nesse meio-tempo, ela foi esquecida, bifurcou, ou a remontagem trouxe outro core.
+6. **`forked` não usa esta saída.** Isto corrige a última frase do item 4 da emenda de
+   2026-12-02 (B70): a saída (1) está ligada, mas não serve à conversa bifurcada. O core daqui
+   tem outro bloco no mesmo índice, e recompor exigiria descartar o ramo local enquanto o
+   outro computador da mesma identidade continua escrevendo — o fork voltaria (**L-4**). A
+   conversa bifurcada continua só para leitura neste computador.
+
 **Fork detectado.** Se o Hypercore reportar bloco conflitante (identidade restaurada em duas
 máquinas escrevendo a mesma conversa — **L-4**), vale §18.9 sem alteração: para de appendar,
 marca `forked`, emite `dm.forked`, oferece exportar e escolher o ramo. **Não há merge

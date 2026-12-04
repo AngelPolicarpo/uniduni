@@ -58,7 +58,12 @@ import {
   type DmProjectedEvent,
 } from '../l1/dmProjector/index.ts';
 import { dmEntityId } from '../l1/idgen/index.ts';
-import { DirectMessages, type DmEvent, type DmSyncState } from '../l2/directMessages/index.ts';
+import {
+  DirectMessages,
+  type DmEvent,
+  type DmRecomposicao,
+  type DmSyncState,
+} from '../l2/directMessages/index.ts';
 import { startDmTransport, type DmTransport } from './dm.ts';
 import { dmQueryPorts, type DmQueryPorts } from './dmQueries.ts';
 import { aeadSealPacked } from './community.ts';
@@ -68,6 +73,61 @@ type DmAnexoDoPayload = {
   readonly blob?: { readonly blobsCoreKey?: Buffer };
   readonly hash: Buffer;
 };
+
+/**
+ * §31.13 (B57, §103.1) — quanto a saída de `desynced` espera o par dizer o que tem do meu core.
+ * Não é ritmo de produto: o `sync` do hypercore chega um ou dois round-trips depois de o core
+ * entrar no mux. O prazo só impede que uma tentativa sem contato fique pendurada; sem contato,
+ * o desfecho é `indisponivel`, e a próxima conexão tenta de novo.
+ */
+const RECOMPOSICAO_ESPERA_MS = 15_000;
+const RECOMPOSICAO_PASSO_MS = 100;
+
+function dormir(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * §31.13 — a saída de `desynced` (B57, §103.1; `ACHADO-G14-01` e `-05`), medida em
+ * `hypercore@11.35.1` por `test/dm-desynced.test.ts`.
+ *
+ * O core próprio encurtado entra no mux do canal como sempre — o meu core eu sirvo (§31.13) —,
+ * e no primeiro `sync` do par o hypercore pede sozinho a atualização assinada: a árvore volta
+ * ao comprimento que o par tem, assinada pela minha própria chave. Daí em diante appendar não
+ * bifurca, mesmo sem os blocos aqui: quem decide o índice do próximo append é a árvore, não o
+ * bloco. Isso também foi medido com o par tendo limpado os blocos (§31.19).
+ *
+ * - `restaurado`: o par disse o que tem, a árvore chegou a isso, e isso cobre a marca.
+ * - `inexistente`: a árvore chegou ao que o par tem, e a marca está acima. O que falta não
+ *   está em lugar nenhum que se alcance: é o append que não landou de `ACHADO-G14-05`.
+ * - `indisponivel`: nenhum par disse o que tem no prazo, **ou disse mais do que chegou**. O
+ *   segundo caso é o que não pode virar `inexistente`: baixar a marca abaixo do que o par tem
+ *   e appendar ali é o fork de `ACHADO-G14-02`.
+ */
+export async function recomporDoPar(a: {
+  readonly core: CoreHandle;
+  readonly alvo: number;
+  /** O núcleo está fechando: para de esperar. */
+  readonly parado: () => boolean;
+  readonly esperaMs?: number;
+  readonly passoMs?: number;
+}): Promise<DmRecomposicao> {
+  const { core } = a;
+  if (core.remoteLengths === undefined) return { resultado: 'indisponivel' };
+  const limite = performance.now() + (a.esperaMs ?? RECOMPOSICAO_ESPERA_MS);
+  let doPar: number | null = null;
+  for (;;) {
+    const comprimentos = core.remoteLengths();
+    if (comprimentos.length > 0) {
+      doPar = Math.max(...comprimentos);
+      if (core.length >= doPar) break;
+    }
+    if (a.parado() || performance.now() >= limite) break;
+    await dormir(a.passoMs ?? RECOMPOSICAO_PASSO_MS);
+  }
+  if (doPar === null || core.length < doPar) return { resultado: 'indisponivel' };
+  return core.length >= a.alvo ? { resultado: 'restaurado' } : { resultado: 'inexistente' };
+}
 
 function recusar(code: string, extra: Record<string, unknown> = {}): never {
   throw Object.assign(new Error(code), { code, ...extra });
@@ -200,6 +260,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
   const vivos = new Map<string, Vivo>();
   /** §31.16.1 `dm.activate` — a conversa em foco. `null` = nenhuma, tudo em background. */
   let ativa: string | null = null;
+  /** Fechando: a saída de `desynced` em curso para de esperar o par. */
+  let fechado = false;
 
   const eu = (): { publicKey: Buffer; secretKey: Buffer } => {
     const i = deps.identity();
@@ -287,6 +349,25 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         ? await deps.abrirCore({ conversationId: a.conversationId, own: false, coreKey: a.coreKey })
         : await openCore(caminho(a.conversationId, 'peer'), a.coreKey),
     );
+
+  /**
+   * §31.13 — a saída de `desynced` (`recomporDoPar`). Com a árvore de volta, os blocos vêm
+   * depois, em background, para a projeção — a partir da marca de esquecimento, como o core do
+   * par em `ligarReplicacao`, e relida depois da espera: a conversa pode ter sido esquecida
+   * enquanto isso, e pedir da marca antiga traria de volta o que a pessoa mandou apagar.
+   */
+  const recompor = async (a: {
+    readonly conversationId: string;
+    readonly core: CoreHandle;
+    readonly alvo: number;
+  }): Promise<DmRecomposicao> => {
+    const r = await recomporDoPar({ core: a.core, alvo: a.alvo, parado: () => fechado });
+    if (r.resultado !== 'indisponivel') {
+      const row = deps.manifest.getDmConversation(a.conversationId);
+      if (row !== null && row.state !== 'left') a.core.download?.(row.forgotten_self_length ?? 0);
+    }
+    return r;
+  };
 
   // ── §10.5 — a segunda metade da barreira ───────────────────────────────────────────
 
@@ -569,8 +650,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     cores: {
       abrirProprio,
       abrirDoPar,
-      // §31.13 — a saída de `desynced` exige o par (§103.1). Enquanto B58 não expõe a
-      // recomposição no fio, o desfecho honesto é `indisponivel`: não se inventa restauração.
+      // §31.13 — a saída de `desynced` exige o par (§103.1); quem a dispara é o canal
+      // apresentado (`composition/dm.ts`).
+      recompor,
       limpar: async ({ core }) => {
         await (core as { clear?: (a: number, b: number) => Promise<void> }).clear?.(0, Math.max(0, core.length - 1));
       },
@@ -842,6 +924,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     },
 
     async close() {
+      fechado = true;
       await transport.stop();
       for (const vivo of vivos.values()) {
         vivo.projetor.stop();

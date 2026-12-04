@@ -14,6 +14,10 @@ outro —, e o membro verifica de novo. Na conversa direta não há o que escolh
 é a do par, e o computador que divergiu fica só para leitura. `blocked` não é produzido em v1,
 porque o critério de §14.5 não diz como se observa, e inventá-lo seria pior. Emendas em §10.2,
 §14.5, §15.4, §18.9, §20.2, §31.12 e §31.13; `frontend.md` §9 2.1; U-33.
+No mesmo dia fechou um defeito que não estava aqui: a conversa direta em `desynced` nunca saía
+do estado, porque a recomposição pelo par (§31.13, §103.1) não tinha implementação nem quem a
+chamasse. Agora ela acontece no contato, medida no hypercore do núcleo, e a faixa deixou de
+afirmar uma perda que pode não ter havido. Emenda em §31.13.
 
 Atualizado antes em 2026-12-02: **B15** fechou, e a linha estava velha — não era o
 mock que inventava os estados, eram dados que o núcleo já entregava e a tela lia errado ou não

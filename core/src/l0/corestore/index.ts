@@ -65,6 +65,13 @@ export type CoreHandle = {
    */
   remoteContiguousLength?(): number;
   /**
+   * §31.13 (B57, §103.1) — o comprimento do log que cada par replicando este core disse ter,
+   * contado só depois do primeiro `sync` dele e só na mesma fork. Vazio quando nenhum par
+   * disse ainda: é o "houve contato" da saída de `desynced`. Opcional como as demais: cabo
+   * de memória (teste) não tem par nenhum.
+   */
+  remoteLengths?(): number[];
+  /**
    * Notifica quando o progresso de replicação avançar (ex: novo bloco contíguo anunciado pelo par ou upload).
    * Devolve o desregistro.
    */
@@ -95,6 +102,26 @@ type Ouvinte = {
   readonly event: 'append' | 'download' | 'upload' | 'remote-contiguous-length';
   readonly fn: (...args: unknown[]) => void;
 };
+
+/**
+ * §31.13 (B57, §103.1) — o que cada par disse ter do log, para `remoteLengths`. Antes do
+ * primeiro `sync` o par já está na lista do replicator (o canal abriu) com `remoteLength` zero,
+ * e contá-lo ali seria ler "o par não tem nada" de quem ainda não disse nada — a saída de
+ * `desynced` concluiria `inexistente` e baixaria a marca abaixo do que ele tem. De outra fork, o
+ * comprimento não se compara com o daqui.
+ */
+export function comprimentosDosPares(core: {
+  readonly closed: boolean;
+  readonly fork: number;
+  readonly peers: ReadonlyArray<{ readonly remoteSynced: boolean; readonly remoteFork: number; readonly remoteLength: number }>;
+}): number[] {
+  if (core.closed) return [];
+  const out: number[] = [];
+  for (const peer of core.peers) {
+    if (peer.remoteSynced && peer.remoteFork === core.fork) out.push(peer.remoteLength);
+  }
+  return out;
+}
 
 /** Esperas entre tentativas de reabrir depois do conflito — o armazenamento pode estar fechando. */
 const ESPERAS_DE_REABERTURA_MS = [0, 50, 250, 1_000] as const;
@@ -236,6 +263,10 @@ class CoreHandleImpl implements WritableCoreHandle {
       if (peer.remoteContiguousLength > max) max = peer.remoteContiguousLength;
     }
     return max;
+  }
+
+  remoteLengths(): number[] {
+    return comprimentosDosPares(this.#core);
   }
 
   onReplicationProgress(listener: () => void): () => void {

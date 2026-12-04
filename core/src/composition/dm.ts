@@ -512,7 +512,11 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
 
     // O meu core eu **sirvo**; não há o que baixar dele. Bifurcado (§31.13, emenda de
     // 2026-12-02, B70), não sirvo: o par tem o outro ramo, e cada troca repetiria o conflito.
-    if (deps.dm.sync(conversationId) !== 'forked') ligar(meu, () => {});
+    const sync = deps.dm.sync(conversationId);
+    if (sync !== 'forked') ligar(meu, () => {});
+    // §31.13 (B57, §103.1) — `desynced` sai no contato com o par, e este é o contato: o meu
+    // core acabou de entrar no mux do canal apresentado.
+    if (sync === 'desynced') recuperarDesynced(conversationId);
     vigiarConflitoDoPar(conversationId, dele);
     ligar(dele, () => {
       if (dele === null) return;
@@ -532,6 +536,21 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     });
 
     emitir('dm.sync', { conversationId, state: 'catching-up', lag: 0 });
+  };
+
+  /**
+   * §31.13 (B57, §103.1) — a saída de `desynced`, uma tentativa por vez por conversa. Sem
+   * contato no prazo, a conversa continua `desynced` e a próxima conexão tenta de novo; a
+   * decisão (e o evento) é de `directMessages`.
+   */
+  const recuperando = new Set<string>();
+  const recuperarDesynced = (conversationId: string): void => {
+    if (recuperando.has(conversationId)) return;
+    recuperando.add(conversationId);
+    void deps.dm
+      .recuperarDesynced(conversationId)
+      .catch(() => {})
+      .finally(() => recuperando.delete(conversationId));
   };
 
   /**

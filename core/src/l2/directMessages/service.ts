@@ -420,25 +420,37 @@ export class DirectMessages {
     if (rt.forked) return falha('E_DM_FORKED');
     if (!rt.desynced) return { ok: true, resultado: 'nada-a-fazer' };
 
+    const core = rt.core;
     const r =
       this.#cores.recompor === undefined
         ? ({ resultado: 'indisponivel' } as const)
         : await this.#cores.recompor({
             conversationId,
-            core: rt.core,
+            core,
             alvo: row.self_high_water,
           });
 
-    if (r.resultado === 'restaurado' && rt.core.length >= row.self_high_water) {
-      rt.desynced = false;
+    // A espera é a do contato com o par, e nesse meio-tempo a conversa muda: o `dmHello` do
+    // mesmo canal vincula o core do par e remonta o runtime, e ela pode ter sido esquecida ou
+    // ter bifurcado. Decide-se sobre o estado de agora — o runtime atual, desde que o core
+    // seja o mesmo que foi recomposto, e a linha relida: gravar a lida antes da espera
+    // desfaria o vínculo e o aceite que entraram nela.
+    const atual = this.#manifest.getDmConversation(conversationId);
+    const agora = this.#rt.get(conversationId);
+    if (atual === null || agora === undefined || agora.core !== core) return falha('E_NOT_FOUND');
+    if (agora.forked) return falha('E_DM_FORKED');
+    if (!agora.desynced) return { ok: true, resultado: 'nada-a-fazer' };
+
+    if (r.resultado === 'restaurado' && core.length >= atual.self_high_water) {
+      agora.desynced = false;
     } else if (r.resultado === 'inexistente') {
       // A marca era especulativa: baixa-a para o que o core de fato tem. `raiseDmSelfHighWater`
       // é `MAX`, então quem baixa é o upsert da linha inteira — e ele só chega aqui com a
       // confirmação do par.
-      this.#gravar(row, { selfHighWater: rt.core.length });
-      rt.desynced = false;
+      this.#gravar(atual, { selfHighWater: core.length });
+      agora.desynced = false;
     }
-    if (!rt.desynced) {
+    if (!agora.desynced) {
       this.#emitir('dm.conversationChanged', { conversationId, fields: ['sync'] });
     }
     return { ok: true, resultado: r.resultado };

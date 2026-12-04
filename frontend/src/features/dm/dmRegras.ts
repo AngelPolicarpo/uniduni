@@ -154,12 +154,16 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
         podeEscrever: true,
       };
     case "desynced":
+      // §31.13 (B57, §103.1) — a saída é automática, no contato: o par devolve o que tinha, ou
+      // confirma que o que falta nunca chegou a existir (o append interrompido de
+      // `ACHADO-G14-05`). Antes do contato não se sabe qual dos dois, e "se perdeu" afirmaria
+      // uma perda que pode não ter havido.
       return {
         tone: "failed",
         texto:
-          "Parte do seu lado desta conversa se perdeu nesta máquina. Escrever está " +
-          "suspenso até o próximo contato com a outra pessoa — escrever agora " +
-          "corromperia a cópia que ela tem.",
+          "Este computador pode ter perdido parte do que você escreveu nesta conversa. " +
+          "Escrever fica suspenso até o próximo contato com a outra pessoa, que devolve o " +
+          "que faltar — escrever antes disso corromperia a cópia que ela tem.",
         podeEscrever: false,
       };
     case "forked":

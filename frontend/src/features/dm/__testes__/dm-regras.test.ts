@@ -124,6 +124,10 @@ describe("§31.13 — os sete estados, e a igualdade que L-28 exige", () => {
     const bloqueiam = todos.filter((s) => faixaDeSincronizacao(s)?.podeEscrever === false);
     expect(bloqueiam.sort()).toEqual(["desynced", "forked"]);
     expect(faixaDeSincronizacao("desynced")?.texto).toContain("suspenso");
+    // §31.13 (B57, §103.1) — o append interrompido não perdeu nada; antes do contato não se
+    // sabe, e a faixa não afirma a perda. A saída é o contato, sem ação da pessoa.
+    expect(faixaDeSincronizacao("desynced")?.texto).toContain("pode ter perdido");
+    expect(faixaDeSincronizacao("desynced")?.texto).toContain("próximo contato");
     expect(faixaDeSincronizacao("forked")?.texto).toContain("só para leitura");
   });
 

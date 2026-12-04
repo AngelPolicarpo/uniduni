@@ -124,6 +124,8 @@ declare module 'hypercore' {
     readonly remoteContiguousLength: number;
     readonly writable: boolean;
     readonly closed: boolean;
+    /** Quantas vezes o log foi truncado. Comprimentos de pares só se comparam na mesma fork. */
+    readonly fork: number;
 
     ready(): Promise<void>;
     append(value: Uint8Array): Promise<number>;
@@ -183,6 +185,15 @@ declare module 'hypercore' {
        * alto e não interpreta nada depois do buraco (§10.5 passo 6).
        */
       readonly remoteContiguousLength: number;
+      /**
+       * §31.13 (B57, §103.1) — `true` depois da primeira mensagem `sync` do par: é quando
+       * `remoteLength` e `remoteFork` passam a dizer o que ele tem, e não o zero inicial.
+       */
+      readonly remoteSynced: boolean;
+      /** A fork do log no par, segundo o último `sync` dele. */
+      readonly remoteFork: number;
+      /** O comprimento do log assinado que o par verificou, segundo o último `sync` dele. */
+      readonly remoteLength: number;
     }>;
     close(): Promise<void>;
   }
