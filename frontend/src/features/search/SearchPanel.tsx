@@ -33,6 +33,13 @@ const MOTIVO_PARCIAL: Record<string, string> = {
 const MOTIVO_HOST_EM_OUTRA_VERSAO =
   "Buscando só no histórico salvo neste dispositivo — este aplicativo e o de quem hospeda usam versões diferentes";
 
+/**
+ * §18.9 (emenda de 2026-12-02, B70) — a réplica bifurcada parou de trocar o log, e o núcleo
+ * responde `stalled`. "Sem avançar há um tempo" não diz por quê nem que espera uma escolha.
+ */
+const MOTIVO_COPIAS_DIVERGENTES =
+  "Buscando só no que esta cópia já tinha — as cópias desta comunidade divergiram e esperam uma escolha";
+
 export interface SearchPanelProps {
   community: Community;
   activeChannel: Channel | undefined;
@@ -256,9 +263,11 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
 
         {erro === null && results.partial && results.partialReason !== undefined && (
           <StatusBanner tone={results.partialReason === "host-offline" ? "offline" : "reconnecting"}>
-            {(results.partialReason === "host-offline" && hostStatus === "incompatible"
-              ? MOTIVO_HOST_EM_OUTRA_VERSAO
-              : MOTIVO_PARCIAL[results.partialReason]) ?? "Resultado parcial desta réplica"}
+            {(hostStatus === "forked"
+              ? MOTIVO_COPIAS_DIVERGENTES
+              : results.partialReason === "host-offline" && hostStatus === "incompatible"
+                ? MOTIVO_HOST_EM_OUTRA_VERSAO
+                : MOTIVO_PARCIAL[results.partialReason]) ?? "Resultado parcial desta réplica"}
           </StatusBanner>
         )}
 

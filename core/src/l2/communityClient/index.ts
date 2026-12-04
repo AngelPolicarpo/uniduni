@@ -299,11 +299,21 @@ export class CommunityClient {
     this.#recompute(communityId, revoked ? 'unauthorized' : undefined);
   }
 
-  markForked(communityId: string): void {
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o fork, marcado ou desfeito. Marcar suspende a escrita
+   * (só a saída passa); desfazer é a pessoa ter escolhido manter esta cópia, e o estado volta
+   * a ser o que a replicação disser — com o `community.replication` que a UI espera.
+   */
+  markForked(communityId: string, forked = true): void {
     const entry = this.#communities.get(communityId);
     if (entry === undefined) return;
-    entry.forked = true;
-    this.#recompute(communityId, 'forked');
+    entry.forked = forked;
+    this.#recompute(communityId, forked ? 'forked' : undefined);
+  }
+
+  /** §18.9 (emenda de 2026-12-02, B70) — a réplica está marcada como bifurcada. */
+  isForked(communityId: string): boolean {
+    return this.#communities.get(communityId)?.forked === true;
   }
 
   markBlocked(communityId: string, blocked: boolean): void {
@@ -463,6 +473,9 @@ export class CommunityClient {
     if (this.#versaoIncompativel(communityId) && input.kindName !== MEMBER_LEAVE_KIND) {
       return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
     }
+    // §18.9 (emenda de 2026-12-02, B70) — o log divergiu: nada se escreve até alguém escolher
+    // a cópia que fica. A saída continua possível, como em toda suspensão.
+    if (entry.forked && input.kindName !== MEMBER_LEAVE_KIND) return { ok: false, code: 'E_COMMUNITY_FORKED' };
     const prepared = prepareSubmission({
       binding: { outbox },
       signing,
@@ -504,6 +517,7 @@ export class CommunityClient {
     if (hostSubmit === undefined) return { ok: false, code: 'E_HOST_UNAVAILABLE' };
     // §16.3 — a mesma trava do caminho A: o host recusaria, e a recusa queimaria o `authorSeq`.
     if (this.#versaoIncompativel(communityId)) return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
+    if (entry.forked) return { ok: false, code: 'E_COMMUNITY_FORKED' };
     const prepared = prepareSubmission({
       binding: { outbox },
       signing,

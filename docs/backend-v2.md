@@ -2292,7 +2292,7 @@ direta ao blocker B2.
 |---|---|---|
 | `meta` | `key TEXT PK`, `value TEXT` | `manifest_schema_version`, `identity_public_key`, `wipe_state`, `install_id` |
 | `secrets` | `name TEXT PK`, `ciphertext BLOB`, `nonce BLOB` | `data_key` (embrulhada por `safeStorage`), `identity_seed` (cifrada pela Data Key) |
-| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT`, `leave_pending INT NOT NULL DEFAULT 0` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera |
+| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT`, `leave_pending INT NOT NULL DEFAULT 0`, `forked_at INT`, `fork_kept_at INT` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera. `forked_at` e `fork_kept_at` (emenda de 2026-12-02, B70): o fork detectado e ainda sem escolha, e a escolha de quem hospeda de ficar com esta cópia (§18.9). O hypercore não lembra do conflito ao reabrir; a marca é esta |
 | `member_blobs_core` | `community_id TEXT PK`, `core_key BLOB`, `secret_seed_enc BLOB` | Core de blobs local por comunidade (§13.1); `secret_seed_enc` é cifra **empacotada** `nonce‖ciphertext‖tag` — a linha não tem coluna de nonce. **Emenda de 2026-08-22:** a linha é **derivada** (§13.1) — atalho e verificação cruzada, não fonte única; o boot a recria quando falta ou não decifra |
 | `local_author_seq` | `community_id TEXT`, `sequence_scope TEXT`, `next_author_seq INT NOT NULL` · **PK `(community_id, sequence_scope)`** | §7.5 |
 | `local_outbox` | §11.2 | — |
@@ -3716,6 +3716,15 @@ v2 torna isso um estado de primeira classe:
 | `unauthorized` | Todos os pares recusaram o canal (§14.3) | `community.accessRevoked` |
 | `forked` | Bloco conflitante detectado (§5.5, L-4) | `community.forked` |
 
+**Emenda de 2026-12-02 (B70) — `blocked` não é produzido em v1, e `forked` tem sinal.** A
+condição de `blocked` não diz como se observa "comprimento maior do que o disponível em
+qualquer par", nem por quanto tempo: para quem observa, um par que ainda não anunciou o que tem
+é indistinguível de um par que não tem. Em vez de inventar o critério, v1 **não produz**
+`blocked`. O estado e o `reason:'gap'` continuam no contrato, para não quebrar quem os lê, e
+quem consome trata `blocked` como `stalled` — a busca já o faz (`partialReason`). A replicação
+que não avança já é `stalled` (14.5.1). `forked` é o evento `conflict` do Hypercore, com a
+marca e as saídas de §18.9.
+
 #### 14.5.1 Os motivos de `stalled` — emenda de 2026-09-05
 
 A tabela tinha um motivo só (`no-provider`) e três situações, então ele mentia em duas
@@ -4136,7 +4145,8 @@ quem escolheu ficar invisível não precisa de um aviso a cada tecla.
 | `community.leave` | `{communityId}` | standard | `{leftLocally:true, opId, droppedQueued}` — efeito local imediato; o `kind` `member.leave` é enfileirado (exceção de §11.1, L-22) | `E_HOST_CANNOT_LEAVE` |
 | `community.setSuccessors` ⏱ | `{communityId, successorKeys[]}` | standard | `{seq}` — o núcleo appenda, **na mesma operação**, um `community.escrow` por sucessor (§18.8); sem eles a lista existe e ninguém assume | `E_NOT_HOST`, `E_VALIDATION` |
 | `community.assumeHost` ⏱ | `{communityId}` | main-confirmed | `{newCommunityId, seq}` | `E_SUCCESSION_DENIED` |
-| `community.forget` | `{communityId}` | main-confirmed | `{}` — apaga a réplica local de uma comunidade `left`/`removed` antes do `retain_until` | `E_NOT_FOUND`, `E_VALIDATION` — **emenda de 2026-08-23:** comunidade ainda participada (`left_at` e `removed_reason` nulos) não é esquecível; recusar com o erro genérico de estado evita inventar código novo para uma pré-condição da própria linha |
+| `community.forget` | `{communityId}` | main-confirmed | `{}` — apaga a réplica local de uma comunidade `left`/`removed` antes do `retain_until` | `E_NOT_FOUND`, `E_VALIDATION` — **emenda de 2026-08-23:** comunidade ainda participada (`left_at` e `removed_reason` nulos) não é esquecível; recusar com o erro genérico de estado evita inventar código novo para uma pré-condição da própria linha. **Emenda de 2026-12-02 (B70):** a réplica bifurcada (§18.9) também é esquecível — é o "Excluir esta cópia" do computador que não fica com a comunidade |
+| `community.keepCopy` | `{communityId}` | standard | `{}` — **emenda de 2026-12-02 (B70):** esta cópia da comunidade bifurcada fica (§18.9). Em comunidade hospedada aqui, a escolha é gravada e um conflito posterior não congela de novo; em réplica de membro, é verificar de novo. Sem fork, não faz nada | `E_NOT_FOUND` |
 
 #### Canais e categorias — todas ⏱, `manage_channels`
 
@@ -6787,6 +6797,44 @@ núcleo: para de appendar naquela comunidade; marca `forked`; emite `community.f
 oferece **exportar** a réplica local e **escolher** qual ramo seguir. Não há merge
 automático, e não haverá.
 
+**Emenda de 2026-12-02 (B70) — o sinal, a marca e a saída.** O parágrafo acima não dizia qual
+sinal do Hypercore vale como conflito, e prometia duas saídas que v1 não tem: **exportar** (não
+há formato de arquivo nem caminho de importação) e **escolher ramo** (cada cópia só tem o
+próprio ramo; não há dois ramos locais entre os quais escolher). Fica decidido:
+
+1. **O sinal** é o evento `conflict` do `hypercore@11.35.1`: duas assinaturas válidas para o
+   mesmo comprimento. Medido: dispara nas duas pontas da conexão que trouxe o outro ramo, e o
+   Hypercore manda a prova a todos os pares daquele core, então todo nó do outro ramo que
+   estiver ligado também o vê. A detecção é preguiçosa: ramos de mesmo comprimento só conflitam
+   quando um deles cresce. Depois do evento o Hypercore fecha as sessões do core; o núcleo o
+   reabre no mesmo caminho, e a cópia local continua legível.
+2. **A marca é do núcleo.** O congelamento do Hypercore não sobrevive a reabrir o core (medido),
+   então a marca mora no `manifest` (`communities.forked_at`, §10.2) e é aplicada no boot antes
+   de qualquer escrita.
+3. **Bifurcada, a comunidade é somente leitura.** O cliente recusa toda escrita com
+   `E_COMMUNITY_FORKED`, menos `member.leave` — sair continua possível, como em toda suspensão.
+   O host recusa toda submissão com o mesmo código, que é **retentável**: o que os membros
+   enfileiraram espera a escolha em vez de ser descartado. A réplica para de trocar o log com
+   os pares, porque cada troca com o outro ramo repetiria o conflito. `HostStatus` é `forked`
+   (§15.6), e `community.forked` sai na transição.
+4. **Sair do estado é escolher o computador que fica com a comunidade.** No computador que
+   fica, quem hospeda chama `community.keepCopy` ("Continuar hospedando aqui"): a escrita
+   volta, a escolha é gravada (`communities.fork_kept_at`), e um conflito posterior nesta
+   comunidade não congela de novo — é o outro computador, ou um membro do outro ramo, ainda
+   ligado. O core reaberto volta às conexões vivas. No outro computador, `community.forget`
+   ("Excluir esta cópia"), que passa a aceitar a réplica bifurcada (§15.4).
+5. **O membro não escolhe ramo**, porque quem escreve no log é o host. Para ele,
+   `community.keepCopy` é "verificar de novo": a marca sai e o log volta a ser trocado. Se a
+   cópia for do ramo que ficou, segue normal; se for do que ficou para trás, o primeiro par do
+   outro ramo repete o conflito e a marca volta. Aí o caminho é `community.forget` e um convite
+   novo.
+6. **O laço.** Se os dois computadores escolherem manter, cada religação repete o conflito.
+   Passados 3 conflitos em 60 s, as conexões vivas ficam sem o log até reconectarem, e o laço
+   não gira mais rápido que a própria reconexão. É proteção, não ritmo de produto.
+
+Não há exportação em v1. A cópia que ficou para trás continua legível no computador dela até
+ser excluída.
+
 ### 18.10 Moderação em escala
 
 `CLAUDE.md` lista "moderação em escala sem autoridade central" como problema em aberto.
@@ -7056,6 +7104,7 @@ Coluna **R** = a outbox retenta.
 | `E_INTERNAL` | bug | 500 | **sim** (1×) | Não classificado |
 | `E_DM_BLOCKED` | estado | 409 | não | **Novo (2026-09-01)** — a conversa direta está bloqueada nesta instalação (§31.9) |
 | `E_DM_FORKED` | estado | 409 | não | **Novo** — o próprio core de DM está `forked` ou `desynced`; escrever produziria fork (§31.13) |
+| `E_COMMUNITY_FORKED` | estado | 409 | **sim** | **Novo (2026-12-02, B70)** — o log da comunidade bifurcou e ninguém escolheu ainda a cópia que fica (§18.9). Retentável: na fila, a escrita espera a escolha |
 | `E_DM_CORE_MISMATCH` | segurança | 403 | não | **Novo** — o par anunciou chave de core diferente da já vinculada (RD-6) |
 | `E_DM_NOT_AUTHORIZED` | autorização | 403 | não | **Novo** — canal de DM recusado: par errado, bloqueado, ou política de contato (§31.8, §31.9) |
 | `E_KEYSTORE_MODE_CHANGED` | infra | 500 | não | **Novo (2026-09-05)** — a Data Key está embrulhada em modo `secure` e o cofre atual é o inseguro (§3.2 L-2, regra 3): não há o que reembrulhar |
@@ -8896,6 +8945,7 @@ Dois bancos, exatamente como A03. Nenhum arquivo novo, nenhum banco novo.
 | `forgotten_peer_length` | `INT` | sim | §31.19 |
 | `removed_at` | `INT` | sim | §31.19, espelha §18.4 |
 | `retain_until` | `INT` | sim | idem |
+| `forked_at` | `INT` | sim | §31.13 (emenda de 2026-12-02, B70) — o fork do próprio core. Sobrevive a `dm.forget` |
 
 Índices: `idx_dm_conv_peer(peer_key)`, `idx_dm_conv_state(state)`.
 
@@ -9022,6 +9072,24 @@ Saída de `desynced` — **duas, e a escolha entre elas é de G14**:
 máquinas escrevendo a mesma conversa — **L-4**), vale §18.9 sem alteração: para de appendar,
 marca `forked`, emite `dm.forked`, oferece exportar e escolher o ramo. **Não há merge
 automático, e não haverá.**
+
+**Emenda de 2026-12-02 (B70) — o fork na conversa direta.** "Vale §18.9 sem alteração" não se
+sustenta: numa conversa não há host para escolher o computador que fica, e a cópia que vale é a
+que o par tem — ele é a única outra testemunha do meu core. Fica decidido:
+
+1. **Conflito no próprio core** (o evento `conflict`, como em §18.9): marca `forked`, grava
+   `dm_conversations.forked_at` (§31.12), emite `dm.forked` e para de appendar. Escrever
+   devolve `E_DM_FORKED`, e o próprio core deixa de ser servido ao par. A marca sobrevive a
+   reiniciar e a `dm.forget`: retomar a conversa neste computador appendaria no ramo
+   divergente.
+2. **Só o computador cuja cópia diverge da do par vê o conflito**; o que tem a mesma cópia nunca
+   conflita, e a conversa segue nele. Neste, ela fica só para leitura, e `dm.forget` a tira
+   daqui. Não há `keepCopy` na conversa direta, porque não há ramo a escolher.
+3. **Conflito no core do par** (a outra pessoa escreveu de dois computadores) não marca nada
+   deste lado: o meu core não divergiu, e eu continuo escrevendo. O core do par é reaberto com
+   o ramo que já estava aqui e volta ao cabo vivo.
+4. Voltar a escrever **deste** computador nessa conversa exigiria recompor o próprio core a
+   partir do par (a saída 1 de `desynced`, acima), e essa saída não está ligada em v1.
 
 **Reinterpretação por inserção retroativa.** Quando chega um registro cujo `ordKey` é menor
 que o `interpretedOrdSum` corrente (§31.6), o projetor:

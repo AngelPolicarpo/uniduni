@@ -3,7 +3,19 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-02: **B15** fechou, e a linha estava velha — não era o
+Não normativo. Atualizado em 2026-12-04: **B70** fechou, e a linha estava errada em duas
+coisas — o hypercore é o 11.35.1, não o v10, e o fork vale também para a conversa direta.
+`forked` passou a ter produtor: o evento `conflict` do hypercore, medido nas duas pontas, com o
+core reaberto pelo núcleo, porque o hypercore fecha as sessões e esquece o congelamento ao
+reabrir. A marca fica no `manifest`, e a comunidade vira somente leitura com `E_COMMUNITY_FORKED`,
+que é retentável: a fila espera a escolha em vez de descartar. A saída é escolher o computador
+que fica — "Continuar hospedando aqui" (`community.keepCopy`) num, "Excluir esta cópia" no
+outro —, e o membro verifica de novo. Na conversa direta não há o que escolher: a cópia que vale
+é a do par, e o computador que divergiu fica só para leitura. `blocked` não é produzido em v1,
+porque o critério de §14.5 não diz como se observa, e inventá-lo seria pior. Emendas em §10.2,
+§14.5, §15.4, §18.9, §20.2, §31.12 e §31.13; `frontend.md` §9 2.1; U-33.
+
+Atualizado antes em 2026-12-02: **B15** fechou, e a linha estava velha — não era o
 mock que inventava os estados, eram dados que o núcleo já entregava e a tela lia errado ou não
 lia. O host em outra versão aparecia como offline com o compositor aberto, e o núcleo aceitava a
 escrita depois do `hello` incompatível para ela morrer na fila como `client-outdated`; agora a
@@ -428,7 +440,7 @@ fase 3 (replicação, presença e sucessão): sete defeitos corrigidos e quatro 
 normativas — §14.3 (a recusa de (1) é dita, e (4) cede sob o orçamento de §12.6), §14.5 (o
 host é `synced` sem `hello`, os três motivos de `stalled`, e quem decide a causa de
 `partial`), §17.6 (`invisible` não publica typing) e §18.4 (o segundo gatilho ganhou
-produtor). Fechou `RT-11`, que não tinha produtor nenhum. Abriu **B70**, abaixo, e **B71**, que já fechou.
+produtor). Fechou `RT-11`, que não tinha produtor nenhum. Abriu **B70** e **B71**, que já fecharam.
 **§125** foi a fase 2 do mapeamento de busca
 por bugs (fronteira de processo e gestão de segredo): onze defeitos corrigidos e quatro
 emendas normativas — §10.8 (sem `flock` não há etapa (2)), §15.3 (o diálogo nomeia a ação e o
@@ -493,7 +505,6 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | B52 | **TURN sobre a conexão UDX que já atravessa — a resposta comum às três lacunas de B30.** O produto já mantém, entre cada membro e o host, um canal autenticado que atravessa NAT e CGNAT (é por ele que passa a sinalização de voz); §17.3 o ignora e pede ao renderer que abra um caminho novo pela via que não funciona. A proposta: TURN em `127.0.0.1` servido pelo núcleo local, encapsulado na UDX até o host. Endereço e credencial **deixam de existir** como problema, e o RTT para seleção já é observado. Custa um salto a mais, e faz o núcleo encaminhar ciphertext — o que muda o sentido de uma frase de §17.2 ("o núcleo nunca vê mídia"), embora não a propriedade (DTLS-SRTP segue ponta a ponta) | O aval para mexer em §17.2/§17.7 e a decisão sobre o custo do salto. A proposta está escrita e argumentada; falta ser decidida | §99, §17.7, B30 |
 | B51 | **O serviço STUN/TURN do host é IPv4-only, e IPv6 é a travessia de CGNAT que não custa servidor.** `xorAddress` escreve família `0x01` fixa, o decodificador recusa `0x02`, o parser faz `split('.')` e a socket relayada abre `udp4`. A restrição não nasce ali: o endereço público vem de `dht.host`/`dht.port` do `hyperdht`, que é IPv4. Um par IPv6↔IPv6 já fecha sem nada disso — o que não existe é o host **servindo** em IPv6, e o Brasil passou de 50% de adoção | A decisão de escopo. **Verificado em §99**: `dht-rpc` fixa `family: 4` em `localIP()` e em `lookup()`, então servir em IPv6 exige mexer no transporte upstream — não é correção neste repositório | §99.5, L-15, §17.3 |
 | B30 | **O voluntário de relay não tem endereço nem credencial no protocolo.** A parte implementável saiu em §95: consentimento persistido, kinds 60/61 no log, `DecisionState.relays` com entradas. O que sobra são **três decisões de protocolo**: §6.14 carrega chave/prazo/posse e nenhum endereço; §16.3 tem tabela fechada sem tópico de relay; e a credencial do TURN do host deriva do `hostTurnSecret`, que o voluntário não tem. "Seleção por menor RTT" pressupõe a lista de candidatos com endereço, que é o que falta | A forma dos três em §17.7/§16.3 — é superfície de protocolo, não detalhe de implementação. A **prova**, depois disso, continua dependendo de CGNAT real — que **§123 não mediu**, e que saiu da lista de bloqueios sem deixar de ser verdade (§123.2 item 1). **`B52` propõe uma resposta comum às três**, aproveitando a conexão UDX que já atravessa | §17.7, §6.14, §16.3, L-11, B52 |
-| B70 | **`blocked` e `forked` continuam sem produtor.** §14.5 declara os dois estados e o `communityClient` tem os marcadores (`markBlocked`, `markForked`), mas ninguém os chama: nada liga evento de conflito do Hypercore v10 a `forked`, e não existe critério de detecção de `gap` para `blocked`. `unauthorized` fechou em `074201f` (a recusa de §14.3(1) passou a viajar); estes dois não, e por razões diferentes — `forked` precisa saber qual evento do hypercore vale como conflito, e `blocked` precisa de um critério que §14.5 não dá ("o core anuncia comprimento maior do que o disponível em qualquer par" não diz como se observa isso nem por quanto tempo) | A forma dos dois critérios em §14.5 — é texto normativo, não detalhe de implementação | `074201f`, §14.5, §5.5 L-4 |
 
 ### Máquina, rede ou sessão que não existe aqui
 

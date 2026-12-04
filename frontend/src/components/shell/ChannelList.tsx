@@ -237,8 +237,9 @@ export function ChannelList({
   const hostOnline = hostStatus === "online";
   // §16.3 (emenda de 2026-12-02, B15) — com o host em outra versão ele está conectado, e
   // "está offline" seria falso; o botão fica desligado do mesmo jeito.
+  // §18.9 (emenda de 2026-12-02, B70) — idem com o log bifurcado.
   const motivoSemHost =
-    hostStatus === "incompatible"
+    hostStatus === "incompatible" || hostStatus === "forked"
       ? `${community.name}: a estrutura de canais ${dicaSemHost(hostStatus)}`
       : `${community.name} está offline — a estrutura de canais ${dicaSemHost(hostStatus)}`;
 

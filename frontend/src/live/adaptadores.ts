@@ -83,8 +83,10 @@ export function presenca(p: Presence | undefined): PresenceStatus {
  *   `reconnecting`, e a abertura do app dizia "Reconectando…" sem ter havido perda.
  * - `incompatible` (§16.3) tem aparência própria: o host está de pé e fala outra versão. Antes
  *   caía em `offline`, e a tela dizia "está offline" com o compositor aberto.
+ * - `forked` (§18.9, emenda de 2026-12-02, B70) também tem aparência própria: o log divergiu,
+ *   e a tela pede uma escolha. Caindo em `offline`, dizia "está offline" a quem tem o host de pé.
  * - `ended` e `unauthorized` caem em `offline`: a explicação deles é o modo histórico, que
- *   chega por `endedAt`/`removedReason`. `forked` não tem produtor (B70).
+ *   chega por `endedAt`/`removedReason`.
  */
 export function statusDoHost(s: HostStatus | undefined): HostStatusMock {
   switch (s) {
@@ -97,6 +99,8 @@ export function statusDoHost(s: HostStatus | undefined): HostStatusMock {
       return "reconnecting";
     case "incompatible":
       return "incompatible";
+    case "forked":
+      return "forked";
     default:
       return "offline";
   }

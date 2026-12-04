@@ -14,7 +14,15 @@ import { after, describe, it } from 'node:test';
 
 import createTestnet from 'hyperdht/testnet.js';
 
-import { createCore, deriveCommunityKeyPairs, openCore, type WritableCoreHandle } from '../src/l0/corestore/index.ts';
+import Hypercore from 'hypercore';
+import {
+  createCore,
+  deriveCommunityKeyPairs,
+  openCore,
+  openWritableCore,
+  type CoreHandle,
+  type WritableCoreHandle,
+} from '../src/l0/corestore/index.ts';
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
@@ -203,5 +211,76 @@ describe('§45 transporte real — Hyperswarm + Protomux', { timeout: 120_000 },
     assert.equal(intruso.transport.channelCount(), 0, 'o intruso abriu canal de §16.1 sem saber quem é o host');
     // E o host continua com o canal do membro legítimo, e só ele.
     assert.equal(host.transport.channelCount(), 1, 'o host abriu canal para o intruso');
+  });
+
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o membro encontra um ramo divergente do log (o host
+   * aberto em outro computador, L-4). O ramo vem por fora do swarm — um leitor que já o tem,
+   * ligado direto ao core do membro —, e o host legítimo continua conectado pela DHT.
+   */
+  it('a réplica bifurcada para de trocar o log, e "verificar de novo" a religa na conexão viva', async () => {
+    const host = abertos[0]!;
+    const membro = abertos[1]!;
+    const c = membro.runtime.get(COMMUNITY_ID)!;
+    const outroDir = tempDir('fork-outro');
+    const outro = await openWritableCore(path.join(outroDir, 'w'), PARES.log);
+    for (let i = 0; i < c.core.length + 3; i++) await outro.append([Buffer.from(`outro-${i}`)]);
+    const leitor = await openCore(path.join(outroDir, 'r'), PARES.log.publicKey);
+    const ligarDireto = (x: CoreHandle, y: CoreHandle): (() => void) => {
+      type Fluxo = NodeJS.ReadWriteStream & { destroy(): void; on(ev: 'error', f: () => void): unknown };
+      const criar = (Hypercore as unknown as { createProtocolStream(i: boolean): Fluxo }).createProtocolStream;
+      const a = criar(true);
+      const b = criar(false);
+      a.on('error', () => {});
+      b.on('error', () => {});
+      a.pipe(b).pipe(a);
+      x.replicate?.(a);
+      y.replicate?.(b);
+      return () => {
+        a.destroy();
+        b.destroy();
+      };
+    };
+    try {
+      let d = ligarDireto(outro, leitor);
+      leitor.download?.();
+      await ate(() => leitor.length === outro.length, 'o leitor ter o outro ramo');
+      // Sem os blocos o leitor não produz a prova do ramo, e o conflito não se detecta.
+      for (let i = 0; i < outro.length; i++) {
+        const limite = Date.now() + 20_000;
+        while ((await leitor.get(i)) === null) {
+          if (Date.now() > limite) assert.fail(`o leitor sem o bloco ${i}`);
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      }
+      d();
+      d = ligarDireto(c.core, leitor);
+      await ate(() => membro.runtime.client.isForked(COMMUNITY_ID), 'o membro ficar bifurcado');
+      d();
+
+      // Bifurcada, nem religar a põe de volta no mux: o host escreve e nada chega.
+      membro.transport.religar(COMMUNITY_ID);
+      const antes = c.core.length;
+      const hc = host.runtime.get(COMMUNITY_ID)!;
+      const r1 = host.runtime.client.submitQueued(COMMUNITY_ID, {
+        kindName: 'message.send',
+        payload: { channelId: g.channelId, content: 'durante o fork', mentions: [] },
+      });
+      assert.ok(r1.ok, JSON.stringify(r1));
+      await hc.outbox!.flush();
+      await ate(() => hc.core.length > antes, 'o host appendar');
+      await new Promise((r) => setTimeout(r, 1_500));
+      assert.equal(c.core.length, antes, 'a réplica bifurcada não troca o log');
+
+      // "Verificar de novo": a cópia é do ramo do host, então volta a sincronizar na MESMA
+      // conexão — sem religar, o core reaberto ficava fora do mux até ela cair.
+      assert.deepEqual(membro.runtime.manterCopia(COMMUNITY_ID), { ok: true });
+      await ate(() => c.core.length === hc.core.length, 'a réplica voltar a receber o log do host');
+      assert.equal(membro.runtime.client.isForked(COMMUNITY_ID), false);
+    } finally {
+      await outro.close().catch(() => {});
+      await leitor.close().catch(() => {});
+      fs.rmSync(outroDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
   });
 });

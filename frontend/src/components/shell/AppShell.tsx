@@ -151,7 +151,10 @@ export function AppShell() {
       showToast(
         hostStatus === "incompatible"
           ? `Voz indisponível: este aplicativo e o de quem hospeda ${activeCommunity?.name ?? "a comunidade"} usam versões diferentes`
-          : `Voz precisa que ${activeCommunity?.name ?? "o host"} esteja online`,
+          : hostStatus === "forked"
+            ? // §18.9 (emenda de 2026-12-02, B70) — o host pode estar de pé; "online" seria falso.
+              `Voz indisponível: as cópias de ${activeCommunity?.name ?? "a comunidade"} divergiram e esperam uma escolha`
+            : `Voz precisa que ${activeCommunity?.name ?? "o host"} esteja online`,
         "error",
       );
       return;

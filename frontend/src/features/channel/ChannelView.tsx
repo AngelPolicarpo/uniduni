@@ -7,6 +7,7 @@ import { useQueuedCount } from "../../store/messageStore";
 import { ChannelHeader } from "./ChannelHeader";
 import { Composer } from "./Composer";
 import { ModoHistorico } from "../moderation/ModoHistorico";
+import { CopiaDivergente } from "./CopiaDivergente";
 import { MessageList } from "./MessageList";
 import {
   selectEscritaSuspensa,
@@ -22,7 +23,7 @@ import type { Channel, Community, Message } from "../../domain/types";
  * desabilitado nem some sem explicação.
  */
 /** Por que o composer saiu do lugar — cada causa tem a sua frase. */
-type MotivoSomenteLeitura = "cargo" | "historico" | "desatualizado" | "versao-diferente";
+type MotivoSomenteLeitura = "cargo" | "historico" | "desatualizado" | "bifurcada" | "versao-diferente";
 
 const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
   cargo: "Só moderadores podem postar aqui",
@@ -34,6 +35,8 @@ const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
   // §16.3 — o núcleo não sabe qual dos dois lados está atrás; "atualize" seria falso quando
   // é o host.
   "versao-diferente": "Escrever aqui está suspenso até as versões ficarem iguais",
+  // §18.9 (emenda de 2026-12-02, B70) — a faixa acima diz quem escolhe e como.
+  bifurcada: "Escrever aqui está suspenso até a escolha da cópia que fica",
 };
 
 function ReadOnlyNotice({ motivo }: { motivo: MotivoSomenteLeitura }) {
@@ -130,6 +133,10 @@ export function ChannelView({
           escrever.
         </StatusBanner>
       )}
+
+      {/* §18.9 (emenda de 2026-12-02, B70) — o log bifurcou. Antes este estado não tinha
+          produtor, e a comunidade seguia aceitando escrita num ramo que podia ser o descartado. */}
+      {suspensa === "bifurcada" && <CopiaDivergente community={community} />}
 
       {/* §16.3 (emenda de 2026-12-02, B15) — o host está de pé e fala outra versão. Antes esta
           comunidade aparecia "offline", com o compositor aberto e cada envio descartado. */}

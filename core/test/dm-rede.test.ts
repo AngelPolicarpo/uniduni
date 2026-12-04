@@ -41,6 +41,7 @@ import { DM_TYPING_TTL_MS } from '../src/composition/dm.ts';
 
 import {
   assinar,
+  CoreDeRede,
   ate,
   conectar,
   dmKeypair,
@@ -205,6 +206,67 @@ describe('§31.8 — o handshake com dois nós reais', () => {
         );
       }
     }
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+});
+
+describe('§31.13 (emenda de 2026-12-02, B70) — o fork no fio da conversa', () => {
+  async function aceitos() {
+    const a = noDeRede('alice');
+    const b = noDeRede('bob');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    conectar(a, b);
+    await ate(() => b.dm.conversa(id) !== null, 'sem pedido');
+    await b.dm.aceitar(id);
+    b.transporte?.refresh();
+    conectar(a, b);
+    await ate(() => a.dm.conversa(id)?.peer_core_key !== null, '`alice` não vinculou o core de `bob`');
+    await ate(() => (a.paresAbertos.get(id) as CoreDeRede | undefined)?.replicacoes.length === 1, 'o core de bob no mux de alice');
+    return { a, b, id };
+  }
+
+  it('o core do PAR bifurcou: o core reaberto volta ao mesmo mux, e eu continuo escrevendo', async () => {
+    const { a, b, id } = await aceitos();
+    const deBob = a.paresAbertos.get(id) as CoreDeRede;
+    const [mux] = deBob.replicacoes;
+    const baixadosAntes = deBob.downloads.length;
+
+    deBob.conflitar();
+    assert.equal(deBob.replicacoes.length, 2, 'sem religar, o core reaberto ficava fora do mux até a conexão cair');
+    assert.equal(deBob.replicacoes[1], mux, 'no MESMO mux, que é o que continua vivo');
+    assert.ok(deBob.downloads.length > baixadosAntes, 'e volta a pedir os blocos');
+    assert.notEqual(a.dm.sync(id), 'forked', 'o meu core não divergiu: nada se marca deste lado');
+
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+
+  it('o MEU core bifurcou: não sirvo mais o meu core, e o do par continua chegando', async () => {
+    const a = noDeRede('alice');
+    const b = noDeRede('bob');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    conectar(a, b);
+    await ate(() => b.dm.conversa(id) !== null, 'sem pedido');
+    await b.dm.aceitar(id);
+    // O fork do meu core chega antes da conexão em que a replicação começa.
+    const meu = b.cores.get(id) as CoreDeRede;
+    meu.conflitar();
+    assert.equal(b.dm.sync(id), 'forked');
+
+    b.transporte?.refresh();
+    conectar(a, b);
+    await ate(() => a.dm.conversa(id)?.peer_core_key !== null, '`alice` não vinculou o core de `bob`');
+    const deAlice = b.paresAbertos.get(id) as CoreDeRede;
+    await ate(() => deAlice.replicacoes.length > 0, 'o core de alice no mux de bob');
+    assert.equal(meu.replicacoes.length, 0, 'o par tem o outro ramo: cada troca repetiria o conflito');
+
     await a.transporte?.stop();
     await b.transporte?.stop();
   });

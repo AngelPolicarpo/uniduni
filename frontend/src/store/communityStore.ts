@@ -440,6 +440,8 @@ export function selectCommunity(
  *
  * - `historico`: modo histórico (§18.4 passo 5, U-16) ou comunidade encerrada (§18.5, U-17);
  * - `desatualizado`: a réplica viu registro de uma versão mais nova (§7.2 regra 5);
+ * - `bifurcada`: o log da comunidade divergiu e ninguém escolheu ainda a cópia que fica (§18.9,
+ *   `forked` — emenda de 2026-12-02, B70);
  * - `versao-diferente`: o host fala outra versão de protocolo (§16.3, `incompatible` — emenda
  *   de 2026-12-02, B15). Vem depois de `desatualizado` porque aquele diz o que fazer.
  *
@@ -451,11 +453,12 @@ export function selectCommunity(
 export function selectEscritaSuspensa(
   state: State,
   communityId: string | null,
-): "historico" | "desatualizado" | "versao-diferente" | null {
+): "historico" | "desatualizado" | "bifurcada" | "versao-diferente" | null {
   const c = selectCommunity(state, communityId);
   if (c === undefined) return null;
   if (c.removedReason !== undefined || c.endedAt !== undefined) return "historico";
   if (c.partialInterpretation === true) return "desatualizado";
+  if (c.connectionHealth.hostStatus === "forked") return "bifurcada";
   return c.connectionHealth.hostStatus === "incompatible" ? "versao-diferente" : null;
 }
 

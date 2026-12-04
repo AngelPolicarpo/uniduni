@@ -55,6 +55,9 @@ const FRASES: Record<string, string> = {
   // que fazer em cada caso.
   E_VERSION_UNSUPPORTED:
     "Este aplicativo e esta comunidade estão em versões diferentes do Uniduni. Escrever aqui fica suspenso até elas ficarem iguais.",
+  // §18.9 (emenda de 2026-12-02, B70) — retentável: na fila, a mensagem espera a escolha.
+  E_COMMUNITY_FORKED:
+    "As cópias desta comunidade divergiram. Escrever fica suspenso até quem hospeda escolher a cópia que fica.",
 };
 
 export function motivoDaRecusa(code: string): string {
@@ -75,7 +78,14 @@ export const OFFLINE_HINT = "só muda com o host conectado";
  */
 export const VERSION_HINT = "só muda quando este aplicativo e o de quem hospeda estiverem na mesma versão";
 
+/**
+ * §18.9 (emenda de 2026-12-02, B70) — com o log bifurcado nada se escreve, e o host pode estar
+ * de pé: a dica diz do que depende.
+ */
+export const FORK_HINT = "só muda depois da escolha da cópia que fica";
+
 /** O porquê do gatilho desligado, dito pelo estado do host que o desligou. */
 export function dicaSemHost(hostStatus: HostStatus): string {
+  if (hostStatus === "forked") return FORK_HINT;
   return hostStatus === "incompatible" ? VERSION_HINT : OFFLINE_HINT;
 }

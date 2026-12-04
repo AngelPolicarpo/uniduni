@@ -75,6 +75,14 @@ export type CoreHandle = {
    * demais: cabo de memória (teste) não tem bitfield para podar.
    */
   clear?(startBlock: number, endBlock: number): Promise<void>;
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o hypercore achou duas assinaturas válidas para o
+   * mesmo comprimento: o fork de L-4. Ele fecha todas as sessões do core logo depois de
+   * avisar; este cabo **reabre** o core no mesmo caminho e só então chama o ouvinte, com o
+   * cabo já utilizável. Decidir o que o fork significa (marcar, parar de escrever, seguir) não
+   * é daqui (§4). Opcional como as demais: cabo de memória não tem com quem divergir.
+   */
+  onConflict?(listener: (ev: { readonly length: number }) => void): () => void;
   close(): Promise<void>;
 };
 
@@ -83,11 +91,88 @@ export type WritableCoreHandle = CoreHandle & {
   append(blocks: readonly Uint8Array[]): Promise<void>;
 };
 
-class CoreHandleImpl implements WritableCoreHandle {
-  readonly #core: Hypercore;
+type Ouvinte = {
+  readonly event: 'append' | 'download' | 'upload' | 'remote-contiguous-length';
+  readonly fn: (...args: unknown[]) => void;
+};
 
-  constructor(core: Hypercore) {
+/** Esperas entre tentativas de reabrir depois do conflito — o armazenamento pode estar fechando. */
+const ESPERAS_DE_REABERTURA_MS = [0, 50, 250, 1_000] as const;
+
+class CoreHandleImpl implements WritableCoreHandle {
+  #core: Hypercore;
+  /** Abre de novo o MESMO core, com as mesmas opções — é o que permite sobreviver ao fork. */
+  readonly #abrir: (() => Promise<Hypercore>) | null;
+  /**
+   * Ouvintes registrados por quem usa o cabo. Vivem aqui, e não só no `Hypercore`, porque o
+   * conflito troca o objeto de baixo: sem o registro, quem ouvia `append` ficaria surdo
+   * depois da reabertura.
+   */
+  readonly #ouvintes = new Set<Ouvinte>();
+  readonly #aoConflito = new Set<(ev: { readonly length: number }) => void>();
+  #conflitoEm: number | null = null;
+  #fechadoPorQuemUsa = false;
+
+  constructor(core: Hypercore, abrir: (() => Promise<Hypercore>) | null = null) {
     this.#core = core;
+    this.#abrir = abrir;
+    this.#vigiar(core);
+  }
+
+  /**
+   * O `conflict` vem antes do `close` que o hypercore provoca em todas as sessões. Ouvir
+   * `conflict` registra a sessão como monitor, que é a condição para o evento chegar.
+   */
+  #vigiar(core: Hypercore): void {
+    core.on('conflict', (length: number) => {
+      this.#conflitoEm = length;
+    });
+    core.on('close', () => {
+      if (this.#conflitoEm === null || this.#fechadoPorQuemUsa) return;
+      const length = this.#conflitoEm;
+      this.#conflitoEm = null;
+      void this.#reabrir(length);
+    });
+  }
+
+  async #reabrir(length: number): Promise<void> {
+    if (this.#abrir === null) return;
+    for (const espera of ESPERAS_DE_REABERTURA_MS) {
+      if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+      if (this.#fechadoPorQuemUsa) return;
+      let novo: Hypercore;
+      try {
+        novo = await this.#abrir();
+      } catch {
+        continue;
+      }
+      if (this.#fechadoPorQuemUsa) {
+        await novo.close().catch(() => {});
+        return;
+      }
+      this.#core = novo;
+      this.#vigiar(novo);
+      for (const o of this.#ouvintes) novo.on(o.event, o.fn);
+      for (const cb of [...this.#aoConflito]) cb({ length });
+      return;
+    }
+  }
+
+  #ouvir(event: Ouvinte['event'], fn: (...args: unknown[]) => void): () => void {
+    const o: Ouvinte = { event, fn };
+    this.#ouvintes.add(o);
+    this.#core.on(event, fn);
+    return () => {
+      this.#ouvintes.delete(o);
+      this.#core.off(event, fn);
+    };
+  }
+
+  onConflict(listener: (ev: { readonly length: number }) => void): () => void {
+    this.#aoConflito.add(listener);
+    return () => {
+      this.#aoConflito.delete(listener);
+    };
   }
 
   get key(): Buffer {
@@ -154,13 +239,11 @@ class CoreHandleImpl implements WritableCoreHandle {
   }
 
   onReplicationProgress(listener: () => void): () => void {
-    const onRcl = () => listener();
-    const onUpload = () => listener();
-    this.#core.on('remote-contiguous-length', onRcl);
-    this.#core.on('upload', onUpload);
+    const offRcl = this.#ouvir('remote-contiguous-length', () => listener());
+    const offUpload = this.#ouvir('upload', () => listener());
     return () => {
-      this.#core.off('remote-contiguous-length', onRcl);
-      this.#core.off('upload', onUpload);
+      offRcl();
+      offUpload();
     };
   }
 
@@ -210,15 +293,16 @@ class CoreHandleImpl implements WritableCoreHandle {
         listener();
       });
     };
-    this.#core.on('append', notificar);
-    this.#core.on('download', notificar);
+    const offAppend = this.#ouvir('append', notificar);
+    const offDownload = this.#ouvir('download', notificar);
     return () => {
-      this.#core.off('append', notificar);
-      this.#core.off('download', notificar);
+      offAppend();
+      offDownload();
     };
   }
 
   async close(): Promise<void> {
+    this.#fechadoPorQuemUsa = true;
     await this.#core.close();
   }
 
@@ -236,9 +320,12 @@ class CoreHandleImpl implements WritableCoreHandle {
  * vida completo, que entra com `manifest` na fase 3.
  */
 export async function openCore(storagePath: string, key?: Buffer): Promise<CoreHandle> {
-  const core = new Hypercore(storagePath, key !== undefined ? { key } : undefined);
-  await core.ready();
-  return new CoreHandleImpl(core);
+  const abrir = async (): Promise<Hypercore> => {
+    const core = new Hypercore(storagePath, key !== undefined ? { key } : undefined);
+    await core.ready();
+    return core;
+  };
+  return new CoreHandleImpl(await abrir(), abrir);
 }
 
 /** Cria um core novo com par de chaves determinado — o caso de teste e do host de gênese. */
@@ -246,9 +333,12 @@ export async function createCore(
   storagePath: string,
   keyPair: { publicKey: Buffer; secretKey: Buffer },
 ): Promise<WritableCoreHandle> {
-  const core = new Hypercore(storagePath, { key: keyPair.publicKey, keyPair, compat: true });
-  await core.ready();
-  return new CoreHandleImpl(core);
+  const abrir = async (): Promise<Hypercore> => {
+    const core = new Hypercore(storagePath, { key: keyPair.publicKey, keyPair, compat: true });
+    await core.ready();
+    return core;
+  };
+  return new CoreHandleImpl(await abrir(), abrir);
 }
 
 /** Abre um core existente com a chave de escrita do host. */
@@ -256,9 +346,12 @@ export async function openWritableCore(
   storagePath: string,
   keyPair: { publicKey: Buffer; secretKey: Buffer },
 ): Promise<WritableCoreHandle> {
-  const core = new Hypercore(storagePath, { key: keyPair.publicKey, keyPair, compat: true });
-  await core.ready();
-  return new CoreHandleImpl(core);
+  const abrir = async (): Promise<Hypercore> => {
+    const core = new Hypercore(storagePath, { key: keyPair.publicKey, keyPair, compat: true });
+    await core.ready();
+    return core;
+  };
+  return new CoreHandleImpl(await abrir(), abrir);
 }
 
 /**

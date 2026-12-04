@@ -271,6 +271,9 @@ export const api = {
 
   communityForget: (communityId: string) => reqConfirmado<Record<string, never>>("community.forget", { communityId }),
 
+  /** §18.9 (emenda de 2026-12-02, B70) — esta cópia fica: para quem hospeda, de vez. */
+  communityKeepCopy: (communityId: string) => req<Record<string, never>>("community.keepCopy", { communityId }),
+
   communityLeave: (communityId: string) =>
     req<{ leftLocally: true; opId: string; droppedQueued: number }>("community.leave", { communityId }),
 

@@ -230,6 +230,8 @@ type Runtime = {
   desynced: boolean;
   /** §18.9 — bloco conflitante reportado pelo Hypercore. Terminal: não há merge automático. */
   forked: boolean;
+  /** O que desligar quando o runtime sai — o cabo do core é reaproveitado entre montagens. */
+  desligar: Array<() => void>;
 };
 
 // ─── O serviço ─────────────────────────────────────────────────────────────────────────
@@ -297,7 +299,11 @@ export class DirectMessages {
       peerCore: null,
       projetor: null,
       desynced: false,
-      forked: false,
+      // §31.13 (emenda de 2026-12-02, B70) — a marca sobrevive a reiniciar e a esquecer: o
+      // hypercore reabre o core sem lembrar do conflito, e o primeiro append depois disso
+      // repetiria o fork contra a cópia que o par tem.
+      forked: row.forked_at != null,
+      desligar: [],
     };
     this.#rt.set(row.conversation_id, rt);
 
@@ -309,6 +315,9 @@ export class DirectMessages {
         conversationId: row.conversation_id,
         keyPair: this.#coreKeyPair(conversationKey),
       });
+      // §31.13 (emenda de 2026-12-02, B70) — quem observa o `conflict` do próprio core.
+      const off = rt.core.onConflict?.(() => this.marcarForked(row.conversation_id));
+      if (off !== undefined) rt.desligar.push(off);
       this.#verificarBarreira(row, rt);
     }
     if (row.peer_core_key !== null && row.state !== 'blocked') {
@@ -317,7 +326,9 @@ export class DirectMessages {
         coreKey: row.peer_core_key,
       });
     }
-    await this.#ligarProjetor(row.conversation_id, rt);
+    // Bifurcada não projeta, como `marcarForked` decide: o que já foi projetado continua na
+    // tela, e nada do ramo divergente entra.
+    if (!rt.forked) await this.#ligarProjetor(row.conversation_id, rt);
     return rt;
   }
 
@@ -441,6 +452,10 @@ export class DirectMessages {
   marcarForked(conversationId: string): void {
     const rt = this.#rt.get(conversationId);
     if (rt === undefined || rt.forked) return;
+    // §31.13 (emenda de 2026-12-02, B70) — persistida antes de qualquer outra coisa.
+    if (this.#manifest.getDmConversation(conversationId)?.forked_at == null) {
+      this.#manifest.marcarDmBifurcada(conversationId, this.#now());
+    }
     rt.forked = true;
     rt.projetor?.stop();
     this.#emitir('dm.forked', { conversationId });
@@ -752,6 +767,7 @@ export class DirectMessages {
       blockedAt: row.blocked_at,
       forgetCut: corte,
     });
+    for (const off of rt?.desligar ?? []) off();
     this.#rt.delete(conversationId);
     this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
     return { ok: true };

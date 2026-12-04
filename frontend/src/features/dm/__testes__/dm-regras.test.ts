@@ -124,7 +124,13 @@ describe("§31.13 — os sete estados, e a igualdade que L-28 exige", () => {
     const bloqueiam = todos.filter((s) => faixaDeSincronizacao(s)?.podeEscrever === false);
     expect(bloqueiam.sort()).toEqual(["desynced", "forked"]);
     expect(faixaDeSincronizacao("desynced")?.texto).toContain("suspenso");
-    expect(faixaDeSincronizacao("forked")?.texto).toContain("suspenso");
+    expect(faixaDeSincronizacao("forked")?.texto).toContain("só para leitura");
+  });
+
+  it("§31.13 (emenda de 2026-12-02, B70) — `forked` não promete escolher ramo: a cópia que vale é a do par", () => {
+    const texto = faixaDeSincronizacao("forked")?.texto ?? "";
+    expect(texto).not.toMatch(/escolher/);
+    expect(texto).toContain("outra pessoa");
   });
 });
 

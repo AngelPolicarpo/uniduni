@@ -207,6 +207,8 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["community.leave", () => api.communityLeave(COMUNIDADE)],
   ["community.end", () => api.communityEnd({ communityId: COMUNIDADE, reason: "fim" })],
   ["community.forget", () => api.communityForget(COMUNIDADE)],
+  // §18.9 (emenda de 2026-12-02, B70) — "Continuar hospedando aqui" / "Verificar de novo".
+  ["community.keepCopy", () => api.communityKeepCopy(COMUNIDADE)],
   ["community.assumeHost", () => api.communityAssumeHost(COMUNIDADE)],
   ["community.setSuccessors", () => api.communitySetSuccessors({ communityId: COMUNIDADE, successorKeys: [CHAVE] })],
   ["channel.create", () => api.channelCreate({ communityId: COMUNIDADE, categoryId: "cat", type: 0, name: "geral" })],

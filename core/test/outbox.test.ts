@@ -350,6 +350,22 @@ describe('outbox — reconciliação e recuperação', () => {
     }
   });
 
+  it('§18.9 (emenda de 2026-12-02, B70) — E_COMMUNITY_FORKED volta à fila: a mensagem espera a escolha da cópia', async () => {
+    const { manifest, dir } = openTemp();
+    try {
+      add(manifest, 'bif', 'ch-a', 1);
+      const outbox = makeOutbox(manifest, async () => [{ ok: false as const, code: 'E_COMMUNITY_FORKED' }]);
+      await outbox.flush();
+      const current = manifest.byOpId('bif') as OutboxRow;
+      assert.equal(current.state, 'queued', 'descartar perderia uma mensagem que nada tinha de errado');
+      assert.equal(current.last_error, 'E_COMMUNITY_FORKED');
+      assert.equal(current.attempts, 1);
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
   it('E_NOT_ATTEMPTED não consome tentativa', async () => {
     const { manifest, dir } = openTemp();
     try {

@@ -143,6 +143,8 @@ export type CoreCommandDeps = {
     >;
     /** `community.forget` (§18.4) — main-confirmed; réplica left/removed antes do prazo. */
     forget?(communityId: string): Promise<{ ok: true } | { ok: false; code: string }>;
+    /** `community.keepCopy` (§18.9, emenda de 2026-12-02, B70) — esta cópia fica. */
+    keepCopy?(communityId: string): { readonly ok: true } | { readonly ok: false; readonly code: string };
   };
   /**
    * Convites (§15.4 "Convites", §12). Emissão/revogação são ops ⏱ pela porta do host;
@@ -834,6 +836,16 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const forget = deps.community?.forget;
     if (forget === undefined) refuse('E_UNKNOWN_COMMAND');
     const r = await forget(str((rawArg ?? {}) as Arg, 'communityId'));
+    if (!r.ok) refuse(r.code);
+    return {};
+  });
+
+  // §18.9 (emenda de 2026-12-02, B70) — standard: não apaga nada. Para quem hospeda, a escolha
+  // é séria (o outro ramo fica para trás), e a confirmação é a do renderer, como em `mod.ban`.
+  server.register('community.keepCopy', 'standard', async (rawArg) => {
+    const keepCopy = deps.community?.keepCopy;
+    if (keepCopy === undefined) refuse('E_UNKNOWN_COMMAND');
+    const r = keepCopy(str((rawArg ?? {}) as Arg, 'communityId'));
     if (!r.ok) refuse(r.code);
     return {};
   });

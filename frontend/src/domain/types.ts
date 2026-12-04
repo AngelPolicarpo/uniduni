@@ -48,10 +48,11 @@ export interface Identity {
 /**
  * §15.6 `HostStatus`, no recorte que a tela desenha (emenda de 2026-12-02, B15). `connecting` é
  * a primeira conexão da sessão (`unknown`/`connecting`); `reconnecting`, a volta depois de uma
- * perda; `incompatible`, o host falando outra versão de protocolo (§16.3). `ended` e
- * `unauthorized` têm aparência própria por `endedAt`/`removedReason`, e caem aqui em `offline`.
+ * perda; `incompatible`, o host falando outra versão de protocolo (§16.3); `forked`, o log da
+ * comunidade bifurcado (§18.9, emenda de 2026-12-02, B70). `ended` e `unauthorized` têm
+ * aparência própria por `endedAt`/`removedReason`, e caem aqui em `offline`.
  */
-export type HostStatus = "online" | "offline" | "connecting" | "reconnecting" | "incompatible";
+export type HostStatus = "online" | "offline" | "connecting" | "reconnecting" | "incompatible" | "forked";
 export type MeshStatus = "ok" | "degraded" | "failed";
 
 export interface ConnectionHealth {

@@ -203,6 +203,15 @@ import {
 export type BootIdentity = { readonly publicKey: Buffer; readonly secretKey: Buffer };
 
 /** Linha de `manifest.communities` (§10.2) recortada no que o boot lê. */
+/**
+ * §18.9 (emenda de 2026-12-02, B70) — o teto do religamento numa cópia mantida: mais que
+ * `FORK_RELINK_MAX` conflitos dentro de `FORK_RELINK_WINDOW_MS` e as conexões vivas deixam de
+ * receber o log até reconectarem. Proteção contra laço, não ritmo de produto: só é alcançado
+ * quando os dois computadores escolheram manter a mesma comunidade.
+ */
+const FORK_RELINK_MAX = 3;
+const FORK_RELINK_WINDOW_MS = 60_000;
+
 export type CommunityRow = {
   readonly community_id: string;
   readonly core_key: Buffer;
@@ -212,6 +221,10 @@ export type CommunityRow = {
   /** §11.1 (emenda de 2026-11-30, B72) — a saída ainda não chegou ao host. */
   readonly leave_pending?: number;
   readonly removed_reason?: string | null;
+  /** §18.9 (emenda de 2026-12-02, B70) — o fork detectado nesta réplica, ainda sem escolha. */
+  readonly forked_at?: number | null;
+  /** §18.9 (emenda de 2026-12-02, B70) — quem hospeda escolheu continuar hospedando aqui. */
+  readonly fork_kept_at?: number | null;
 };
 
 export type BootDeps = {
@@ -1269,6 +1282,66 @@ export class CoreRuntime {
     for (const cb of this.#onOpen) cb(c.communityId);
   }
 
+  /** §18.9 (emenda de 2026-12-02, B70) — instantes dos conflitos recentes numa cópia mantida. */
+  readonly #conflitosNaCopiaMantida = new Map<string, number[]>();
+
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o hypercore achou o log desta comunidade bifurcado.
+   *
+   * Sem escolha feita, a réplica fica bifurcada: a marca vai ao `manifest` (sobrevive a
+   * reiniciar), a escrita para e o log deixa de ser trocado com os pares. Com a escolha feita
+   * AQUI por quem hospeda (`fork_kept_at`), o conflito é o outro computador — ou um membro do
+   * ramo descartado — ainda ligado: a comunidade segue, e o core reaberto volta às conexões.
+   *
+   * O evento não diz qual par trouxe o outro ramo. A outra ponta sempre congela também (a
+   * prova do conflito vai a todos os pares do core), então religar não repete o conflito — a
+   * não ser que o outro lado também tenha escolhido manter. Para esse caso há o teto: passados
+   * `FORK_RELINK_MAX` conflitos em `FORK_RELINK_WINDOW_MS`, as conexões vivas ficam sem o log
+   * até reconectarem, e o laço não gira mais rápido que a própria reconexão.
+   */
+  aoConflito(communityId: string): void {
+    if (!this.#open.has(communityId)) return;
+    const row = this.#deps.manifest.getCommunity(communityId) as CommunityRow | null;
+    if (row === null) return;
+    const agora = this.#now();
+    if (row.is_host === 1 && row.fork_kept_at != null && row.forked_at == null) {
+      const recentes = (this.#conflitosNaCopiaMantida.get(communityId) ?? []).filter(
+        (t) => agora - t < FORK_RELINK_WINDOW_MS,
+      );
+      recentes.push(agora);
+      this.#conflitosNaCopiaMantida.set(communityId, recentes);
+      this.logger?.warn('fork', 'conflito numa cópia mantida', { communityId, used: recentes.length });
+      if (recentes.length > FORK_RELINK_MAX) return;
+      this.transportOrNull?.religar(communityId);
+      return;
+    }
+    if (row.forked_at == null) this.#deps.manifest.marcarBifurcada(communityId, agora);
+    this.logger?.warn('fork', 'log da comunidade bifurcado', { communityId });
+    this.client.markForked(communityId);
+  }
+
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — `community.keepCopy`: a pessoa escolheu esta cópia.
+   *
+   * Quem hospeda grava a escolha (`fork_kept_at`), e um conflito novo daí em diante não congela
+   * de novo. O membro não tem o que escolher no log — quem escreve é o host — e "manter" é
+   * verificar de novo: se esta cópia for do ramo descartado, o primeiro par do outro ramo
+   * repete o conflito e a marca volta.
+   */
+  manterCopia(communityId: string): { readonly ok: true } | { readonly ok: false; readonly code: string } {
+    if (!this.#open.has(communityId)) return { ok: false, code: 'E_NOT_FOUND' };
+    const row = this.#deps.manifest.getCommunity(communityId) as CommunityRow | null;
+    if (row === null) return { ok: false, code: 'E_NOT_FOUND' };
+    if (row.forked_at == null && !this.client.isForked(communityId)) return { ok: true };
+    if (row.is_host === 1) this.#deps.manifest.marcarCopiaMantida(communityId, this.#now());
+    else this.#deps.manifest.marcarBifurcada(communityId, null);
+    this.#conflitosNaCopiaMantida.delete(communityId);
+    this.client.markForked(communityId, false);
+    this.hostStatus?.reemitir(communityId);
+    this.transportOrNull?.religar(communityId);
+    return { ok: true };
+  }
+
   /** Saída local de §11.1 (exceção) — a comunidade deixa de estar aberta aqui. */
   forget(communityId: string): void {
     const c = this.#open.get(communityId);
@@ -1410,6 +1483,10 @@ export class CoreRuntime {
     // holder acima — `share` nasce depois do `voice`.
     const conciliarTela = { agora: (_channelId?: string, _alvos?: readonly string[]): void => {} };
     const paradas: Array<() => void> = [];
+    // §18.9 (emenda de 2026-12-02, B70) — o cabo de L0 já reabriu o core quando este aviso
+    // chega; decidir o que o fork significa é daqui.
+    const offConflito = core.onConflict?.(() => this.aoConflito(communityId));
+    if (offConflito !== undefined) paradas.push(offConflito);
 
     // §13.1/§19.1 passo 3 — o core de blobs LOCAL desta comunidade é **derivado** da
     // identidade (`ns/memberblobs/1' ‖ identitySeed ‖ communityId`); a linha
@@ -1518,6 +1595,8 @@ export class CoreRuntime {
         // comunidade: o host carimba com `lastHostTs` e avisa. O evento é sinal para
         // reconsultar (§15.5); o atraso vivo sai em `query.communities` → `clockSkewMs`.
         clockAlarmMs: this.config.hostClockAlarmMs,
+        // §18.9 (emenda de 2026-12-02, B70) — com o log bifurcado, o host não appenda.
+        bifurcada: () => this.client.isForked(communityId),
         onClockSuspect: (skewMs) => {
           if (skewMs !== null) this.logger?.warn('host', 'clock-suspect', { communityId, durMs: skewMs });
           this.fanout.emit({ topic: 'core.clockSuspect', data: { communityId, skewMs: skewMs ?? 0 } }, { communityId });
@@ -1977,6 +2056,11 @@ export class CoreRuntime {
       this.client.addCommunity({ communityId, core, projector, outbox, hostSubmit: rpcHostSubmitPort(canal) });
     }
 
+    // §18.9 (emenda de 2026-12-02, B70) — a marca sobrevive a reiniciar, e entra ANTES de
+    // qualquer escrita: o hypercore reabre o core sem lembrar do conflito, e sem isto o
+    // primeiro append depois do boot aprofundaria um ramo que pode ser o descartado.
+    if (row.forked_at != null) this.client.markForked(communityId);
+
     this.#dispatchers.set(communityId, dispatcher);
     // DR-29/DR-33 — a comunidade entra no acompanhamento de conexão; modo hospedeiro nasce
     // `online` (o host sou eu), membro nasce `unknown` até o canal dizer algo.
@@ -2154,6 +2238,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         if (aplicarRemocaoPropria(removidoDeps(), { communityId: cid, causa: 'unauthorized' }) !== null) return;
       }
       fanout.emit({ topic: ev.topic, data: ev.data }, { communityId: ev.data.communityId });
+      // §18.9 (emenda de 2026-12-02, B70) — `forked` é terminal do acompanhamento de conexão.
+      if (ev.topic === 'community.forked') runtime.hostStatus?.reemitir(String(ev.data.communityId));
     },
     ...(identidade !== null
       ? {
@@ -3055,7 +3141,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
                 // Quem saiu não manda mais o perfil para lá; e a comunidade em que esta réplica
                 // não escreve (§7.2 regra 5, emenda de 2026-11-30; §16.3, emenda de 2026-12-02)
                 // fica de fora em vez de recusar a troca de nome em TODAS as outras.
-                if (client.isLeaving(cid) || client.escritaSuspensaPorVersao(cid)) continue;
+                if (client.isLeaving(cid) || client.escritaSuspensaPorVersao(cid) || client.isForked(cid)) continue;
                 const r = client.submitQueued(cid, { kindName: IDENTITY_UPDATE_KIND, payload });
                 if (!r.ok) return { ok: false as const, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
                 queued.push({ communityId: cid, opId: r.opId });
@@ -3174,6 +3260,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
           },
           cid,
         ),
+      keepCopy: (cid: string) => runtime.manterCopia(cid),
     },
     invites: {
       create: async (args: InviteCreateArgs) => {

@@ -510,8 +510,10 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       baixar();
     };
 
-    // O meu core eu **sirvo**; não há o que baixar dele.
-    ligar(meu, () => {});
+    // O meu core eu **sirvo**; não há o que baixar dele. Bifurcado (§31.13, emenda de
+    // 2026-12-02, B70), não sirvo: o par tem o outro ramo, e cada troca repetiria o conflito.
+    if (deps.dm.sync(conversationId) !== 'forked') ligar(meu, () => {});
+    vigiarConflitoDoPar(conversationId, dele);
     ligar(dele, () => {
       if (dele === null) return;
       // §31.19 regra 1 (B78) — abaixo da marca de esquecimento, nada volta: nem à projeção,
@@ -530,6 +532,25 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     });
 
     emitir('dm.sync', { conversationId, state: 'catching-up', lag: 0 });
+  };
+
+  /**
+   * §31.13 (emenda de 2026-12-02, B70) — o core do PAR bifurcou: a mesma identidade dele
+   * escreveu de duas máquinas, e esta trouxe o ramo que não é o meu. O hypercore fecha as
+   * sessões do core e o cabo de L0 o reabre com o ramo que já estava aqui — mas a marca de
+   * "já replica neste stream" continuava, e o core reaberto ficava fora do mux até a conexão
+   * cair. Nada se marca deste lado: o meu core não divergiu, e eu continuo escrevendo.
+   */
+  const vigiados = new WeakSet<CoreHandle>();
+  const vigiarConflitoDoPar = (conversationId: string, dele: CoreHandle | null): void => {
+    if (dele === null || vigiados.has(dele) || dele.onConflict === undefined) return;
+    vigiados.add(dele);
+    dele.onConflict(() => {
+      const canal = canais.get(conversationId);
+      if (canal === undefined || !canal.apresentado) return;
+      replicando.get(canal.stream)?.delete(dele.key.toString('hex'));
+      ligarReplicacao(canal.peerKeyHex, conversationId);
+    });
   };
 
   const mux = (stream: object): unknown => {

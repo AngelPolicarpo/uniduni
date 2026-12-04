@@ -90,6 +90,14 @@ export type CommunityTransport = {
    * não servir mais nenhuma, que é a mesma régua de §14.3(4).
    */
   leaveCommunity(communityId: string): void;
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — liga de novo o core da comunidade nas conexões vivas.
+   * O conflito fecha as sessões do hypercore, e o cabo de L0 reabre o core — mas a marca de
+   * "já replica neste stream" continuava aqui, e o core reaberto nunca voltava ao mux. Chamado
+   * quando a réplica deixa de estar bifurcada (a pessoa manteve esta cópia), ou quando quem
+   * hospeda já tinha escolhido ficar com ela.
+   */
+  religar(communityId: string): void;
   /** Reavalia os pares vivos contra as comunidades atuais — usado quando uma nasce. */
   channelCount(): number;
   /**
@@ -272,7 +280,9 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
 
       // §14.1 — replicar é explícito: estar conectado a um par não é estar replicando.
       const jaReplica = replicando.get(stream) ?? new Set<string>();
-      if (!jaReplica.has(communityId)) {
+      // §18.9 (emenda de 2026-12-02, B70) — a réplica bifurcada não volta a trocar o log com
+      // ninguém até a pessoa escolher: cada troca com o outro ramo repetiria o conflito.
+      if (!jaReplica.has(communityId) && !deps.runtime.client.isForked(communityId)) {
         c.core.replicate?.(mux);
         // §14.2 — e pedir a faixa: replicar o canal não baixa bloco nenhum por si só.
         c.core.download?.();
@@ -504,6 +514,10 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
         for (const canal of [...daComunidade.values()]) fecharCanal(canal);
         canais.delete(communityId);
       }
+    },
+    religar(communityId: string): void {
+      for (const conn of vivas) replicando.get(conn.stream as unknown as object)?.delete(communityId);
+      for (const conn of vivas) avaliar(conn);
     },
     ipDoPar(peerKeyHex: string): string | null {
       for (const conn of vivas) {

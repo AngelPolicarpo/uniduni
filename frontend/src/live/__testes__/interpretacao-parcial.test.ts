@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { comunidade, statusDoHost } from "../adaptadores";
-import { dicaSemHost, motivoDaRecusa, OFFLINE_HINT, VERSION_HINT } from "../recusas";
+import { dicaSemHost, FORK_HINT, motivoDaRecusa, OFFLINE_HINT, VERSION_HINT } from "../recusas";
 import { selectEscritaSuspensa, useCommunityStore } from "../../store/communityStore";
 import type { CommunityListItem } from "../../ipc/dto";
 
@@ -73,12 +73,26 @@ describe("um seletor só decide onde não se escreve — canal, thread e menu da
     expect(semear({ ...incompativel, partialInterpretation: true })).toBe("desatualizado");
     expect(semear({ ...incompativel, endedAt: 1 })).toBe("historico");
   });
+
+  it("log bifurcado suspende (§18.9, emenda de 2026-12-02, B70), atrás das duas de cima", () => {
+    const bifurcada = { connectionHealth: { ...comunidade(item(false)).connectionHealth, hostStatus: "forked" } };
+    expect(semear(bifurcada)).toBe("bifurcada");
+    expect(semear({ ...bifurcada, partialInterpretation: true })).toBe("desatualizado");
+    expect(semear({ ...bifurcada, removedReason: "banned" })).toBe("historico");
+  });
 });
 
 describe("o gatilho desligado diz o porquê certo (U-02/U-23, emenda de 2026-12-02, B15)", () => {
   it("host em outra versão está conectado: a dica fala de versão, não de conexão", () => {
     expect(dicaSemHost("incompatible")).toBe(VERSION_HINT);
     expect(VERSION_HINT).not.toContain("conectado");
+  });
+
+  it("bifurcada diz do que depende, sem falar de conexão nem de versão (B70)", () => {
+    expect(dicaSemHost("forked")).toBe(FORK_HINT);
+    expect(FORK_HINT).not.toContain("conectado");
+    // A recusa é retentável: a frase não manda refazer nada, diz o que se espera.
+    expect(motivoDaRecusa("E_COMMUNITY_FORKED")).toContain("quem hospeda escolher");
   });
 
   it("offline, conectando e reconectando seguem com a dica de conexão", () => {
@@ -96,12 +110,17 @@ describe("§15.6 — os nove estados do host viram cinco na tela (emenda de 2026
   });
 
   it("os que o modo histórico explica caem em offline", () => {
-    for (const s of ["offline", "ended", "unauthorized", "forked"] as const) expect(statusDoHost(s)).toBe("offline");
+    for (const s of ["offline", "ended", "unauthorized"] as const) expect(statusDoHost(s)).toBe("offline");
     expect(statusDoHost(undefined)).toBe("offline");
   });
 
   it("chega ao `Community` pelo adaptador", () => {
     expect(comunidade({ ...item(false), hostStatus: "incompatible" }).connectionHealth.hostStatus).toBe("incompatible");
+  });
+
+  it("bifurcada tem aparência própria (§18.9, emenda de 2026-12-02, B70): o host pode estar de pé", () => {
+    expect(statusDoHost("forked")).toBe("forked");
+    expect(comunidade({ ...item(false), hostStatus: "forked" }).connectionHealth.hostStatus).toBe("forked");
   });
 });
 

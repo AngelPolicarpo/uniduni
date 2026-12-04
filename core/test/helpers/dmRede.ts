@@ -91,6 +91,21 @@ export class CoreDeRede implements WritableCoreHandle {
     this.replicacoes.push(mux);
   }
 
+  readonly #aoConflito = new Set<(ev: { readonly length: number }) => void>();
+
+  onConflict(l: (ev: { readonly length: number }) => void): () => void {
+    this.#aoConflito.add(l);
+    return () => this.#aoConflito.delete(l);
+  }
+
+  /**
+   * §31.13 (emenda de 2026-12-02, B70) — o que o cabo de L0 faz no fork: o hypercore fechou as
+   * sessões (e com elas o canal deste core no mux), o cabo reabriu, e avisa.
+   */
+  conflitar(length = this.blocos.length): void {
+    for (const l of [...this.#aoConflito]) l({ length });
+  }
+
   download(): void {
     this.downloads.push('full');
   }

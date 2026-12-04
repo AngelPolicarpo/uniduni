@@ -163,11 +163,16 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
         podeEscrever: false,
       };
     case "forked":
+      // §31.13 (emenda de 2026-12-02, B70) — numa conversa não há host para escolher: a cópia
+      // que vale é a que a outra pessoa tem, e o núcleo só vê o conflito no computador cuja
+      // cópia NÃO bate com a dela. "Escolher qual ramo manter" prometia uma escolha que não
+      // existe.
       return {
         tone: "failed",
         texto:
-          "Esta conversa foi escrita de duas máquinas ao mesmo tempo e os dois lados " +
-          "divergiram. Escrever está suspenso; é preciso escolher qual ramo manter.",
+          "Esta conversa foi escrita deste computador e de outro com a mesma identidade, e a " +
+          "cópia daqui divergiu da que a outra pessoa tem. Aqui ela fica só para leitura: a " +
+          "conversa segue no computador cuja cópia bate com a dela.",
         podeEscrever: false,
       };
   }
@@ -176,9 +181,9 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
 /**
  * O composer existe? **Some** em `blocked` e `left` — ali a conversa é histórico, e o
  * campo seria decorativo (§15). **Fica visível e desabilitado** em `desynced` e `forked`,
- * que é a única exceção declarada em U-33 à regra de esconder-nunca-desabilitar: o estado
- * é temporário e espera o par (§31.13), e sumir com o campo faria a conversa parecer
- * somente-leitura por natureza.
+ * que é a única exceção declarada em U-33 à regra de esconder-nunca-desabilitar: `desynced`
+ * é temporário e espera o par (§31.13), e `forked` diz onde a conversa continua — sumir com
+ * o campo faria a conversa parecer somente-leitura por natureza.
  */
 export function composerDaConversa(
   state: DmConvState,

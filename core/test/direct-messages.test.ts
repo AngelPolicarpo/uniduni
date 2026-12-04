@@ -93,6 +93,18 @@ class CoreEscrevivel implements WritableCoreHandle {
     return () => this.#ouvintes.delete(l);
   }
 
+  readonly #aoConflito = new Set<(ev: { readonly length: number }) => void>();
+
+  onConflict(l: (ev: { readonly length: number }) => void): () => void {
+    this.#aoConflito.add(l);
+    return () => this.#aoConflito.delete(l);
+  }
+
+  /** O que o cabo de L0 faz quando o hypercore acha o fork: já reaberto, avisa. */
+  conflitar(length: number): void {
+    for (const l of [...this.#aoConflito]) l({ length });
+  }
+
   async append(blocks: readonly Uint8Array[]): Promise<void> {
     this.diario.push('append');
     if (this.falharNoProximoAppend) {
@@ -477,6 +489,31 @@ describe('§31.13 — `self_high_water`, `desynced` e a ordem de `ACHADO-G14-02`
     assert.equal(codigo(await a.dm.append(id, [Buffer.from('x')])), 'E_DM_FORKED');
     assert.equal(codigo(await a.dm.recuperarDesynced(id)), 'E_DM_FORKED');
     assert.equal(a.eventos.filter((e) => e.topic === 'dm.forked').length, 1);
+  });
+
+  it('§31.13 (emenda de 2026-12-02, B70) — o `conflict` do próprio core marca, e a marca sobrevive a reiniciar e a esquecer', async () => {
+    const a = criarNo('alice');
+    const id = ((await a.dm.abrir(dmKeypair('bob').publicKey)) as { conversationId: string })
+      .conversationId;
+    const core = a.cores.get(id) as CoreEscrevivel;
+    core.conflitar(1);
+    assert.equal(a.dm.sync(id), 'forked');
+    assert.equal(typeof a.manifest.getDmConversation(id)?.forked_at, 'number', 'a marca vai ao manifest');
+    assert.equal(a.eventos.filter((e) => e.topic === 'dm.forked').length, 1);
+    core.conflitar(1);
+    assert.equal(a.eventos.filter((e) => e.topic === 'dm.forked').length, 1, 'um conflito repetido não avisa de novo');
+
+    // O hypercore reabre o core sem lembrar do fork; quem lembra é o manifest.
+    const depois = montar(a.identity, a.seed, { manifest: a.manifest, cores: a.cores });
+    await depois.dm.boot();
+    assert.equal(depois.dm.sync(id), 'forked', 'reiniciar não devolve a escrita');
+    const antes = core.length;
+    assert.equal(codigo(await depois.dm.append(id, [Buffer.from('x')])), 'E_DM_FORKED');
+    assert.equal(core.length, antes, 'nada entra no core bifurcado');
+
+    // Esquecer não apaga a marca: retomar a conversa aqui appendaria no ramo divergente.
+    assert.equal((await depois.dm.esquecer(id)).ok, true);
+    assert.equal(typeof depois.manifest.getDmConversation(id)?.forked_at, 'number');
   });
 });
 

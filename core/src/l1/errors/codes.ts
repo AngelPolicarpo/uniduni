@@ -137,6 +137,10 @@ export const ERROR_CATALOG = {
   // `E_LIMIT_EXCEEDED` com `limit`, e registro de outra conversa é `E_WRONG_COMMUNITY`.
   E_DM_BLOCKED:                   { class: 'state', http: 409, retry: 'no', message: "the direct conversation is blocked on this installation" },
   E_DM_FORKED:                    { class: 'state', http: 409, retry: 'no', message: "own DM core is forked or desynced — writing would fork it" },
+  // §20.2, emenda de 2026-12-02 (B70) — a comunidade cujo log divergiu (§18.9). `yes` porque a
+  // condição tem saída: quando quem hospeda escolhe o computador que fica, o que estava na
+  // fila entra; descartar ali perderia mensagens que nada tinham de errado.
+  E_COMMUNITY_FORKED:             { class: 'state', http: 409, retry: 'yes', message: "the community log forked; writing is suspended until a copy is chosen (§18.9)" },
   E_DM_CORE_MISMATCH:             { class: 'security', http: 403, retry: 'no', message: "peer announced a core key different from the one already bound" },
   E_DM_NOT_AUTHORIZED:            { class: 'authorization', http: 403, retry: 'no', message: "DM channel refused: wrong peer, blocked, or contact policy" },
   // §20.2, emenda de 2026-09-05 — os dois que as regras novas de §3.2 L-2 e §10.8 passaram

@@ -579,7 +579,13 @@ export async function forgetCommunity(
   communityId: string,
 ): Promise<ForgetCommunityResult> {
   const row = args.manifest.getCommunity(communityId) as
-    | { left_at: number | null; removed_reason: string | null; core_key: Buffer; blobs_key: Buffer }
+    | {
+        left_at: number | null;
+        removed_reason: string | null;
+        core_key: Buffer;
+        blobs_key: Buffer;
+        forked_at?: number | null;
+      }
     | null;
   if (row === null) return { ok: false, code: 'E_NOT_FOUND' };
   // **Comunidade encerrada também é esquecível (B8, emenda de 2026-08-28).** A pré-condição
@@ -593,7 +599,10 @@ export async function forgetCommunity(
   // sou membro" não descreve relação nenhuma. Continua sendo escolha explícita — é
   // main-confirmed (§15.3), com diálogo nativo.
   const encerrada = args.isEnded?.(communityId) === true;
-  if (row.left_at === null && row.removed_reason === null && !encerrada) {
+  // §18.9 (emenda de 2026-12-02, B70) — a réplica bifurcada também: "Excluir esta cópia" é a
+  // metade da resolução que cabe ao computador que não fica com a comunidade.
+  const bifurcada = row.forked_at != null;
+  if (row.left_at === null && row.removed_reason === null && !encerrada && !bifurcada) {
     return { ok: false, code: 'E_VALIDATION' };
   }
   // A orquestração é a mesma do `removed.purge`, disparada fora da cadência: esquecer do

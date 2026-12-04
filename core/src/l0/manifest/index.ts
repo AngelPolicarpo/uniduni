@@ -106,6 +106,12 @@ export type DmConversationRow = {
   readonly removed_at: number | null;
   readonly retain_until: number | null;
   readonly forget_cut: string | null;
+  /**
+   * §31.13 (emenda de 2026-12-02, B70) — quando o hypercore achou o próprio core desta conversa
+   * divergente. Fora de `DmConversationInput` de propósito: o upsert de estado não o toca, e
+   * só `marcarDmBifurcada` o grava ou apaga.
+   */
+  readonly forked_at?: number | null;
 };
 
 export type DmReadStateRow = {
@@ -173,7 +179,9 @@ CREATE TABLE IF NOT EXISTS communities (
   removed_reason TEXT,
   retain_until INTEGER,
   origin_community_id TEXT,
-  leave_pending INTEGER NOT NULL DEFAULT 0
+  leave_pending INTEGER NOT NULL DEFAULT 0,
+  forked_at INTEGER,
+  fork_kept_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS member_blobs_core (
@@ -318,7 +326,8 @@ CREATE TABLE IF NOT EXISTS dm_conversations (
   forgotten_peer_length INT,
   removed_at INT,
   retain_until INT,
-  forget_cut TEXT
+  forget_cut TEXT,
+  forked_at INT
 );
 CREATE INDEX IF NOT EXISTS idx_dm_conv_peer ON dm_conversations(peer_key);
 CREATE INDEX IF NOT EXISTS idx_dm_conv_state ON dm_conversations(state);
@@ -392,6 +401,12 @@ export class ManifestDb {
     if (!communityCols.has('leave_pending')) {
       this.#db.exec('ALTER TABLE communities ADD COLUMN leave_pending INTEGER NOT NULL DEFAULT 0');
     }
+    // §18.9 (emenda de 2026-12-02, B70) — o fork detectado sobrevive a reiniciar: o hypercore
+    // não guarda o congelamento ao reabrir (medido em 11.35.1), então a marca é nossa. Mesmo
+    // padrão: colunas anuláveis, que um binário mais velho ignora.
+    if (!communityCols.has('forked_at')) this.#db.exec('ALTER TABLE communities ADD COLUMN forked_at INTEGER');
+    if (!communityCols.has('fork_kept_at')) this.#db.exec('ALTER TABLE communities ADD COLUMN fork_kept_at INTEGER');
+    if (!dmConvCols.has('forked_at')) this.#db.exec('ALTER TABLE dm_conversations ADD COLUMN forked_at INT');
     const version = this.metaGet('manifest_schema_version');
     if (version !== null && Number(version) > Number(MANIFEST_SCHEMA_VERSION)) {
       throw Object.assign(new Error('manifest schema is ahead of this binary'), { code: 'E_SCHEMA_AHEAD' });
@@ -742,6 +757,29 @@ export class ManifestDb {
   /** §11.1 (emenda de 2026-11-30, B72) — a saída chegou: nada mais a entregar. */
   clearLeavePending(communityId: string): void {
     this.#db.prepare('UPDATE communities SET leave_pending = 0 WHERE community_id = ?').run(communityId);
+  }
+
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o fork desta réplica: `at` marca, `null` desfaz (a
+   * pessoa escolheu manter esta cópia). Persistido porque o hypercore reabre o core sem
+   * lembrar do conflito, e o boot seguinte voltaria a escrever num ramo que já divergiu.
+   */
+  marcarBifurcada(communityId: string, at: number | null): void {
+    this.#db.prepare('UPDATE communities SET forked_at = ? WHERE community_id = ?').run(at, communityId);
+  }
+
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — quem hospeda escolheu continuar hospedando AQUI. Daí
+   * em diante, um conflito novo nesta comunidade é o outro computador ainda ligado com o ramo
+   * descartado: não congela de novo.
+   */
+  marcarCopiaMantida(communityId: string, at: number): void {
+    this.#db.prepare('UPDATE communities SET forked_at = NULL, fork_kept_at = ? WHERE community_id = ?').run(at, communityId);
+  }
+
+  /** §31.13 (emenda de 2026-12-02, B70) — o par de `marcarBifurcada` para a conversa direta. */
+  marcarDmBifurcada(conversationId: string, at: number | null): void {
+    this.#db.prepare('UPDATE dm_conversations SET forked_at = ? WHERE conversation_id = ?').run(at, conversationId);
   }
 
   /**

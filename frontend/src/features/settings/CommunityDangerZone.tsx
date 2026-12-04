@@ -132,6 +132,14 @@ export function CommunityDangerZone({
                 hospeda usam versões diferentes, as outras pessoas só vão ver sua saída
                 quando as duas ficarem iguais e você abrir o aplicativo de novo.
               </p>
+            ) : community.connectionHealth.hostStatus === "forked" ? (
+              // §18.9 (emenda de 2026-12-02, B70) — a saída fica na fila do host bifurcado até a
+              // escolha; com o host do outro ramo, ela pode entrar antes. "Podem" é o que se sabe.
+              <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
+                Você vai sair agora neste computador. Como as cópias desta comunidade
+                divergiram, as outras pessoas podem só ver sua saída depois que quem
+                hospeda escolher a cópia que fica.
+              </p>
             ) : semHost && (
               <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
                 Você vai sair agora neste computador. Como quem hospeda está

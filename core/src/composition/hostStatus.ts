@@ -144,6 +144,15 @@ export class HostStatusTracker {
     }
   }
 
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o terminal `forked` mudou por fora (o conflito marcou,
+   * ou a pessoa manteve esta cópia). Ele é lido na fonte viva em `statusOf`, mas sem esta
+   * emissão a tela só saberia na próxima transição de conexão.
+   */
+  reemitir(communityId: string): void {
+    this.#emitir(communityId, this.statusOf(communityId));
+  }
+
   forget(communityId: string): void {
     this.#dinamico.delete(communityId);
     this.#incompativel.delete(communityId);

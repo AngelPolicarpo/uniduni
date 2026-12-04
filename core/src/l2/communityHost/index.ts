@@ -44,6 +44,12 @@ export type HostAdmissionOptions = {
    * (o RocksDB não traz errno) e põe o núcleo em `full`. Sem o gancho, o desfecho antigo.
    */
   readonly classificarFalha?: (err: unknown) => Promise<'E_STORAGE_FULL' | 'E_INTERNAL' | null>;
+  /**
+   * §18.9 (emenda de 2026-12-02, B70) — o log desta comunidade divergiu e ninguém escolheu
+   * ainda a cópia que fica. O host recusa toda submissão com `E_COMMUNITY_FORKED`, que a fila
+   * de quem escreveu retenta: appendar agora aprofundaria o ramo que pode ser o descartado.
+   */
+  readonly bifurcada?: () => boolean;
 };
 
 /** §27.2 `P2P_HOST_CLOCK_ALARM_MS` no default. */
@@ -86,6 +92,7 @@ export class HostAdmission {
   readonly #clockAlarmMs: number;
   readonly #onClockSuspect: ((skewMs: number | null) => void) | undefined;
   readonly #classificarFalha: HostAdmissionOptions['classificarFalha'];
+  readonly #bifurcada: () => boolean;
   #clockSkewMs: number | null = null;
   readonly metrics: HostMetrics = {
     admitted: 0,
@@ -114,6 +121,7 @@ export class HostAdmission {
     this.#clockAlarmMs = options.clockAlarmMs ?? HOST_CLOCK_ALARM_MS_DEFAULT;
     this.#onClockSuspect = options.onClockSuspect;
     this.#classificarFalha = options.classificarFalha;
+    this.#bifurcada = options.bifurcada ?? (() => false);
   }
 
   get state(): DecisionState {
@@ -138,6 +146,7 @@ export class HostAdmission {
   }
 
   async submit(envelope: Uint8Array): Promise<HostSubmitResult> {
+    if (this.#bifurcada()) return { ok: false, code: 'E_COMMUNITY_FORKED' };
     if (this.#queued >= this.#queueDepth) return { ok: false, code: 'E_BUSY' };
     this.#queued++;
     try {

@@ -132,12 +132,18 @@ declare module 'hypercore' {
      * disponível (replicação em curso) — é o contrato de leitura do projector (§10.5).
      */
     get(seq: number, opts?: { wait?: boolean }): Promise<Buffer | null>;
+    /**
+     * `conflict` (§18.9): duas assinaturas válidas para o mesmo comprimento — o fork. O
+     * hypercore emite e em seguida fecha **todas** as sessões do core (`close`). Medido em
+     * `hypercore@11.35.1` (emenda de 2026-12-02, B70): dispara nas duas pontas, não sobrevive
+     * a reabrir, e volta a cada reconexão com o ramo divergente.
+     */
     on(
-      event: 'append' | 'download' | 'upload' | 'remote-contiguous-length',
+      event: 'append' | 'download' | 'upload' | 'remote-contiguous-length' | 'conflict' | 'close',
       listener: (...args: any[]) => void,
     ): this;
     off(
-      event: 'append' | 'download' | 'upload' | 'remote-contiguous-length',
+      event: 'append' | 'download' | 'upload' | 'remote-contiguous-length' | 'conflict' | 'close',
       listener: (...args: any[]) => void,
     ): this;
     /**
