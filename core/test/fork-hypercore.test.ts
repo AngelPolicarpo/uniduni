@@ -18,7 +18,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import Hypercore from 'hypercore';
-import { openCore, openWritableCore, type CoreHandle } from '../src/l0/corestore/index.ts';
+import { CoreHandleImpl, openCore, openWritableCore, type CoreHandle } from '../src/l0/corestore/index.ts';
 import { tempDir } from './helpers/composition.ts';
 import { keypairFromSeed } from './helpers/world.ts';
 
@@ -103,6 +103,94 @@ describe('§18.9 — o cabo do core diante do fork (L-4)', { timeout: 60_000 }, 
     } finally {
       for (const c of [a, b, m]) await c.close().catch(() => {});
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Um escritor sob o cabo com fábrica de reabertura controlada, outro escritor com a mesma
+   * chave e um leitor com o ramo do segundo: ligar o cabo ao leitor provoca o conflito.
+   */
+  async function cenarioDeReabertura(rotulo: string, abrir: (abrirDeVerdade: () => Promise<Hypercore>) => Promise<Hypercore>) {
+    const dir = tempDir(rotulo);
+    const kp = keypairFromSeed(rotulo);
+    const caminho = path.join(dir, 'a');
+    const abrirDeVerdade = async (): Promise<Hypercore> => {
+      const h = new Hypercore(caminho, { key: kp.publicKey, keyPair: kp, compat: true });
+      await h.ready();
+      return h;
+    };
+    const a = new CoreHandleImpl(await abrirDeVerdade(), () => abrir(abrirDeVerdade));
+    const b = await openWritableCore(path.join(dir, 'b'), kp);
+    const m = await openCore(path.join(dir, 'm'), kp.publicKey);
+    for (const w of [a, b]) await w.append([Buffer.from('genese'), Buffer.from('x')]);
+    await a.append([Buffer.from('ramo-a'), Buffer.from('mais-a')]);
+    await b.append([Buffer.from('ramo-b')]);
+    let desligar = ligar(b, m);
+    m.download?.();
+    await ate(() => m.length === 3, 'o leitor baixar o ramo b');
+    await todosOsBlocos(m, 3, 'o leitor ter os blocos do ramo b');
+    desligar();
+    desligar = ligar(a, m);
+    return { dir, caminho, a, b, m, desligar };
+  }
+
+  it('fechar o cabo no meio da reabertura espera por ela, e nada fica aberto no diretório', async () => {
+    let liberar!: () => void;
+    const portao = new Promise<void>((r) => (liberar = r));
+    let pedidas = 0;
+    let aberto: Hypercore | null = null;
+    const c = await cenarioDeReabertura('fork-reabrindo', async (abrirDeVerdade) => {
+      pedidas++;
+      await portao;
+      aberto = await abrirDeVerdade();
+      return aberto;
+    });
+    try {
+      let avisos = 0;
+      c.a.onConflict?.(() => avisos++);
+      await ate(() => pedidas === 1, 'a reabertura começar');
+      c.desligar();
+
+      let fechou = false;
+      const fechando = c.a.close().then(() => (fechou = true));
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(fechou, false, '`close` voltou com a reabertura ainda abrindo o diretório');
+
+      liberar();
+      await fechando;
+      assert.equal(aberto!.closed, true, 'o core reaberto ficou aberto sem dono');
+      assert.equal(avisos, 0, 'quem fechou o cabo recebeu o aviso da reabertura');
+      // O diretório está livre: abre de novo e sai inteiro.
+      const depois = new Hypercore(c.caminho, { compat: true });
+      await depois.ready();
+      await depois.close();
+    } finally {
+      for (const x of [c.b, c.m]) await x.close().catch(() => {});
+      fs.rmSync(c.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a reabertura não desiste: o aviso do conflito sai mesmo depois de várias tentativas falhas', async () => {
+    let falhas = 0;
+    const c = await cenarioDeReabertura('fork-teimoso', async (abrirDeVerdade) => {
+      // Mais falhas do que a lista de esperas: antes, o cabo desistia na quarta e o conflito
+      // ficava sem aviso — a comunidade bifurcada seguia sem marca.
+      if (falhas < 5) {
+        falhas++;
+        throw new Error('armazenamento ainda fechando');
+      }
+      return await abrirDeVerdade();
+    });
+    try {
+      const avisos: number[] = [];
+      c.a.onConflict?.((ev) => avisos.push(ev.length));
+      await ate(() => avisos.length > 0, 'o aviso do conflito depois das falhas', 30_000);
+      c.desligar();
+      assert.equal(falhas, 5);
+      assert.equal(Buffer.from((await c.a.get(2))!).toString(), 'ramo-a', 'o cabo reaberto lê o que tinha');
+    } finally {
+      for (const x of [c.a, c.b, c.m]) await x.close().catch(() => {});
+      fs.rmSync(c.dir, { recursive: true, force: true });
     }
   });
 

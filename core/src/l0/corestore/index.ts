@@ -123,10 +123,19 @@ export function comprimentosDosPares(core: {
   return out;
 }
 
-/** Esperas entre tentativas de reabrir depois do conflito — o armazenamento pode estar fechando. */
+/**
+ * Esperas entre tentativas de reabrir depois do conflito — o armazenamento pode estar fechando.
+ * A última se repete até a reabertura dar certo ou quem usa o cabo o fechar: desistir deixava o
+ * cabo apontando para um core fechado e o conflito sem aviso, e o fork passava sem marca.
+ */
 const ESPERAS_DE_REABERTURA_MS = [0, 50, 250, 1_000] as const;
 
-class CoreHandleImpl implements WritableCoreHandle {
+/**
+ * O cabo de L0 sobre um `Hypercore`. Exportado para a suíte montá-lo com uma fábrica de
+ * reabertura controlada (`test/fork-hypercore.test.ts`); o produto o recebe de `openCore`,
+ * `createCore` e `openWritableCore`.
+ */
+export class CoreHandleImpl implements WritableCoreHandle {
   #core: Hypercore;
   /** Abre de novo o MESMO core, com as mesmas opções — é o que permite sobreviver ao fork. */
   readonly #abrir: (() => Promise<Hypercore>) | null;
@@ -139,6 +148,8 @@ class CoreHandleImpl implements WritableCoreHandle {
   readonly #aoConflito = new Set<(ev: { readonly length: number }) => void>();
   #conflitoEm: number | null = null;
   #fechadoPorQuemUsa = false;
+  /** A reabertura em curso depois de um conflito — `close` espera por ela. */
+  #reabrindo: Promise<void> | null = null;
 
   constructor(core: Hypercore, abrir: (() => Promise<Hypercore>) | null = null) {
     this.#core = core;
@@ -158,13 +169,16 @@ class CoreHandleImpl implements WritableCoreHandle {
       if (this.#conflitoEm === null || this.#fechadoPorQuemUsa) return;
       const length = this.#conflitoEm;
       this.#conflitoEm = null;
-      void this.#reabrir(length);
+      this.#reabrindo = this.#reabrir(length).finally(() => {
+        this.#reabrindo = null;
+      });
     });
   }
 
   async #reabrir(length: number): Promise<void> {
     if (this.#abrir === null) return;
-    for (const espera of ESPERAS_DE_REABERTURA_MS) {
+    for (let tentativa = 0; ; tentativa++) {
+      const espera = ESPERAS_DE_REABERTURA_MS[Math.min(tentativa, ESPERAS_DE_REABERTURA_MS.length - 1)]!;
       if (espera > 0) await new Promise((r) => setTimeout(r, espera));
       if (this.#fechadoPorQuemUsa) return;
       let novo: Hypercore;
@@ -334,6 +348,12 @@ class CoreHandleImpl implements WritableCoreHandle {
 
   async close(): Promise<void> {
     this.#fechadoPorQuemUsa = true;
+    // Uma reabertura em curso está abrindo um core novo no mesmo diretório. Sem esperá-la,
+    // `close` voltava com ele ainda abrindo, e quem fecha para apagar o diretório — excluir a
+    // cópia bifurcada, `dm.forget`, o fim de um teste — disputava com a abertura: arquivos
+    // recriados no meio da remoção (`ENOTEMPTY`) e um core aberto sem dono. A reabertura vê a
+    // marca e fecha o que abriu.
+    await this.#reabrindo;
     await this.#core.close();
   }
 
