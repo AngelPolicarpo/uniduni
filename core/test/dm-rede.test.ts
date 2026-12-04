@@ -21,6 +21,7 @@ import {
 } from '../src/l1/dmCodec/index.ts';
 import {
   P2P_DM_PENDING_MAX_RECORDS,
+  type DmCorePort,
 } from '../src/l2/directMessages/index.ts';
 import {
   RPC_FRAME_MAX_BYTES,
@@ -269,6 +270,107 @@ describe('§31.13 (emenda de 2026-12-02, B70) — o fork no fio da conversa', ()
 
     await a.transporte?.stop();
     await b.transporte?.stop();
+  });
+});
+
+describe('§31.13 (B57, §103.1) — a saída de `desynced` no fio da conversa', () => {
+  /**
+   * Alice abre, Bob aceita, e o core de alice reabre mais curto que a marca antes do `dmHello`
+   * de Bob: a remontagem do vínculo a põe em `desynced` antes de qualquer append (§31.13).
+   */
+  async function desyncedNoContato(recompor: NonNullable<DmCorePort['recompor']>) {
+    const a = noDeRede('alice', { recompor });
+    const b = noDeRede('bob');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    const conexoes = [conectar(a, b)];
+    await ate(() => b.dm.conversa(id) !== null, 'sem pedido');
+    await b.dm.aceitar(id);
+    (a.cores.get(id) as CoreDeRede).blocos.length = 0;
+    b.transporte?.refresh();
+    conexoes.push(conectar(a, b));
+    await ate(() => a.dm.conversa(id)?.peer_core_key !== null, '`alice` não vinculou o core de `bob`');
+    return {
+      a,
+      b,
+      id,
+      derrubar: () => conexoes.splice(0).forEach((d) => d()),
+      reconectar: () => conexoes.push(conectar(a, b)),
+      async parar() {
+        await a.transporte?.stop();
+        await b.transporte?.stop();
+      },
+    };
+  }
+
+  it('sem contato na primeira tentativa, tenta de novo enquanto o canal estiver de pé', async () => {
+    // Uma tentativa só por conexão deixava a conversa `desynced` com o canal vivo quando o
+    // primeiro `sync` do par passava do prazo — medido na suíte com a máquina carregada.
+    let tentativas = 0;
+    const c = await desyncedNoContato(({ core }) => {
+      tentativas++;
+      if (tentativas === 1) return Promise.resolve({ resultado: 'indisponivel' });
+      (core as CoreDeRede).blocos.push(Buffer.from('genese de volta'));
+      return Promise.resolve({ resultado: 'restaurado' });
+    });
+    try {
+      await ate(() => c.a.dm.sync(c.id) !== 'desynced', 'alice ficou `desynced` com o canal de pé', 5_000);
+      assert.equal(tentativas, 2, 'uma tentativa a mais, e só uma');
+      assert.equal(c.a.transporte?.channelCount(), 1, 'o mesmo canal');
+    } finally {
+      await c.parar();
+    }
+  });
+
+  /** O `recompor` que responde `indisponivel` até `restaurar` ligar, e conta as tentativas. */
+  function recomporControlado() {
+    const estado = { tentativas: 0, restaurar: false };
+    const recompor: NonNullable<DmCorePort['recompor']> = ({ core }) => {
+      estado.tentativas++;
+      if (!estado.restaurar) return Promise.resolve({ resultado: 'indisponivel' });
+      (core as CoreDeRede).blocos.push(Buffer.from('genese de volta'));
+      return Promise.resolve({ resultado: 'restaurado' });
+    };
+    return { estado, recompor };
+  }
+
+  it('sem canal as tentativas param, e a próxima conexão tenta de novo', async () => {
+    const { estado, recompor } = recomporControlado();
+    const c = await desyncedNoContato(recompor);
+    try {
+      await ate(() => estado.tentativas >= 1, 'a primeira tentativa no contato');
+      c.derrubar();
+      await ate(() => c.a.transporte?.channelCount() === 0, 'o canal não caiu');
+      const naQueda = estado.tentativas;
+      await new Promise((r) => setTimeout(r, 2_500));
+      assert.ok(estado.tentativas <= naQueda + 1, `tentou ${estado.tentativas - naQueda} vezes sem canal`);
+      assert.equal(c.a.dm.sync(c.id), 'desynced');
+
+      estado.restaurar = true;
+      c.reconectar();
+      await ate(() => c.a.dm.sync(c.id) !== 'desynced', 'a conexão nova não tentou', 5_000);
+    } finally {
+      await c.parar();
+    }
+  });
+
+  it('a conexão que volta durante a espera entre tentativas é atendida', async () => {
+    // O gatilho do canal novo chega com uma tentativa em curso e é descartado: é a tentativa em
+    // curso que precisa atendê-lo. Presa ao canal que a disparou, ela saía, e ninguém tentava.
+    const { estado, recompor } = recomporControlado();
+    const c = await desyncedNoContato(recompor);
+    try {
+      await ate(() => estado.tentativas >= 1, 'a primeira tentativa no contato');
+      c.derrubar();
+      await ate(() => c.a.transporte?.channelCount() === 0, 'o canal não caiu');
+      estado.restaurar = true;
+      c.reconectar();
+      await ate(() => c.a.dm.sync(c.id) !== 'desynced', 'a conexão de volta não foi atendida', 5_000);
+    } finally {
+      await c.parar();
+    }
   });
 });
 

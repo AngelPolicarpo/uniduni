@@ -311,7 +311,7 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
     b = await abrirBea();
     b.runtime.dm!.dm.coreDoPar(conversationId)?.onConflict?.(() => conflitos++);
 
-    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'Ana não saiu de `desynced` no contato com Bea');
+    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'Ana não saiu de `desynced` no contato com Bea', 60_000);
     assert.ok(proprio.length >= marca, `a árvore não voltou (${proprio.length} de ${marca})`);
     assert.equal(a.runtime.dm!.dm.conversa(conversationId)!.self_high_water, marca, '`restaurado` não mexe na marca');
 
@@ -349,7 +349,7 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
     const b = await abrirBea();
     b.runtime.dm!.dm.coreDoPar(conversationId)?.onConflict?.(() => conflitos++);
 
-    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'Ana não saiu de `desynced` no contato com Bea');
+    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'Ana não saiu de `desynced` no contato com Bea', 60_000);
     assert.equal(
       a.runtime.dm!.dm.conversa(conversationId)!.self_high_water,
       comprimento,
@@ -389,7 +389,7 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
     a = await abrirAna();
     assert.equal(a.runtime.dm!.dm.sync(conversationId), 'desynced');
     b = await abrirBea();
-    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'Ana não saiu de `desynced` na conversa retomada');
+    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'Ana não saiu de `desynced` na conversa retomada', 60_000);
 
     // Bea tem o core de Ana inteiro. Pedir os blocos a partir do zero os traria de volta ao
     // disco de quem mandou esquecê-los; o pedido parte da marca de esquecimento.

@@ -539,16 +539,31 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
   };
 
   /**
-   * §31.13 (B57, §103.1) — a saída de `desynced`, uma tentativa por vez por conversa. Sem
-   * contato no prazo, a conversa continua `desynced` e a próxima conexão tenta de novo; a
-   * decisão (e o evento) é de `directMessages`.
+   * §31.13 (B57, §103.1) — a saída de `desynced`, uma por vez por conversa; a decisão (e o
+   * evento) é de `directMessages`.
+   *
+   * Uma tentativa espera o par por um prazo, e uma só por conexão não bastava: com a máquina
+   * carregada, o primeiro `sync` do par passava do prazo, a tentativa concluía `indisponivel`, e
+   * a conversa ficava `desynced` com o canal de pé até ele cair (medido na suíte sob carga).
+   * Enquanto houver canal com o par e a conversa continuar `desynced`, tenta de novo. Vale
+   * qualquer canal, e não só o que disparou: o gatilho de um canal novo que chega durante a
+   * espera entre tentativas é descartado (já há uma em curso), e a tentativa em curso é quem o
+   * atende. Sem canal, para; o próximo canal dispara de novo.
    */
   const recuperando = new Set<string>();
+  const ENTRE_TENTATIVAS_MS = 1_000;
   const recuperarDesynced = (conversationId: string): void => {
-    if (recuperando.has(conversationId)) return;
+    if (!canais.has(conversationId) || recuperando.has(conversationId)) return;
     recuperando.add(conversationId);
-    void deps.dm
-      .recuperarDesynced(conversationId)
+    const deVez = (): boolean =>
+      !parado && canais.has(conversationId) && deps.dm.sync(conversationId) === 'desynced';
+    void (async () => {
+      while (deVez()) {
+        const r = await deps.dm.recuperarDesynced(conversationId);
+        if (r.ok !== true || r.resultado !== 'indisponivel') return;
+        await new Promise((resolve) => setTimeout(resolve, ENTRE_TENTATIVAS_MS));
+      }
+    })()
       .catch(() => {})
       .finally(() => recuperando.delete(conversationId));
   };

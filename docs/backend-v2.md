@@ -9090,7 +9090,10 @@ nunca saía do estado. Fica decidido:
    - `inexistente` — a árvore chegou ao que o par tem, e a marca está acima: o que falta não
      está em lugar nenhum que se alcance. A marca desce para `core.length`.
    - `indisponivel` — nenhum par disse o que tem dentro do prazo da tentativa, ou disse ter
-     mais do que chegou. A conversa continua `desynced`, e a próxima conexão tenta de novo. O
+     mais do que chegou. A conversa continua `desynced` e, enquanto houver canal com o par,
+     tenta de novo; sem canal, a próxima conexão tenta. (Corrigido no mesmo dia: uma tentativa
+     só por conexão deixava a conversa `desynced` com o canal de pé quando o primeiro `sync`
+     do par passava do prazo — medido na suíte com a máquina carregada.) O
      segundo caso **nunca** vira `inexistente`: baixar a marca abaixo do que o par tem e
      appendar ali é o fork de `ACHADO-G14-02`. O prazo limita uma tentativa; não é ritmo de
      produto e não aparece na tela.

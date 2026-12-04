@@ -211,7 +211,10 @@ export function criptoDe(identity: Keypair): DmCriptoPort {
   };
 }
 
-export function noDeRede(rotulo: string, opcoes: { pendingMax?: number } = {}): NoDeRede {
+export function noDeRede(
+  rotulo: string,
+  opcoes: { pendingMax?: number; recompor?: DmCorePort['recompor'] } = {},
+): NoDeRede {
   const identity = dmKeypair(rotulo);
   const manifest = openManifestDb(path.join(tempDir(), 'manifest.db'));
   const backend = new BackendDeMentira();
@@ -242,6 +245,7 @@ export function noDeRede(rotulo: string, opcoes: { pendingMax?: number } = {}): 
       paresAbertos.set(conversationId, c);
       return Promise.resolve(c as CoreHandle);
     },
+    ...(opcoes.recompor !== undefined ? { recompor: opcoes.recompor } : {}),
   };
 
   const dm = new DirectMessages({
@@ -323,7 +327,7 @@ export function parDeStreamsNoise(
  * Liga os dois nós por uma conexão: cada lado recebe a `remotePublicKey` do outro, que no
  * produto vem autenticada pelo Noise (§31.8 camada 1).
  */
-export function conectar(a: NoDeRede, b: NoDeRede, opts: { address?: string } = {}): void {
+export function conectar(a: NoDeRede, b: NoDeRede, opts: { address?: string } = {}): () => void {
   const [sa, sb] = parDeStreams();
   const conn = (stream: Duplex, peer: NoDeRede): SwarmConnection =>
     ({
@@ -335,6 +339,11 @@ export function conectar(a: NoDeRede, b: NoDeRede, opts: { address?: string } = 
     }) as SwarmConnection;
   a.backend.entregar(conn(sa, b));
   b.backend.entregar(conn(sb, a));
+  /** Derruba a conexão, como a queda da rede. */
+  return () => {
+    sa.destroy();
+    sb.destroy();
+  };
 }
 
 /** Espera a condição — o `Protomux` entrega em microtasks, não sincronamente. */
