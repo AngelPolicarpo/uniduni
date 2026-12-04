@@ -33,6 +33,15 @@ import { COMMUNITY_ID, mundoDoKaraoke, subirNoDoKaraoke, type NoDoKaraoke } from
 const mundo = mundoDoKaraoke();
 const VOZ = mundo.canalDeVoz;
 
+/** Os eventos de voz de um nó, na ordem em que chegaram — é a evidência quando a fila diverge. */
+function resumoDeVoz(m: NoDoKaraoke): string {
+  return m.eventos
+    .filter((e) => e.topic.startsWith('voice.'))
+    .map((e) => `${e.topic} ${JSON.stringify(e.data)}`)
+    .join(' | ')
+    .slice(0, 6_000);
+}
+
 async function ate(cond: () => boolean, msg: string, ms = 60_000): Promise<void> {
   const fim = Date.now() + ms;
   while (Date.now() < fim) {
@@ -96,7 +105,11 @@ describe('B48 — host morto com `kill -9` no meio de uma chamada em modo fila',
       'a fila não chegou a dar a vez à Ana',
     );
     const filaAntes = (await bia.ipc.request('query.voiceQueue', arg)) as { turn?: { keyHex: string } | null };
-    assert.equal(filaAntes.turn?.keyHex, anaHex);
+    assert.equal(
+      filaAntes.turn?.keyHex,
+      anaHex,
+      `a fila lida na Bia não tem a vez da Ana: ${JSON.stringify(filaAntes)}; voz da Bia: ${resumoDeVoz(bia)}`,
+    );
 
     // Nada em voo: é o caso em que, antes, nenhum método falhava e nada era anunciado.
     await new Promise((r) => setTimeout(r, 1_500));
@@ -123,7 +136,7 @@ describe('B48 — host morto com `kill -9` no meio de uma chamada em modo fila',
     assert.deepEqual(await bia.ipc.request('query.voiceQueue', arg), {});
 
     // ── O main sobe o host de novo, pelo mesmo disco ───────────────────────────────────
-    const marcaVolta = { bia: bia.eventos.length };
+    const marcaVolta = { ana: ana.eventos.length, bia: bia.eventos.length };
     host = await subirHost(false);
     await ate(() => online(ana) && online(bia), 'os membros não voltaram ao online com o host de volta');
     // §17.6 — o host novo não tem chamada nenhuma, e só o zero corrige a barra lateral.
@@ -141,15 +154,23 @@ describe('B48 — host morto com `kill -9` no meio de uma chamada em modo fila',
     assert.notEqual(sessaoNova, sessaoVelha, 'o host novo não conhece a sessão de antes');
     await bia.ipc.request('voice.join', arg);
     await bia.ipc.request('voice.queueJoin', arg);
+    // `query.voiceQueue` lê o instantâneo que ESTE nó recebeu, sem ida ao host (§16.3). A espera
+    // é pelo evento na Ana, que é quem se lê: esperar o da Bia e ler a Ana dependia de os dois
+    // chegarem juntos, e sob carga o da Ana chegava depois — era a falha intermitente da suíte.
+    const deuAVezABia = (m: NoDoKaraoke, de: number): boolean =>
+      m.eventos
+        .slice(de)
+        .some((e) => e.topic === 'voice.queueChanged' && (e.data['turn'] as { keyHex?: string } | null)?.keyHex === biaHex);
     await ate(
-      () =>
-        bia.eventos
-          .slice(marcaVolta.bia)
-          .some((e) => e.topic === 'voice.queueChanged' && (e.data['turn'] as { keyHex?: string } | null)?.keyHex === biaHex),
+      () => deuAVezABia(ana, marcaVolta.ana) && deuAVezABia(bia, marcaVolta.bia),
       'a fila recomeçada não deu a vez a quem entrou primeiro',
     );
     const filaDepois = (await ana.ipc.request('query.voiceQueue', arg)) as { items?: unknown[]; turn?: { keyHex: string } | null };
-    assert.equal(filaDepois.turn?.keyHex, biaHex);
+    assert.equal(
+      filaDepois.turn?.keyHex,
+      biaHex,
+      `a fila lida na Ana não tem a vez da Bia: ${JSON.stringify(filaDepois)}; voz da Ana: ${resumoDeVoz(ana)}`,
+    );
     assert.deepEqual(filaDepois.items, [], 'a Ana perdeu o lugar: a fila não sobrevive ao host');
   });
 });
