@@ -551,6 +551,10 @@ class MediaRouter implements MediaDispatcher {
     return (await this.#bySession(a.sessionId)?.shareJoin(a)) ?? { ok: false, code: 'E_NOT_FOUND' };
   }
 
+  async shareLeave(a: { sessionId: string }): Promise<MediaAck> {
+    return (await this.#bySession(a.sessionId)?.shareLeave(a)) ?? { ok: false, code: 'E_NOT_FOUND' };
+  }
+
   async shareReport(a: Parameters<MediaDispatcher['shareReport']>[0]): Promise<MediaAck> {
     return (await this.#bySession(a.sessionId)?.shareReport(a)) ?? { ok: false, code: 'E_NOT_FOUND' };
   }

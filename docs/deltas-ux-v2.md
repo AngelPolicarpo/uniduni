@@ -138,11 +138,11 @@
 |---|---|
 | **Onde** | `frontend.md` §9 (2.4) "Ações"; `frontend.md` observação "Qualidade é de quem assiste"; `backend-v2.md` §17.5 |
 | **Hoje** | O seletor de qualidade aparece para **os dois papéis**, com a justificativa de que "ajustar a própria recepção não afeta ninguém". |
-| **Muda para** | **Apresentador:** resolução, taxa de quadros e perfil de qualidade — presets e personalizado. **Espectador:** um controle só, "Ocultar vídeo"/"Mostrar vídeo", que para a exibição **local**. |
+| **Muda para** | **Apresentador:** resolução, taxa de quadros e perfil de qualidade — presets e personalizado. **Espectador:** um controle só, "Ocultar vídeo"/"Mostrar vídeo", que ~~para a exibição **local**~~ **desde 2026-12-07 (B37) para de receber** aquela tela: ocultar é `share.leave`, mostrar é `share.join` de novo (`backend-v2.md` §17.5, emenda "quem assiste decide o que recebe"). |
 | **Por quê** | A justificativa antiga é falsa em estrela. Não existe "própria recepção" para ajustar: o perfil de §17.5 é aplicado no `RTCRtpSender` **do apresentador**, então o pedido do espectador gasta o upload de outra pessoa — oito espectadores em `high` já são 20 Mbps de subida numa máquina que não tinha como recusar, e desde §90 não há teto que limite esse número. É também quem apresenta que vê o que está capturando e sabe se o caso pede texto legível ou movimento fluido. |
 | **O que não muda** | A **degradação automática por perda** continua sendo do sistema, por espectador e só para baixo (§17.5): é ela que protege quem assiste numa conexão ruim, e ela nunca precisou de comando. |
-| **Telas** | 2.4 ganha o popover "Transmissão" (só para quem apresenta) com os três grupos; o espectador ganha o botão de olho e, com o vídeo oculto, o lugar do vídeo diz "Vídeo oculto — {apresentador} continua transmitindo, só você deixou de ver". |
-| **Texto obrigatório** | Ocultar **não** pode ser descrito como "pausar a transmissão" nem "sair da transmissão": as duas coisas afetariam outra pessoa, e esta não afeta. |
+| **Telas** | 2.4 ganha o popover "Transmissão" (só para quem apresenta) com os três grupos; o espectador ganha o botão de olho e, com o vídeo oculto, o lugar do vídeo diz ~~"Vídeo oculto — {apresentador} continua transmitindo, só você deixou de ver"~~ **Redação de 2026-12-07:** "Vídeo oculto — {apresentador} continua transmitindo — você deixou de receber esta tela". O botão de olho ganha a dica "Para de receber esta tela e economiza sua conexão. Quem transmite deixa de contar você"; oculto, "Volta a receber esta tela". |
+| **Texto obrigatório** | ~~Ocultar **não** pode ser descrito como "pausar a transmissão" nem "sair da transmissão": as duas coisas afetariam outra pessoa, e esta não afeta.~~ **Redação de 2026-12-07 (B37):** ocultar **não** pode ser descrito como "pausar" nem "encerrar a transmissão", porque ela continua para os outros. Deve dizer que esta máquina deixou de **receber**. |
 
 ---
 
@@ -154,7 +154,7 @@
 | **Status** | **Revogada.** O canal aceita **várias transmissões ao mesmo tempo**, uma por apresentador. A UX original de §18 (grade de tiles grandes) volta a valer. |
 | **Por que foi revogada** | O "por quê" original não era engenharia: `RT-06` era uma **contradição entre documentos** — a UX pedia várias, o backend de v1 fixava `0..1`, o mock não implementava nenhuma — e a resolução escolheu o que já estava escrito. Não havia restrição por baixo: em estrela, a trilha de tela **pega carona na conexão de voz que já existe** entre cada par, então um segundo apresentador não abre malha nova; e o upload não compõe, porque cada apresentador serve a própria estrela da própria máquina. |
 | **O que ficou** | `E_ALREADY_SHARING` recusa a **segunda sessão da mesma pessoa** no mesmo canal — não é regra de protocolo, é o renderer: a captura de tela de uma instalação é uma só. |
-| **Custo declarado** | Download e decodificação multiplicam por transmissão simultânea, no lado de quem assiste. É limite de máquina, não de protocolo, e não tem teto declarado — registrado como pendência em vez de inventar um número. |
+| **Custo declarado** | Download e decodificação multiplicam por transmissão simultânea, no lado de quem assiste. É limite de máquina, não de protocolo, e não tem teto declarado — ~~registrado como pendência em vez de inventar um número~~ **desde 2026-12-07 (B37) continua sem teto, por decisão:** quem assiste controla o próprio custo ocultando a tela que não quer receber (U-25, `backend-v2.md` §17.5). |
 
 ---
 

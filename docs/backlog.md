@@ -3,7 +3,23 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-06: **B52** fechou, e com ele **B51**; **B30** saiu do
+Não normativo. Atualizado em 2026-12-07: **B37** fechou sem teto, por decisão. O canal
+continua aceitando várias telas ao mesmo tempo, e o custo de cada uma — download e
+decodificação — continua sendo de quem assiste; o que mudou é que agora quem assiste decide.
+"Ocultar" deixou de ser exibição local e passou a ser `share.leave`: a máquina sai da
+audiência daquela tela e quem apresenta para de enviar a ela. "Mostrar" é `share.join` de
+novo, com "Preparando…" até a imagem chegar. Sair por escolha deixou de ser tratado como
+revogação — o host mandava "Você não pode mais assistir" a quem só saía —, e sair duas vezes
+é `ok`. A tela oculta continua oculta quando o anúncio dela chega de novo. No caminho, o vigia
+de vídeo de `live/voz.ts` ganhou o rearme, sem o qual mostrar logo depois de ocultar podia
+ficar preso em "Preparando…", e caíram três textos velhos: o cabeçalho de `live/tela.ts`, que
+ainda citava a recusa de tela via TURN; o comentário da API que dava o perfil de qualidade ao
+espectador; e o "e de ouvir" do quadro oculto, que nunca aparecia para quem assiste. O
+`smoke:voz` ganhou o cenário de tela entre dois núcleos reais: ~20 KB em 3 s chegando, 0 B
+oculta, de volta ao mostrar. Não foi medido o custo de decodificar várias telas numa máquina
+real. Emendas em §15.4, §16.2 e §17.5; U-25 e U-10; `frontend.md` §9 2.4.
+
+Atualizado antes em 2026-12-06: **B52** fechou, e com ele **B51**; **B30** saiu do
 v1. O TURN do host passou a ser alcançado pela conexão do swarm que já atravessa NAT e CGNAT:
 o renderer pede o relay em `127.0.0.1` ao próprio núcleo, que leva os datagramas cifrados até
 quem serve pelo canal de datagramas da mesma conexão. Vale para a comunidade (o host serve) e
@@ -518,12 +534,9 @@ Classificar por suposição sobre o ambiente é como esta divisão apodrece.
 
 ### Decisão de produto ou texto normativo
 
-Nenhum destes é implementação parada: é a **spec que não responde**. Escrever comportamento
-aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
-
-| # | Item | O que só o humano tem | Referência |
-|---|---|---|---|
-| B37 | **Transmissões simultâneas sem teto.** O canal aceita várias telas (§87.4) e o custo é de quem assiste — download e decodificação multiplicam. Limite de máquina, não de protocolo; §17.5 é silenciosa e um número inventado seria medida que ninguém tomou | A medida em máquinas reais e, depois dela, a política. O agente monta o cenário; o número não sai de dentro do repositório | §87.5, §17.5 |
+**Vazio.** O B37 fechou em 2026-12-07 (cabeçalho desta lista). Um item vem para cá quando a
+**spec não responde**: não é implementação parada, e escrever comportamento sem decisão seria
+inventá-lo, que é o que `CLAUDE.md` proíbe.
 
 ### Máquina, rede ou sessão que não existe aqui
 

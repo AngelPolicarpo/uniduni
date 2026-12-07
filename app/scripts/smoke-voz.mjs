@@ -13,7 +13,8 @@
  * O que o cenário prova (vereditos em `smoke-voz-nucleo.cjs`):
  *   descoberta e admissão reais pela DHT local; §16.1 inteiro; tickets de §17.4;
  *   sinalização §16.2/§16.3 nas duas direções; a chamada fechando de verdade com mídia
- *   fluindo nos dois sentidos; troca de canal e reentrada limpas (§97).
+ *   fluindo nos dois sentidos; troca de canal e reentrada limpas (§97); e a tela de
+ *   §17.5 chegando, parando quando quem assiste oculta e voltando quando mostra (B37).
  *
  * `--relay` (`npm run smoke:relay`, §17.3, emenda de 2026-12-06): as conexões são forçadas
  * a `iceTransportPolicy: "relay"`, e o que se prova é o relay pelo túnel — na comunidade e
@@ -119,6 +120,9 @@ const exigidos =
         ['TROCA_DE_CANAL', 'trocar de canal não derruba a chamada nova (§97.1)'],
         ['REENTRADA_LIMPA', 'reentrar fica conectado com UMA conexão por par — nada duplicado'],
         ['FLUXO_POS_TROCA', 'a mídia volta a fluir depois da troca e da reentrada'],
+        ['TELA_CHEGA', 'a tela de A chega a B pelo m-line 2 (estrela real, §17.5)'],
+        ['TELA_OCULTA_PARA', 'B oculta (share.leave) e nenhum byte de tela chega mais a ele (B37)'],
+        ['TELA_VOLTA', 'B mostra de novo (share.join) e a tela volta a chegar'],
       ];
 
 console.log(MODO === 'relay' ? '\nsmoke de voz forçado a relay (B52)' : '\nsmoke de voz de duas pontas (B45)');

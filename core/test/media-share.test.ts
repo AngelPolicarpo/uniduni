@@ -477,12 +477,31 @@ describe('share.setQuality e encerramentos (§RPC)', () => {
     assert.deepEqual(r2.revoked, [{ sessionId: s.sessionId, channelId: 'ch-voz', targetKeyHex: VIEWER }]);
   });
 
-  it('leave do espectador revoga só ele e libera vaga', () => {
+  /*
+   * §17.5 (emenda de 2026-12-07, B37) — sair é escolha, não perda de autorização. É o
+   * "Ocultar" de quem assiste: revogar aqui faria a tela dele dizer "Você não pode mais
+   * assistir" a quem só pediu para parar de receber. Quem precisa saber é o apresentador,
+   * pelo `viewersChanged` que dispara o `share.health` com a audiência nova.
+   */
+  it('leave do espectador o tira da audiência SEM revogação — e ele pode voltar', () => {
     const { r, sessionId } = sessao();
     r.revoked.length = 0;
     assert.equal(codeOf(r.shares.leave({ sessionId, memberKeyHex: VIEWER })), 'ok');
-    assert.deepEqual(r.revoked, [{ sessionId, channelId: 'ch-voz', targetKeyHex: VIEWER }]);
+    assert.deepEqual(r.revoked, []);
     assert.equal(r.shares.snapshotOf(sessionId)!.viewers.length, 0);
+    // Mostrar de novo: o `share.join` devolve o lugar na audiência.
+    assert.equal(codeOf(r.shares.join({ sessionId, memberKeyHex: VIEWER })), 'ok');
+    assert.equal(r.shares.snapshotOf(sessionId)!.viewers.length, 1);
+  });
+
+  it('leave de quem não está na audiência é ok e não emite nada — sair é nível', () => {
+    const { r, sessionId } = sessao();
+    assert.equal(codeOf(r.shares.leave({ sessionId, memberKeyHex: VIEWER })), 'ok');
+    r.revoked.length = 0;
+    assert.equal(codeOf(r.shares.leave({ sessionId, memberKeyHex: VIEWER })), 'ok');
+    assert.deepEqual(r.revoked, []);
+    // Sessão que acabou continua sendo `E_SESSION_GONE`: aí não há audiência nenhuma.
+    assert.equal(codeOf(r.shares.leave({ sessionId: 'nao-existe', memberKeyHex: VIEWER })), 'E_SESSION_GONE');
   });
 });
 

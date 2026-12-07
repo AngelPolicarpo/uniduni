@@ -78,6 +78,13 @@ export function ShareControls({
             size="sm"
             onClick={() => alternarVideoRecebido(share.sessionId)}
             aria-pressed={oculto}
+            // §17.5 (emenda de 2026-12-07, B37) — ocultar é parar de receber, e quem
+            // apresenta vê a audiência real. Quem aperta precisa saber as duas coisas.
+            title={
+              oculto
+                ? "Volta a receber esta tela"
+                : "Para de receber esta tela e economiza sua conexão. Quem transmite deixa de contar você"
+            }
             leadingIcon={
               oculto ? (
                 <Eye size={16} strokeWidth={2} aria-hidden="true" />

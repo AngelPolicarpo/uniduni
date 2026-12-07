@@ -454,13 +454,25 @@ export class ShareHostSessions {
     return { ok: true };
   }
 
-  /** `share.leave`: espectador sai (revogação dele); apresentador saindo encerra tudo. */
+  /**
+   * `share.leave`: o espectador deixa a audiência; o apresentador saindo encerra tudo.
+   *
+   * **Sair não é ser revogado** (§17.5, emenda de 2026-12-07, B37). A revogação é a perda
+   * de autorização — ban, timeout, saída da chamada — e é ela que leva `share.failed{revoked}`
+   * ao alvo. Quem pediu para parar de receber não perdeu nada: emitir a revogação aqui faria
+   * a tela dele dizer "Você não pode mais assistir" a quem só apertou "Ocultar". O que muda
+   * é a audiência, e quem precisa saber disso é o apresentador, que deixa de enviar —
+   * `viewersChanged` dispara o `share.health` que leva a lista nova a ele.
+   *
+   * É idempotente: sair de uma audiência em que não se está devolve `ok` sem evento. Sair é
+   * nível, não transição, e o "Ocultar" que chega depois de um `share.join` que não
+   * completou não tem por que virar erro.
+   */
   leave(args: { sessionId: string; memberKeyHex: KeyHex }): { ok: true } | { ok: false; code: ShareErrorCode } {
     const session = this.#bySessionId(args.sessionId);
     if (session === undefined) return { ok: false, code: 'E_SESSION_GONE' };
     if (session.presenterKeyHex === args.memberKeyHex) return this.stop(args);
-    if (!session.viewers.delete(args.memberKeyHex)) return { ok: false, code: 'E_SESSION_GONE' };
-    this.#emitRevocation(session, args.memberKeyHex);
+    if (!session.viewers.delete(args.memberKeyHex)) return { ok: true };
     this.#onSessionEvent({ kind: 'viewersChanged', sessionId: session.sessionId, channelId: session.channelId, presenterKeyHex: session.presenterKeyHex, viewerCount: session.viewers.size });
     return { ok: true };
   }

@@ -208,9 +208,15 @@ export interface ActiveShare extends ScreenShareSession {
   sessionId: string;
   phase: SharePhase;
   /**
-   * §17.5 — quem assiste ocultou o vídeo **desta** transmissão. É por sessão porque a
-   * decisão é por sessão: com duas telas no canal, esconder uma não diz nada sobre a outra.
-   * Exibição local; a `RTCPeerConnection` continua de pé e o apresentador não é afetado.
+   * §17.5 — quem assiste ocultou **esta** transmissão. É por sessão porque a decisão é por
+   * sessão: com duas telas no canal, esconder uma não diz nada sobre a outra.
+   *
+   * **Ocultar é deixar de receber** (emenda de 2026-12-07, B37): `share.leave` tira esta
+   * máquina da audiência, e quem apresenta para de enviar a ela. Era só exibição local, e
+   * a trilha continuava chegando — com várias telas no canal, o download e a decodificação
+   * de todas eram pagos por quem não tinha como recusar nenhuma. A conexão de voz continua
+   * de pé; os outros espectadores não são afetados; quem apresenta deixa de contar esta
+   * máquina.
    */
   oculto: boolean;
   /** O que está sendo transmitido, como a fonte real se chama (`track.label`). */
@@ -266,6 +272,12 @@ export interface PortaDeTelaStore {
    * host é desfecho previsto, não exceção.
    */
   assistir: (sessionId: string) => Promise<{ erro: string | null }>;
+  /**
+   * §15.4 `share.leave` (emenda de 2026-12-07, B37) — sair da audiência, que é o "Ocultar"
+   * de quem assiste. Não devolve erro: a única recusa possível é a sessão já ter acabado, e
+   * aí o `share.stopped` do host tira a transmissão da tela de qualquer jeito.
+   */
+  deixarDeAssistir: (sessionId: string) => Promise<void>;
   /** Papel **apresentador** (§15.4, emenda de 2026-08-26): o teto de banda da transmissão. */
   definirQualidade: (sessionId: string, quality: ShareQuality) => Promise<boolean>;
   /** §17.5 emendado — resolução e taxa de quadros da captura; local, sem host. */
@@ -1571,18 +1583,56 @@ export const useVoiceStore = create<VoiceState>()(
       },
 
       /**
-       * §17.5 — o único controle de quem ASSISTE. Ocultar é exibição local: não fala com o
-       * host, não mexe na `RTCPeerConnection` e não chega ao apresentador. A trilha continua
-       * chegando; o que para é o `<video>` desta máquina.
+       * §17.5 — o único controle de quem ASSISTE, e desde a emenda de 2026-12-07 (B37) ele
+       * controla o custo e não só a imagem. Ocultar é `share.leave`: esta máquina sai da
+       * audiência, quem apresenta para de enviar a ela, e o download e a decodificação
+       * daquela tela vão a zero. Mostrar é `share.join` de novo, com o caminho de quem
+       * entra: "Preparando…" até a imagem voltar a chegar, e o prazo de início valendo.
        *
-       * Deliberadamente **não** é `share.setQuality` para `low` nem `share.leave`: os dois
-       * teriam efeito sobre a transmissão de outra pessoa, e este botão é sobre a tela de
-       * quem o aperta.
+       * Antes era só exibição local, e a trilha continuava chegando. Com várias telas no
+       * canal, quem assiste pagava todas sem poder recusar nenhuma — e o canal não tem teto
+       * de transmissões, pela mesma razão de §90: nenhum número mede a máquina de quem
+       * assiste. Quem paga decide, como quem apresenta decide o perfil.
+       *
+       * Continua **não** sendo `share.setQuality`: esse é o teto de banda que quem apresenta
+       * escolhe para a transmissão inteira, e não é deste botão. Os outros espectadores não
+       * são afetados; o que quem apresenta vê é a audiência real, com uma máquina a menos.
        */
-      alternarVideoRecebido: (sessionId) =>
-        set((state) => ({
-          shares: comTela(state.shares, sessionId, (s) => ({ ...s, oculto: !s.oculto })),
-        })),
+      alternarVideoRecebido: (sessionId) => {
+        const state = get();
+        const alvo = state.shares.find((s) => s.sessionId === sessionId);
+        if (alvo === undefined) return;
+        // Quem apresenta não oculta a própria conferência: não há audiência de que sair.
+        const eu = state.localId?.toLowerCase();
+        if (eu !== undefined && alvo.presenterId.toLowerCase() === eu) return;
+
+        if (!alvo.oculto) {
+          // O prazo de início é de quem espera imagem; quem acabou de recusá-la não espera.
+          cancelarTimeoutDeInicio(sessionId);
+          set((s) => ({
+            shares: comTela(s.shares, sessionId, (t) => ({ ...t, oculto: true })),
+          }));
+          void portaDeTela?.deixarDeAssistir(sessionId).catch(() => undefined);
+          return;
+        }
+
+        // Mostrar de novo é entrar de novo — e quem entra espera a imagem chegar.
+        agendarTimeoutDeInicio(sessionId);
+        set((s) => ({
+          shares: comTela(s.shares, sessionId, (t) => ({
+            ...t,
+            oculto: false,
+            phase: "starting" as SharePhase,
+            motivoDaFalha: null,
+          })),
+        }));
+        void portaDeTela
+          ?.assistir(sessionId)
+          .then(({ erro }) => {
+            if (erro !== null) get().telaFalhou(erro, sessionId);
+          })
+          .catch(() => get().telaFalhou("Não foi possível entrar na transmissão.", sessionId));
+      },
 
       retryShare: (sessionId) => {
         const { shares, localId } = get();

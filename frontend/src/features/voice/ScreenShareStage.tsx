@@ -192,14 +192,19 @@ export function ScreenShareStage({
           className={cn("h-full w-full bg-black object-contain", !exibindo && "hidden")}
         />
 
-        {/* Ocultado por quem assiste: o lugar do vídeo diz por que está vazio. */}
+        {/*
+          Ocultado por quem assiste: o lugar do vídeo diz por que está vazio. Desde a emenda
+          de 2026-12-07 (B37) ocultar é sair da audiência (`share.leave`), e "receber" é a
+          palavra certa — imagem e som param de chegar juntos. O texto não fala do som à
+          parte: `comAudio` só existe para quem apresenta, e o "e de ouvir" que dependia
+          dele nunca aparecia para quem assiste, que é o único que vê este quadro.
+        */}
         {aoVivo && !exibindo && (
           <div className="flex flex-col items-center gap-2 p-6 text-center">
             <EyeOff size={24} strokeWidth={2} aria-hidden="true" className="text-text-tertiary" />
             <p className="text-body text-text-secondary">Vídeo oculto</p>
             <p className="text-meta text-text-tertiary">
-              {presenterName} continua transmitindo — só você deixou de ver
-              {share.comAudio ? " e de ouvir" : ""}.
+              {presenterName} continua transmitindo — você deixou de receber esta tela.
             </p>
           </div>
         )}

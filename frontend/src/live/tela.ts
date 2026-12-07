@@ -18,9 +18,12 @@
  * `voice_share_screen` deixa passar acende a luz da captura à toa, que é o mesmo erro que
  * §76.4 nomeou para o microfone.
  *
- * **TURN não entra.** §17.3: "tela via TURN é **recusada** no v1". Não há fallback relayado
- * a desenhar nem a anunciar — se a conexão da voz com aquele par não fechou, não há tela
- * para ele.
+ * **A tela não sobe por caminho relayado** (§17.3, emenda de 2026-08-28, B27). A recusa
+ * antiga ("tela via TURN é recusada") caiu porque voz, câmera e tela viajam numa conexão só
+ * e o host não distingue trilha; o que ficou é conselho do lado que empurra: a malha não põe
+ * a trilha de tela num par cujo caminho selecionado é relayado (`enviarTrilha`, em
+ * `live/voz.ts`). Não há fallback a desenhar aqui — se a conexão da voz com aquele par não
+ * fechou direto, não há tela para ele.
  *
  * A captura e a malha entram **injetadas**: sem isso nada aqui seria testável fora de um
  * navegador com tela real.
@@ -66,6 +69,8 @@ export interface PortaDeTela {
   }): Promise<{ sessionId: string }>;
   stop(a: { sessionId: string }): Promise<unknown>;
   join(a: { sessionId: string }): Promise<{ ticketId: string; presenterKey: string }>;
+  /** §15.4 `share.leave` (emenda de 2026-12-07, B37) — sair da audiência. */
+  leave(a: { sessionId: string }): Promise<unknown>;
   setQuality(a: { sessionId: string; quality: ShareQualityDto }): Promise<{ applied: boolean }>;
   report(a: {
     sessionId: string;
@@ -146,8 +151,8 @@ interface Espectador {
  * O canal aceita várias transmissões ao mesmo tempo (§17.5, 2026-08-26); o que é único é a
  * minha, porque a captura de tela de uma instalação é uma só — é por isso que esta classe é
  * instanciada uma vez e reusada, e é o que o host recusa com `E_ALREADY_SHARING`. Assistir
- * é sem estado por aqui: `assistir` só faz o `share.join`, e a trilha que chega é indexada
- * por apresentador no `telaStreams`.
+ * é sem estado por aqui: `assistir` só faz o `share.join`, `deixarDeAssistir` só o
+ * `share.leave`, e a trilha que chega é indexada por apresentador no `telaStreams`.
  */
 export class EstrelaDeTela {
   readonly #porta: PortaDeTela;
@@ -538,6 +543,16 @@ export class EstrelaDeTela {
     const r = await this.#porta.join({ sessionId });
     log(`share.join ok · apresentador ${r.presenterKey.slice(0, 8)}`);
     return { presenterKey: r.presenterKey };
+  }
+
+  /**
+   * §15.4 `share.leave` — sair da audiência de uma sessão que outra pessoa apresenta. É o
+   * "Ocultar" de quem assiste (§17.5, emenda de 2026-12-07, B37): quem apresenta para de
+   * enviar a esta máquina, e o download e a decodificação daquela tela vão a zero.
+   */
+  async deixarDeAssistir(sessionId: string): Promise<void> {
+    log(`share.leave na sessão ${sessionId}`);
+    await this.#porta.leave({ sessionId });
   }
 
   /** Encerra a apresentação: para a captura, os envios e a sessão no host. */

@@ -1484,6 +1484,8 @@ describe('IPC-R §15.4/§15.6 — superfícies de diagnóstico, busca, relay e m
     setPartial(partial: 'host-offline' | 'catching-up' | 'stalled' | 'partial-interpretation' | undefined): void;
     /** Troca a identidade local exposta aos handlers (founder ⇄ membro sem permissão). */
     actAs(who: 'founder' | 'basic'): string;
+    /** As sessões de tela do host, para conferir a audiência que a IPC-R mexeu. */
+    shareHost: ShareHostSessions;
   }
 
   async function rig(): Promise<Rig> {
@@ -1627,6 +1629,7 @@ describe('IPC-R §15.4/§15.6 — superfícies de diagnóstico, busca, relay e m
         actor = who === 'founder' ? FOUNDER : BASIC;
         return actor;
       },
+      shareHost,
       cleanup() {
         view.close();
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
@@ -1779,6 +1782,17 @@ describe('IPC-R §15.4/§15.6 — superfícies de diagnóstico, busca, relay e m
       assert.deepEqual(await r.client.request('share.setQuality', { sessionId: started.sessionId, quality: 'low' }), {
         applied: true,
       });
+
+      // §15.4 `share.leave` — emenda de 2026-12-07 (B37). Em modo host a decisão é local:
+      // o espectador que oculta sai da audiência; quem apresenta continua com a sessão.
+      const basicKey = r.actAs('basic');
+      assert.deepEqual(r.shareHost.snapshotOf(started.sessionId)!.viewers.map((v) => v.keyHex), [basicKey]);
+      assert.deepEqual(await r.client.request('share.leave', { sessionId: started.sessionId }), {});
+      assert.deepEqual(r.shareHost.snapshotOf(started.sessionId)!.viewers, []);
+      assert.equal(r.shareHost.snapshotOf(started.sessionId)!.presenterKeyHex, founderKey);
+      // E mostrar é entrar de novo.
+      await r.client.request('share.join', { sessionId: started.sessionId });
+      assert.equal(r.shareHost.snapshotOf(started.sessionId)!.viewerCount, 1);
     } finally {
       r.cleanup();
     }

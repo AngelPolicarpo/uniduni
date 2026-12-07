@@ -14,12 +14,19 @@
  * Este arquivo NÃO entra no bundle do produto: nada do app importa `src/smoke-voz/` — o
  * build dele é separado (`vite.smoke-voz.config.ts`), disparado pelo próprio smoke.
  *
+ * **A tela (§17.5, emenda de 2026-12-07, B37).** A `EstrelaDeTela` também é a do produto,
+ * sobre a mesma malha; só a captura é um `<canvas>` em vez de `getDisplayMedia`, porque o
+ * seletor do sistema não existe sob Xvfb. Ela mede o "Ocultar" de quem assiste de ponta a
+ * ponta: `share.leave` → o host tira da audiência → `share.health` sem aquela chave →
+ * `replaceTrack(null)` em quem apresenta → zero byte no m-line 2 de quem ocultou.
+ *
  * **Modo relay (`?relay=1`, `smoke:relay` — §17.3, emenda de 2026-12-06).** Toda
  * `RTCPeerConnection` nasce com `iceTransportPolicy: "relay"`, e todo `setConfiguration`
  * da malha (escalada de fase, renovação de credencial) é forçado ao mesmo: o Chromium só
  * coleta candidato `relay`, então a chamada só fecha se o relay pelo túnel funcionar. A
  * segunda malha é a da conversa direta, ligada como `live/dmVoz.ts` a liga no produto.
  */
+import { EstrelaDeTela } from "../live/tela";
 import { MalhaDeVoz } from "../live/voz";
 import { api, cliente } from "../ipc/api";
 import type { RendererPort } from "../ipc/frames";
@@ -144,6 +151,81 @@ const malhaDm = new MalhaDeVoz(
     aoSair: () => rotulo("DM_SAIU"),
   },
 );
+
+// ─── A tela (§17.5) ─────────────────────────────────────────────────────────────────────
+
+/** A sessão de tela que outra ponta anunciou e esta assiste — o `share.started` de §15.5. */
+let telaAnunciada: string | null = null;
+
+/**
+ * A "tela" capturada: um `<canvas>` que muda a cada quadro. Conteúdo parado não gera quadro
+ * novo, e o que este smoke mede é byte chegando — uma imagem estática faria o "parou" do
+ * ocultar indistinguível do "não há o que mandar".
+ */
+function capturaDeCanvas(): MediaStream {
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 360;
+  const ctx = canvas.getContext("2d");
+  let x = 0;
+  setInterval(() => {
+    if (ctx === null) return;
+    ctx.fillStyle = "#123";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#e83";
+    ctx.fillRect(x, 120, 120, 120);
+    x = (x + 9) % (canvas.width - 120);
+  }, 50);
+  return canvas.captureStream(20);
+}
+
+const estrela = new EstrelaDeTela(
+  {
+    start: (a) => api.shareStart(a).then((r) => ({ sessionId: r.sessionId })),
+    stop: (a) => api.shareStop(a),
+    join: (a) => api.shareJoin(a),
+    leave: (a) => api.shareLeave(a),
+    setQuality: (a) => api.shareSetQuality(a),
+    report: (a) => api.shareReport(a),
+  },
+  {
+    pares: () => malha.pares(),
+    enviarTrilha: (par, track, stream) => malha.enviarTrilha(par, track, stream),
+  },
+  {
+    // O main deste smoke não tem `setDisplayMediaRequestHandler`: a captura é local.
+    declararSessao: async () => undefined,
+    capturar: async () => capturaDeCanvas(),
+  },
+  {
+    aoFalhar: (motivo) => rotulo("TELA_FALHOU", motivo),
+    aoEncerrarNaFonte: () => rotulo("TELA_FIM_NA_FONTE"),
+  },
+);
+
+/**
+ * Bytes de VÍDEO DE TELA recebidos — o m-line 2 de §17.2, pela posição, como o vigia do
+ * produto lê. `bytesReceived` não conta cabeçalho nem preenchimento: depois do
+ * `replaceTrack(null)` do outro lado, o que sobra aqui é zero.
+ */
+async function medirTela(): Promise<number> {
+  const somar = async (): Promise<number> => {
+    let total = 0;
+    for (const pc of pcsVivos) {
+      if (pc.connectionState !== "connected") continue;
+      const relatorio = await pc.getStats();
+      relatorio.forEach((s) => {
+        const r = s as RTCStats & { type?: string; kind?: string; mid?: string; bytesReceived?: number };
+        if (r.type === "inbound-rtp" && r.kind === "video" && r.mid === "2") total += r.bytesReceived ?? 0;
+      });
+    }
+    return total;
+  };
+  const antes = await somar();
+  await new Promise((r) => setTimeout(r, 3_000));
+  const depois = await somar();
+  return Math.max(0, depois - antes);
+}
 
 /** O que cada conexão viva sabe do ICE — a evidência quando a chamada não fecha. */
 async function despejar(): Promise<void> {
@@ -289,6 +371,30 @@ async function executar(op: string, a: Record<string, unknown>): Promise<unknown
     case "dm.entrar":
       await entrarDm(a.conversationId as string);
       return estado();
+    case "tela.apresentar": {
+      const r = await estrela.apresentar({
+        communityId: a.communityId as string,
+        channelId: a.channelId as string,
+        euHex: await minhaChave(),
+        quality: "low",
+      });
+      return { sessionId: r.sessionId };
+    }
+    case "tela.servidos":
+      return { n: estrela.espectadores.length };
+    case "tela.medir":
+      return { bytes: await medirTela() };
+    case "tela.ocultar":
+      if (telaAnunciada === null) throw new Error("nenhuma tela anunciada");
+      await estrela.deixarDeAssistir(telaAnunciada);
+      return {};
+    case "tela.mostrar":
+      if (telaAnunciada === null) throw new Error("nenhuma tela anunciada");
+      await estrela.assistir(telaAnunciada);
+      return {};
+    case "tela.parar":
+      await estrela.parar();
+      return {};
     default:
       throw new Error(`op desconhecida: ${op}`);
   }
@@ -366,6 +472,26 @@ function assinarVoz(): void {
     rotulo("DM_ESTADO", `${ev.on ? "on" : "off"} · ${ev.iceServers?.length ?? 0} servidor(es)`);
     if (ev.conversationId !== conversaDm || !ev.on) return;
     if (ev.iceServers !== undefined) malhaDm.aplicarIceServers(ev.iceServers);
+  });
+
+  // §15.5 — a tela, como `sincronizacao.ts` a liga: quem não apresenta entra na audiência
+  // ao ver o anúncio, e quem apresenta serve exatamente a audiência que `share.health` diz.
+  cliente.subscribe("share.started", (d) => {
+    const dado = d as { sessionId?: string; presenterKey?: string };
+    if (typeof dado.sessionId !== "string" || typeof dado.presenterKey !== "string") return;
+    if (ultimaIdentidade !== null && dado.presenterKey.toLowerCase() === ultimaIdentidade.toLowerCase()) return;
+    telaAnunciada = dado.sessionId;
+    rotulo("TELA_ANUNCIADA", dado.sessionId.slice(0, 8));
+    void estrela
+      .assistir(dado.sessionId)
+      .catch((e) => rotulo("TELA_JOIN_RECUSADO", (e as { code?: string })?.code ?? String(e)));
+  });
+  cliente.subscribe("share.health", (d) => {
+    const dado = d as { viewers?: Array<{ key: string; quality: "high" | "balanced" | "low" }> };
+    if (!Array.isArray(dado.viewers)) return;
+    const viewers = dado.viewers;
+    rotulo("TELA_AUDIENCIA", viewers.length);
+    void estrela.atualizarEspectadores(viewers.map((v) => v.key)).then(() => estrela.aplicarSaude(viewers));
   });
 
   cliente.subscribe("voice.failed", (d) => {

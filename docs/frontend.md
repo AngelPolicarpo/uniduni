@@ -793,6 +793,15 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 > apresentador: quem pedia não era quem pagava. **Apresentador:** resolução, taxa de quadros
 > e qualidade (presets e personalizado). **Espectador:** um controle só — ocultar/mostrar o
 > vídeo recebido, que é exibição local. A parte da árvore desta seção já tinha saído com B26.
+
+> **Emenda de 2026-12-07 (B37, delta U-25) — ocultar passa a parar de receber.** O
+> "Ocultar vídeo" do espectador deixa de ser exibição local: é `share.leave`, e quem
+> apresenta para de enviar a esta máquina; "Mostrar vídeo" é `share.join` de novo e passa
+> por "Preparando…" até a imagem chegar. O lugar do vídeo diz "Vídeo oculto — {apresentador}
+> continua transmitindo — você deixou de receber esta tela". A escolha vale para aquela
+> transmissão e não volta sozinha quando o anúncio dela chega de novo. É o controle de custo
+> de quem assiste a várias telas ao mesmo tempo, que continuam sem teto
+> (`backend-v2.md` §17.5).
 **Estados:**
 - Iniciando ("Preparando compartilhamento…").
 - Ativo, modo estrela (≤5 espectadores) — sem nós intermediários ainda, badge não é expandível nem pro apresentador.
@@ -1760,7 +1769,7 @@ Uma correção veio da verificação: o estado vazio ("canais recentes") piscava
 - **Um degrau de avatar a mais.** §6 fecha o Avatar em 24/32/80px, mas §9 (2.3.1) pede nominalmente 20px na stack da barra, com anel de 1.5px. Como 2.3.1 é a spec mais específica, entrou o degrau `xs`, usado só ali. A waveform não aparece nesse tamanho — 2.3.1 pede só o anel afinado, e as barrinhas em 20px viram sujeira.
 - **Espectador de compartilhamento não é o mesmo que participante da chamada.** §2 já documenta isso: o compartilhamento de Rafael tem 7 espectadores num canal com 3 pessoas. A contagem do badge e a topologia leem a lista de espectadores; a grade mostra quem está na voz.
 - **O consentimento é perguntado na transição estrela→árvore**, não a cada espectador novo — é quando a árvore passa a precisar de nó intermediário. Perguntar de novo a cada entrada viraria insistência, e a spec não pede.
-- ~~**Qualidade é de quem assiste; parar é de quem apresenta.** §9 (2.4) lista as duas ações juntas sem separar por papel. Ajustar a própria recepção não afeta ninguém, então ficou disponível para todos; encerrar a transmissão, só para o apresentador.~~ **Corrigido em 2026-08-26 (§87, delta U-25).** A premissa era falsa: em estrela **não existe "própria recepção" para ajustar**. O perfil de §17.5 vira `maxBitrate` no `RTCRtpSender` do **apresentador**, então o pedido do espectador gastava o upload de outra pessoa — e essa pessoa não tinha como recusar. Resolução, taxa de quadros e qualidade passaram a ser de quem transmite; o espectador tem um controle só, "Ocultar vídeo", que é exibição local e não alcança a transmissão de ninguém.
+- ~~**Qualidade é de quem assiste; parar é de quem apresenta.** §9 (2.4) lista as duas ações juntas sem separar por papel. Ajustar a própria recepção não afeta ninguém, então ficou disponível para todos; encerrar a transmissão, só para o apresentador.~~ **Corrigido em 2026-08-26 (§87, delta U-25).** A premissa era falsa: em estrela **não existe "própria recepção" para ajustar**. O perfil de §17.5 vira `maxBitrate` no `RTCRtpSender` do **apresentador**, então o pedido do espectador gastava o upload de outra pessoa — e essa pessoa não tinha como recusar. Resolução, taxa de quadros e qualidade passaram a ser de quem transmite; o espectador tem um controle só, "Ocultar vídeo", que é exibição local e não alcança a transmissão de ninguém. **Revisto em 2026-12-07 (B37):** "Ocultar vídeo" passou a parar de receber (`share.leave`). Continua sem alcançar a transmissão dos outros: quem apresenta só deixa de enviar a esta máquina (§9 2.4, emenda de 2026-12-07).
 - **Tela cheia é CSS, não a Fullscreen API.** O objetivo é o tile ocupar a tela do app; pedir fullscreen do navegador exigiria gesto e permissão para um vídeo que não existe.
 - **O volume individual aparece a partir da grade**, não da lista de membros. §8 (1.4) condiciona a "só se ambos em voz juntos", e é a grade que garante isso sem ambiguidade. "Ensurdecer nesta chamada" não existe: ensurdecer é estado de quem ouve, não algo que se aplica a outra pessoa — o equivalente é o slider em 0.
 - **Sair é instantâneo.** §9 (2.3) lista um estado "saindo"; encerrar uma chamada local não tem latência para simular, e inventar meio segundo de espera seria teatro.

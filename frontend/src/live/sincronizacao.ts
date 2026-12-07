@@ -1778,6 +1778,20 @@ function configurarVoz(): void {
   }
 }
 
+/**
+ * §17.5 — o `share.started` vira `share.join` desta máquina?
+ *
+ * Não quando a transmissão é minha (não se assiste a si mesmo) e não quando eu a ocultei:
+ * ocultar é sair da audiência por escolha (emenda de 2026-12-07, B37), e uma reentrega do
+ * mesmo `share.started` — o instantâneo de quem reconecta, por exemplo — não pode desfazer
+ * a escolha em silêncio e voltar a gastar o download que a pessoa recusou.
+ */
+export function entraNaTelaAnunciada(sessionId: string, presenterKey: string): boolean {
+  const eu = useIdentityStore.getState().identity?.id?.toLowerCase();
+  if (eu !== undefined && eu === presenterKey.toLowerCase()) return false;
+  return !useVoiceStore.getState().shares.some((s) => s.sessionId === sessionId && s.oculto);
+}
+
 /** §20.1 — a recusa do `share.join`, em português. Vale para a primeira tentativa e para o retry. */
 function motivoDaEntradaNaTela(e: unknown): string {
   return (e as { code?: string })?.code === "E_PERMISSION_DENIED"
@@ -1928,6 +1942,7 @@ function configurarTela(malha: MalhaDeVoz): void {
       start: (a) => api.shareStart(a).then((r) => ({ sessionId: r.sessionId })),
       stop: (a) => api.shareStop(a),
       join: (a) => api.shareJoin(a),
+      leave: (a) => api.shareLeave(a),
       setQuality: (a) => api.shareSetQuality(a),
       report: (a) => api.shareReport(a),
     },
@@ -1980,16 +1995,24 @@ function configurarTela(malha: MalhaDeVoz): void {
       guardarTelaDoApresentador(null);
       await estrela.parar();
     },
-    /** "Tentar novamente" de quem assiste: repete o `share.join` e nada mais. */
+    /**
+     * "Tentar novamente" e "Mostrar" de quem assiste: repetem o `share.join` e nada mais.
+     *
+     * Depois do `join`, o vigia de vídeo da malha é rearmado para aquele apresentador: quem
+     * mostra logo depois de ocultar volta a receber antes de os bytes pararem de crescer
+     * entre duas leituras, e sem rearmar a chegada não seria anunciada (`rearmarVideo`).
+     */
     assistir: async (sessionId) => {
       try {
-        await estrela.assistir(sessionId);
+        const { presenterKey } = await estrela.assistir(sessionId);
+        malha.rearmarVideo(presenterKey, "tela");
         return { erro: null };
       } catch (e) {
         console.log("[tela] share.join recusado no retry:", e);
         return { erro: motivoDaEntradaNaTela(e) };
       }
     },
+    deixarDeAssistir: (sessionId) => estrela.deixarDeAssistir(sessionId),
     definirQualidade: (sessionId, quality) => estrela.definirQualidade(sessionId, quality),
     definirCaptura: (a) => estrela.definirCaptura(a),
     perfilDeCaptura: () => estrela.perfilDeCaptura(),
@@ -2032,8 +2055,7 @@ function configurarTela(malha: MalhaDeVoz): void {
     }
     // Espectador: pedir entrada ao host. É ele que emite o ticket da sessão de tela e que
     // confere que quem pede está na chamada (§17.5, F-18).
-    const eu = useIdentityStore.getState().identity?.id?.toLowerCase();
-    if (eu !== undefined && eu === dado.presenterKey.toLowerCase()) return;
+    if (!entraNaTelaAnunciada(dado.sessionId, dado.presenterKey)) return;
     const sessionId = dado.sessionId;
     void estrela
       .assistir(sessionId)

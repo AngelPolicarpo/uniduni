@@ -25,6 +25,10 @@
  *      chamada nova, e fica UMA conexão por par.
  *   6. B reentra no canal 2 — reentrada limpa, `connected` de novo.
  *   7. Os bytes voltam a fluir depois da troca e da reentrada.
+ *   8. A tela (§17.5) e o "Ocultar" de quem assiste (emenda de 2026-12-07, B37): A
+ *      apresenta pela `EstrelaDeTela` real, B entra na audiência e recebe bytes no m-line 2;
+ *      B oculta (`share.leave`), A deixa de servi-lo e os bytes vão a zero; B mostra
+ *      (`share.join`) e eles voltam.
  *
  * **Modo relay (`--modo=relay`, `npm run smoke:relay` — §17.3, emenda de 2026-12-06).** As
  * páginas forçam `iceTransportPolicy: "relay"`: o Chromium só coleta candidato relayado, e a
@@ -334,6 +338,57 @@ async function cenario() {
   // 8. E os bytes voltam a fluir depois da troca e da reentrada.
   const fluxoFim = await pedir('B', 'voz.medirFluxo');
   marca('FLUXO_POS_TROCA', fluxoFim.bytes > 0 ? `OK(${fluxoFim.bytes}B)` : 'FALHOU');
+
+  // 9. A tela e o "Ocultar" de quem assiste.
+  await cenarioTela(criada.communityId, voz2.channelId);
+}
+
+/**
+ * §17.5 (emenda de 2026-12-07, B37) — ocultar é deixar de receber. A afirmação que este
+ * cenário mede, e que nenhum teste de unidade alcança: com quem assiste fora da audiência,
+ * **nenhum byte de tela chega** à máquina dele; mostrando de novo, eles voltam. É o que dá
+ * a quem assiste o controle do custo de várias telas simultâneas.
+ *
+ * Os limiares vêm da medida, não de estimativa. O canvas deste smoke comprime bem: fluindo
+ * em `low`, mediu ~20 KB em 3 s; oculta, mediu 0 B (2026-12-07). "Chegando" é acima de
+ * 4 KiB e "parou" é abaixo de 1 KiB, e não zero estrito, porque o que já estava no fio no
+ * instante do `replaceTrack(null)` pode cair na janela de medida.
+ */
+async function cenarioTela(communityId, channelId) {
+  const PAROU_ABAIXO_DE = 1_024;
+  const CHEGANDO_ACIMA_DE = 4_096;
+  await pedir('A', 'tela.apresentar', { communityId, channelId });
+  await esperar('A servindo B', async () => ((await pedir('A', 'tela.servidos')).n === 1 ? true : null), 30_000, 500);
+  const chegando = await esperar(
+    'tela chegando a B',
+    async () => {
+      const m = await pedir('B', 'tela.medir');
+      return m.bytes > CHEGANDO_ACIMA_DE ? m : null;
+    },
+    30_000,
+    0,
+  );
+  marca('TELA_CHEGA', `OK(${chegando.bytes}B em 3 s)`);
+
+  await pedir('B', 'tela.ocultar');
+  await esperar('A deixa de servir B', async () => ((await pedir('A', 'tela.servidos')).n === 0 ? true : null), 15_000, 500);
+  // O que estava no fio no instante do `replaceTrack(null)` termina de chegar antes da medida.
+  await new Promise((r) => setTimeout(r, 1_000));
+  const oculta = await pedir('B', 'tela.medir');
+  marca('TELA_OCULTA_PARA', oculta.bytes < PAROU_ABAIXO_DE ? `OK(${oculta.bytes}B em 3 s)` : `FALHOU(${oculta.bytes}B em 3 s)`);
+
+  await pedir('B', 'tela.mostrar');
+  const volta = await esperar(
+    'tela voltando a B',
+    async () => {
+      const m = await pedir('B', 'tela.medir');
+      return m.bytes > CHEGANDO_ACIMA_DE ? m : null;
+    },
+    30_000,
+    0,
+  );
+  marca('TELA_VOLTA', `OK(${volta.bytes}B em 3 s)`);
+  await pedir('A', 'tela.parar');
 }
 
 /** O par selecionado de cada conexão viva, nas duas pontas, tem de ser `relay`↔`relay`. */
@@ -403,7 +458,7 @@ async function cenarioDm() {
 }
 
 const EXIGIDOS = {
-  voz: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'TROCA_DE_CANAL', 'REENTRADA_LIMPA', 'FLUXO_POS_TROCA'],
+  voz: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'TROCA_DE_CANAL', 'REENTRADA_LIMPA', 'FLUXO_POS_TROCA', 'TELA_CHEGA', 'TELA_OCULTA_PARA', 'TELA_VOLTA'],
   relay: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'PAR_RELAY', 'DM_ACEITA', 'DM_CONECTADOS', 'DM_FLUXO_A_PARA_B', 'DM_FLUXO_B_PARA_A', 'DM_PAR_RELAY'],
 };
 

@@ -4303,6 +4303,7 @@ HTTP em lugar nenhum.
 | `share.stop` | `{sessionId}` | apresentador | `{}` | — |
 | `share.setQuality` | `{sessionId, quality}` | **apresentador** (emenda de 2026-08-26; era espectador — §17.5) | `{applied:bool}` (§17.5) | `E_SESSION_GONE`, `E_PERMISSION_DENIED` |
 | `share.join` ⏱ | `{sessionId}` | participante da voz | `{ticketId, presenterKey}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED` |
+| `share.leave` | `{sessionId}` | espectador — **emenda de 2026-12-07 (B37)** | `{}` — sai da audiência daquela transmissão; quem apresenta para de enviar a esta máquina (§17.5). Repetir é `ok` | `E_SESSION_GONE` |
 | `share.report` | `{sessionId, samples[{viewerKey, rttMs, lossPct}]}` | apresentador | `{}` — **emenda de 2026-08-25**, ver §17.5 | `E_SESSION_GONE`, `E_PERMISSION_DENIED` |
 | `relay.enable` ⏱ | `{communityId}` | — | `{relayPublicKey, seq, expiresAt}` | `E_CONSENT_REQUIRED` |
 | `relay.disable` ⏱ | `{communityId}` | — | `{seq}` | — |
@@ -4753,7 +4754,7 @@ anúncio na DHT: o host anuncia o tópico, o membro procura.
 | `voiceQueueModerate` | community | `{channelId, action, targetKey?, seconds?}` | `{}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED`, `E_VALIDATION` — §16.4 |
 | `shareStart` | community | `{channelId, quality}` | `{sessionId}` | `E_PERMISSION_DENIED`, `E_ALREADY_SHARING` |
 | `shareJoin` | community | `{sessionId}` | `{ticketId, presenterKey}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED` |
-| `shareLeave` | community | `{sessionId}` | `{}` | — |
+| `shareLeave` | community | `{sessionId}` | `{}` | `E_SESSION_GONE` — **emenda de 2026-12-07 (B37):** do espectador, é a porta de `share.leave` (§15.4). Sai da audiência **sem revogação**: `share.failed{revoked}` é da perda de autorização, não da saída pedida. Repetir é `ok`. Do apresentador, encerra a sessão |
 | `shareQuality` | community | `{sessionId, quality}` | `{applied}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED` |
 | `shareReport` | community | `{sessionId, samples[]}` | `{}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED` — **emenda de 2026-08-25:** a perna de SUBIDA do laço de saúde de §17.5. §16.3 declarava `share.health` descendo ao apresentador e nada declarava como as amostras chegam ao host, que é quem consolida e degrada. `peerKeyHex` é o da conexão (§16.3 regra 4): só o apresentador daquela sessão relata |
 | `presencePublish` | community | `{status, typingChannelId?}` | `{}` | `E_RATE_LIMITED` — **emenda de 2026-08-23:** o mesmo método carrega presença E typing, com tetos independentes de §17.6 (5 s e 2 s). Repetir o MESMO `status` dentro da janela de 5 s não carrega informação nenhuma — é o fluxo do "digitando…" da UI, que dispara mais rápido que o teto de presença — e é tratado como no-op, seguindo para o typing; `status` DIFERENTE dentro da janela continua sendo `E_RATE_LIMITED` |
@@ -5995,7 +5996,7 @@ dois rótulos: "silenciado" (cooperativo) e "aguardando vez / sem permissão de 
 | Qualidade por espectador | **Funciona**: em estrela, cada `RTCRtpSender` tem seu próprio `setParameters({encodings:[{maxBitrate}]})`. `share.setQuality` devolve `{applied:true}`. Fecha `F-08`/`V-13`, que existia porque o repasse opaco tornava o comando inerte |
 | Quem comanda o perfil | **O apresentador** (emenda de 2026-08-26). O comando redefine a base da sessão e realinha todos os espectadores |
 | Resolução e taxa de quadros | **Do apresentador, e locais**: `applyConstraints` sobre a trilha capturada. Não têm RPC e não passam pelo host |
-| Controle do espectador | **Ocultar/mostrar o vídeo recebido** — exibição local, sem efeito sobre a transmissão |
+| Controle do espectador | ~~**Ocultar/mostrar o vídeo recebido** — exibição local, sem efeito sobre a transmissão~~ **Ocultar/mostrar uma transmissão.** Ocultar é `share.leave` e para de receber; mostrar é `share.join` de novo (emenda de 2026-12-07, B37) |
 | Perfis | `high` 2500 kbps · `balanced` 1200 · `low` 600 |
 | Latência esperada | Sub-segundo, como qualquer WebRTC direto. **Sem os 1–2 s de árvore** — o delta 3 de v1 deixa de ser necessário no v1 |
 | Saúde | `share.health` só ao apresentador, com `rttMs`/`lossPct`/`quality` por espectador, obtidos de `RTCStatsReport` no renderer do apresentador |
@@ -6187,9 +6188,12 @@ Não havia restrição de arquitetura por baixo:
 
 O que **custa de verdade** é o lado de quem assiste: download e decodificação multiplicam por
 transmissão simultânea. Duas telas em `high` são 5 Mbps de descida e dois decodificadores por
-participante. Isso é limite de máquina, não de protocolo, e por ora não tem teto declarado —
+participante. Isso é limite de máquina, não de protocolo, e ~~por ora não tem teto declarado —
 está registrado como pendência, e inventar um número aqui seria anunciar medida que ninguém
-tomou.
+tomou.~~ **Redação de 2026-12-07 (B37):** continua sem teto, nem número no protocolo nem
+escolha de quem administra. O custo é da máquina de quem assiste, e quem decide é quem
+assiste, deixando de receber a transmissão que não quer pagar (emenda "quem assiste decide o
+que recebe", abaixo).
 
 **O que continua valendo é o teto por apresentador:** `E_ALREADY_SHARING` recusa a **segunda
 sessão da mesma pessoa no mesmo canal**. Não é regra de protocolo — é o renderer: a captura
@@ -6245,11 +6249,46 @@ capturar da própria tela. A fonte pode aproximar ou ignorar a restrição, ent�
 UI exibe vem de `getSettings()` da trilha, nunca do que foi pedido: a promessa é ter pedido,
 não ter conseguido.
 
-**O único controle de quem assiste é ocultar o vídeo recebido.** É exibição local: a
+**O único controle de quem assiste é ocultar o vídeo recebido.** ~~É exibição local: a
 `RTCPeerConnection` continua de pé, o apresentador continua transmitindo e nenhum outro
 espectador é afetado. Deliberadamente **não** é `share.setQuality` para `low` nem
 `share.leave` — os dois alcançariam a transmissão de outra pessoa, e este controle é sobre a
-tela de quem o aperta. Delta U-25.
+tela de quem o aperta. Delta U-25.~~ Revisto pela emenda abaixo.
+
+**Emenda de 2026-12-07 — quem assiste decide o que recebe (fecha `B37`).** Com o "Ocultar"
+como exibição local, a trilha continuava chegando. O produto entra na audiência de toda tela
+anunciada, e quem assiste pagava download e decodificação de todas sem poder recusar
+nenhuma. Pesaram-se três saídas, e nenhuma dava o controle a quem paga:
+
+- teto fixo de transmissões simultâneas, que contradiz §90;
+- teto por canal escolhido por quem administra, como o limite de voz de §6.6 (B38), que não
+  conhece a máquina de cada espectador;
+- esperar medida em máquinas reais, deixando o custo sem dono enquanto isso.
+
+O que vale:
+
+1. **Ocultar é `share.leave`.** O host tira o espectador da audiência e manda a audiência
+   nova a quem apresenta por `share.health`; quem apresenta faz `replaceTrack(null)` naquele
+   envio. Download e decodificação daquela tela vão a zero. **Mostrar é `share.join`** com o
+   caminho de quem entra: "Preparando…" e o prazo de início valendo.
+2. **Sair não é ser revogado.** A saída pedida não emite nada ao espectador —
+   `share.failed{revoked}` continua sendo só da perda de autorização (emenda de 2026-08-26
+   abaixo). Sair de uma audiência em que não se está é `ok`, porque sair é um estado, não um
+   evento.
+3. **A escolha vale por sessão.** Ela sobrevive à reentrega de `share.started` (uma
+   reconexão, por exemplo): a tela oculta não volta sozinha.
+4. **Quem apresenta vê a audiência real.** Não é informação nova: `share.health` já nomeava
+   quem assiste.
+5. **Continua não sendo `share.setQuality`.** O perfil é da sessão e de quem apresenta; sair
+   da audiência não toca no envio aos outros espectadores.
+6. **Sem teto de transmissões simultâneas, por decisão** (critério de §90). Download
+   saturado deve aparecer como perda a quem apresenta e cair na degradação desta seção, o que
+   não foi medido com várias telas. A decodificação não tem laço medido; o controle dela é o
+   item 1.
+
+**Medido** (`smoke:voz`, dois núcleos reais, Chromium): com a tela chegando, ~20 KB em 3 s;
+oculta, 0 B; mostrada de novo, volta a chegar. **Não medido:** o custo de decodificar várias
+telas numa máquina real, e o tempo até a imagem voltar numa rede real. Delta U-25.
 
 **Emenda de 2026-08-26 — a revogação de UM espectador tinha alvo e não tinha entrega.** A
 derivação de §17.5 distingue desde sempre dois desfechos: apresentador inelegível encerra a

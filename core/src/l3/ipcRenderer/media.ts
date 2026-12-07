@@ -174,6 +174,15 @@ export interface MediaDispatcher {
   shareSetQuality(a: { sessionId: string; quality: ShareQuality }): Promise<SetQualityOkResult | MediaFail>;
   shareJoin(a: { sessionId: string }): Promise<ShareJoinOk | MediaFail>;
   /**
+   * §15.4 `share.leave` — **emenda de 2026-12-07 (B37)**. O espectador deixa a audiência de
+   * uma transmissão, e quem apresenta para de enviar a ele: é o "Ocultar" de quem assiste.
+   * Com várias telas no canal, download e decodificação multiplicam do lado de quem assiste,
+   * e este é o controle desse custo — de quem o paga, sem teto no protocolo (§90).
+   *
+   * É o `shareLeave` de §16.2, que sempre existiu no host e não tinha porta na IPC-R.
+   */
+  shareLeave(a: { sessionId: string }): Promise<MediaAck>;
+  /**
    * §15.4 `share.report` / §16.2 `shareReport` — **emenda de 2026-08-25**. A perna que
    * faltava do laço de saúde: §16.3 declarava `share.health` descendo do host ao
    * apresentador, mas nada declarava como as amostras SOBEM. Sem elas o host não tem
@@ -396,6 +405,12 @@ export function localMediaDispatcher(
       if (failed(key)) return key;
       const r = deps.share.join({ sessionId, memberKeyHex: key });
       return r.ok ? { ok: true, ticketId: r.ticketId, presenterKey: r.presenterKeyHex } : r;
+    },
+
+    async shareLeave({ sessionId }) {
+      const key = self();
+      if (failed(key)) return key;
+      return deps.share.leave({ sessionId, memberKeyHex: key });
     },
 
     async shareReport({ sessionId, samples }) {
@@ -937,6 +952,13 @@ export function remoteMediaDispatcher(
         ticketId: String(r['ticketId'] ?? ''),
         presenterKey: String(r['presenterKey'] ?? ''),
       };
+    },
+
+    async shareLeave(a) {
+      // §16.2 `shareLeave` — o mesmo verbo que o `shareStop` acima usa para quem apresenta.
+      // Aqui é o espectador, e o host o tira da audiência sem revogação (§17.5, B37).
+      const r = await call('shareLeave', { sessionId: a.sessionId });
+      return failed(r) ? r : { ok: true };
     },
 
     async shareReport(a) {

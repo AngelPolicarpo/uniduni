@@ -14,7 +14,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useIdentityStore } from "../../store/identityStore";
 import { useVoiceStore, type PortaDeTelaStore } from "../../store/voiceStore";
+import { entraNaTelaAnunciada } from "../sincronizacao";
 import { esquecerTodasAsTelas, guardarTelaRecebida, telaRecebida } from "../telaStreams";
 
 const EU = "aa".repeat(32);
@@ -41,6 +43,7 @@ function portaFalsa() {
     apresentar: vi.fn(async () => ({ sessionId: "minha", sourceLabel: "Tela 1", comAudio: false })),
     parar: vi.fn(async () => undefined),
     assistir: vi.fn(async (_sessionId: string): Promise<{ erro: string | null }> => ({ erro: null })),
+    deixarDeAssistir: vi.fn(async (_sessionId: string) => undefined),
     definirQualidade: vi.fn(async () => true),
     definirCaptura: vi.fn(async (a: { height: number | null; frameRate: number | null }) => a),
     perfilDeCaptura: vi.fn(() => ({ height: 1080, frameRate: 60 })),
@@ -171,5 +174,43 @@ describe("§94.3 — a falha de quem assiste é da transmissão que ele assiste"
 
     esquecerTodasAsTelas();
     expect(telaRecebida(OUTRO)).toBeNull();
+  });
+});
+
+/**
+ * §17.5 (emenda de 2026-12-07, B37) — ocultar é sair da audiência por escolha, e a escolha
+ * sobrevive a uma reentrega do anúncio.
+ *
+ * Verificado por mutação: sem a guarda de `oculto` em `entraNaTelaAnunciada`, o
+ * `share.started` repetido (o instantâneo de quem reconecta) refaz o `share.join` em
+ * silêncio, e a tela que a pessoa recusou volta a gastar o download dela.
+ */
+describe("B37 — o anúncio de uma tela só vira share.join para quem não a recusou", () => {
+  beforeEach(() => {
+    useVoiceStore.getState().configurarTela(null);
+    useVoiceStore.setState({ shares: [], shareSessionId: null });
+    useIdentityStore.setState({ identity: { id: EU } as never });
+  });
+
+  it("a tela de outra pessoa, nova, vira share.join", () => {
+    expect(entraNaTelaAnunciada("dele", OUTRO)).toBe(true);
+  });
+
+  it("a minha não — não se assiste à própria transmissão", () => {
+    expect(entraNaTelaAnunciada("minha", EU)).toBe(false);
+    expect(entraNaTelaAnunciada("minha", EU.toUpperCase())).toBe(false);
+  });
+
+  it("a que eu ocultei não volta sozinha quando o anúncio se repete", () => {
+    const porta = telaDeOutro();
+    useVoiceStore.setState((st) => ({
+      shares: st.shares.map((s) => (s.sessionId === "dele" ? { ...s, phase: "live" as const } : s)),
+    }));
+    useVoiceStore.getState().alternarVideoRecebido("dele");
+    expect(porta.deixarDeAssistir).toHaveBeenCalledWith("dele");
+
+    expect(entraNaTelaAnunciada("dele", OUTRO)).toBe(false);
+    // Ocultar é por sessão: outra tela da mesma pessoa, ou de outra, entra normalmente.
+    expect(entraNaTelaAnunciada("outra", OUTRO)).toBe(true);
   });
 });

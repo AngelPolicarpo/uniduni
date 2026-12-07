@@ -1780,6 +1780,18 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   });
 
   /**
+   * §15.4 `share.leave` — **emenda de 2026-12-07 (B37)**. O espectador deixa a audiência
+   * daquela transmissão e quem apresenta para de enviar a ele. É o "Ocultar" de quem
+   * assiste: download e decodificação daquela tela vão a zero, que é o controle do custo
+   * de várias telas simultâneas por quem o paga (§17.5).
+   */
+  server.register('share.leave', 'standard', async (rawArg) => {
+    const arg = (rawArg ?? {}) as Arg;
+    okOrThrow(await midia().shareLeave({ sessionId: str(arg, 'sessionId') }));
+    return {};
+  });
+
+  /**
    * §15.4 `share.report` — **emenda de 2026-08-25**. O apresentador relata o que o
    * `RTCStatsReport` dele mediu por espectador; o núcleo consolida e devolve `share.health`
    * (§15.5/§16.3). Sem esta metade o evento existia nas duas tabelas e nunca tinha número

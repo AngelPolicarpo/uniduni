@@ -3,8 +3,9 @@
  *
  * O que se afirma: o perfil de qualidade e a captura (resolução e taxa de quadros) são
  * comandos de **quem apresenta** e não saem da máquina de quem assiste; e o único controle
- * do espectador — ocultar o vídeo recebido — é **exibição local**: não fala com o host, não
- * toca a estrela e não pode alcançar a transmissão de ninguém.
+ * do espectador — ocultar o vídeo recebido — é **sair da audiência daquela tela**
+ * (emenda de 2026-12-07, B37): `share.leave` ao ocultar, `share.join` ao mostrar, e nada
+ * que alcance o perfil ou a captura de quem apresenta.
  *
  * Verificado por mutação: remover o `if (share.presenterId !== localId) return;` de
  * `setQuality` derruba o caso do espectador, que é exatamente o defeito relatado — o
@@ -13,7 +14,11 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useVoiceStore, type PortaDeTelaStore } from "../../store/voiceStore";
+import {
+  limparTodosTimeoutsDeTela,
+  useVoiceStore,
+  type PortaDeTelaStore,
+} from "../../store/voiceStore";
 
 const CANAL = {
   id: "ch-voz",
@@ -33,6 +38,8 @@ function portaFalsa() {
     definirQualidade: vi.fn(async () => true),
     definirCaptura: vi.fn(async (a: { height: number | null; frameRate: number | null }) => a),
     perfilDeCaptura: vi.fn(() => ({ height: 1080, frameRate: 60 })),
+    assistir: vi.fn(async (_sessionId: string): Promise<{ erro: string | null }> => ({ erro: null })),
+    deixarDeAssistir: vi.fn(async (_sessionId: string) => undefined),
   };
   useVoiceStore.getState().configurarTela(porta as unknown as PortaDeTelaStore);
   return porta;
@@ -74,6 +81,8 @@ function comTela(papel: "apresentador" | "espectador") {
 
 describe("controles da tela — o que sai da máquina de quem transmite é de quem transmite", () => {
   beforeEach(() => {
+    // "Mostrar" arma o prazo de início de verdade; o de um caso não pode estourar no outro.
+    limparTodosTimeoutsDeTela();
     useVoiceStore.getState().configurarTela(null);
     useVoiceStore.setState({ shares: [], shareSessionId: null });
   });
@@ -137,23 +146,74 @@ describe("controles da tela — o que sai da máquina de quem transmite é de qu
     expect(useVoiceStore.getState().capturaDaTela).toEqual({ height: 486, frameRate: 60 });
   });
 
-  it("ocultar o vídeo é local: alterna o estado e NÃO toca em nada da sessão", () => {
+  it("ocultar sai da audiência daquela tela e mostrar entra de novo — nada mais sai daqui", async () => {
     const porta = comTela("espectador");
 
     useVoiceStore.getState().alternarVideoRecebido("s1");
     expect(useVoiceStore.getState().shares[0]?.oculto).toBe(true);
+    // §17.5 (B37): ocultar é `share.leave` — quem apresenta para de enviar a esta máquina.
+    expect(porta.deixarDeAssistir).toHaveBeenCalledWith("s1");
+    expect(porta.assistir).not.toHaveBeenCalled();
+    // A transmissão continua viva do lado de cá: o quadro diz "Vídeo oculto", não "acabou".
+    expect(useVoiceStore.getState().shares[0]?.phase).toBe("live");
 
     useVoiceStore.getState().alternarVideoRecebido("s1");
     expect(useVoiceStore.getState().shares[0]?.oculto).toBe(false);
+    // Mostrar é entrar de novo, e quem entra espera a imagem chegar.
+    await vi.waitFor(() => expect(porta.assistir).toHaveBeenCalledWith("s1"));
+    expect(useVoiceStore.getState().shares[0]?.phase).toBe("starting");
 
-    // A afirmação inteira: nenhum comando saiu daqui. A `RTCPeerConnection` continua de pé,
-    // o apresentador continua transmitindo e ninguém mais na sessão foi afetado.
+    // Nada disso alcança o que é de quem apresenta: perfil, captura, a sessão dele.
     expect(porta.definirQualidade).not.toHaveBeenCalled();
     expect(porta.definirCaptura).not.toHaveBeenCalled();
     expect(porta.parar).not.toHaveBeenCalled();
-    // E a sessão continua viva do lado de cá — ocultar não a encerra.
     expect(useVoiceStore.getState().shares[0]?.sessionId).toBe("s1");
-    expect(useVoiceStore.getState().shares[0]?.phase).toBe("live");
+  });
+
+  it("mostrar de novo sem a imagem voltar cai no prazo de início, com o motivo e a saída", async () => {
+    vi.useFakeTimers();
+    try {
+      comTela("espectador");
+      useVoiceStore.getState().alternarVideoRecebido("s1");
+      useVoiceStore.getState().alternarVideoRecebido("s1");
+      await vi.advanceTimersByTimeAsync(10_000);
+      const tela = useVoiceStore.getState().shares[0];
+      expect(tela?.phase).toBe("failed");
+      expect(tela?.motivoDaFalha).toBe("A transmissão demorou muito para responder.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("oculta, a tela não tem prazo de início a estourar", async () => {
+    vi.useFakeTimers();
+    try {
+      comTela("espectador");
+      useVoiceStore.getState().alternarVideoRecebido("s1");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(useVoiceStore.getState().shares[0]?.phase).toBe("live");
+      expect(useVoiceStore.getState().shares[0]?.oculto).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("o host recusar a volta vira falha nomeada, e não uma tela presa em \"Preparando…\"", async () => {
+    const porta = comTela("espectador");
+    porta.assistir.mockResolvedValueOnce({ erro: "Só quem está na chamada pode assistir a esta transmissão." });
+    useVoiceStore.getState().alternarVideoRecebido("s1");
+    useVoiceStore.getState().alternarVideoRecebido("s1");
+    await vi.waitFor(() => expect(useVoiceStore.getState().shares[0]?.phase).toBe("failed"));
+    expect(useVoiceStore.getState().shares[0]?.motivoDaFalha).toBe(
+      "Só quem está na chamada pode assistir a esta transmissão.",
+    );
+  });
+
+  it("quem apresenta não oculta a própria transmissão — não há audiência de que sair", () => {
+    const porta = comTela("apresentador");
+    useVoiceStore.getState().alternarVideoRecebido("s1");
+    expect(useVoiceStore.getState().shares[0]?.oculto).toBe(false);
+    expect(porta.deixarDeAssistir).not.toHaveBeenCalled();
   });
 
   it("ocultar morre com a transmissão — a próxima nasce visível", () => {

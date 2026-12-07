@@ -55,9 +55,10 @@ export function useShareVideoElement({
   useEffect(() => {
     const el = videoRef.current;
     if (el === null) return;
-    // §17.5 — quem assiste pode ocultar. Soltar o `srcObject` é o que de fato para a
-    // decodificação e a pintura desta máquina; deixar o elemento escondido por CSS
-    // continuaria decodificando quadro a quadro para ninguém.
+    // §17.5 — quem assiste pode ocultar. Desde a emenda de 2026-12-07 (B37), ocultar tira
+    // esta máquina da audiência e a trilha para de chegar; soltar o `srcObject` é o que
+    // tira do elemento o último quadro e o som, em vez de deixá-los presos a um stream
+    // que ninguém está mais alimentando.
     if (!isPresenter && oculto) {
       el.srcObject = null;
       return;

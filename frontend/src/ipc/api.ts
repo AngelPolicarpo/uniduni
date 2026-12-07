@@ -354,13 +354,24 @@ export const api = {
 
   shareStop: (arg: { sessionId: string }) => req<Record<string, never>>("share.stop", arg),
 
-  /** §17.5 papel **espectador**: pede o perfil; o apresentador aprende por `share.health`. */
+  /**
+   * §17.5 papel **apresentador** (emenda de 2026-08-26 — era espectador): o teto de banda
+   * da transmissão inteira. O host realinha todos os espectadores e o apresentador aprende
+   * o perfil de cada um por `share.health`.
+   */
   shareSetQuality: (arg: { sessionId: string; quality: ShareQualityDto }) =>
     req<{ applied: boolean }>("share.setQuality", arg),
 
   /** §17.5 — entrar como espectador. Audiência é a chamada; não há teto (§90). */
   shareJoin: (arg: { sessionId: string }) =>
     req<{ ticketId: string; presenterKey: string }>("share.join", arg, TIMEOUT_HOST_MS),
+
+  /**
+   * §15.4 `share.leave` — **emenda de 2026-12-07 (B37)**. O espectador sai da audiência e
+   * quem apresenta para de enviar a ele: é o "Ocultar" de quem assiste.
+   */
+  shareLeave: (arg: { sessionId: string }) =>
+    req<Record<string, never>>("share.leave", arg, TIMEOUT_HOST_MS),
 
   /**
    * §15.4 `share.report` — **emenda de 2026-08-25**. O apresentador relata o que mediu no

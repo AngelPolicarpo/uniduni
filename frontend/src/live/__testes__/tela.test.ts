@@ -62,6 +62,7 @@ function montar(
     }),
     stop: vi.fn(async () => ({})),
     join: vi.fn(async () => ({ ticketId: "t1", presenterKey: OUTRO })),
+    leave: vi.fn(async () => ({})),
     setQuality: vi.fn(async () => ({ applied: true })),
     report: vi.fn(async () => ({})),
   };

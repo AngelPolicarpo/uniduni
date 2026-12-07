@@ -1596,6 +1596,51 @@ describe("§17.2 — a imagem que volta é medida (2026-09-06)", () => {
     }
   });
 
+  /*
+   * §17.5 (emenda de 2026-12-07, B37) — ocultar é `share.leave` e mostrar é `share.join`.
+   * Se as duas cabem numa volta do vigia, quem apresenta faz `replaceTrack(null)` e
+   * `replaceTrack(track)` sem os bytes pararem de crescer entre duas leituras: não há borda
+   * de subida, e a tela ficava em "Preparando…" até o prazo estourar com a imagem chegando.
+   * Verificado por mutação: sem o `fluindo = false` de `rearmarVideo`, a chegada não sai.
+   */
+  it("mostrar logo depois de ocultar é anunciado: rearmar faz a próxima subida contar", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pc, eventos, tela, malha } = await comTelaNegociada();
+      const stats = pc.getStats as ReturnType<typeof vi.fn>;
+      const volta = async (bytes: number) => {
+        stats.mockResolvedValue(comBytes("2", bytes));
+        await vi.advanceTimersByTimeAsync(1_000);
+      };
+      await volta(1_000);
+      await volta(2_000);
+      expect(eventos.aoChegarVideo).toHaveBeenCalledTimes(1);
+
+      // Ocultar e mostrar no mesmo segundo: os bytes não pararam entre as leituras.
+      malha.rearmarVideo(PAR, "tela");
+      await volta(3_000);
+      expect(eventos.aoChegarVideo).toHaveBeenCalledTimes(2);
+      expect(eventos.aoChegarVideo).toHaveBeenLastCalledWith(PAR, expect.anything(), tela, "tela");
+
+      // Rearmar não anuncia nada sozinho: sem bytes novos, nada sai.
+      malha.rearmarVideo(PAR, "tela");
+      await volta(3_000);
+      expect(eventos.aoChegarVideo).toHaveBeenCalledTimes(2);
+
+      // A chave em maiúsculas acha o mesmo par. Primeiro a imagem volta a fluir (borda
+      // comum, depois do sumiço acima) e segue fluindo sem anúncio...
+      await volta(4_000);
+      await volta(5_000);
+      expect(eventos.aoChegarVideo).toHaveBeenCalledTimes(3);
+      // ...e só o rearme faz a leitura seguinte, ainda crescendo, contar de novo.
+      malha.rearmarVideo(PAR.toUpperCase(), "tela");
+      await volta(6_000);
+      expect(eventos.aoChegarVideo).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("o m-line diz o que é: bytes no 1 são câmera, e um m-line fora da tabela é ignorado", async () => {
     vi.useFakeTimers();
     try {

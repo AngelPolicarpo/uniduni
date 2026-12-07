@@ -1070,6 +1070,23 @@ export class MalhaDeVoz {
   }
 
   /**
+   * Quem consome passou a esperar de novo a imagem desta origem, e a próxima vez que ela
+   * crescer tem de ser anunciada — mesmo que o vigia ainda a lesse como fluindo.
+   *
+   * É o "Mostrar" de quem assiste uma tela (§17.5, emenda de 2026-12-07, B37): ocultar tira
+   * esta máquina da audiência e quem apresenta faz `replaceTrack(null)`; mostrar a põe de
+   * volta. Se as duas coisas cabem dentro de uma volta do vigia, os bytes nunca param de
+   * crescer entre duas leituras, a borda de subida não existe, e a tela ficava em
+   * "Preparando…" até o prazo de início estourar com a imagem chegando. Rearmar não anuncia
+   * nada: só faz a próxima leitura que crescer contar como chegada.
+   */
+  rearmarVideo(parHex: string, origem: OrigemDaTrilha): void {
+    const par = this.#pares.get(parHex) ?? this.#pares.get(parHex.toLowerCase());
+    const lido = par?.video.get(origem);
+    if (lido !== undefined) lido.fluindo = false;
+  }
+
+  /**
    * §10, 3.1 (B47) — o volume de ENTRADA, 0..100. É o que o microfone de esta máquina
    * TRANSMITE, não o que ela ouve. Era preferência persistida sem efeito nenhum; agora é o
    * ganho do estágio por onde a trilha de saída passa. Ao vivo, sem re-captura.

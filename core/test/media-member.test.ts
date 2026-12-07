@@ -396,6 +396,44 @@ describe('modo membro — tela por §16.2 (§15.4, §17.5)', () => {
     }
   });
 
+  /*
+   * §15.4 `share.leave` — emenda de 2026-12-07 (B37). O "Ocultar" de quem assiste é sair da
+   * audiência: atravessa por `shareLeave` de §16.2 (que sempre existiu no host e não tinha
+   * porta na IPC-R), e a saúde que o host manda ao apresentador deixa de listar quem saiu —
+   * é por ela que ele para de enviar. Mostrar é `share.join` de novo.
+   */
+  it('`share.leave` do espectador atravessa, tira-o da audiência e a volta é `share.join`', async () => {
+    const r = await rig();
+    try {
+      await r.ipc.request('voice.join', { communityId: 'c', channelId: CANAL });
+      const estado = voiceStateOf(fixture() as unknown as DecisionState);
+      assert.equal(r.voice.join({ state: estado, channelId: CANAL, memberKeyHex: APRESENTADOR_HEX }).ok, true);
+      const s = r.share.start({ state: estado, channelId: CANAL, presenterKeyHex: APRESENTADOR_HEX });
+      assert.ok(s.ok);
+      if (!s.ok) return;
+
+      await r.ipc.request('share.join', { sessionId: s.sessionId });
+      assert.deepEqual(r.share.snapshotOf(s.sessionId)!.viewers.map((v) => v.keyHex), [MEMBRO_HEX]);
+
+      assert.deepEqual(await r.ipc.request('share.leave', { sessionId: s.sessionId }), {});
+      assert.deepEqual(r.share.snapshotOf(s.sessionId)!.viewers, []);
+      // O apresentador aprende pela saúde: a audiência nova não tem quem saiu.
+      r.saudes.length = 0;
+      r.saude.tick();
+      assert.deepEqual(r.saudes.find((h) => h.sessionId === s.sessionId)?.viewers ?? [], []);
+      // Sair de novo é ok: sair é nível, e o "Ocultar" repetido não vira erro.
+      assert.deepEqual(await r.ipc.request('share.leave', { sessionId: s.sessionId }), {});
+
+      await r.ipc.request('share.join', { sessionId: s.sessionId });
+      assert.deepEqual(r.share.snapshotOf(s.sessionId)!.viewers.map((v) => v.keyHex), [MEMBRO_HEX]);
+
+      // Sessão que acabou: a recusa vem com o código do catálogo.
+      assert.equal(await code(r.ipc.request('share.leave', { sessionId: 'sess-inexistente' })), 'E_SESSION_GONE');
+    } finally {
+      r.hostSide.drop();
+    }
+  });
+
   // §17.5, emenda de 2026-08-26 — o papel de `share.setQuality` é do APRESENTADOR: o perfil
   // vira `maxBitrate` no sender dele, então quem pedia não era quem pagava.
   it('`share.setQuality` do apresentador atravessa por `shareQuality` (§16.2 emendado)', async () => {
