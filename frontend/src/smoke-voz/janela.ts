@@ -20,14 +20,25 @@
  * ponta: `share.leave` → o host tira da audiência → `share.health` sem aquela chave →
  * `replaceTrack(null)` em quem apresenta → zero byte no m-line 2 de quem ocultou.
  *
+ * **A câmera (§17.2, emenda de 2026-12-07, B42).** `CameraDaChamada` é a do produto, nas duas
+ * malhas, e a captura é o `getUserMedia({video})` do produto sobre a câmera falsa do Chromium
+ * (`--use-fake-device-for-media-stream`). O que se mede é o contrato que a malha tem com
+ * quem desenha: a imagem chega pelo m-line 1, `aoChegarVideo`/`aoSumirVideo` dizem quando há
+ * e quando deixou de haver, e — numa comunidade — o roster do host ecoa o `cameraOn`. Na
+ * conversa direta não há roster: o que diz "ele desligou" é só a malha, e o `ativo` abaixo
+ * é a mesma regra de `dmVoz.ts` (chegou acende, sumiu apaga). A tela da conversa direta vem
+ * pela `TelaDaDm` real, com o mesmo `<canvas>` da estrela.
+ *
  * **Modo relay (`?relay=1`, `smoke:relay` — §17.3, emenda de 2026-12-06).** Toda
  * `RTCPeerConnection` nasce com `iceTransportPolicy: "relay"`, e todo `setConfiguration`
  * da malha (escalada de fase, renovação de credencial) é forçado ao mesmo: o Chromium só
  * coleta candidato `relay`, então a chamada só fecha se o relay pelo túnel funcionar. A
  * segunda malha é a da conversa direta, ligada como `live/dmVoz.ts` a liga no produto.
  */
+import { CameraDaChamada } from "../live/camera";
+import { TelaDaDm } from "../live/dmTela";
 import { EstrelaDeTela } from "../live/tela";
-import { MalhaDeVoz } from "../live/voz";
+import { MalhaDeVoz, type OrigemDaTrilha } from "../live/voz";
 import { api, cliente } from "../ipc/api";
 import type { RendererPort } from "../ipc/frames";
 
@@ -92,6 +103,33 @@ const midia = {
   },
 };
 
+/**
+ * O que a malha contou a quem desenha vídeo, por malha. `ativo` é a regra de `dmVoz.ts`
+ * (`videoDoParChegou`/`videoDoParSumiu`): a única evidência de câmera e tela numa conversa
+ * direta, onde não há roster (§31.15).
+ */
+interface RegistroDeVideo {
+  chegou: Record<OrigemDaTrilha, number>;
+  sumiu: Record<OrigemDaTrilha, number>;
+  ativo: Record<OrigemDaTrilha, boolean>;
+}
+const novoRegistro = (): RegistroDeVideo => ({
+  chegou: { camera: 0, tela: 0 },
+  sumiu: { camera: 0, tela: 0 },
+  ativo: { camera: false, tela: false },
+});
+const video = { comunidade: novoRegistro(), dm: novoRegistro() };
+function registrarVideo(onde: "comunidade" | "dm", origem: OrigemDaTrilha, chegou: boolean): void {
+  const r = video[onde];
+  if (chegou) r.chegou[origem]++;
+  else r.sumiu[origem]++;
+  r.ativo[origem] = chegou;
+  rotulo(`${onde === "dm" ? "DM_" : ""}VIDEO_${chegou ? "CHEGOU" : "SUMIU"}`, origem);
+}
+
+/** O `cameraOn` que o host ecoou no roster, por prefixo de chave — a palavra da comunidade. */
+const cameraNoRoster: Record<string, boolean> = {};
+
 const malha = new MalhaDeVoz(
   {
     join: (a) => api.voiceJoin(a),
@@ -102,6 +140,8 @@ const malha = new MalhaDeVoz(
   {
     aoMudarPar: (peerHex, estado) => rotulo(`PAR_${estado.toUpperCase()}`, peerHex.slice(0, 8)),
     aoChegarAudio: (peerHex, stream) => tocar(peerHex, stream),
+    aoChegarVideo: (_peerHex, _stream, _track, origem) => registrarVideo("comunidade", origem, true),
+    aoSumirVideo: (_peerHex, origem) => registrarVideo("comunidade", origem, false),
     aoFalhar: (motivo) => {
       rotulo("AOFALHAR", motivo);
       void despejar();
@@ -128,6 +168,8 @@ const malhaDm = new MalhaDeVoz(
         iceServers: r.iceServers,
         tickets: [],
         autorizacaoPorTransporte: true,
+        // A mesma marca de `dmVoz.ts` (§17.2, emenda de 2026-12-07).
+        presencaPelaDirecao: true,
       };
     },
     leave: () => (conversaDm === null ? Promise.resolve({}) : api.dmCallLeave(conversaDm)),
@@ -144,6 +186,8 @@ const malhaDm = new MalhaDeVoz(
   {
     aoMudarPar: (peerHex, estado) => rotulo(`DM_PAR_${estado.toUpperCase()}`, peerHex.slice(0, 8)),
     aoChegarAudio: (peerHex, stream) => tocar(peerHex, stream),
+    aoChegarVideo: (_peerHex, _stream, _track, origem) => registrarVideo("dm", origem, true),
+    aoSumirVideo: (_peerHex, origem) => registrarVideo("dm", origem, false),
     aoFalhar: (motivo) => {
       rotulo("DM_AOFALHAR", motivo);
       void despejar();
@@ -203,12 +247,51 @@ const estrela = new EstrelaDeTela(
   },
 );
 
+// ─── A câmera (§17.2) e a tela da conversa direta (§31.15) ──────────────────────────────
+
+/** A captura do produto (`sincronizacao.ts`, `dmVoz.ts`), sobre a câmera falsa do Chromium. */
+const capturarCamera = async (deviceId: string) =>
+  await navigator.mediaDevices.getUserMedia({
+    video: deviceId === "default" ? true : { deviceId: { exact: deviceId } },
+  });
+
+const camera = new CameraDaChamada(
+  {
+    definirVideoLocal: (track, stream) => malha.definirVideoLocal(track, stream),
+    removerVideoLocal: () => malha.removerVideoLocal(),
+  },
+  { capturar: capturarCamera },
+  { aoEncerrarNaFonte: () => rotulo("CAMERA_FIM_NA_FONTE") },
+);
+
+const cameraDm = new CameraDaChamada(
+  {
+    definirVideoLocal: (track, stream) => malhaDm.definirVideoLocal(track, stream),
+    removerVideoLocal: () => malhaDm.removerVideoLocal(),
+  },
+  { capturar: capturarCamera },
+  { aoEncerrarNaFonte: () => rotulo("DM_CAMERA_FIM_NA_FONTE") },
+);
+
+const telaDm = new TelaDaDm(
+  {
+    pares: () => malhaDm.pares(),
+    enviarTrilha: (par, track, stream) => malhaDm.enviarTrilha(par, track, stream),
+  },
+  {
+    // O main deste smoke não tem `setDisplayMediaRequestHandler`: a captura é local.
+    declararSessao: async () => undefined,
+    capturar: async () => capturaDeCanvas(),
+  },
+  { aoEncerrarNaFonte: () => rotulo("DM_TELA_FIM_NA_FONTE") },
+);
+
 /**
- * Bytes de VÍDEO DE TELA recebidos — o m-line 2 de §17.2, pela posição, como o vigia do
- * produto lê. `bytesReceived` não conta cabeçalho nem preenchimento: depois do
+ * Bytes de VÍDEO recebidos num m-line de §17.2 — `1` câmera, `2` tela —, pela posição, como o
+ * vigia do produto lê. `bytesReceived` não conta cabeçalho nem preenchimento: depois do
  * `replaceTrack(null)` do outro lado, o que sobra aqui é zero.
  */
-async function medirTela(): Promise<number> {
+async function medirVideo(mid: "1" | "2"): Promise<number> {
   const somar = async (): Promise<number> => {
     let total = 0;
     for (const pc of pcsVivos) {
@@ -216,7 +299,7 @@ async function medirTela(): Promise<number> {
       const relatorio = await pc.getStats();
       relatorio.forEach((s) => {
         const r = s as RTCStats & { type?: string; kind?: string; mid?: string; bytesReceived?: number };
-        if (r.type === "inbound-rtp" && r.kind === "video" && r.mid === "2") total += r.bytesReceived ?? 0;
+        if (r.type === "inbound-rtp" && r.kind === "video" && r.mid === mid) total += r.bytesReceived ?? 0;
       });
     }
     return total;
@@ -383,7 +466,37 @@ async function executar(op: string, a: Record<string, unknown>): Promise<unknown
     case "tela.servidos":
       return { n: estrela.espectadores.length };
     case "tela.medir":
-      return { bytes: await medirTela() };
+      return { bytes: await medirVideo("2") };
+    case "video.medir":
+      return { bytes: await medirVideo(a.mid === "1" ? "1" : "2") };
+    case "video.estado":
+      return a.dm === true ? video.dm : video.comunidade;
+    case "video.roster":
+      return cameraNoRoster;
+    case "camera.ligar":
+      // A ordem do produto (§93.3): captura primeiro, aviso ao host depois. Numa DM não há
+      // host a avisar (§31.15).
+      if (a.dm === true) {
+        await cameraDm.ligar("default");
+      } else {
+        await camera.ligar("default");
+        await api.voiceSetSelf({ cameraOn: true });
+      }
+      return {};
+    case "camera.desligar":
+      if (a.dm === true) {
+        await cameraDm.desligar();
+      } else {
+        await camera.desligar();
+        await api.voiceSetSelf({ cameraOn: false });
+      }
+      return {};
+    case "dmTela.iniciar":
+      await telaDm.iniciar({ conversationId: a.conversationId as string, kind: "screen", audio: false });
+      return { transmitindo: telaDm.transmitindo };
+    case "dmTela.parar":
+      await telaDm.parar();
+      return {};
     case "tela.ocultar":
       if (telaAnunciada === null) throw new Error("nenhuma tela anunciada");
       await estrela.deixarDeAssistir(telaAnunciada);
@@ -413,9 +526,10 @@ async function executar(op: string, a: Record<string, unknown>): Promise<unknown
  */
 function assinarVoz(): void {
   cliente.subscribe("voice.roster", (d) => {
-    const dado = d as { participants?: Array<{ keyHex: string }> };
+    const dado = d as { participants?: Array<{ keyHex: string; cameraOn?: boolean }> };
     if (!Array.isArray(dado.participants)) return;
     rotulo("ROSTER", dado.participants.map((p) => p.keyHex.slice(0, 8)).join(","));
+    for (const p of dado.participants) cameraNoRoster[p.keyHex.slice(0, 8).toLowerCase()] = p.cameraOn === true;
     malha.aplicarRoster(dado.participants);
   });
 

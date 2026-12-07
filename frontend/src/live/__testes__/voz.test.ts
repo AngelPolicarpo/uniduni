@@ -65,12 +65,19 @@ function sendersDe(pc: object): Array<Record<string, unknown>> {
 
 /** `RTCPeerConnection` de mentira — o suficiente para a malha acreditar. */
 function pcFalso(): RTCPeerConnection {
+  let localAssentada: RTCSessionDescription | null = null;
+  const mudarSinalizacao = (estado: RTCSignalingState): void => {
+    if (pc.signalingState === estado) return;
+    pc.signalingState = estado;
+    (pc.onsignalingstatechange as (() => void) | null)?.();
+  };
   const pc = {
     connectionState: "new" as RTCPeerConnectionState,
     signalingState: "stable" as RTCSignalingState,
     // Só existe depois que o outro lado responde — é o que distingue "não me responderam"
     // de "não me chegou nada", e o critério da repetição de oferta de §17.4.
     remoteDescription: null as RTCSessionDescription | null,
+    localDescription: null as RTCSessionDescription | null,
     addTrack: vi.fn((track: MediaStreamTrack, _stream?: MediaStream) => {
       const sender = {
         track,
@@ -99,7 +106,9 @@ function pcFalso(): RTCPeerConnection {
         }),
       };
       sendersDe(pc).push(sender as unknown as Record<string, unknown>);
-      const t = { mid, sender, receiver: { track: null }, direction: "sendrecv", kind };
+      // A direção pedida vale, como no navegador; sem pedido, `sendrecv`.
+      const direction = (_init as { direction?: string } | undefined)?.direction ?? "sendrecv";
+      const t = { mid, sender, receiver: { track: null }, direction, kind };
       transceiversDe(pc).push(t as unknown as RTCRtpTransceiver);
       return t;
     }),
@@ -111,9 +120,26 @@ function pcFalso(): RTCPeerConnection {
     close: vi.fn(),
     createOffer: vi.fn(async () => ({ type: "offer", sdp: "v=0" })),
     createAnswer: vi.fn(async () => ({ type: "answer", sdp: "v=0" })),
-    setLocalDescription: vi.fn(async () => undefined),
+    /*
+     * A máquina de sinalização do navegador, no que a malha lê (emenda de 2026-12-07): a
+     * oferta local põe em `have-local-offer`, a resposta e o `rollback` voltam a `stable`, e
+     * cada mudança dispara `onsignalingstatechange`. Sem ela a repetição de renegociação e a
+     * resposta fora de hora não têm o que testar.
+     */
+    setLocalDescription: vi.fn(async (d?: RTCSessionDescriptionInit) => {
+      if (d?.type === "rollback") {
+        pc.localDescription = localAssentada;
+        mudarSinalizacao("stable");
+        return;
+      }
+      pc.localDescription = (d ?? null) as RTCSessionDescription | null;
+      if (d?.type === "answer") localAssentada = pc.localDescription;
+      mudarSinalizacao(d?.type === "offer" ? "have-local-offer" : "stable");
+    }),
     setRemoteDescription: vi.fn(async (d: RTCSessionDescriptionInit) => {
       pc.remoteDescription = d as RTCSessionDescription;
+      if (d.type === "answer") localAssentada = pc.localDescription;
+      mudarSinalizacao(d.type === "offer" ? "have-remote-offer" : "stable");
       // §17.2 (emenda de 2026-09-03) — quem responde recebe os m-lines da oferta, criados
       // pelo navegador e **`recvonly`**, que é o que o duplo precisa reproduzir.
       if (transceiversDe(pc).length === 0) {
@@ -141,6 +167,8 @@ function montar(
   iceServers?: RTCIceServer[],
   /** §31.15 — sem ticket, quem autoriza é o cabo. Só a conversa direta liga isto. */
   autorizacaoPorTransporte?: boolean,
+  /** §17.2 (emenda de 2026-12-07) — sem roster, a presença de vídeo vai na direção. */
+  presencaPelaDirecao?: boolean,
 ) {
   const criadas: RTCPeerConnection[] = [];
   const porta: PortaDeVoz = {
@@ -150,6 +178,7 @@ function montar(
       iceServers: iceServers ?? [{ urls: "stun:1.2.3.4:1" }],
       tickets,
       ...(autorizacaoPorTransporte === true ? { autorizacaoPorTransporte: true } : {}),
+      ...(presencaPelaDirecao === true ? { presencaPelaDirecao: true } : {}),
     })),
     leave: vi.fn(async () => undefined),
     signal: vi.fn(async () => undefined),
@@ -380,12 +409,89 @@ describe("MalhaDeVoz", () => {
   });
 
   /**
+   * §17.2 (emenda de 2026-12-07) — a repetição não manda de novo o que já vai DENTRO da SDP.
+   * Uma descrição criada depois da coleta traz os candidatos como `a=candidate`; numa conversa
+   * direta, cada candidato reenviado era um quadro a mais contra o bucket de §31.18.
+   */
+  it("a repetição reenvia só os candidatos que a SDP nova não leva", async () => {
+    vi.useFakeTimers();
+    try {
+      const { malha, porta, criadas } = montar([ticket(EU, PAR)], [EU, PAR]);
+      await malha.entrar({ communityId: "c", channelId: "ch", euHex: EU, microfoneId: "default", agora: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      const pc = criadas[0]!;
+      // O `onicecandidate` traz o `ufrag`; a linha da SDP não traz — e é o mesmo candidato.
+      for (const c of [
+        "candidate:1 1 udp 1 10.0.0.1 5000 typ host generation 0 ufrag Ab12 network-id 1",
+        "candidate:2 1 udp 1 10.0.0.2 5000 typ host generation 0 ufrag Ab12 network-id 1",
+      ]) {
+        pc.onicecandidate?.({
+          candidate: { type: "host", protocol: "udp", toJSON: () => ({ candidate: c }) },
+        } as unknown as RTCPeerConnectionIceEvent);
+      }
+      // A oferta repetida é a `localDescription`, e o navegador já pôs nela o primeiro
+      // candidato — o segundo ainda não.
+      (pc as { localDescription: RTCSessionDescriptionInit }).localDescription = {
+        type: "offer",
+        sdp: "v=0\r\na=candidate:1 1 udp 1 10.0.0.1 5000 typ host generation 0 network-id 1\r\n",
+      };
+      (porta.signal as ReturnType<typeof vi.fn>).mockClear();
+      await vi.advanceTimersByTimeAsync(3_500);
+      const reenviados = (porta.signal as ReturnType<typeof vi.fn>).mock.calls
+        .map((c) => (c[0] as { ice?: string }).ice)
+        .filter((ice): ice is string => ice !== undefined);
+      expect(reenviados).toEqual([
+        JSON.stringify({ candidate: "candidate:2 1 udp 1 10.0.0.2 5000 typ host generation 0 ufrag Ab12 network-id 1" }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
    * O defeito do smoke de duas máquinas, na forma exata em que ele aparece no log: o host
    * ofertou no instante em que viu o roster novo, e o outro lado registrou
    * `SEM TICKET — o host não pareou nós dois` no mesmo fôlego. A oferta foi descartada pelo
    * núcleo de lá (§17.4 passo 3) e não voltava nunca — quem oferta é um lado só, e ele já
    * tinha ofertado. Os dois ficavam parados até o prazo de L-11.
    */
+  /**
+   * Correção de 2026-12-07 — o defeito do `smoke:voz`, na forma em que ele apareceu: a oferta
+   * do outro lado chegou depois do `join` aceito e antes de o microfone ser capturado. A rede
+   * de segurança de `aplicarSinal` abria a conexão, sem microfone; o laço do roster abria a
+   * sua por cima e fechava a primeira, com a oferta dentro.
+   */
+  it("oferta que chega enquanto a entrada captura o microfone espera por ela: uma conexão só, e a oferta é respondida", async () => {
+    const r = montar([ticket(EU, PAR_MENOR)], [EU, PAR_MENOR]);
+    let soltar!: () => void;
+    const microfone = new Promise<void>((res) => {
+      soltar = res;
+    });
+    const capturar = r.midia.capturar as ReturnType<typeof vi.fn>;
+    const original = capturar.getMockImplementation()! as (id: string) => Promise<MediaStream>;
+    capturar.mockImplementation(async (id: string) => {
+      await microfone;
+      return original(id);
+    });
+    const entrada = r.malha.entrar({ communityId: "c", channelId: "ch", euHex: EU, microfoneId: "default", agora: 0 });
+    await vi.waitFor(() => expect(capturar).toHaveBeenCalled());
+
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "t", sdp: JSON.stringify({ type: "offer", sdp: "v=0" }) });
+    expect(r.criadas).toHaveLength(0);
+
+    soltar();
+    await entrada;
+    await vi.waitFor(() => expect(r.criadas[0]!.setRemoteDescription).toHaveBeenCalledTimes(1));
+    expect(r.criadas).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(
+        (r.porta.signal as ReturnType<typeof vi.fn>).mock.calls.some(
+          (c) => (JSON.parse((c[0] as { sdp?: string }).sdp ?? "{}") as { type?: string }).type === "answer",
+        ),
+      ).toBe(true),
+    );
+  });
+
   it("oferta sem resposta é REPETIDA — a corrida do ticket não trava a chamada para sempre", async () => {
     vi.useFakeTimers();
     try {
@@ -406,6 +512,9 @@ describe("MalhaDeVoz", () => {
       (porta.signal as ReturnType<typeof vi.fn>).mockClear();
       await vi.advanceTimersByTimeAsync(3_500);
       expect(ofertas()).toBe(1);
+      // A MESMA oferta, não uma nova (emenda de 2026-12-07): a resposta da primeira, chegando
+      // atrasada, seria aplicada à segunda.
+      expect(criadas[0]!.createOffer).toHaveBeenCalledTimes(1);
       const reenviados = (porta.signal as ReturnType<typeof vi.fn>).mock.calls.filter(
         (c) => (c[0] as { ice?: string }).ice !== undefined,
       );
@@ -531,6 +640,8 @@ describe("MalhaDeVoz", () => {
       const { malha, criadas, porta } = montar([ticket(EU, PAR)], [EU, PAR]);
       await malha.entrar({ communityId: "c", channelId: "ch", euHex: EU, microfoneId: "default", agora: 0 });
       await vi.advanceTimersByTimeAsync(0);
+      // A negociação inicial assentou: só um par que chegou a conectar tem o que reconstruir.
+      await malha.aplicarSinal({ peerKey: PAR, ticketId: "t", sdp: '{"type":"answer"}' });
       (porta.signal as ReturnType<typeof vi.fn>).mockClear();
       const pc = criadas[0] as unknown as {
         connectionState: RTCPeerConnectionState;
@@ -610,7 +721,16 @@ describe("MalhaDeVoz", () => {
     malha.aplicarIceServers(novas);
     expect((criadas[0] as unknown as { setConfiguration: ReturnType<typeof vi.fn> }).setConfiguration).toHaveBeenCalledWith({
       iceServers: novas,
+      // §17.2 (emenda de 2026-12-07) — a política vai junto, ou o navegador recusa a troca.
+      bundlePolicy: "max-bundle",
     });
+  });
+
+  it("toda conexão nasce `max-bundle`: um transporte só, como §17.2 diz (emenda de 2026-12-07)", async () => {
+    const { malha, midia } = montar([ticket(EU, PAR)], [EU, PAR]);
+    await malha.entrar({ communityId: "c", channelId: "ch", euHex: EU, microfoneId: "default", agora: 0 });
+    const config = (midia.conexao as ReturnType<typeof vi.fn>).mock.calls[0]![0] as RTCConfiguration;
+    expect(config.bundlePolicy).toBe("max-bundle");
   });
 });
 
@@ -1369,7 +1489,7 @@ describe("§99.13 — a fase 1 não entrega o terceiro ao agente antes de o host
       candidate: { type: "host", protocol: "udp", candidate: "candidate:1 1 udp 1 192.168.0.2 1 typ host", toJSON: () => ({}) },
     } as unknown as RTCPeerConnectionIceEvent);
     await vi.advanceTimersByTimeAsync(2_600);
-    expect(pc.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost, terceiro] });
+    expect(pc.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost, terceiro], bundlePolicy: "max-bundle" });
     expect(pc.restartIce).toHaveBeenCalled();
   });
 
@@ -1406,7 +1526,7 @@ describe("§99.13 — a fase 1 não entrega o terceiro ao agente antes de o host
     } as unknown as RTCPeerConnectionIceEvent);
     await vi.advanceTimersByTimeAsync(2_600);
     // Sem escalar, a chamada ficaria no relay sem nem tentar o caminho direto pelo terceiro.
-    expect(pc.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost, relay, terceiro] });
+    expect(pc.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost, relay, terceiro], bundlePolicy: "max-bundle" });
     expect(pc.restartIce).toHaveBeenCalled();
   });
 
@@ -1423,7 +1543,7 @@ describe("§99.13 — a fase 1 não entrega o terceiro ao agente antes de o host
     // terceiro ao agente antes de o host ter falhado — o que a fase 1 existe para impedir.
     const { malha, criadas } = await entrar([doHost, terceiro]);
     malha.aplicarIceServers([doHost, terceiro]);
-    expect(criadas[0]!.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost] });
+    expect(criadas[0]!.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost], bundlePolicy: "max-bundle" });
   });
 });
 
@@ -1666,5 +1786,231 @@ describe("§17.2 — a imagem que volta é medida (2026-09-06)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * §17.2 (emenda de 2026-12-07, B42) — **sem roster, a presença de câmera e tela vai na
+ * direção do m-line.**
+ *
+ * O que `smoke:voz` mediu numa conversa direta real: o outro lado desligava a câmera ou
+ * parava a tela, o `replaceTrack(null)` não produzia `mute` do lado de cá, e o painel ficava
+ * com a imagem congelada até o fim da chamada. Bytes parados não servem de sinal — uma fonte
+ * parada não gera quadro. A direção serve: quando ela deixa de incluir envio, o próprio
+ * WebRTC emite o `mute` (medido no mesmo Chromium). O duplo não tem WebRTC, então o que se
+ * fixa aqui é a regra: quem muda a direção, quando renegocia, e que a comunidade não muda.
+ */
+describe("§17.2 (emenda de 2026-12-07) — sem roster, a presença de vídeo vai na direção", () => {
+  const cam = { kind: "video" } as MediaStreamTrack;
+  const camStream = { id: "cam" } as MediaStream;
+
+  async function emDupla(comPresenca = true) {
+    const r = montar([], [EU, PAR], undefined, true, comPresenca);
+    await r.malha.entrar({ communityId: "c", channelId: "c", euHex: EU, microfoneId: "default", agora: 0 });
+    const pc = r.criadas[0]!;
+    await vi.waitFor(() => expect(pc.createOffer).toHaveBeenCalled());
+    /** O outro lado responde a oferta pendente: a negociação assenta em `stable`. */
+    const responder = async () => {
+      expect(pc.signalingState).toBe("have-local-offer");
+      await r.malha.aplicarSinal({ peerKey: PAR, ticketId: "", sdp: JSON.stringify({ type: "answer", sdp: "v=0" }) });
+      expect(pc.signalingState).toBe("stable");
+    };
+    await responder();
+    (pc.createOffer as ReturnType<typeof vi.fn>).mockClear();
+    return { ...r, pc, responder };
+  }
+
+  it("numa comunidade nada muda: tudo `sendrecv`, e ligar ou desligar a câmera não renegocia", async () => {
+    const r = await emDupla(false);
+    const tx = reservados(r.pc);
+    for (const t of [tx.voz, tx.camera, tx.tela, tx.telaAudio]) expect(t.direction).toBe("sendrecv");
+    await r.malha.definirVideoLocal(cam, camStream);
+    await r.malha.removerVideoLocal();
+    expect(r.pc.createOffer).not.toHaveBeenCalled();
+    expect(tx.camera.direction).toBe("sendrecv");
+  });
+
+  it("numa conversa direta câmera e tela nascem `recvonly`: não há trilha a anunciar", async () => {
+    const r = await emDupla();
+    const tx = reservados(r.pc);
+    expect(tx.camera.direction).toBe("recvonly");
+    expect(tx.tela.direction).toBe("recvonly");
+    // Voz e som da tela não mudam: a ausência deles não tem quem desenhar.
+    expect(tx.voz.direction).toBe("sendrecv");
+    expect(tx.telaAudio.direction).toBe("sendrecv");
+  });
+
+  it("ligar a câmera põe o m-line 1 em `sendrecv` e renegocia; desligar volta e renegocia", async () => {
+    const r = await emDupla();
+    const tx = reservados(r.pc);
+    await r.malha.definirVideoLocal(cam, camStream);
+    expect(tx.camera.sender.track).toBe(cam);
+    expect(tx.camera.direction).toBe("sendrecv");
+    expect(r.pc.createOffer).toHaveBeenCalledTimes(1);
+    await r.responder();
+
+    await r.malha.removerVideoLocal();
+    expect(tx.camera.sender.track).toBeNull();
+    expect(tx.camera.direction).toBe("recvonly");
+    expect(r.pc.createOffer).toHaveBeenCalledTimes(2);
+  });
+
+  it("trocar de câmera com ela ligada não renegocia: a presença não mudou", async () => {
+    const r = await emDupla();
+    await r.malha.definirVideoLocal(cam, camStream);
+    await r.responder();
+    const outra = { kind: "video" } as MediaStreamTrack;
+    await r.malha.definirVideoLocal(outra, camStream);
+    expect(reservados(r.pc).camera.sender.track).toBe(outra);
+    expect(r.pc.createOffer).toHaveBeenCalledTimes(1);
+  });
+
+  it("a tela faz o mesmo no m-line 2: começar e parar renegociam, uma vez cada", async () => {
+    const r = await emDupla();
+    const tx = reservados(r.pc);
+    const tela = { kind: "video" } as MediaStreamTrack;
+    const envio = await r.malha.enviarTrilha(PAR, tela, {} as MediaStream);
+    expect(envio).not.toBeNull();
+    expect(tx.tela.direction).toBe("sendrecv");
+    expect(tx.camera.direction).toBe("recvonly");
+    expect(r.pc.createOffer).toHaveBeenCalledTimes(1);
+    await r.responder();
+
+    await envio!.encerrar();
+    expect(tx.tela.direction).toBe("recvonly");
+    expect(r.pc.createOffer).toHaveBeenCalledTimes(2);
+  });
+
+  it("fora de `stable` a renegociação é represada, não perdida", async () => {
+    const r = await emDupla();
+    (r.pc as { signalingState: RTCSignalingState }).signalingState = "have-local-offer";
+    await r.malha.definirVideoLocal(cam, camStream);
+    expect(r.pc.createOffer).not.toHaveBeenCalled();
+    (r.pc as { signalingState: RTCSignalingState }).signalingState = "stable";
+    (r.pc.onsignalingstatechange as (() => void) | null)?.();
+    await vi.waitFor(() => expect(r.pc.createOffer).toHaveBeenCalledTimes(1));
+  });
+
+  it("quem RESPONDE adota câmera e tela na direção da regra, e a voz em `sendrecv`", async () => {
+    const r = montar([], [EU, PAR_MENOR], undefined, true, true);
+    await r.malha.entrar({ communityId: "c", channelId: "c", euHex: EU, microfoneId: "default", agora: 0 });
+    // A câmera já ligada antes de a oferta chegar: ela tem de sair na resposta.
+    await r.malha.definirVideoLocal(cam, camStream);
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "", sdp: JSON.stringify({ type: "offer", sdp: "v=0" }) });
+    const [voz, camera, tela, telaAudio] = r.criadas[0]!.getTransceivers();
+    expect(voz!.direction).toBe("sendrecv");
+    expect(camera!.direction).toBe("sendrecv");
+    expect(camera!.sender.track).toBe(cam);
+    expect(tela!.direction).toBe("recvonly");
+    expect(telaAudio!.direction).toBe("sendrecv");
+  });
+
+  /*
+   * A sinalização perde quadro — o bucket de §31.18 descarta em silêncio, o canal cai —, e a
+   * renegociação não pode ficar presa por isso. Foi o defeito que o `smoke:voz` achou: a
+   * oferta de renegociação se perdia, quem a mandou ficava em `have-local-offer` para sempre,
+   * e toda mudança de câmera daquele par era represada ou ignorada como oferta cruzada.
+   */
+  const sdpCom = (tipo: "offer" | "answer", origem: string) =>
+    JSON.stringify({ type: tipo, sdp: `v=0\r\no=- ${origem} IN IP4 127.0.0.1\r\n` });
+  const sdpsEnviadas = (porta: PortaDeVoz) =>
+    (porta.signal as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => (c[0] as { sdp?: string }).sdp)
+      .filter((x): x is string => x !== undefined);
+
+  it("a oferta de renegociação sem resposta é repetida — a MESMA, não uma nova", async () => {
+    vi.useFakeTimers();
+    try {
+      const r = await emDupla();
+      (r.pc.createOffer as ReturnType<typeof vi.fn>).mockResolvedValue(JSON.parse(sdpCom("offer", "1 5")));
+      (r.porta.signal as ReturnType<typeof vi.fn>).mockClear();
+      await r.malha.definirVideoLocal(cam, camStream);
+      expect(sdpsEnviadas(r.porta)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(6_500);
+      // Saiu de novo, sem oferta nova: uma nova teria outro `o=` e outra resposta.
+      expect(r.pc.createOffer).toHaveBeenCalledTimes(1);
+      expect(sdpsEnviadas(r.porta).length).toBeGreaterThanOrEqual(2);
+      expect(new Set(sdpsEnviadas(r.porta).map((x) => (JSON.parse(x) as { sdp: string }).sdp)).size).toBe(1);
+
+      // A resposta encerra a repetição.
+      await r.responder();
+      const saidas = sdpsEnviadas(r.porta).length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sdpsEnviadas(r.porta)).toHaveLength(saidas);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resposta que chega com a negociação já assentada é ignorada, sem erro de estado", async () => {
+    const r = await emDupla();
+    (r.pc.setRemoteDescription as ReturnType<typeof vi.fn>).mockClear();
+    await expect(
+      r.malha.aplicarSinal({ peerKey: PAR, ticketId: "", sdp: sdpCom("answer", "9 7") }),
+    ).resolves.toBeUndefined();
+    expect(r.pc.setRemoteDescription).not.toHaveBeenCalled();
+  });
+
+  it("a resposta em dobro de uma oferta repetida não responde a oferta seguinte", async () => {
+    const r = await emDupla();
+    await r.malha.definirVideoLocal(cam, camStream);
+    await r.malha.aplicarSinal({ peerKey: PAR, ticketId: "", sdp: sdpCom("answer", "9 7") });
+    expect(r.pc.signalingState).toBe("stable");
+    await r.malha.removerVideoLocal();
+    expect(r.pc.signalingState).toBe("have-local-offer");
+
+    // A cópia atrasada da resposta anterior: mesmo `o=`, não é desta oferta.
+    (r.pc.setRemoteDescription as ReturnType<typeof vi.fn>).mockClear();
+    await r.malha.aplicarSinal({ peerKey: PAR, ticketId: "", sdp: sdpCom("answer", "9 7") });
+    expect(r.pc.setRemoteDescription).not.toHaveBeenCalled();
+    expect(r.pc.signalingState).toBe("have-local-offer");
+
+    // A resposta desta oferta tem `o=` novo, e assenta.
+    await r.malha.aplicarSinal({ peerKey: PAR, ticketId: "", sdp: sdpCom("answer", "9 8") });
+    expect(r.pc.signalingState).toBe("stable");
+  });
+
+  /**
+   * Correção de 2026-12-07 — `#adotarMLines` roda depois de todo `setRemoteDescription`, e
+   * repor a trilha que já está no sender, depois de um `rollback`, derruba o renderer do
+   * Chromium (`Check failed: source == nullptr`, medido). Só a trilha que mudou é reposta.
+   */
+  it("a câmera que já está no m-line não é reposta a cada descrição que chega", async () => {
+    const r = montar([], [EU, PAR_MENOR], undefined, true, true);
+    await r.malha.entrar({ communityId: "c", channelId: "c", euHex: EU, microfoneId: "default", agora: 0 });
+    await r.malha.definirVideoLocal(cam, camStream);
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "", sdp: sdpCom("offer", "3 2") });
+    const [voz, camera] = r.criadas[0]!.getTransceivers();
+    expect(camera!.sender.track).toBe(cam);
+    (camera!.sender.replaceTrack as ReturnType<typeof vi.fn>).mockClear();
+    (voz!.sender.replaceTrack as ReturnType<typeof vi.fn>).mockClear();
+
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "", sdp: sdpCom("offer", "3 3") });
+    expect(camera!.sender.replaceTrack).not.toHaveBeenCalled();
+    expect(voz!.sender.replaceTrack).not.toHaveBeenCalled();
+    expect(camera!.sender.track).toBe(cam);
+  });
+
+  it("quem responde reconhece a oferta repetida e reenvia a MESMA resposta, sem negociar de novo", async () => {
+    const r = montar([], [EU, PAR_MENOR], undefined, true, true);
+    await r.malha.entrar({ communityId: "c", channelId: "c", euHex: EU, microfoneId: "default", agora: 0 });
+    const pc = r.criadas[0]!;
+    let versao = 0;
+    (pc.createAnswer as ReturnType<typeof vi.fn>).mockImplementation(async () =>
+      JSON.parse(sdpCom("answer", `4 ${++versao}`)),
+    );
+    const oferta = sdpCom("offer", "3 2");
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "", sdp: oferta });
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "", sdp: oferta });
+    expect(pc.createAnswer).toHaveBeenCalledTimes(1);
+    expect(pc.setRemoteDescription).toHaveBeenCalledTimes(1);
+    const respostas = sdpsEnviadas(r.porta);
+    expect(respostas).toHaveLength(2);
+    expect(respostas[1]).toBe(respostas[0]);
+
+    // Uma oferta NOVA (outro `o=`) negocia normalmente.
+    await r.malha.aplicarSinal({ peerKey: PAR_MENOR, ticketId: "", sdp: sdpCom("offer", "3 3") });
+    expect(pc.createAnswer).toHaveBeenCalledTimes(2);
   });
 });

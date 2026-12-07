@@ -13,8 +13,10 @@
  * O que o cenário prova (vereditos em `smoke-voz-nucleo.cjs`):
  *   descoberta e admissão reais pela DHT local; §16.1 inteiro; tickets de §17.4;
  *   sinalização §16.2/§16.3 nas duas direções; a chamada fechando de verdade com mídia
- *   fluindo nos dois sentidos; troca de canal e reentrada limpas (§97); e a tela de
- *   §17.5 chegando, parando quando quem assiste oculta e voltando quando mostra (B37).
+ *   fluindo nos dois sentidos; troca de canal e reentrada limpas (§97); a tela de
+ *   §17.5 chegando, parando quando quem assiste oculta e voltando quando mostra (B37); e a
+ *   câmera de §17.2 (B42) — na comunidade, com o `cameraOn` do roster, e numa conversa
+ *   direta, onde só a malha diz que a câmera ou a tela do outro lado parou (§31.15).
  *
  * `--relay` (`npm run smoke:relay`, §17.3, emenda de 2026-12-06): as conexões são forçadas
  * a `iceTransportPolicy: "relay"`, e o que se prova é o relay pelo túnel — na comunidade e
@@ -68,13 +70,14 @@ const filho = spawn(
     `--pagina=${PAGINA}`,
     `--data-dir=${tmp}`,
     `--modo=${MODO}`,
+    `--prazo=${MODO === 'relay' ? 180_000 : 300_000}`,
     '--no-sandbox',
     '--password-store=basic_text',
   ],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 // Um smoke que pendura não é veredito: matá-lo reprova, que é o desfecho honesto.
-const morte = setTimeout(() => filho.kill('SIGKILL'), 240_000);
+const morte = setTimeout(() => filho.kill('SIGKILL'), MODO === 'relay' ? 240_000 : 360_000);
 filho.stdout.on('data', (d) => {
   saida.push(String(d));
   process.stdout.write(d);
@@ -123,6 +126,18 @@ const exigidos =
         ['TELA_CHEGA', 'a tela de A chega a B pelo m-line 2 (estrela real, §17.5)'],
         ['TELA_OCULTA_PARA', 'B oculta (share.leave) e nenhum byte de tela chega mais a ele (B37)'],
         ['TELA_VOLTA', 'B mostra de novo (share.join) e a tela volta a chegar'],
+        ['CAMERA_CHEGA', 'a câmera de A chega a B pelo m-line 1, a malha avisa e o roster diz cameraOn (B42)'],
+        ['CAMERA_DESLIGA', 'A desliga: zero byte de câmera em B e o roster diz cameraOn false'],
+        ['CAMERA_VOLTA', 'A religa: a imagem volta e a malha avisa de novo'],
+        ['CAMERAS_JUNTAS', 'as duas ligam ao mesmo tempo e cada uma recebe a do outro'],
+        ['DM_ACEITA', 'a conversa direta entre A e B foi aberta e aceita'],
+        ['DM_CONECTADOS', 'a chamada da conversa direta chega a `connected`'],
+        ['DM_CAMERA_CHEGA', 'na DM, a câmera de A chega a B e a malha avisa'],
+        ['DM_CAMERA_SOME', 'na DM, A desliga e a malha de B diz que a câmera parou (não há roster)'],
+        ['DM_CAMERA_VOLTA', 'na DM, A religa e B volta a ver'],
+        ['DM_CAMERAS_JUNTAS', 'na DM, as duas ligam e desligam ao mesmo tempo, e cada lado acompanha'],
+        ['DM_TELA_CHEGA', 'na DM, a tela de A chega a B pelo m-line 2'],
+        ['DM_TELA_SOME', 'na DM, A para a tela e a malha de B diz que ela parou'],
       ];
 
 console.log(MODO === 'relay' ? '\nsmoke de voz forçado a relay (B52)' : '\nsmoke de voz de duas pontas (B45)');

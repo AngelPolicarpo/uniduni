@@ -29,6 +29,13 @@
  *      apresenta pela `EstrelaDeTela` real, B entra na audiência e recebe bytes no m-line 2;
  *      B oculta (`share.leave`), A deixa de servi-lo e os bytes vão a zero; B mostra
  *      (`share.join`) e eles voltam.
+ *   9. A câmera (§17.2, emenda de 2026-12-07, B42), pela `CameraDaChamada` real: a de A chega
+ *      a B pelo m-line 1, com o aviso da malha e o `cameraOn` ecoado pelo roster; desligada,
+ *      os bytes vão a zero e o roster diz `false`; religada, a imagem volta e a malha avisa
+ *      DE NOVO; e as duas ligando ao mesmo tempo chegam uma à outra.
+ *  10. A conversa direta (§31.15), onde não há roster: a câmera e a tela (`TelaDaDm` real)
+ *      chegam, e quando quem manda desliga, a MALHA tem de dizer que parou — é a única
+ *      evidência que `dmVoz.ts` tem. As duas câmeras ligando e desligando juntas também.
  *
  * **Modo relay (`--modo=relay`, `npm run smoke:relay` — §17.3, emenda de 2026-12-06).** As
  * páginas forçam `iceTransportPolicy: "relay"`: o Chromium só coleta candidato relayado, e a
@@ -45,7 +52,7 @@ const arg = (nome) => (process.argv.find((a) => a.startsWith(`--${nome}=`)) ?? '
 const PAGINA = arg('pagina');
 const DATA_DIR = arg('data-dir');
 const UTILITY = arg('utility');
-const PRAZO_MS = Number(arg('prazo') || 180_000);
+const PRAZO_MS = Number(arg('prazo') || 300_000);
 const MODO = arg('modo') || 'voz';
 
 const t0 = Date.now();
@@ -341,6 +348,73 @@ async function cenario() {
 
   // 9. A tela e o "Ocultar" de quem assiste.
   await cenarioTela(criada.communityId, voz2.channelId);
+
+  // 10. A câmera na comunidade.
+  await cenarioCamera();
+
+  // 11. A conversa direta: câmera e tela sem roster.
+  const conversa = await abrirDm();
+  await cenarioDmVideo(conversa);
+}
+
+/** Abaixo disto, "chegando"; acima, "parou". Os mesmos limiares medidos de `cenarioTela`. */
+const PAROU_ABAIXO_DE = 1_024;
+const CHEGANDO_ACIMA_DE = 4_096;
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Espera bytes de vídeo chegando a `papel` pelo m-line `mid`. */
+function videoChegando(papel, mid, nome) {
+  return esperar(
+    nome,
+    async () => {
+      const m = await pedir(papel, 'video.medir', { mid });
+      return m.bytes > CHEGANDO_ACIMA_DE ? m : null;
+    },
+    30_000,
+    0,
+  );
+}
+
+/**
+ * §17.2 (emenda de 2026-12-07, B42) — a câmera de verdade entre duas pontas. O que nenhum
+ * teste de unidade alcança: a imagem atravessando, a malha avisando quem desenha e o roster
+ * do host ecoando o `cameraOn` — a palavra que, numa comunidade, decide o tile.
+ */
+async function cenarioCamera() {
+  const chaveA = (await pedir('A', 'eu')).key.slice(0, 8).toLowerCase();
+  const chaveB = (await pedir('B', 'eu')).key.slice(0, 8).toLowerCase();
+  const rosterDiz = (papel, chave, valor, nome) =>
+    esperar(nome, async () => ((await pedir(papel, 'video.roster'))[chave] === valor ? true : null), 15_000, 500);
+
+  const avisosAntes = (await pedir('B', 'video.estado')).chegou.camera;
+  await pedir('A', 'camera.ligar');
+  const chegando = await videoChegando('B', '1', 'câmera de A chegando a B');
+  await esperar('malha de B avisa a câmera', async () => ((await pedir('B', 'video.estado')).chegou.camera > avisosAntes ? true : null), 15_000, 500);
+  await rosterDiz('B', chaveA, true, 'roster de B com a câmera de A ligada');
+  marca('CAMERA_CHEGA', `OK(${chegando.bytes}B em 3 s · aviso da malha · cameraOn no roster)`);
+
+  await pedir('A', 'camera.desligar');
+  await rosterDiz('B', chaveA, false, 'roster de B com a câmera de A desligada');
+  await dormir(1_000);
+  const parada = await pedir('B', 'video.medir', { mid: '1' });
+  marca('CAMERA_DESLIGA', parada.bytes < PAROU_ABAIXO_DE ? `OK(${parada.bytes}B em 3 s · cameraOn false)` : `FALHOU(${parada.bytes}B em 3 s)`);
+
+  // Religar é o caso que a borda de `unmute` não cobre (§17.2, correção de 2026-09-06): o
+  // aviso tem de sair de novo, ou quem desenha não volta a mostrar a imagem.
+  const avisosAntesDaVolta = (await pedir('B', 'video.estado')).chegou.camera;
+  await pedir('A', 'camera.ligar');
+  const volta = await videoChegando('B', '1', 'câmera de A voltando a B');
+  await esperar('malha de B avisa a câmera de novo', async () => ((await pedir('B', 'video.estado')).chegou.camera > avisosAntesDaVolta ? true : null), 15_000, 500);
+  marca('CAMERA_VOLTA', `OK(${volta.bytes}B em 3 s · aviso de novo)`);
+
+  await pedir('A', 'camera.desligar');
+  await rosterDiz('B', chaveA, false, 'câmera de A desligada antes das duas juntas');
+  await Promise.all([pedir('A', 'camera.ligar'), pedir('B', 'camera.ligar')]);
+  const emA = await videoChegando('A', '1', 'câmera de B chegando a A');
+  const emB = await videoChegando('B', '1', 'câmera de A chegando a B');
+  await rosterDiz('A', chaveB, true, 'roster de A com a câmera de B');
+  marca('CAMERAS_JUNTAS', `OK(A recebe ${emA.bytes}B, B recebe ${emB.bytes}B)`);
+  await Promise.all([pedir('A', 'camera.desligar'), pedir('B', 'camera.desligar')]);
 }
 
 /**
@@ -355,8 +429,6 @@ async function cenario() {
  * instante do `replaceTrack(null)` pode cair na janela de medida.
  */
 async function cenarioTela(communityId, channelId) {
-  const PAROU_ABAIXO_DE = 1_024;
-  const CHEGANDO_ACIMA_DE = 4_096;
   await pedir('A', 'tela.apresentar', { communityId, channelId });
   await esperar('A servindo B', async () => ((await pedir('A', 'tela.servidos')).n === 1 ? true : null), 30_000, 500);
   const chegando = await esperar(
@@ -406,6 +478,19 @@ async function parRelayadoDosDois() {
  * no mesmo núcleo.
  */
 async function cenarioDm() {
+  await abrirDm();
+  const fluxoA = await pedir('A', 'voz.medirFluxo');
+  const fluxoB = await pedir('B', 'voz.medirFluxo');
+  marca('DM_FLUXO_A_PARA_B', fluxoB.bytes > 0 ? `OK(${fluxoB.bytes}B)` : 'FALHOU');
+  marca('DM_FLUXO_B_PARA_A', fluxoA.bytes > 0 ? `OK(${fluxoA.bytes}B)` : 'FALHOU');
+  marca('DM_PAR_RELAY', await parRelayadoDosDois());
+}
+
+/**
+ * Sai da comunidade, abre a conversa direta entre A e B e sobe a chamada dela pela malha
+ * real, na ordem da tela (`dmVoz.ts`). Devolve o `conversationId`.
+ */
+async function abrirDm() {
   // "Voz é uma só" (§15.4): as duas saem da chamada da comunidade antes de ligar.
   await pedir('A', 'voz.sair');
   await pedir('B', 'voz.sair');
@@ -449,16 +534,90 @@ async function cenarioDm() {
     return a.conectados >= 1 && b.conectados >= 1 ? { a, b } : null;
   }, 60_000, 1_000);
   marca('DM_CONECTADOS', 'OK');
+  return id;
+}
 
-  const fluxoA = await pedir('A', 'voz.medirFluxo');
-  const fluxoB = await pedir('B', 'voz.medirFluxo');
-  marca('DM_FLUXO_A_PARA_B', fluxoB.bytes > 0 ? `OK(${fluxoB.bytes}B)` : 'FALHOU');
-  marca('DM_FLUXO_B_PARA_A', fluxoA.bytes > 0 ? `OK(${fluxoA.bytes}B)` : 'FALHOU');
-  marca('DM_PAR_RELAY', await parRelayadoDosDois());
+/**
+ * §31.15 — câmera e tela numa conversa direta, onde **não há roster**: "a outra pessoa
+ * desligou" só existe se a malha disser (`aoSumirVideo`), e é isso que `dmVoz.ts` lê para
+ * tirar a imagem do painel. Medido com o `ativo` do driver, que é a regra de `dmVoz.ts`.
+ *
+ * O prazo de "sumiu" é de 10 s: generoso para uma renegociação no loopback, e curto perto do
+ * que a pessoa veria — uma imagem congelada até o fim da chamada.
+ */
+async function cenarioDmVideo(conversationId) {
+  const ativo = (papel, origem, valor, nome, prazo = 10_000) =>
+    esperar(nome, async () => ((await pedir(papel, 'video.estado', { dm: true })).ativo[origem] === valor ? true : null), prazo, 250);
+  const tenta = async (fn) => {
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      log(`  ${e.message}`);
+      return false;
+    }
+  };
+
+  await pedir('A', 'camera.ligar', { dm: true });
+  const chegando = await videoChegando('B', '1', 'câmera de A chegando a B na DM');
+  await ativo('B', 'camera', true, 'B vê a câmera de A na DM');
+  marca('DM_CAMERA_CHEGA', `OK(${chegando.bytes}B em 3 s)`);
+
+  await pedir('A', 'camera.desligar', { dm: true });
+  const soube = await tenta(() => ativo('B', 'camera', false, 'B sabe que A desligou a câmera'));
+  const parada = await pedir('B', 'video.medir', { mid: '1' });
+  marca(
+    'DM_CAMERA_SOME',
+    soube && parada.bytes < PAROU_ABAIXO_DE
+      ? `OK(${parada.bytes}B em 3 s · a malha avisou)`
+      : `FALHOU(${parada.bytes}B em 3 s · a malha ${soube ? 'avisou' : 'NÃO avisou — o painel ficaria com a imagem congelada'})`,
+  );
+
+  await pedir('A', 'camera.ligar', { dm: true });
+  const volta = await videoChegando('B', '1', 'câmera de A voltando a B na DM');
+  const voltou = await tenta(() => ativo('B', 'camera', true, 'B vê a câmera de A de novo'));
+  marca('DM_CAMERA_VOLTA', voltou ? `OK(${volta.bytes}B em 3 s)` : `FALHOU(${volta.bytes}B chegando, sem aviso)`);
+
+  // As duas ao mesmo tempo, ligando e desligando — o caso de ofertas cruzadas se ligar ou
+  // desligar custar renegociação.
+  await pedir('A', 'camera.desligar', { dm: true });
+  await tenta(() => ativo('B', 'camera', false, 'câmera de A desligada antes das duas juntas'));
+  await Promise.all([pedir('A', 'camera.ligar', { dm: true }), pedir('B', 'camera.ligar', { dm: true })]);
+  const emA = await videoChegando('A', '1', 'câmera de B chegando a A na DM');
+  const emB = await videoChegando('B', '1', 'câmera de A chegando a B na DM');
+  const juntasAcesas = (await tenta(() => ativo('A', 'camera', true, 'A vê B'))) && (await tenta(() => ativo('B', 'camera', true, 'B vê A')));
+  await Promise.all([pedir('A', 'camera.desligar', { dm: true }), pedir('B', 'camera.desligar', { dm: true })]);
+  const juntasApagadas = (await tenta(() => ativo('A', 'camera', false, 'A sabe que B desligou'))) && (await tenta(() => ativo('B', 'camera', false, 'B sabe que A desligou')));
+  marca(
+    'DM_CAMERAS_JUNTAS',
+    juntasAcesas && juntasApagadas
+      ? `OK(A recebe ${emA.bytes}B, B recebe ${emB.bytes}B; as duas apagam)`
+      : `FALHOU(acesas=${juntasAcesas} apagadas=${juntasApagadas})`,
+  );
+
+  await pedir('A', 'dmTela.iniciar', { conversationId });
+  const tela = await videoChegando('B', '2', 'tela de A chegando a B na DM');
+  await ativo('B', 'tela', true, 'B vê a tela de A na DM');
+  marca('DM_TELA_CHEGA', `OK(${tela.bytes}B em 3 s)`);
+
+  await pedir('A', 'dmTela.parar');
+  const telaSoube = await tenta(() => ativo('B', 'tela', false, 'B sabe que A parou a tela'));
+  const telaParada = await pedir('B', 'video.medir', { mid: '2' });
+  marca(
+    'DM_TELA_SOME',
+    telaSoube && telaParada.bytes < PAROU_ABAIXO_DE
+      ? `OK(${telaParada.bytes}B em 3 s · a malha avisou)`
+      : `FALHOU(${telaParada.bytes}B em 3 s · a malha ${telaSoube ? 'avisou' : 'NÃO avisou — o painel ficaria com a tela congelada'})`,
+  );
 }
 
 const EXIGIDOS = {
-  voz: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'TROCA_DE_CANAL', 'REENTRADA_LIMPA', 'FLUXO_POS_TROCA', 'TELA_CHEGA', 'TELA_OCULTA_PARA', 'TELA_VOLTA'],
+  voz: [
+    'DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A',
+    'TROCA_DE_CANAL', 'REENTRADA_LIMPA', 'FLUXO_POS_TROCA', 'TELA_CHEGA', 'TELA_OCULTA_PARA', 'TELA_VOLTA',
+    'CAMERA_CHEGA', 'CAMERA_DESLIGA', 'CAMERA_VOLTA', 'CAMERAS_JUNTAS',
+    'DM_ACEITA', 'DM_CONECTADOS', 'DM_CAMERA_CHEGA', 'DM_CAMERA_SOME', 'DM_CAMERA_VOLTA', 'DM_CAMERAS_JUNTAS', 'DM_TELA_CHEGA', 'DM_TELA_SOME',
+  ],
   relay: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'PAR_RELAY', 'DM_ACEITA', 'DM_CONECTADOS', 'DM_FLUXO_A_PARA_B', 'DM_FLUXO_B_PARA_A', 'DM_PAR_RELAY'],
 };
 

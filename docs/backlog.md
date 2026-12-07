@@ -3,7 +3,24 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-07: **B32** fechou, e a medida achou um defeito de
+Não normativo. Atualizado em 2026-12-07: **B42** fechou, e a medida achou defeitos de
+produto, não só uma lacuna de prova. Na comunidade a câmera já funcionava: o `smoke:voz` mede
+~170 KB em 3 s chegando, zero ao desligar, de volta ao religar, e as duas pontas ligadas
+juntas. Na conversa direta, desligar a câmera ou parar a tela deixava o último quadro
+congelado do outro lado: §17.2 prometia que `replaceTrack(null)` produz `mute`, e não produz.
+Sem roster, a presença agora vai na direção do m-line, com uma renegociação por liga e
+desliga. Isso expôs mais quatro defeitos, corrigidos: a conexão não era `max-bundle` e
+coletava candidatos para os quatro m-lines, que estouravam o bucket do `p2p-dm/1` e faziam a
+oferta seguinte sumir; uma oferta de renegociação perdida prendia o par para sempre — a
+repetição de §17.4 passou a cobri-la, repetindo a mesma oferta e reconhecendo respostas em
+dobro; repor a mesma trilha depois de um `rollback` derrubava o renderer do Chromium inteiro
+(`Check failed: source == nullptr`), o que acontecia com as duas pontas ligando a câmera
+juntas; e uma oferta que chegava enquanto a entrada capturava o microfone se perdia numa
+conexão descartada. O `smoke:voz` ganhou a câmera nas duas superfícies, a tela da conversa
+direta e as duas pontas ligando e desligando juntas. Não medido: duas máquinas reais e o custo
+de várias câmeras na mesma malha. Emendas em §17.2, §17.4 e §31.15.
+
+Atualizado antes em 2026-12-07: **B32** fechou, e a medida achou um defeito de
 produto, não só uma lacuna de prova. No Wayland, a tela inteira com som subia **muda**: o main
 pedia ao portal tela e janela juntas, o Electron monta nesse caso uma lista só, do tipo
 janela, e a fonte voltava `window:` mesmo com a pessoa apontando a tela inteira — o main
@@ -557,7 +574,6 @@ inventá-lo, que é o que `CLAUDE.md` proíbe.
 
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
-| B42 | **A câmera não foi vista entre duas máquinas.** O caminho existe e é o da voz — trilha de vídeo na mesma `RTCPeerConnection`, ligada e desligada em todos os pares (§93). O que não foi medido: imagem chegando de verdade, o custo da malha com várias câmeras ligadas ao mesmo tempo, e a oferta cruzada de §93.3 acontecendo em rede real em vez de em teste | Duas máquinas e duas câmeras. É a mesma prova que B28 e B31 deram para voz e tela | §93, `frontend/src/live/camera.ts` |
 | B17 | Host de longa duração deixou de receber conexões (3h22 no smoke; voltou ao reiniciar). §97 eliminou os acumuladores concretos encontrados (`#observados` sem poda, `unsub` IPC-R que matava assinatura viva) e ligou os knobs `P2P_TURN_*` ignorados — o sintoma continua exigindo a observação de longa duração | Duas máquinas na DHT pública por horas. Não é observação que caiba num teste desta máquina | §63.4, §97.4 |
 
 ## O agente pode fazer

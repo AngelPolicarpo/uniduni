@@ -1210,12 +1210,13 @@ function configurarVoz(): void {
         useVoiceStore.getState().cameraDoParChegou(peerHex);
       },
       /**
-       * §17.2 (emenda de 2026-09-03) — a trilha parou, e agora isso é observável: com o
-       * m-line reservado, desligar vira `muted` em vez de sumiço.
+       * A trilha recebida parou (`ended`, ou `mute` de uma conexão que caiu).
        *
-       * O roster do host continua sendo quem manda no `cameraOn` de §17.6 — este evento não
-       * o contradiz, ele solta o pixel. Manter o `MediaStream` de uma trilha morta deixaria
-       * o tile com o último quadro congelado no lugar do avatar.
+       * **Não é aqui que "ele desligou a câmera" chega** (§17.2, emenda de 2026-12-07): o
+       * `replaceTrack(null)` de quem desliga não produz `mute`. Numa comunidade quem diz é o
+       * `cameraOn` do roster, que o tile lê. Este evento só solta o pixel quando ele de fato
+       * dispara — manter o `MediaStream` de uma trilha morta deixaria o tile com o último
+       * quadro congelado no lugar do avatar.
        */
       aoSumirVideo: (peerHex, origem) => {
         if (origem === "tela") {

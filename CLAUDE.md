@@ -180,10 +180,16 @@ duas janelas com a `MalhaDeVoz` real, e mede bytes de `inbound-rtp` nos dois sen
 suíte de unidade finge o WebRTC por necessidade, e todo defeito de voz de §77–§89 e §97 foi
 do tipo que só duas pontas revelam. Desde 2026-12-07 (B37) ele também mede a tela pela
 estrela real: a imagem chega ao espectador, vai a zero byte quando ele oculta (`share.leave`)
-e volta quando ele mostra. Ele reconstrói o bundle do driver a cada rodada e leva
-alguns minutos. Rode-o ao encostar em `frontend/src/live/voz.ts`, em
-`frontend/src/live/sincronizacao.ts`, em `frontend/src/live/tela.ts`, em
-`core/src/l2/shareStar` ou no caminho de mídia do núcleo (§17.4).
+e volta quando ele mostra. Desde o B42 ele mede também a câmera, na comunidade e na conversa
+direta: a imagem chega, some quando quem envia desliga — na conversa direta pela malha, sem
+roster —, volta, e as duas pontas ligando e desligando juntas, que é a oferta cruzada. Na
+conversa direta mede ainda a tela chegando e parando. Foi ele que achou a imagem congelada da
+conversa direta e o renderer do Chromium caindo na oferta cruzada com a câmera ligada. Ele
+reconstrói o bundle do driver a cada rodada e leva alguns minutos. Rode-o ao encostar em
+`frontend/src/live/voz.ts`, em `frontend/src/live/sincronizacao.ts`, em
+`frontend/src/live/tela.ts`, em `frontend/src/live/camera.ts`, em `frontend/src/live/dmVoz.ts`,
+em `frontend/src/live/dmTela.ts`, em `core/src/l2/shareStar` ou no caminho de mídia do núcleo
+(§17.4).
 
 `smoke:relay` (§17.3, emenda de 2026-12-06, B52) é o `smoke:voz` com o Chromium proibido de
 tentar o caminho direto (`iceTransportPolicy: 'relay'`), na comunidade **e** na conversa

@@ -118,9 +118,63 @@ export interface PortaDeVoz {
      * na sinalização é vazio porque não há ticket a nomear.
      */
     autorizacaoPorTransporte?: boolean;
+    /**
+     * §17.2 (emenda de 2026-12-07, B42) — **sem roster, a presença de câmera e tela viaja na
+     * direção do m-line.**
+     *
+     * Numa comunidade, "ele desligou a câmera" é o `cameraOn` do roster e "ele parou a tela"
+     * é o `share.stopped` do host. Numa conversa direta não há nem um nem outro (§31.15), e a
+     * malha era a única fonte — por `mute`, que o Chromium **não emite** no
+     * `replaceTrack(null)` (medido em `smoke:tela` e de novo aqui: nenhuma borda, 12 s depois).
+     * Bytes que param também não servem: uma fonte parada (uma página estática, um canvas)
+     * não gera quadro, e "não chegou nada" seria lido como "desligou".
+     *
+     * Com esta marca, os m-lines 1 (câmera) e 2 (tela) dizem se este lado tem trilha neles:
+     * `sendrecv` com trilha, `recvonly` sem. Mudar custa uma renegociação **naquele par** —
+     * numa dupla, uma —, e o outro lado recebe o `mute` na hora, porque é o próprio WebRTC
+     * que o emite quando a direção remota deixa de incluir envio.
+     */
+    presencaPelaDirecao?: boolean;
   }>;
   leave(a?: { sessionId?: string }): Promise<unknown>;
   signal(a: { peerKey: string; ticketId: string; sdp?: string; ice?: string }): Promise<unknown>;
+}
+
+/**
+ * §17.2 (emenda de 2026-12-07, B42) — a configuração de TODA conexão da malha.
+ *
+ * **`max-bundle` é o que torna verdadeira a frase de §17.2** de que os quatro m-lines "são
+ * quatro seções de SDP sobre o mesmo transporte BUNDLE — não são quatro portas, quatro
+ * alocações TURN nem quatro fluxos DTLS". Com a política padrão (`balanced`), o Chromium
+ * coleta candidatos para cada m-line até a resposta confirmar o BUNDLE: medido no Electron
+ * deste produto, 40 candidatos em 4 `mid` contra 10 num `mid` só, e uma alocação de relay
+ * por m-line. Numa conversa direta a diferença derrubava a chamada: cada candidato é um
+ * quadro do `p2p-dm/1`, e o token bucket do par aceito (§31.18, 40 por 10 s) descartava em
+ * silêncio a oferta que vinha depois deles.
+ *
+ * A política entra em todo `setConfiguration` também: trocá-la numa conexão viva é
+ * `InvalidModificationError`, e omiti-la é pedir a padrão.
+ */
+export function configuracaoDaConexao(iceServers: RTCIceServer[]): RTCConfiguration {
+  return { iceServers, bundlePolicy: "max-bundle" };
+}
+
+/**
+ * A linha `o=` de uma SDP: identifica a descrição. O navegador incrementa a versão a cada
+ * oferta ou resposta nova, e a mesma descrição reenviada conserva a linha (medido no
+ * Electron deste produto). `null` se não houver SDP.
+ */
+function origemDaSdp(sdp: string | undefined): string | null {
+  return sdp?.split(/\r?\n/).find((l) => l.startsWith("o=")) ?? null;
+}
+
+/**
+ * O que identifica um candidato ICE: fundação, componente, protocolo, prioridade, endereço,
+ * porta e tipo — os oito primeiros campos de `candidate:…`. As extensões que vêm depois
+ * (`ufrag`, `network-id`, `generation`) mudam entre o `onicecandidate` e a linha da SDP.
+ */
+function identidadeDoCandidato(linha: string): string {
+  return linha.trim().split(/\s+/).slice(0, 8).join(" ");
 }
 
 export interface FabricaDeMidia {
@@ -480,11 +534,14 @@ export interface EventosDaMalha {
     origem: OrigemDaTrilha,
   ) => void;
   /**
-   * A trilha parou: `replaceTrack(null)` do outro lado, conexão caída ou dispositivo morto.
+   * A trilha parou: o outro lado deixou de enviar naquele m-line, a conexão caiu ou o
+   * dispositivo morreu — dito pelo `mute`/`ended` da trilha recebida.
    *
-   * Este evento não existia porque não podia existir: sem m-line reservado, desligar a câmera
-   * **removia** a trilha, e o que sobrava era ausência — que não é observável. Agora ela vira
-   * `muted`, e a ausência passa a ser um fato medido localmente, sem roster e sem notificação.
+   * **Correção de 2026-12-07 (B42).** Este comentário dizia que o `replaceTrack(null)` do
+   * outro lado deixa a trilha `muted`. Não deixa: o Chromium não emite borda nenhuma, nem 12 s
+   * depois (`smoke:tela`). Numa comunidade isto não faz falta — quem diz que a imagem parou é
+   * o host (`cameraOn`, `share.stopped`). Numa conversa direta, que não tem roster, o `mute`
+   * vem da DIREÇÃO do m-line (`presencaPelaDirecao`), que o WebRTC traduz em borda na hora.
    */
   aoSumirVideo?: (peerHex: string, origem: OrigemDaTrilha) => void;
   aoSair: () => void;
@@ -551,6 +608,24 @@ interface Par {
    * forma exata de defeito que §82.3 nomeou.
    */
   renegociacaoPendente: boolean;
+  /**
+   * **A sinalização pode perder um quadro, e a renegociação não pode ficar presa por isso**
+   * (emenda de 2026-12-07, §17.2). Uma oferta de renegociação que se perde deixava quem a
+   * mandou em `have-local-offer` para sempre: a repetição de `REPETIR_OFERTA_MS` só cobria a
+   * oferta inicial, e dali em diante toda mudança de câmera ou tela daquele par era represada
+   * ou ignorada como oferta cruzada. Os três campos abaixo tornam a repetição segura.
+   *
+   * Quando ESTE lado mandou a oferta que ainda espera resposta (`Date.now()`).
+   */
+  ofertaEnviadaEm: number | null;
+  /**
+   * O `o=` da última resposta aplicada. Repetir a oferta pode trazer a resposta em dobro, e a
+   * segunda chegaria depois — às vezes já com outra oferta pendente, que ela não responde.
+   * O `o=` muda a cada descrição nova e não muda numa repetição (medido no Electron).
+   */
+  respostaAplicada: string | null;
+  /** A última oferta que ESTE lado respondeu (pelo `o=`) e a resposta que saiu, em texto cru. */
+  ofertaRespondida: { origem: string; resposta: string } | null;
   /**
    * Os candidatos que ESTA máquina já coletou para este par.
    *
@@ -637,12 +712,23 @@ export class MalhaDeVoz {
    * `live/camera.ts`; aqui a câmera é só "a trilha de vídeo que esta máquina manda a todos".
    */
   #videoLocal: { track: MediaStreamTrack; stream: MediaStream } | null = null;
-  #config: RTCConfiguration = {};
+  /** §17.2 (emenda de 2026-12-07) — ver `PortaDeVoz.join().presencaPelaDirecao`. */
+  #presencaPelaDirecao = false;
+  #config: RTCConfiguration = configuracaoDaConexao([]);
   #euHex = "";
   #autorizados = new Map<string, string>();
   #sessionId: string | null = null;
   /** Verdadeiro entre o início de `entrar` e o assentamento (ou falha) dele. */
   #entrando = false;
+  /**
+   * Sinais que chegaram no meio de `entrar`, de par ainda sem conexão (correção de
+   * 2026-12-07). Entre o `join` aceito — que já autoriza o par — e o laço do roster, a
+   * entrada espera o microfone; uma oferta que chegasse nesse intervalo abria a conexão pela
+   * rede de segurança de `aplicarSinal`, sem microfone, e o laço do roster a fechava logo
+   * depois para abrir a sua, levando a oferta junto. Medido no `smoke:voz`: três segundos
+   * de chamada perdidos até a repetição, e uma conexão a mais.
+   */
+  #sinaisDaEntrada: Array<Parameters<MalhaDeVoz["aplicarSinal"]>[0]> = [];
   #fila: Promise<unknown> = Promise.resolve();
   #geracao = 0;
 
@@ -825,16 +911,17 @@ export class MalhaDeVoz {
       const { doHost, temTerceiro } = separarPorOrigem(r.iceServers);
       if (temTerceiro && temStun(doHost)) {
         this.#faseDoIce = 1;
-        this.#config = { iceServers: [...doHost] };
+        this.#config = configuracaoDaConexao([...doHost]);
         log(`ICE fase 1 — só o host (${doHost.length} servidor(es)); o terceiro entra em ${PRAZO_DA_FASE_UM_MS / 1000}s se não houver srflx`);
         this.#armarPrazoDaFaseUm();
       } else {
         // Sem terceiro (nada a proteger) ou sem STUN do host (nada a tentar primeiro): a
         // lista inteira desde o início, sem custo de espera.
         this.#faseDoIce = 2;
-        this.#config = { iceServers: [...r.iceServers] };
+        this.#config = configuracaoDaConexao([...r.iceServers]);
       }
       this.#autorizados = paresAutorizados(r.tickets, this.#euHex, a.agora);
+      this.#presencaPelaDirecao = r.presencaPelaDirecao === true;
       // §31.15 — sem host que emita ticket, quem autoriza é o cabo. O roster de uma chamada
       // de dois é a conversa, e o `ticketId` fica vazio porque não há ticket a citar.
       if (r.autorizacaoPorTransporte === true) {
@@ -889,6 +976,14 @@ export class MalhaDeVoz {
       return { sessionId: r.sessionId, microfoneAusente };
     } finally {
       this.#entrando = false;
+      // Os sinais guardados entram agora, na ordem em que chegaram, já com a conexão de
+      // cada par aberta pelo roster. Se a entrada falhou, `aplicarSinal` os descarta.
+      const guardados = this.#sinaisDaEntrada.splice(0);
+      if (guardados.length > 0) {
+        void (async () => {
+          for (const sinal of guardados) await this.aplicarSinal(sinal);
+        })();
+      }
     }
   }
 
@@ -961,11 +1056,11 @@ export class MalhaDeVoz {
     const aplicar =
       this.#faseDoIce === 1 ? [...separarPorOrigem(servers).doHost] : [...servers];
     if (aplicar.length === 0) return;
-    this.#config = { iceServers: aplicar };
+    this.#config = configuracaoDaConexao(aplicar);
     log(`iceServers renovados · fase ${this.#faseDoIce} · aplicando a ${this.#pares.size} par(es)`);
     for (const [, par] of this.#pares) {
       try {
-        par.pc.setConfiguration({ iceServers: aplicar });
+        par.pc.setConfiguration(configuracaoDaConexao(aplicar));
       } catch (e) {
         // Nem toda implementação aceita `setConfiguration` em todos os estados; a conexão
         // atual continua com o que tem — a próxima negociação usa a lista nova.
@@ -988,6 +1083,11 @@ export class MalhaDeVoz {
 
     log(`sinal recebido de ${par.slice(0, 8)} · ${a.sdp !== undefined ? "sdp" : "ice"}`);
     const existente = this.#pares.get(par);
+    if (existente === undefined && this.#entrando) {
+      this.#sinaisDaEntrada.push(a);
+      log(`sinal de ${par.slice(0, 8)} guardado até a entrada terminar`);
+      return;
+    }
     /*
      * **O papel é `souOIniciador`, nunca um `false` fixo** (correção de 2026-09-05).
      *
@@ -1006,6 +1106,28 @@ export class MalhaDeVoz {
 
     if (a.sdp !== undefined) {
       const desc = JSON.parse(a.sdp) as RTCSessionDescriptionInit;
+      const origem = origemDaSdp(desc.sdp);
+      // **A repetição de oferta traz respostas em dobro** (emenda de 2026-12-07, §17.2). A
+      // segunda chega com a negociação já assentada — e aplicá-la em `stable` é
+      // `InvalidStateError` (medido) — ou, pior, com OUTRA oferta pendente, que ela não
+      // responde. As duas são reconhecíveis: fora de `have-local-offer` não há o que uma
+      // resposta responda, e a mesma resposta tem o mesmo `o=`.
+      if (desc.type === "answer") {
+        if (p.pc.signalingState !== "have-local-offer" || (origem !== null && origem === p.respostaAplicada)) {
+          log(`par ${par.slice(0, 8)} · resposta repetida IGNORADA (estado ${p.pc.signalingState})`);
+          return;
+        }
+      }
+      // **A mesma oferta de novo** (pelo `o=`): a resposta se perdeu, ou demorou mais que
+      // `REPETIR_OFERTA_MS`. Sai a MESMA resposta, sem negociar outra vez — uma resposta nova
+      // teria outro `o=`, e quem ofertou não teria como reconhecer a repetida.
+      if (desc.type === "offer" && origem !== null && origem === p.ofertaRespondida?.origem) {
+        const resposta = p.ofertaRespondida.resposta;
+        await this.#porta.signal({ peerKey: par, ticketId: p.ticketId, sdp: resposta });
+        log(`par ${par.slice(0, 8)} · oferta repetida — reenviando a mesma resposta`);
+        await this.#reenviarCandidatosLocais(par, p, (JSON.parse(resposta) as RTCSessionDescriptionInit).sdp);
+        return;
+      }
       /** A minha oferta foi desfeita para dar lugar à que chegou — ela volta depois. */
       let desfezOferta = false;
       // **Glare de RENEGOCIAÇÃO.** A oferta inicial tem dono (`souOIniciador`), mas a
@@ -1029,6 +1151,7 @@ export class MalhaDeVoz {
         desfezOferta = true;
       }
       await p.pc.setRemoteDescription(desc);
+      if (desc.type === "answer") p.respostaAplicada = origem;
       // Os m-lines negociados são os que valem — inclusive para quem ofertou, porque o
       // rollback de uma oferta cruzada devolve os locais ao estado não associado.
       await this.#adotarMLines(p);
@@ -1042,12 +1165,15 @@ export class MalhaDeVoz {
       if (desc.type === "offer") {
         const resposta = await p.pc.createAnswer();
         await p.pc.setLocalDescription(resposta);
-        await this.#porta.signal({ peerKey: par, ticketId: p.ticketId, sdp: JSON.stringify(resposta) });
+        const crua = JSON.stringify(resposta);
+        if (origem !== null) p.ofertaRespondida = { origem, resposta: crua };
+        await this.#porta.signal({ peerKey: par, ticketId: p.ticketId, sdp: crua });
         log(`par ${par.slice(0, 8)} · resposta enviada`);
         // A oferta pode ser a REPETIÇÃO de uma que se perdeu (§17.4, `REPETIR_OFERTA_MS`).
         // Nesse caso os candidatos que este lado já coletou saíram junto com a resposta
-        // anterior e foram descartados com ela; `onicecandidate` não os repete.
-        await this.#reenviarCandidatosLocais(par, p);
+        // anterior e foram descartados com ela; `onicecandidate` não os repete. Os que já
+        // estão DENTRO desta resposta não saem de novo (ver `#reenviarCandidatosLocais`).
+        await this.#reenviarCandidatosLocais(par, p, resposta.sdp);
       }
       return;
     }
@@ -1377,20 +1503,22 @@ export class MalhaDeVoz {
     this.#videoLocal = { track, stream };
     log(`câmera ligada · m-line 1 de ${this.#pares.size} par(es)`);
     /*
-     * §17.2 (emenda de 2026-09-03) — **sem renegociação nenhuma**. O m-line 1 já foi
-     * negociado quando a conexão nasceu; ligar a câmera é trocar a trilha dentro dele.
+     * §17.2 (emenda de 2026-09-03) — **numa comunidade, sem renegociação nenhuma**. O m-line 1
+     * já foi negociado quando a conexão nasceu; ligar a câmera é trocar a trilha dentro dele.
      *
      * Antes disto, ligar a câmera custava um round-trip de SDP **por par** da malha, e a
      * guarda contra o segundo m-line dependia de nenhuma renegociação correr no meio da
-     * varredura. As duas coisas somem.
+     * varredura. As duas coisas somem. Numa conversa direta sobra UMA renegociação, a que
+     * leva a presença na direção do m-line (emenda de 2026-12-07, `#sincronizarDirecoes`).
      */
     await Promise.all(
-      [...this.#pares.values()].map((par) =>
-        par.tx?.camera.sender.replaceTrack(track).catch((e) => {
+      [...this.#pares].map(async ([parHex, par]) => {
+        await par.tx?.camera.sender.replaceTrack(track).catch((e) => {
           // Par que já caiu não tem trilha a trocar; a reconstrução de ICE cobre o resto.
           log("replaceTrack de câmera falhou para um par", e);
-        }),
-      ),
+        });
+        await this.#sincronizarDirecoes(parHex, par);
+      }),
     );
   }
 
@@ -1402,14 +1530,16 @@ export class MalhaDeVoz {
   async removerVideoLocal(): Promise<void> {
     this.#videoLocal = null;
     /*
-     * `replaceTrack(null)` **não** derruba o m-line: ele fica negociado e vazio, e a trilha
-     * do outro lado vai a `muted`. Essa é a metade que torna o desligamento observável — com
-     * `removeTrack` o que sobrava era ausência, e ausência não dispara evento nenhum.
+     * `replaceTrack(null)` **não** derruba o m-line: ele fica negociado e vazio. Mas ele
+     * também não avisa o outro lado — a trilha de lá não vai a `muted` (§17.2, emenda de
+     * 2026-12-07). Numa comunidade quem avisa é o `cameraOn` do roster; numa conversa direta,
+     * a direção que `#sincronizarDirecoes` põe no m-line.
      */
     await Promise.all(
-      [...this.#pares.values()].map((par) =>
-        par.tx?.camera.sender.replaceTrack(null).catch(() => undefined),
-      ),
+      [...this.#pares].map(async ([parHex, par]) => {
+        await par.tx?.camera.sender.replaceTrack(null).catch(() => undefined);
+        await this.#sincronizarDirecoes(parHex, par);
+      }),
     );
     log("câmera desligada · m-line 1 esvaziado em todos os pares");
   }
@@ -1424,8 +1554,9 @@ export class MalhaDeVoz {
    * pertence. Duas conexões pelo mesmo canal fariam a oferta de uma cair na outra.
    * Reaproveitar é o que mantém a estrela de §17.5 dentro do contrato que existe.
    *
-   * Como só o apresentador adiciona trilha, só ele renegocia: não há glare a resolver aqui,
-   * ao contrário da oferta inicial (`souOIniciador`).
+   * Numa comunidade a tela entra sem renegociar (o m-line 2 já existe). Numa conversa direta
+   * começar e parar renegociam uma vez, para levar a presença na direção do m-line; se o outro
+   * lado renegociar no mesmo instante, o desempate é o de `aplicarSinal`.
    */
   async enviarTrilha(parHex: string, track: MediaStreamTrack, stream: MediaStream): Promise<EnvioDeTrilha | null> {
     const par = this.#pares.get(parHex.toLowerCase());
@@ -1474,8 +1605,9 @@ export class MalhaDeVoz {
     void stream;
     // Contadores da leitura anterior, para medir o intervalo em vez do acumulado.
     let anterior = { perdidos: 0, enviados: 0 };
-    log(`par ${parHex.slice(0, 8)} · tela (${track.kind}) no m-line reservado — sem renegociar`);
+    log(`par ${parHex.slice(0, 8)} · tela (${track.kind}) no m-line reservado`);
     await sender.replaceTrack(track);
+    await this.#sincronizarDirecoes(parHex, par);
     return {
       definirBitrateKbps: async (kbps) => {
         const params = sender.getParameters();
@@ -1501,9 +1633,11 @@ export class MalhaDeVoz {
         return { rttMs: bruto.rttMs, lossPct };
       },
       encerrar: async () => {
-        // Esvaziar, não remover: o m-line fica negociado e a trilha do espectador vai a
-        // `muted`, que é como ele fica sabendo que a transmissão acabou.
+        // Esvaziar, não remover: o m-line fica negociado. Quem assiste NÃO fica sabendo por
+        // aqui — o `replaceTrack(null)` não produz `mute` (§17.2, emenda de 2026-12-07). Numa
+        // comunidade quem avisa é o `share.stopped` do host; numa conversa direta, a direção.
         await sender.replaceTrack(null).catch(() => undefined);
+        await this.#sincronizarDirecoes(parHex, par);
       },
     };
   }
@@ -1514,11 +1648,22 @@ export class MalhaDeVoz {
    * A tela não entra aqui porque ela é **por par** (§17.5, e §31.15 numa dupla): quem decide
    * a quem mandá-la é `enviarTrilha`, contra a audiência que o host autorizou.
    */
+  /**
+   * Põe as trilhas locais nos m-lines adotados — **só as que mudaram** (correção de
+   * 2026-12-07). Isto roda depois de TODO `setRemoteDescription`, e repor no sender a
+   * trilha que já está nele derruba o renderer inteiro quando a descrição veio depois de um
+   * `rollback` (oferta cruzada): `FATAL webrtc_video_engine.cc — Check failed: source ==
+   * nullptr`. Medido no Electron deste produto: com a câmera ligada, a queda vem na primeira
+   * colisão; sem repor a mesma trilha, 120 colisões seguidas sem queda. Na comunidade a
+   * colisão com câmera era rara; numa conversa direta, ligar a câmera junto com o outro lado
+   * é exatamente ela.
+   */
   async #aplicarTrilhasLocais(tx: MLines): Promise<void> {
     const voz = this.#trilhaDeSaida();
+    const camera = this.#videoLocal?.track ?? null;
     await Promise.all([
-      voz === null ? null : tx.voz.sender.replaceTrack(voz),
-      tx.camera.sender.replaceTrack(this.#videoLocal?.track ?? null),
+      voz === null || tx.voz.sender.track === voz ? null : tx.voz.sender.replaceTrack(voz),
+      tx.camera.sender.track === camera ? null : tx.camera.sender.replaceTrack(camera),
     ]).catch((e) => log("replaceTrack inicial falhou", e));
   }
 
@@ -1554,9 +1699,13 @@ export class MalhaDeVoz {
      * saía dizendo "só recebo", e este lado nunca transmitia, com tudo o mais parecendo são.
      * É a segunda metade do mesmo defeito de `MLines`, e o `smoke:voz` mediu as duas.
      */
-    for (const t of [voz, camera, tela, telaAudio]) {
+    for (const t of [voz, telaAudio]) {
       if (t.direction !== "sendrecv") t.direction = "sendrecv";
     }
+    // Os dois de vídeo seguem a mesma regra de quem oferta: `sendrecv`, ou — sem roster
+    // (§31.15) — a direção que diz se há trilha (emenda de 2026-12-07).
+    camera.direction = this.#direcaoDoVideo("camera", tela);
+    tela.direction = this.#direcaoDoVideo("tela", tela);
     par.tx = tx;
     await this.#aplicarTrilhasLocais(tx);
     par.resolverProntas?.();
@@ -1597,6 +1746,46 @@ export class MalhaDeVoz {
   }
 
   /**
+   * §17.2 (emenda de 2026-12-07, B42) — a direção que um m-line de VÍDEO deve ter.
+   *
+   * Numa comunidade é sempre `sendrecv`, como sempre foi: ligar e desligar não renegocia, e
+   * quem diz que a imagem parou é o host (`cameraOn`, `share.stopped`). Sem roster, a direção
+   * é a presença: `sendrecv` com trilha, `recvonly` sem — e o `mute` que o outro lado recebe
+   * quando ela muda é a única evidência que ele tem.
+   *
+   * A câmera lê `#videoLocal`, que é a intenção (ela vale antes de a trilha entrar num par que
+   * acabou de nascer); a tela lê o sender, porque ela é por par (`enviarTrilha`).
+   */
+  #direcaoDoVideo(slot: OrigemDaTrilha, tela: RTCRtpTransceiver): RTCRtpTransceiverDirection {
+    if (!this.#presencaPelaDirecao) return "sendrecv";
+    const comTrilha = slot === "camera" ? this.#videoLocal !== null : tela.sender.track !== null;
+    return comTrilha ? "sendrecv" : "recvonly";
+  }
+
+  /**
+   * Põe os m-lines de vídeo daquele par na direção da regra e renegocia se algum mudou. Fora
+   * de uma conversa direta não muda nada, e não renegocia nada.
+   *
+   * Os dois lados podem mudar ao mesmo tempo (as duas câmeras ligando juntas): as ofertas se
+   * cruzam, e o desempate é o de `aplicarSinal` — o iniciador ignora, o outro faz `rollback`,
+   * responde e reoferta. `#adotarMLines` reaplica a regra a cada descrição remota, então a
+   * direção que o `rollback` desfez volta na reoferta.
+   */
+  async #sincronizarDirecoes(parHex: string, par: Par): Promise<void> {
+    if (!this.#presencaPelaDirecao || par.tx === null) return;
+    let mudou = false;
+    for (const slot of ["camera", "tela"] as const) {
+      const quer = this.#direcaoDoVideo(slot, par.tx.tela);
+      if (par.tx[slot].direction === quer) continue;
+      par.tx[slot].direction = quer;
+      mudou = true;
+    }
+    if (!mudou) return;
+    log(`par ${parHex.slice(0, 8)} · presença de vídeo mudou (câmera ${par.tx.camera.direction}, tela ${par.tx.tela.direction}) — renegociando`);
+    await this.#renegociar(parHex, par);
+  }
+
+  /**
    * Oferta de renegociação para um par já conectado. Fora de `stable` a negociação anterior
    * ainda não assentou e ofertar por cima a quebraria — a trilha entra na próxima.
    */
@@ -1626,6 +1815,7 @@ export class MalhaDeVoz {
     this.#desarmarPrazo();
     this.#desarmarRetentativa();
     this.#desarmarVigiaDeVideo();
+    this.#sinaisDaEntrada = [];
     this.#tiposDeCandidato.clear();
     this.#familiasDeCandidato.clear();
     this.#prazoEsticado = false;
@@ -1679,16 +1869,23 @@ export class MalhaDeVoz {
      * é `replaceTrack` — sem SDP, sem renegociação e sem a classe de defeito do m-line
      * duplicado que a guarda de `senderDeVideo` existia para evitar.
      *
-     * `sendrecv` nos quatro, mesmo vazios: é o que faz o outro lado alocar o receptor e nos
-     * entregar uma trilha **muda**, que é a forma observável de "ele não está mandando isto".
+     * `sendrecv` nos quatro, mesmo vazios: é o que faz o outro lado alocar o receptor desde a
+     * primeira negociação. Vazio **não** é observável do outro lado — o `replaceTrack(null)`
+     * não produz `mute` —, e por isso, sem roster, câmera e tela nascem `recvonly` até haver
+     * trilha (emenda de 2026-12-07).
      *
      * Quem **responde** não cria nada aqui — ver `MLines`. Ele adota os m-lines da oferta.
      */
+    // Sem roster (§31.15, emenda de 2026-12-07), câmera e tela nascem na direção que diz se
+    // há trilha; a tela nunca há numa conexão que acabou de nascer.
+    const semRoster = this.#presencaPelaDirecao;
     const tx: MLines | null = iniciar
       ? {
           voz: pc.addTransceiver("audio", { direction: "sendrecv" }),
-          camera: pc.addTransceiver("video", { direction: "sendrecv" }),
-          tela: pc.addTransceiver("video", { direction: "sendrecv" }),
+          camera: pc.addTransceiver("video", {
+            direction: semRoster && this.#videoLocal === null ? "recvonly" : "sendrecv",
+          }),
+          tela: pc.addTransceiver("video", { direction: semRoster ? "recvonly" : "sendrecv" }),
           telaAudio: pc.addTransceiver("audio", { direction: "sendrecv" }),
         }
       : null;
@@ -1717,6 +1914,9 @@ export class MalhaDeVoz {
       pc,
       ticketId: this.#autorizados.get(parHex) ?? "",
       renegociacaoPendente: false,
+      ofertaEnviadaEm: null,
+      respostaAplicada: null,
+      ofertaRespondida: null,
       tx,
       prontas,
       resolverProntas,
@@ -1851,15 +2051,21 @@ export class MalhaDeVoz {
     return par;
   }
 
-  async #ofertar(parHex: string, par: Par): Promise<void> {
+  /** Oferta e envia. Devolve a SDP que saiu — `undefined` se não saiu nada. */
+  async #ofertar(parHex: string, par: Par): Promise<string | undefined> {
     try {
       const oferta = await par.pc.createOffer();
       await par.pc.setLocalDescription(oferta);
+      par.ofertaEnviadaEm = Date.now();
       await this.#porta.signal({ peerKey: parHex, ticketId: par.ticketId, sdp: JSON.stringify(oferta) });
       log(`par ${parHex.slice(0, 8)} · oferta enviada`);
+      // Toda oferta, inicial ou de renegociação, fica sob a repetição até ser respondida.
+      this.#armarRetentativa();
+      return oferta.sdp;
     } catch (e) {
       log(`par ${parHex.slice(0, 8)} · oferta FALHOU — ${codigoDe(e)}`, e);
       this.#eventos.aoMudarPar(parHex, "failed");
+      return undefined;
     }
   }
 
@@ -1877,8 +2083,19 @@ export class MalhaDeVoz {
   #tentarNegociacoesParadas(): void {
     let pendentes = 0;
     for (const [parHex, p] of this.#pares) {
+      if (p.pc.remoteDescription !== null) {
+        // **Renegociação sem resposta** (emenda de 2026-12-07, §17.2). Aqui qualquer lado
+        // pode ser quem ofertou — a renegociação não tem dono —, e só se repete a oferta que
+        // já esperou um intervalo inteiro: o relógio é da chamada, e a volta dele pode cair
+        // logo depois de a oferta sair.
+        if (p.pc.signalingState !== "have-local-offer") continue;
+        pendentes++;
+        if (p.ofertaEnviadaEm !== null && Date.now() - p.ofertaEnviadaEm < REPETIR_OFERTA_MS) continue;
+        log(`par ${parHex.slice(0, 8)} · renegociação sem resposta — repetindo a oferta`);
+        void this.#repetirOferta(parHex, p);
+        continue;
+      }
       if (!souOIniciador(this.#euHex, parHex)) continue;
-      if (p.pc.remoteDescription !== null) continue; // já respondeu: nada a refazer
       const estado = p.pc.connectionState;
       if (estado === "connected" || estado === "closed" || estado === "failed") continue;
       // Sem ticket ainda não se oferta (§17.4 passo 4) — mas ainda é pendência: é ESTE lado
@@ -1887,20 +2104,62 @@ export class MalhaDeVoz {
       pendentes++;
       if (!this.#autorizados.has(parHex)) continue;
       log(`par ${parHex.slice(0, 8)} · sem resposta — repetindo a oferta`);
-      void this.#ofertar(parHex, p).then(() => this.#reenviarCandidatosLocais(parHex, p));
+      // A oferta que já saiu é a que se repete, com o mesmo `o=`: uma oferta NOVA teria
+      // resposta nova, e a resposta da primeira, chegando atrasada, seria aplicada à
+      // segunda. Só se cria oferta quando ainda não há nenhuma (o ticket chegou agora).
+      if (p.pc.signalingState === "have-local-offer") void this.#repetirOferta(parHex, p);
+      else void this.#ofertar(parHex, p).then((sdp) => this.#reenviarCandidatosLocais(parHex, p, sdp));
     }
     // Nada mais a repetir: o relógio para até uma negociação nova precisar dele.
     if (pendentes === 0) this.#desarmarRetentativa();
   }
 
   /**
+   * Reenvia a oferta pendente tal como está — a `localDescription`, que já traz os
+   * candidatos coletados desde então — e os candidatos que ela não leva.
+   */
+  async #repetirOferta(parHex: string, par: Par): Promise<void> {
+    const oferta = par.pc.localDescription;
+    if (oferta === null || oferta.type !== "offer") return;
+    par.ofertaEnviadaEm = Date.now();
+    try {
+      await this.#porta.signal({
+        peerKey: parHex,
+        ticketId: par.ticketId,
+        sdp: JSON.stringify({ type: oferta.type, sdp: oferta.sdp }),
+      });
+    } catch (e) {
+      log(`par ${parHex.slice(0, 8)} · oferta repetida RECUSADA — ${codigoDe(e)}`);
+      return;
+    }
+    log(`par ${parHex.slice(0, 8)} · oferta repetida`);
+    await this.#reenviarCandidatosLocais(parHex, par, oferta.sdp);
+  }
+
+  /**
    * Reenvia os candidatos já coletados. Repetido é inofensivo — o outro lado descarta o que
    * já conhece —, e ausente é fatal: sem endereço não há par para o ICE testar.
+   *
+   * **Menos os que já foram na SDP** (emenda de 2026-12-07, §17.2). Uma descrição criada
+   * depois da coleta traz os candidatos dentro dela, como `a=candidate` — medido no Electron
+   * deste produto. Reenviá-los um a um era o mesmo dado de novo, um quadro por candidato, a
+   * cada resposta: numa conversa direta, sete quadros por câmera ligada em vez de dois, todos
+   * contra o bucket de §31.18. A comparação é pela identidade do candidato, não pelo texto:
+   * a linha da SDP omite o `ufrag` que o `onicecandidate` traz (também medido).
    */
-  async #reenviarCandidatosLocais(parHex: string, par: Par): Promise<void> {
-    if (par.candidatosLocais.length === 0) return;
-    log(`par ${parHex.slice(0, 8)} · reenviando ${par.candidatosLocais.length} candidato(s)`);
-    for (const c of par.candidatosLocais) {
+  async #reenviarCandidatosLocais(parHex: string, par: Par, sdpEnviada?: string): Promise<void> {
+    const naSdp = new Set(
+      (sdpEnviada ?? "")
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("a=candidate:"))
+        .map((l) => identidadeDoCandidato(l.slice(2))),
+    );
+    const faltam = par.candidatosLocais.filter(
+      (c) => typeof c.candidate !== "string" || !naSdp.has(identidadeDoCandidato(c.candidate)),
+    );
+    if (faltam.length === 0) return;
+    log(`par ${parHex.slice(0, 8)} · reenviando ${faltam.length} candidato(s)`);
+    for (const c of faltam) {
       await this.#porta
         .signal({ peerKey: parHex, ticketId: par.ticketId, ice: JSON.stringify(c) })
         .catch((e) => {
@@ -2092,15 +2351,19 @@ export class MalhaDeVoz {
     if (this.#faseDoIce === 2) return;
     this.#faseDoIce = 2;
     const todos = [...this.#todosOsServidores];
-    this.#config = { iceServers: todos };
+    this.#config = configuracaoDaConexao(todos);
     log(
       `ICE fase 2 — o STUN do host não respondeu em ${PRAZO_DA_FASE_UM_MS / 1000}s; ` +
         `admitindo ${todos.length - (separarPorOrigem(this.#todosOsServidores).doHost.length)} de terceiro (§17.2: eles veem seu IP)`,
     );
     for (const [parHex, par] of this.#pares) {
       try {
-        par.pc.setConfiguration({ iceServers: todos });
+        par.pc.setConfiguration(configuracaoDaConexao(todos));
         par.pc.restartIce();
+        // A geração anterior de candidatos morreu com o `restartIce`: a oferta nova leva
+        // credenciais novas, e reenviar os velhos numa repetição só gastaria quadros do
+        // canal — numa conversa direta, os do bucket de §31.18.
+        par.candidatosLocais = [];
       } catch (e) {
         log(`par ${parHex.slice(0, 8)} · escalada de ICE falhou — ${codigoDe(e)}`);
         continue;
@@ -2179,6 +2442,8 @@ export class MalhaDeVoz {
       log(`par ${parHex.slice(0, 8)} · restartIce falhou`, e);
       return;
     }
+    // Os candidatos da geração anterior não servem à negociação nova (ver `#escalarParaFaseDois`).
+    par.candidatosLocais = [];
     /*
      * **Quem detectou a queda renegocia, iniciador ou não** (correção de 2026-09-05).
      *

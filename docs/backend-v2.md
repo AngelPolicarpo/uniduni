@@ -5098,7 +5098,9 @@ um**. Fica fixado:
 Toda `RTCPeerConnection` da malha nasce com **exatamente estes quatro** transceivers, criados
 nesta ordem, em `sendrecv`, **antes da primeira oferta** e independentemente do que haja para
 enviar. Ligar a câmera, começar a transmitir ou parar qualquer das duas é `replaceTrack()` no
-transceiver reservado — **nunca** `addTrack`/`removeTrack`.
+transceiver reservado — **nunca** `addTrack`/`removeTrack`. **Redação de 2026-12-07 (B42):**
+numa conversa direta, o 1 e o 2 nascem `recvonly` enquanto não há trilha, e a direção
+acompanha a trilha — emenda de 2026-12-07 abaixo.
 
 Cinco consequências, e nenhuma delas é de tela:
 
@@ -5112,11 +5114,15 @@ Cinco consequências, e nenhuma delas é de tela:
 3. **Ligar e desligar câmera ou tela deixa de custar renegociação.** Hoje cada liga/desliga é
    um round-trip de SDP **por par** da malha; com o m-line já negociado, `replaceTrack` não
    toca na SDP. Some junto a classe inteira de defeito do m-line duplicado que a guarda de
-   `senderDeVideo` existia para evitar.
-4. **A ausência de trilha passa a ser observável.** `replaceTrack(null)` deixa a trilha do
+   `senderDeVideo` existia para evitar. **Redação de 2026-12-07 (B42):** vale para a
+   comunidade. Numa conversa direta, ligar e desligar custa uma renegociação, de um par só —
+   emenda de 2026-12-07 abaixo.
+4. ~~**A ausência de trilha passa a ser observável.** `replaceTrack(null)` deixa a trilha do
    outro lado em `muted` em vez de a fazer sumir: "o par desligou a câmera" vira um evento do
    WebRTC, medido localmente, sem depender de roster nem de notificação. É o que torna a tela
-   possível numa conversa direta (§31.15).
+   possível numa conversa direta (§31.15).~~ **Redação de 2026-12-07 (B42):** falso.
+   `replaceTrack(null)` não produz `mute` (medido). A ausência só é observável numa conversa
+   direta, e pela direção do m-line — emenda de 2026-12-07 abaixo.
 5. **A autorização não muda.** Numa comunidade a tela continua indo só a quem o host listou
    (§17.4, §17.5): o que muda é que o apresentador põe a trilha no transceiver reservado
    **daquela** conexão e deixa as outras em `null`. Reservar o m-line não é conceder audiência.
@@ -5124,7 +5130,8 @@ Cinco consequências, e nenhuma delas é de tela:
 **O custo, declarado:** toda conexão negocia quatro m-lines, inclusive numa chamada só de voz.
 São quatro seções de SDP sobre o mesmo transporte BUNDLE — não são quatro portas, quatro
 alocações TURN nem quatro fluxos DTLS. É o preço de tornar determinístico o que era
-adivinhação.
+adivinhação. **Redação de 2026-12-07:** a frase só é verdadeira com
+`bundlePolicy: "max-bundle"`, que passa a ser obrigatória — emenda de 2026-12-07 abaixo.
 
 **Quem cria os quatro é quem OFERTA; quem responde os ADOTA.** Isto não é detalhe de
 implementação, e sim a única forma que funciona: pela regra de associação do WebRTC, um
@@ -5135,7 +5142,8 @@ locais, e quatro que o navegador anexou para a oferta que chegou. Aquele lado co
 **não transmite nada**. Duas consequências obrigatórias para quem responde:
 
 1. Resolver os m-lines pelo `mid` da negociação (0–3) e pôr as trilhas locais **neles**;
-2. Forçar `sendrecv` nos quatro. O transceiver que o `setRemoteDescription` cria nasce
+2. Forçar `sendrecv` nos quatro (numa conversa direta, só a voz e o som da tela — emenda de
+   2026-12-07 abaixo). O transceiver que o `setRemoteDescription` cria nasce
    `recvonly` — ele descreve o que o outro ofereceu, não o que este lado quer — e
    `replaceTrack` põe a trilha no sender **sem mexer na direção**. Sem o passo 2 a resposta
    sai dizendo "só recebo", e o resultado é o mesmo silêncio.
@@ -5148,6 +5156,69 @@ medidos em `smoke:voz` (§98), que é o motivo de ele existir.
 nenhum campo novo entra no IPC-R, nenhuma linha entra nas tabelas fechadas de §16.3 ou §31.8,
 e o discriminador nunca atravessa o núcleo — ele vive na SDP, que §17.2 já manda viajar ponta
 a ponta e que o núcleo já declaradamente não lê.
+
+**Emenda de 2026-12-07 — sem roster, a presença de vídeo vai na direção do m-line; a conexão
+é `max-bundle`; e repor a mesma trilha derruba o renderer (fecha `B42`).**
+
+O item 4 acima prometia que "o par desligou a câmera" seria um evento do WebRTC. **Não é.**
+Medido no Electron deste produto, com duas `RTCPeerConnection` reais: depois de
+`replaceTrack(null)`, os bytes que chegam vão a zero e a trilha do outro lado **não** recebe
+`mute`, nem 12 s depois. Desligar `encodings.active` também não produz `mute`. E os bytes não
+servem de sinal no lugar do evento: uma imagem parada (um canvas estático) chega a 0 B/s
+enquanto continua no ar.
+
+Numa comunidade isso não pesa: "a câmera dele está ligada" é o `cameraOn` do roster, e "a
+tela parou" é `share.stopped`. Numa conversa direta não há roster nem host, e a câmera e a
+tela dependiam só do item 4. O `smoke:voz` mediu o efeito: desligada a câmera ou parada a tela
+de um lado, o outro ficava com o último quadro congelado, sem prazo para sair.
+
+Fica decidido, **só para a conexão de uma conversa direta**:
+
+1. **O m-line 1 (câmera) e o 2 (tela — imagem) dizem pela direção se há trilha:** `sendrecv`
+   com trilha, `recvonly` sem. A conexão nasce com os dois em `recvonly` (a câmera em
+   `sendrecv` se já estiver ligada), e quem responde aplica a mesma regra em vez de forçar
+   `sendrecv` nesses dois. A voz e o som da tela continuam `sendrecv` sempre.
+2. **Ligar ou desligar a câmera ou a tela custa uma renegociação**, além do `replaceTrack`.
+   Medido: a passagem do outro lado a `recvonly` dispara `mute` na trilha recebida na hora, e
+   a volta a `sendrecv` dispara `unmute`. É o evento que o item 4 prometia. Trocar de câmera
+   com ela ligada continua sendo só `replaceTrack`: a presença não mudou.
+3. **O item 3 continua valendo na comunidade.** Lá a presença vem do roster e do host; os
+   quatro nascem `sendrecv`, e ligar ou desligar não renegocia. Numa conversa direta a
+   renegociação é de um par só — o custo que o item 3 evitava era o de N pares.
+4. **As duas pontas ligando juntas é a oferta cruzada**, e o desempate é o que já existe
+   (§17.4, emenda de 2026-09-05): quem iniciaria ignora a cruzada, o outro desfaz a sua,
+   responde e reoferta. Medido no `smoke:voz`, com as duas ligando e desligando juntas.
+
+**Repor no sender a trilha que já está nele derruba o renderer** quando a descrição chega
+depois de um `rollback`: `FATAL webrtc_video_engine.cc — Check failed: source == nullptr`, e a
+janela inteira cai. A adoção dos m-lines (acima, "quem responde os ADOTA") repunha as trilhas
+locais depois de todo `setRemoteDescription`. Medido num harness isolado: com a câmera ligada
+e oferta cruzada, a queda vem na primeira colisão; sem colisão, 40 ciclos sem queda; repondo
+só a trilha que mudou, 120 colisões seguidas sem queda. Fica: a adoção só chama
+`replaceTrack` quando a trilha muda. Na comunidade a colisão com câmera ligada já era
+possível (renegociação de ICE), só que rara; numa conversa direta, a regra acima a torna o
+caso comum.
+
+**Toda conexão nasce com `bundlePolicy: "max-bundle"`**, na comunidade e na conversa direta.
+"O custo, declarado" diz que os quatro m-lines não são quatro portas nem quatro alocações
+TURN. Com a política padrão do navegador (`balanced`) eram, até a resposta confirmar o
+BUNDLE: medido, 40 candidatos em quatro `mid` contra 10 num só. Numa conversa direta isso
+derrubava a renegociação da regra acima: cada candidato é um quadro do `p2p-dm/1`, e o bucket
+do par aceito (§31.18, 40 quadros em 10 s) descartava em silêncio a oferta que vinha depois
+deles. A política vai também em todo `setConfiguration`: trocá-la numa conexão viva é
+`InvalidModificationError` (medido), e omiti-la é pedir a padrão.
+
+O bucket de §31.18 **não muda**. Medido depois das correções (com a de §17.4 da mesma data): a
+abertura da chamada numa conversa direta gasta 15 quadros num sentido e 28 no outro, entre
+descrições e candidatos, e cada liga ou desliga gasta uma oferta e uma resposta.
+
+Nada atravessa o núcleo: nenhum comando, nenhuma notificação, nenhuma linha nas tabelas
+fechadas de §16.3 ou §31.8. A direção vive na SDP.
+
+**Não medido:** duas máquinas reais — as duas pontas do `smoke:voz` são dois núcleos e duas
+janelas na mesma máquina, com a câmera falsa do Chromium —, e o custo de várias câmeras
+ligadas na mesma malha de comunidade (CPU de codificação e decodificação, banda). Esse custo
+é de máquina, não de protocolo (§90), e a UI não anuncia número nenhum para ele.
 
 **Emenda de 2026-09-06 — o ciclo de vida da mídia LOCAL, que nenhuma seção declarava.**
 
@@ -5828,6 +5899,40 @@ Do lado que recusa, a recusa continua fechada — o quadro morre no núcleo —,
 **sintoma nomeado**: sinalização sem ticket válido para um par da sessão corrente puxa a
 renovação de ticket na hora (com piso de tempo, porque o gatilho vem da rede), para que a
 repetição seguinte encontre autorização em vez do mesmo silêncio.
+
+**Emenda de 2026-12-07 — a repetição cobre a renegociação, repete a MESMA oferta, e as
+respostas em dobro são reconhecidas.** A repetição acima cobria só a oferta inicial ("para na
+primeira descrição remota que chegar"). Uma oferta de **renegociação** que se perdesse —
+quadro descartado pelo bucket de §31.18, canal que caiu — deixava quem a mandou em
+`have-local-offer` para sempre: dali em diante toda mudança de câmera ou tela daquele par
+ficava represada, ou era ignorada como oferta cruzada. Foi o que o `smoke:voz` mediu numa
+conversa direta (§17.2, emenda de 2026-12-07). Fica:
+
+1. **Toda oferta sem resposta é repetida**, inicial ou de renegociação, por quem a mandou,
+   depois de `REPETIR_OFERTA_MS` sem resposta. Na renegociação qualquer lado pode ser quem
+   ofertou: ela não tem dono.
+2. **Repete-se a mesma oferta**, não uma nova: a descrição local que já saiu, que o navegador
+   completa com os candidatos coletados desde então. Uma oferta nova teria resposta nova, e
+   a resposta da primeira, chegando atrasada, seria aplicada à segunda.
+3. **Quem responde reconhece a repetição** pela linha `o=` da SDP — o navegador a incrementa a
+   cada descrição nova e a conserva na mesma descrição reenviada (medido) — e reenvia a
+   **mesma** resposta, sem negociar de novo.
+4. **Quem ofertou ignora a resposta que não responde nada**: a que chega fora de
+   `have-local-offer` (aplicá-la em `stable` é `InvalidStateError`, medido) e a que tem o
+   `o=` da resposta já aplicada.
+5. **Os candidatos que já vão dentro da SDP não são reenviados um a um.** A comparação é pela
+   identidade do candidato (os oito primeiros campos), porque a linha da SDP omite o `ufrag`
+   que o `onicecandidate` traz (medido). E `restartIce` esvazia a lista dos já coletados: os
+   da geração anterior não servem à negociação nova, e reenviá-los só gastava quadros — eram
+   44, depois 96, numa conversa direta.
+6. **O sinal que chega no meio da entrada espera por ela.** Entre o `join` aceito, que já
+   autoriza o par, e a abertura das conexões do roster, a entrada espera o microfone. Uma
+   oferta que chegasse nesse intervalo abria uma conexão sem microfone, e o roster a fechava
+   em seguida com a oferta dentro — medido no `smoke:voz`: uma conexão a mais e três segundos
+   de chamada perdidos até a repetição. Agora o sinal fica numa fila e é aplicado na ordem em
+   que chegou, assim que as conexões existem.
+
+Nada disso é campo novo no fio.
 
 **Isso é o que faz ban alcançar mídia** (`T-32`): em v1 a sessão direta sobrevivia ao ban
 indefinidamente; em v2 ela morre por revogação ativa e, no pior caso, por expiração de
@@ -9390,7 +9495,7 @@ sempre no sentido de **remover** mecanismo:
 | **Roster, ocupação e fila** (§17.6, §16.4) | **Não existem.** Numa chamada de duas pessoas o roster é a própria conversa. O estado "o outro está na chamada" é uma notificação efêmera em `p2p-dm/1`, com a mesma disciplina at-most-once de §16.3 regra 1 |
 | **Revogação por moderação** (§17.4) | **Não existe** — não há moderação. O que encerra a sessão é sair, cair, ou bloquear |
 | **Relay voluntário** (§17.7) | **Não existe**, ~~Ele pressupõe uma comunidade com terceiros; numa dupla não há terceiro. Consequência: **L-11 morde mais forte numa DM** — sem nenhum dos dois lados alcançável, não há voz, e não há voluntário a quem recorrer. Declarado em **L-29**~~ e desde 2026-12-06 não faz falta: o relay de cada lado passa pela conexão que a conversa já tem (§17.3). **L-29** foi retirada |
-| **A estrela de tela** (§17.5) — **linha acrescentada em 2026-09-03** | **É a malha de dois.** Uma estrela com um espectador é a conexão que já existe. Somem a sessão, o `sessionId`, o ticket, o `share.join`, o roster de espectadores, o `E_ALREADY_SHARING` do host e o laço de saúde inteiro; sobra `replaceTrack` no m-line 2 de §17.2. Ver abaixo |
+| **A estrela de tela** (§17.5) — **linha acrescentada em 2026-09-03** | **É a malha de dois.** Uma estrela com um espectador é a conexão que já existe. Somem a sessão, o `sessionId`, o ticket, o `share.join`, o roster de espectadores, o `E_ALREADY_SHARING` do host e o laço de saúde inteiro; sobra `replaceTrack` no m-line 2 de §17.2 — e, desde a emenda de 2026-12-07 de §17.2, a direção dele. Ver abaixo |
 
 **Onde cada linha desta tabela vira superfície (emenda de 2026-09-02).** A tabela diz o que
 some; o que **fica** precisava de nome, e os nomes são derivação das tabelas vizinhas, não
@@ -9432,6 +9537,8 @@ autorização, e a lacuna foi registrada como **B68** em §112. Fica decidido:
 **A câmera é derivação, e já era.** "Vale §17.2 sem alteração" e §17.2 põe voz e câmera na
 mesma malha, na mesma `RTCPeerConnection`. Numa DM a malha existe desde a chamada; a câmera é
 `replaceTrack` no m-line 1 e um botão. Implementada em §112, sem tocar no núcleo.
+**Redação de 2026-12-07 (B42):** e a direção do m-line 1, com uma renegociação (§17.2, emenda
+de 2026-12-07).
 
 **A tela existe numa conversa direta, e é a malha de dois.** A estrela de §17.5 é uma
 topologia — "o apresentador mantém uma `RTCPeerConnection` por espectador" — e com **um**
@@ -9440,7 +9547,7 @@ sai por uma linha já declarada nesta tabela:
 
 | Peça de §17.5 | Numa conversa direta |
 |---|---|
-| `share.start`, `shareStart`, `share.started` | **Não existem.** Não há host que registre sessão nem que anuncie. Transmitir é pôr a trilha no m-line 2 da conexão que existe |
+| `share.start`, `shareStart`, `share.started` | **Não existem.** Não há host que registre sessão nem que anuncie. Transmitir é pôr a trilha no m-line 2 da conexão que existe e passá-lo a `sendrecv` (§17.2, emenda de 2026-12-07) |
 | `sessionId` | **Não existe.** O escopo é a conversa, como em `dm.callJoin` — e não há segunda transmissão a distinguir |
 | `share.join`, ticket, `share.viewersChanged` | **Não existem.** Há um espectador só, e o canal `p2p-dm/1` autenticado por Noise já o autorizou. É a mesma linha do ticket de §17.4 |
 | `E_ALREADY_SHARING` | **Local.** Um m-line de tela por conexão; não há registro de host a trancar |
@@ -9464,6 +9571,11 @@ tabela fechada de §31.8 não ganha linha: a tela de uma DM não atravessa o nú
 nenhum. O que a torna implementável é a emenda de 2026-09-03 de §17.2 — com o m-line fixo, a
 tela e a câmera são distinguíveis na chegada sem `share.join`, que é exatamente o que **B41**
 tornava impossível numa dupla. Sem aquela emenda esta aqui não se sustenta.
+**Redação de 2026-12-07 (B42):** a emenda de 2026-09-03 distinguia câmera de tela na chegada,
+mas não dizia que elas pararam: o item 4 dela era falso, e numa conversa direta desligar a
+câmera ou parar a tela deixava o último quadro congelado do outro lado. Quem completa a
+câmera e a tela de uma DM é a emenda de 2026-12-07 de §17.2 — a presença vai na direção do
+m-line. Continua sem comando e sem notificação novos.
 
 ### 31.16 IPC-R
 

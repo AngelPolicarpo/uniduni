@@ -117,9 +117,11 @@ function pararAudio(): void {
  * conseguido — que numa dupla não existe. Com o m-line 2 reservado, a distinção é posicional
  * e não depende de host nenhum, que é exatamente o que faltava a §31.15.
  *
- * O par desligando qualquer uma das duas chega como `aoSumirVideo`: `replaceTrack(null)` do
- * outro lado deixa a trilha `muted`, e é essa a única evidência disponível — §31.15 remove o
- * roster, e a tabela fechada de §31.8 não declara câmera nem tela.
+ * O par desligando qualquer uma das duas chega como `aoSumirVideo`, e é essa a única
+ * evidência disponível — §31.15 remove o roster, e a tabela fechada de §31.8 não declara câmera
+ * nem tela. **Ela só chega por causa de `presencaPelaDirecao`** (§17.2, emenda de 2026-12-07):
+ * o `replaceTrack(null)` sozinho não produz `mute`, e sem a direção o painel ficava com a
+ * imagem do outro congelada até o fim da chamada (medido em `smoke:voz`).
  */
 function videoDoParChegou(peerHex: string, stream: MediaStream, origem: OrigemDaTrilha): void {
   if (origem === "tela") {
@@ -161,6 +163,9 @@ const malha = new MalhaDeVoz(
         // §31.15 — o ticket de §17.4 **não existe**; a `remotePublicKey` é a autorização.
         tickets: [],
         autorizacaoPorTransporte: true,
+        // §17.2 (emenda de 2026-12-07) — sem roster, câmera e tela dizem pela direção do
+        // m-line que pararam. É o que faz `aoSumirVideo` existir aqui.
+        presencaPelaDirecao: true,
       };
     },
     leave: () => (corrente === null ? Promise.resolve({}) : api.dmCallLeave(corrente.conversationId)),
