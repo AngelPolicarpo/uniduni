@@ -7,6 +7,7 @@
  * (`scripts/smoke-captura.mjs`) precisa exercitar contra o código de verdade, e não contra
  * uma cópia que pode divergir sem ninguém notar.
  */
+import { execFile } from 'node:child_process';
 
 export type TipoDeFonte = 'screen' | 'window';
 
@@ -26,11 +27,15 @@ export interface FonteCapturavel {
  * ninguém escolheu — o defeito de origem, só que mais tarde.
  */
 /**
- * O tipo REAL de uma fonte, lido do `id` que o Chromium dá (`screen:0:0`, `window:12345:0`).
+ * O tipo de uma fonte, lido do `id` que o Chromium dá (`screen:0:0`, `window:12345:0`).
  *
- * Existe por causa do Wayland: ali a lista é a escolha da pessoa na caixa do portal, e ela
- * pode não ser do tipo que o renderer declarou. Quem decide o áudio (§17.5: loopback só para
- * tela) precisa perguntar à fonte concedida, não à declaração. `null` é um `id` que não
+ * **Emenda de 2026-12-07 (B32) — o prefixo é o tipo da LISTA, não o da escolha.** No
+ * Chromium o tipo do `id` vem da lista que produziu a fonte (`NativeDesktopMediaList`), e o
+ * Electron, quando se pedem tela E janela com o capturador do PipeWire, monta **uma lista só,
+ * do tipo janela** ("treating both as window capture"). Medido pelo `smoke:portal` contra o
+ * portal real: a pessoa apontou a tela inteira e a fonte voltou `window:1:0:s`. Por isso o
+ * main pede ao portal só o tipo declarado (ver `atenderPedidoDeCaptura`) — aí lista e escolha
+ * coincidem por construção, e esta leitura fica como segunda tranca. `null` é um `id` que não
  * segue a convenção — o chamador cai no tipo declarado, que é o que se sabia antes.
  */
 export function tipoDaFonte(id: string): TipoDeFonte | null {
@@ -123,25 +128,98 @@ export function seletorDoSistema(
 }
 
 /**
- * O que ESTA plataforma faz com captura — as duas perguntas que o seletor precisa responder
- * antes de desenhar qualquer coisa: se há áudio para oferecer, e de quem é a escolha da
- * fonte. As duas viajam juntas porque são feitas no mesmo instante (a abertura do seletor)
- * e um segundo round-trip por um booleano seria pior.
+ * **O que a caixa do sistema oferece: tela, janela ou as duas?** (emenda de 2026-12-07, B32)
+ *
+ * Desde que o main pede ao portal só o tipo declarado, o tipo é escolhido no seletor do
+ * produto — e ele precisa saber se o sistema tem aquele tipo para dar. Nem todo portal tem:
+ * o `xdg-desktop-portal-wlr` com o sway 1.11 só oferece telas (medido: `AvailableSourceTypes`
+ * = 1). Pedir janela ali faz o portal recusar o `SelectSources`, o `getDisplayMedia` chega ao
+ * renderer como `AbortError` — que é também o que a desistência na caixa produz — e o botão
+ * "Uma janela" não fazia nada, sem dizer por quê.
+ *
+ * A resposta é a propriedade `AvailableSourceTypes` do portal (bit 1 = tela, bit 2 = janela).
+ * Ler uma propriedade não abre caixa nenhuma: é a pergunta sem o pedido. O Electron não fala
+ * D-Bus, então ela vai pelas ferramentas que toda distribuição do v1 traz — `busctl` (systemd)
+ * e, na falta dele, `gdbus` (GLib). `null` é "não se sabe": quem chama não esconde nada que
+ * talvez exista, e o pior desfecho volta a ser o de antes.
  */
-export function suporteDeCaptura(
+export type TipoOferecido = TipoDeFonte;
+
+export type Executar = (cmd: string, args: readonly string[]) => Promise<string>;
+
+/**
+ * O `Executar` do produto: o processo filho, com prazo. A pergunta é feita na abertura do
+ * seletor, e um portal travado não pode segurar a tela — passados 2 s vale "não se sabe".
+ */
+export const executarComPrazo: Executar = (cmd, args) =>
+  new Promise((resolve, reject) => {
+    execFile(cmd, [...args], { timeout: 2_000, encoding: 'utf8' }, (erro, saida) => {
+      if (erro !== null) reject(erro);
+      else resolve(saida);
+    });
+  });
+
+const PORTAL = ['org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop'] as const;
+const SCREENCAST = 'org.freedesktop.portal.ScreenCast';
+
+/** Decodifica o bitmask de `AvailableSourceTypes` (§17.5). Puro, para o smoke alcançar. */
+export function tiposDoBitmask(bits: number): TipoOferecido[] {
+  const tipos: TipoOferecido[] = [];
+  if ((bits & 1) !== 0) tipos.push('screen');
+  if ((bits & 2) !== 0) tipos.push('window');
+  return tipos;
+}
+
+/** O número na saída de `busctl` (`u 3`) ou de `gdbus` (`(<uint32 3>,)`). */
+export function bitmaskDaSaida(saida: string): number | null {
+  const m = /(?:^|[\s<(])u(?:int32)?\s+(\d+)/.exec(saida.trim());
+  return m === null ? null : Number(m[1]);
+}
+
+export async function tiposDoSeletorDoSistema(executar: Executar): Promise<TipoOferecido[] | null> {
+  const tentativas: Array<[string, string[]]> = [
+    ['busctl', ['--user', 'get-property', ...PORTAL, SCREENCAST, 'AvailableSourceTypes']],
+    [
+      'gdbus',
+      ['call', '--session', '--dest', PORTAL[0], '--object-path', PORTAL[1],
+        '--method', 'org.freedesktop.DBus.Properties.Get', SCREENCAST, 'AvailableSourceTypes'],
+    ],
+  ];
+  for (const [cmd, args] of tentativas) {
+    try {
+      const bits = bitmaskDaSaida(await executar(cmd, args));
+      if (bits !== null) return tiposDoBitmask(bits);
+    } catch {
+      // A ferramenta não existe ou o portal não respondeu: a próxima, e depois "não se sabe".
+    }
+  }
+  return null;
+}
+
+/**
+ * O que ESTA plataforma faz com captura — as perguntas que o seletor precisa responder antes
+ * de desenhar qualquer coisa: se há áudio para oferecer, de quem é a escolha da fonte e,
+ * onde ela é do sistema, que tipos ele oferece. Viajam juntas porque são feitas no mesmo
+ * instante (a abertura do seletor) e um round-trip a mais por pergunta seria pior.
+ */
+export async function suporteDeCaptura(
   plataforma: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-): {
+  executar?: Executar,
+): Promise<{
   screen: boolean;
   window: boolean;
   platform: string;
   systemPicker: boolean;
-} {
+  systemSourceTypes: TipoOferecido[] | null;
+}> {
+  const systemPicker = seletorDoSistema(plataforma, env);
   return {
     screen: audioDaCaptura('screen', true, plataforma) !== undefined,
     window: audioDaCaptura('window', true, plataforma) !== undefined,
     platform: plataforma,
-    systemPicker: seletorDoSistema(plataforma, env),
+    systemPicker,
+    systemSourceTypes: systemPicker && executar !== undefined ? await tiposDoSeletorDoSistema(executar) : null,
   };
 }
 
@@ -291,9 +369,15 @@ export function atenderPedidoDeCaptura(
       }
       // **Onde o portal manda, esta é a ÚNICA enumeração.** No Wayland, `getSources` é
       // o próprio pedido de permissão, e a lista que volta é o que a pessoa acabou de
-      // escolher na caixa do sistema — não um catálogo. Pedir os dois tipos é o que
-      // deixa a escolha inteira com ela; filtrar por `tipo` aqui descartaria a janela
-      // que ela apontou só porque a tela abriu em "Tela inteira".
+      // escolher na caixa do sistema — não um catálogo.
+      //
+      // **E pede só o tipo declarado (emenda de 2026-12-07, B32).** Pedia os dois, para
+      // deixar tela-ou-janela inteiro com a caixa, e o Electron responde a esse pedido
+      // com uma lista só, do tipo janela: a tela inteira voltava `window:`, o som caía e
+      // a captura subia muda para toda escolha (medido no `smoke:portal`). Com um tipo
+      // só, a caixa oferece só aquele tipo, e o tipo da fonte é o declarado por
+      // construção. Quem escolhe tela-ou-janela passou a ser o seletor do produto, que
+      // pergunta ao portal o que ele oferece (`tiposDoSeletorDoSistema`).
       //
       // Fora dele nada muda: a lista é relida AGORA e não confiada ao renderer — um
       // `sourceId` é um handle de janela do sistema, e entre escolher e capturar a
@@ -314,9 +398,7 @@ export function atenderPedidoDeCaptura(
         responder('janela-sem-fonte', {});
         return;
       }
-      const fontes = await deps.getSources({
-        types: doSistema ? ['screen', 'window'] : [tipo],
-      });
+      const fontes = await deps.getSources({ types: [tipo] });
       // Com o seletor do sistema não há `sourceId` a casar: a sessão do portal é outra a
       // cada pedido, e o id da anterior nunca estaria nesta lista. `fontes[0]` aqui não
       // é "a primeira que aparecer" — é a única, e é a que a pessoa escolheu.
@@ -335,17 +417,16 @@ export function atenderPedidoDeCaptura(
       /*
        * §17.5 — **o áudio é do tipo CONCEDIDO, não do declarado.**
        *
-       * Onde o portal manda, o tipo que volta é escolha da pessoa na caixa do sistema, e ela
-       * pode ter apontado uma janela depois de o renderer declarar `screen`. Calcular o som
-       * pelo `tipo` declarado dava `loopback` — o som da MÁQUINA — numa captura de janela, que
-       * é exatamente o que §17.5 proíbe ("no Linux ele é concedido para captura de tela, nunca
-       * de janela"; "compartilhar uma janela não é consentir em transmitir tudo o que toca na
-       * máquina"). O tipo efetivo é o que a fonte declara no próprio `id`.
+       * Calcular o som pelo `tipo` declarado daria `loopback` — o som da MÁQUINA — a uma
+       * captura de janela se o sistema entregasse janela onde se declarou tela, que é
+       * exatamente o que §17.5 proíbe ("no Linux ele é concedido para captura de tela, nunca
+       * de janela"). O tipo efetivo é o que a fonte declara no próprio `id`.
        *
-       * A mesma leitura vale para a autorização do núcleo: `sourceTypes` foi conferido contra
-       * o declarado antes de enumerar, e reconferir contra o concedido é o que impede o portal
-       * de entregar um tipo que o núcleo não autorizou. Sem seletor do sistema os dois são o
-       * mesmo valor e nada disto muda.
+       * Desde a emenda de 2026-12-07 (B32) o pedido é de um tipo só também no portal, e
+       * declarado e concedido coincidem por construção em todos os caminhos. Esta conferência
+       * fica como segunda tranca: ela é o que impede uma versão futura do Electron que mude o
+       * rótulo de entregar o som da máquina a uma janela, ou um tipo que o núcleo não
+       * autorizou.
        */
       const tipoEfetivo = tipoDaFonte(fonte.id) ?? tipo;
       if (tipoEfetivo !== tipo) {

@@ -177,6 +177,28 @@ for (const [plataforma, env, esperado, porque] of [
   );
 }
 
+// §17.5 (emenda de 2026-12-07, B32) — o que a caixa do sistema oferece. O `smoke:portal` lê
+// o portal real pelo `busctl`; o caminho do `gdbus`, a falta das duas ferramentas e a
+// decodificação do bitmask são decisão pura e ficam presos aqui.
+console.log('\no que a caixa do sistema oferece (AvailableSourceTypes):');
+const { bitmaskDaSaida, tiposDoBitmask, tiposDoSeletorDoSistema } = await import(`file://${CAPTURA}`);
+conferir(bitmaskDaSaida('u 7\n') === 7, 'a saída do busctl (`u 7`) é lida');
+conferir(bitmaskDaSaida('(<uint32 3>,)\n') === 3, 'a saída do gdbus (`(<uint32 3>,)`) é lida');
+conferir(bitmaskDaSaida('Unknown interface') === null, 'saída que não traz o número é "não se sabe"');
+conferir(
+  JSON.stringify([tiposDoBitmask(1), tiposDoBitmask(3), tiposDoBitmask(0)]) === JSON.stringify([['screen'], ['screen', 'window'], []]),
+  'bit 1 é tela, bit 2 é janela; o bit 4 (virtual) não vira tipo nenhum',
+);
+const semBusctl = await tiposDoSeletorDoSistema(async (cmd) => {
+  if (cmd === 'busctl') throw Object.assign(new Error('spawn busctl ENOENT'), { code: 'ENOENT' });
+  return '(<uint32 1>,)\n';
+});
+conferir(JSON.stringify(semBusctl) === JSON.stringify(['screen']), `sem busctl, o gdbus responde (${JSON.stringify(semBusctl)})`);
+const semNada = await tiposDoSeletorDoSistema(async () => {
+  throw new Error('nenhuma ferramenta');
+});
+conferir(semNada === null, 'sem as duas ferramentas é "não se sabe" — e o seletor não esconde nada');
+
 // §114.5 — a lacuna de cobertura de B39, fechada.
 //
 // Duas metades, e a mutação que fazia o main obedecer o renderer em vez do núcleo passava em
@@ -265,28 +287,37 @@ for (const [plataforma, tipo, concedido, esperado, porque] of [
 
 // §17.5 (emenda de 2026-09-05) — o tipo que vale é o CONCEDIDO, não o declarado.
 //
-// Onde o portal manda, a lista que volta É a escolha da pessoa, e ela pode ter apontado uma
-// janela depois de o renderer declarar `screen`. O defeito que isto prende: o som era
-// calculado pelo tipo DECLARADO, então uma janela escolhida no portal subia com `loopback` —
-// o som da máquina inteira entregue a quem escolheu compartilhar uma janela. É a captura a
-// mais que §17.5 chama pelo nome ("nunca de janela"), e nenhuma verificação a alcançava,
-// porque `audioDaCaptura` sozinha responde certo: quem errava era o argumento.
-console.log('\nseletor do sistema: o tipo concedido não é o declarado:');
+// O defeito que isto prende: o som era calculado pelo tipo DECLARADO, então uma janela
+// entregue onde se declarou `screen` subia com `loopback` — o som da máquina inteira
+// entregue a quem escolheu compartilhar uma janela. É a captura a mais que §17.5 chama pelo
+// nome ("nunca de janela").
+//
+// **Emenda de 2026-12-07 (B32).** As listas abaixo são sintéticas, e a premissa que elas
+// tinham — o portal, pedido para tela E janela, devolver `screen:` quando a pessoa aponta a
+// tela — o portal real desmentiu: o Electron rotula tudo como janela (`smoke:portal`). O
+// main passou a pedir ao portal só o tipo declarado, e é o primeiro conferir daqui. A
+// reconferência pelo tipo concedido continua sendo segunda tranca, e os cenários seguintes a
+// exercitam com a fonte que o sistema entregaria se o rótulo voltasse a divergir.
+console.log('\nseletor do sistema: um tipo só no pedido, e o tipo concedido como segunda tranca:');
 const { atenderPedidoDeCaptura } = await import(`file://${CAPTURA}`);
 
 /** Um pedido inteiro contra a função de produto, com o núcleo e o sistema injetados. */
 function pedir({ declarada, fontes, doSistema, decisao, plataforma = 'linux' }) {
   return new Promise((resolve) => {
+    const pedidos = [];
     atenderPedidoDeCaptura(
       {
         sessaoDeclarada: () => 'sessao-de-teste-0000',
         declaracao: () => declarada,
         perguntarAoNucleo: async () => decisao,
-        getSources: async () => fontes,
+        getSources: async (o) => {
+          pedidos.push(o.types);
+          return fontes;
+        },
         seletorDoSistema: () => doSistema,
         plataforma: () => plataforma,
       },
-      (c) => resolve({ video: c.video?.id ?? null, audio: c.audio ?? null }),
+      (c) => resolve({ video: c.video?.id ?? null, audio: c.audio ?? null, pedidos }),
     );
   });
 }
@@ -294,6 +325,19 @@ function pedir({ declarada, fontes, doSistema, decisao, plataforma = 'linux' }) 
 const TELA = { id: 'screen:0:0', name: 'Tela inteira' };
 const JAN = { id: 'window:4242:0', name: 'Um navegador qualquer' };
 const CONCEDE_TUDO = { allowed: true, sourceTypes: ['screen', 'window'], audio: true };
+
+for (const kind of ['screen', 'window']) {
+  const r = await pedir({
+    declarada: { kind, sourceId: null, audio: false, mode: 'share' },
+    fontes: [kind === 'screen' ? { id: 'screen:1:0:s', name: 'Entire screen' } : { id: 'window:2:0:s', name: '' }],
+    doSistema: true,
+    decisao: CONCEDE_TUDO,
+  });
+  conferir(
+    JSON.stringify(r.pedidos) === JSON.stringify([[kind]]),
+    `portal: declarou '${kind}' e o main pediu SÓ '${kind}' (${JSON.stringify(r.pedidos)}) — B32`,
+  );
+}
 
 const portalDeuJanela = await pedir({
   declarada: { kind: 'screen', sourceId: null, audio: true, mode: 'share' },
@@ -303,7 +347,7 @@ const portalDeuJanela = await pedir({
 });
 conferir(
   portalDeuJanela.video === JAN.id && portalDeuJanela.audio === null,
-  `declarou tela + som, o portal deu JANELA → sobe muda (${JSON.stringify(portalDeuJanela)})`,
+  `segunda tranca: declarou tela + som e a fonte veio JANELA → sobe muda (${JSON.stringify(portalDeuJanela)})`,
 );
 
 const portalDeuTela = await pedir({
@@ -314,7 +358,7 @@ const portalDeuTela = await pedir({
 });
 conferir(
   portalDeuTela.video === TELA.id && portalDeuTela.audio === 'loopback',
-  `declarou tela + som e o portal deu TELA → o loopback sobe (${JSON.stringify(portalDeuTela)})`,
+  `declarou tela + som e a fonte veio TELA → o loopback sobe (${JSON.stringify(portalDeuTela)})`,
 );
 
 const tipoNaoAutorizado = await pedir({

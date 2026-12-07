@@ -13,7 +13,7 @@
  */
 
 import { app, BrowserWindow, Menu, MessageChannelMain, desktopCapturer, dialog, nativeTheme, session, shell, safeStorage, utilityProcess, ipcMain, powerSaveBlocker, type UtilityProcess } from 'electron';
-import { atenderPedidoDeCaptura, seletorDoSistema, suporteDeCaptura } from './captura';
+import { atenderPedidoDeCaptura, executarComPrazo, seletorDoSistema, suporteDeCaptura } from './captura';
 import type { DeclaracaoDeCaptura } from './captura';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -1213,11 +1213,12 @@ ipcMain.handle('listCaptureSources', async (_e, arg: unknown) => {
 /**
  * O que ESTA plataforma faz com captura — a UI pergunta antes de desenhar o seletor.
  *
- * Duas coisas, e as duas mudam a tela: se há áudio para oferecer (o loopback do Electron é
- * do Windows; no Linux a captura sobe muda, e prometer som ali seria mentira), e de quem é
- * a escolha da fonte — nossa, ou do `xdg-desktop-portal` (ver `seletorDoSistema`).
+ * Três coisas, e as três mudam a tela: se há áudio para oferecer (o loopback existe no
+ * Windows e no Linux, e no Linux só para tela — ver `audioDaCaptura`), de quem é a escolha da
+ * fonte — nossa, ou do `xdg-desktop-portal` (ver `seletorDoSistema`) — e, onde ela é do
+ * sistema, que tipos a caixa dele oferece (emenda de 2026-12-07, B32).
  */
-ipcMain.handle('captureSupport', () => suporteDeCaptura());
+ipcMain.handle('captureSupport', () => suporteDeCaptura(process.platform, process.env, executarComPrazo));
 
 /** O renderer terminou de mostrar o impacto de U-06: agora a janela fecha de verdade. */
 ipcMain.handle('confirmExit', () => {

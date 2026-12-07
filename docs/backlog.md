@@ -3,7 +3,22 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-07: **B37** fechou sem teto, por decisão. O canal
+Não normativo. Atualizado em 2026-12-07: **B32** fechou, e a medida achou um defeito de
+produto, não só uma lacuna de prova. No Wayland, a tela inteira com som subia **muda**: o main
+pedia ao portal tela e janela juntas, o Electron monta nesse caso uma lista só, do tipo
+janela, e a fonte voltava `window:` mesmo com a pessoa apontando a tela inteira — o main
+concluía "janela" e negava o som. Agora o main pede ao portal só o tipo declarado, e tela ou
+janela volta a ser escolhida no seletor do produto; a caixa do sistema continua escolhendo
+qual, uma vez só. O seletor lê do portal o que a caixa oferece (`AvailableSourceTypes`) e
+desliga, com o motivo escrito, o tipo que ela não tem — pedir esse tipo voltava como
+desistência, e o botão não faria nada. O `smoke:portal`, novo, sobe numa sessão isolada o
+portal real com sway sem tela, PipeWire e duas telas, e mede: a fonte é a tela apontada, o
+som é concedido, a imagem e a trilha de áudio chegam a outra `RTCPeerConnection`, e desistir
+na caixa nega com um desfecho só. Com o pedido antigo ele reprova. Não foi medida a captura de
+janela pelo portal (o sway 1.11 só oferece telas) nem as caixas do GNOME e do KDE. Emenda em
+§17.5.
+
+Atualizado antes em 2026-12-07: **B37** fechou sem teto, por decisão. O canal
 continua aceitando várias telas ao mesmo tempo, e o custo de cada uma — download e
 decodificação — continua sendo de quem assiste; o que mudou é que agora quem assiste decide.
 "Ocultar" deixou de ser exibição local e passou a ser `share.leave`: a máquina sai da
@@ -542,7 +557,6 @@ inventá-lo, que é o que `CLAUDE.md` proíbe.
 
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
-| B32 | **O portal do Linux: o caminho existe, a travessia não foi medida.** O loop de duas caixas do portal foi achado em uso real e fechado em §96 — no Wayland o seletor do produto sai de cena e a caixa do sistema é a escolha, uma vez só. O que continua sem medida é a captura **subindo** por esse caminho: que a fonte concedida é a que a pessoa apontou no portal, e que a trilha chega ao outro lado | Uma sessão gráfica Linux de verdade, com `xdg-desktop-portal` e gerenciador de janelas. Sob Xvfb o Chromium não enumera janela nenhuma, e `npm run smoke:captura` se declara **não medido** nesse cenário | §96, §83.6, `app/src/main/captura.ts` |
 | B42 | **A câmera não foi vista entre duas máquinas.** O caminho existe e é o da voz — trilha de vídeo na mesma `RTCPeerConnection`, ligada e desligada em todos os pares (§93). O que não foi medido: imagem chegando de verdade, o custo da malha com várias câmeras ligadas ao mesmo tempo, e a oferta cruzada de §93.3 acontecendo em rede real em vez de em teste | Duas máquinas e duas câmeras. É a mesma prova que B28 e B31 deram para voz e tela | §93, `frontend/src/live/camera.ts` |
 | B17 | Host de longa duração deixou de receber conexões (3h22 no smoke; voltou ao reiniciar). §97 eliminou os acumuladores concretos encontrados (`#observados` sem poda, `unsub` IPC-R que matava assinatura viva) e ligou os knobs `P2P_TURN_*` ignorados — o sintoma continua exigindo a observação de longa duração | Duas máquinas na DHT pública por horas. Não é observação que caiba num teste desta máquina | §63.4, §97.4 |
 

@@ -14,6 +14,7 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { Toggle } from "../../components/ui/Toggle";
 import type { CaptureSource } from "../../ipc/bridge";
 import type { ShareQuality } from "../../store/voiceStore";
+import { tipoOferecido, type SuporteDeCaptura, type TipoDeCaptura } from "./suporteDeCaptura";
 
 /**
  * §17.5 — **o seletor de fonte do produto**: o que transmitir, com que som e em que perfil.
@@ -36,15 +37,7 @@ import type { ShareQuality } from "../../store/voiceStore";
  * concedida.
  */
 
-interface SuporteDeCaptura {
-  screen: boolean;
-  window: boolean;
-  platform: string;
-  /** O sistema é quem escolhe a fonte (Wayland/`xdg-desktop-portal`) — ver o main. */
-  systemPicker: boolean;
-}
-
-type Tipo = "screen" | "window";
+type Tipo = TipoDeCaptura;
 
 const TIPOS: Array<{ id: Tipo; label: string; icon: typeof Monitor }> = [
   { id: "screen", label: "Tela inteira", icon: Monitor },
@@ -107,11 +100,26 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
    *   e a captura nunca subia, porque o id da primeira sessão do portal não existe na
    *   segunda.
    *
+   * **O TIPO, porém, é escolhido aqui também no Wayland** (emenda de 2026-12-07, B32). O main
+   * pede ao portal só o tipo declarado: pedidos os dois, o Electron devolve tudo rotulado como
+   * janela, e a tela inteira subia sem o som que a pessoa tinha ligado. Escolher o tipo aqui
+   * não é escolher duas vezes — a caixa do sistema escolhe QUAL tela ou janela, uma vez só.
+   *
    * Enquanto `suporte` não chegou, ninguém lista: perguntar antes de saber de quem é a
    * escolha é exatamente como a caixa do sistema aparecia cedo demais.
    */
   const temPonte = typeof window.electron?.listCaptureSources === "function";
   const escolhoAqui = temPonte && suporte !== null && !suporte.systemPicker;
+  const tiposAqui = escolhoAqui || suporte?.systemPicker === true;
+  const janelaForaDoSistema = suporte?.systemPicker === true && !tipoOferecido(suporte, "window");
+
+  // A caixa do sistema não oferece o tipo que está marcado: volta para o que ela oferece,
+  // em vez de deixar o pedido ir e voltar como desistência.
+  useEffect(() => {
+    if (suporte === null || tipoOferecido(suporte, kind)) return;
+    const outro = TIPOS.find((t) => tipoOferecido(suporte, t.id));
+    if (outro !== undefined) setKind(outro.id);
+  }, [suporte, kind]);
 
   const listar = useCallback(
     async (tipo: Tipo) => {
@@ -166,8 +174,10 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
     setAudio(false);
   }, [kind]);
 
-  // Onde a escolha é do sistema, não há o que esperar aqui: o botão só entrega a vez.
-  const podeCompartilhar = !escolhoAqui || escolhida !== null;
+  // Onde a escolha é do sistema, não há o que esperar aqui: o botão só entrega a vez — desde
+  // que a caixa dele tenha o tipo marcado para oferecer.
+  const semTipo = !tipoOferecido(suporte, kind);
+  const podeCompartilhar = !semTipo && (!escolhoAqui || escolhida !== null);
 
   /**
    * `id` explícito existe para o duplo clique: o primeiro clique só agenda a mudança de
@@ -191,26 +201,30 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
     >
       <div className="flex items-center justify-between gap-4 px-6 pt-4">
         {/*
-          As abas escolhem o TIPO, e só existem quando a fonte é escolhida aqui. Onde quem
-          pergunta é o sistema, ele pergunta tela-ou-janela junto — repetir a pergunta antes
-          faria a pessoa escolher duas vezes e a primeira não valeria nada.
+          As abas escolhem o TIPO. Existem onde a fonte é escolhida aqui e, desde a emenda de
+          2026-12-07 (B32), também onde quem escolhe a fonte é o sistema: o main pede ao
+          portal só este tipo, e é isso que faz a tela inteira voltar como tela — e o som
+          ligado aqui valer. Fora do Electron continuam escondidas: o navegador pergunta tudo.
         */}
         <div
           role="tablist"
           aria-label="O que transmitir"
           className={cn(
             "flex items-center gap-1 rounded-md bg-surface-primary p-1",
-            !escolhoAqui && "hidden",
+            !tiposAqui && "hidden",
           )}
         >
           {TIPOS.map((t) => {
             const ativo = kind === t.id;
+            const oferecido = tipoOferecido(suporte, t.id);
             return (
               <button
                 key={t.id}
                 type="button"
                 role="tab"
                 aria-selected={ativo}
+                aria-disabled={!oferecido}
+                disabled={!oferecido}
                 onClick={() => setKind(t.id)}
                 className={cn(
                   "flex h-8 items-center gap-2 rounded-sm px-3 text-body-emphasis",
@@ -218,6 +232,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
                   ativo
                     ? "bg-surface-elevated text-text-primary"
                     : "text-text-secondary hover:text-text-primary",
+                  !oferecido && "cursor-not-allowed opacity-50 hover:text-text-secondary",
                 )}
               >
                 <t.icon size={16} strokeWidth={2} aria-hidden="true" />
@@ -262,7 +277,10 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
             {suporte === null
               ? "Preparando…"
               : suporte.systemPicker
-                ? "Este sistema pergunta o que transmitir na própria janela dele — tela inteira ou uma janela, você escolhe lá. Ela abre depois de você confirmar aqui."
+                ? (kind === "window"
+                    ? "Este sistema pergunta qual janela transmitir na própria caixa dele. Ela abre depois de você confirmar aqui."
+                    : "Este sistema pergunta qual tela transmitir na própria caixa dele. Ela abre depois de você confirmar aqui.") +
+                  (janelaForaDoSistema ? " Ele não oferece janelas para transmitir, só a tela inteira." : "")
                 : kind === "window"
                   ? "O navegador vai perguntar qual janela transmitir."
                   : "O navegador vai perguntar qual tela transmitir."}
@@ -341,7 +359,9 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
             visível é a forma mais comum de tela travada sem explicação.
           */}
           <p className="text-meta text-text-tertiary">
-            {podeCompartilhar
+            {semTipo
+              ? "Este sistema não oferece nada para transmitir."
+              : podeCompartilhar
               ? "Quem está na chamada pode assistir."
               : kind === "window"
                 ? "Escolha a janela que você quer transmitir."

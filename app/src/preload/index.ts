@@ -46,6 +46,11 @@ export interface CaptureSupport {
    * nossa mostrava a mesma caixa duas vezes (ver `main/captura.ts`).
    */
   systemPicker: boolean;
+  /**
+   * Onde a escolha é do sistema, os tipos que a caixa dele oferece (`AvailableSourceTypes`
+   * do portal, emenda de 2026-12-07 — B32). `null` = não se sabe, ou a escolha é do produto.
+   */
+  systemSourceTypes: Array<'screen' | 'window'> | null;
 }
 
 let epoch = 1;

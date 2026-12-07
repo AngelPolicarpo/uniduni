@@ -103,6 +103,7 @@ xvfb-run -a npm run smoke:token
 xvfb-run -a npm run smoke:voz
 xvfb-run -a npm run smoke:relay
 xvfb-run -a npm run smoke:tela
+npm run smoke:portal
 ```
 
 `smoke:fechamento` exercita o ciclo de fechamento de U-06/§18.7 contra o preload real
@@ -116,6 +117,20 @@ fonte que sumiu da lista viva é negada em vez de trocada pela primeira. O cená
 **janelas** exige um gerenciador de janelas — sem ele o Chromium não enumera janela nenhuma
 e o smoke o declara **não medido**, nunca aprovado. Rode-a ao encostar no caminho de
 captura.
+
+`smoke:portal` (§17.5, emenda de 2026-12-07, B32) é a mesma escolha de fonte no Wayland,
+diante do `xdg-desktop-portal` **real**: o script sobe sozinho, numa sessão isolada que não
+toca na sua, um D-Bus próprio, o PipeWire, o sway sem tela com duas telas e o portal com o
+backend `wlr`, e aponta a segunda tela na caixa do sistema. Mede o pedido de um tipo só, a
+fonte concedida ser a tela apontada, o som concedido, a imagem e a trilha de áudio chegando a
+outra `RTCPeerConnection`, a leitura de `AvailableSourceTypes` e a desistência na caixa. O
+pedido antigo (tela e janela juntas) vai embutido como mutação. Foi ele que achou a tela
+inteira subindo **muda** no Wayland. Não usa Xvfb. Exige `npm run build` em `app/` e, no
+Ubuntu, `sudo apt install --no-install-recommends sway xdg-desktop-portal-wlr pipewire
+wireplumber`; sem os binários sai com 2 e diz **não medido**. O sway 1.11 só oferece telas,
+então a captura de **janela** pelo portal fica declarada não medida. Rode-o ao encostar em
+`app/src/main/captura.ts`, no handler de captura do main ou no seletor de fonte
+(`frontend/src/features/voice/ShareSourceModal.tsx`, `suporteDeCaptura.ts`).
 
 `smoke:clipboard` (§133) mede a lista de permissões de janela de `app/src/main/permissoes.ts`
 contra uma janela real: com os handlers do produto a escrita na área de transferência resolve

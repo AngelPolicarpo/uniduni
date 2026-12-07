@@ -24,7 +24,8 @@
     "dist:linux": "npm run montar && electron-builder --config electron-builder.json --linux --publish never",
     "smoke:voz": "node scripts/smoke-voz.mjs",
     "smoke:relay": "node scripts/smoke-voz.mjs --relay",
-    "smoke:tela": "node scripts/smoke-tela.mjs"
+    "smoke:tela": "node scripts/smoke-tela.mjs",
+    "smoke:portal": "node scripts/smoke-portal.mjs"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

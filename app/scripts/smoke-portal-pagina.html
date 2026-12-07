@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>uniduni-smoke-magenta</title>
+<body style="margin:0;background:#ff00ff">
+<script>
+/*
+ * A página do `smoke:portal` (§17.5, B32). Ela pede a captura como o produto pede
+ * (`opcoesDeCaptura` de `frontend/src/live/sincronizacao.ts`), olha a cor do centro do que
+ * chegou e manda a trilha a uma segunda `RTCPeerConnection` para ver a imagem do outro lado.
+ * O fundo é magenta: é o que a PRIMEIRA tela mostra. A segunda mostra uma janela verde, e é
+ * ela que o "clique" do smoke aponta na caixa do portal.
+ */
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** As opções do produto — `opcoesDeCaptura` em `live/sincronizacao.ts`. */
+function opcoes(kind, audio) {
+  if (!audio) return { video: true, audio: false };
+  return {
+    video: true,
+    audio: true,
+    ...(kind === 'window'
+      ? { windowAudio: 'window', systemAudio: 'exclude' }
+      : { windowAudio: 'exclude', systemAudio: 'include' }),
+  };
+}
+
+/** A cor do pixel central de um stream de vídeo, depois de um segundo tocando. */
+async function centro(stream) {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.srcObject = stream;
+  await v.play();
+  await espera(1000);
+  const c = new OffscreenCanvas(v.videoWidth || 1, v.videoHeight || 1);
+  const g = c.getContext('2d');
+  g.drawImage(v, 0, 0);
+  const p = g.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data;
+  v.srcObject = null;
+  return [p[0], p[1], p[2]];
+}
+
+/** Bytes de vídeo recebidos por uma conexão, somados de `inbound-rtp`. */
+async function bytesRecebidos(pc) {
+  let total = 0;
+  (await pc.getStats()).forEach((s) => {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') total += s.bytesReceived ?? 0;
+  });
+  return total;
+}
+
+window.medir = async ({ kind, audio }) => {
+  let s;
+  try {
+    s = await navigator.mediaDevices.getDisplayMedia(opcoes(kind, audio));
+  } catch (e) {
+    return { erro: e.name };
+  }
+  const t = s.getVideoTracks()[0];
+  const out = {
+    surface: t.getSettings().displaySurface ?? null,
+    audioTracks: s.getAudioTracks().length,
+    centro: await centro(s),
+  };
+
+  // A outra ponta: a trilha concedida pelo portal atravessa uma conexão WebRTC de verdade.
+  const A = new RTCPeerConnection();
+  const B = new RTCPeerConnection();
+  A.onicecandidate = (e) => e.candidate && B.addIceCandidate(e.candidate);
+  B.onicecandidate = (e) => e.candidate && A.addIceCandidate(e.candidate);
+  let recebido = null;
+  B.ontrack = (ev) => {
+    if (ev.track.kind === 'video') recebido = new MediaStream([ev.track]);
+  };
+  A.addTrack(t, s);
+  const oferta = await A.createOffer();
+  await A.setLocalDescription(oferta);
+  await B.setRemoteDescription(oferta);
+  const resposta = await B.createAnswer();
+  await B.setLocalDescription(resposta);
+  await A.setRemoteDescription(resposta);
+  await espera(4000);
+  out.bytesDoOutroLado = await bytesRecebidos(B);
+  out.centroDoOutroLado = recebido === null ? null : await centro(recebido);
+  A.close();
+  B.close();
+  s.getTracks().forEach((x) => x.stop());
+  return out;
+};
+</script>

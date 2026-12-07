@@ -82,13 +82,16 @@ export interface PonteElectron {
   /**
    * O que esta plataforma faz com captura (§17.5): onde há áudio para pedir, e de quem é a
    * escolha da fonte. `systemPicker` é o Wayland, onde listar É pedir permissão e a caixa do
-   * `xdg-desktop-portal` já é a escolha — o seletor do produto não aparece ali.
+   * `xdg-desktop-portal` já é a escolha da fonte — a lista do produto não aparece ali, mas o
+   * TIPO (tela ou janela) continua sendo escolhido aqui (emenda de 2026-12-07, B32).
+   * `systemSourceTypes` é o que a caixa do sistema oferece; `null` = não se sabe.
    */
   captureSupport?(): Promise<{
     screen: boolean;
     window: boolean;
     platform: string;
     systemPicker: boolean;
+    systemSourceTypes?: Array<"screen" | "window"> | null;
   }>;
   /** Atualizações automáticas (§25.7, T-42) */
   getUpdateStatus?(): Promise<UpdateStatus>;

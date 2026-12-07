@@ -6078,8 +6078,11 @@ na emenda de 2026-08-28, que recusa **nomeadamente** em vez de dar outra coisa.
 acima e a regra do loopback do item 3 do Modo Música (`screen` sim, `window` nunca) são
 regras sobre a fonte que a captura de fato usa. Onde a escolha é do
 `xdg-desktop-portal` (Wayland), o tipo declarado pelo renderer é uma **intenção**, não o
-resultado: a caixa do sistema oferece tela e janela, e a pessoa pode apontar uma janela
-depois de o renderer ter declarado `screen`. Nesse caminho:
+resultado: ~~a caixa do sistema oferece tela e janela, e a pessoa pode apontar uma janela
+depois de o renderer ter declarado `screen`.~~ **Redação de 2026-12-07 (B32):** desde a
+emenda logo abaixo, a caixa do sistema oferece só o tipo declarado, e as três regras a
+seguir ficam como segunda tranca — para um portal que entregue outro tipo mesmo assim.
+Nesse caminho:
 
 1. **O áudio é decidido pelo tipo da fonte concedida**, lido dela mesma — nunca pelo tipo
    declarado. Declarar `screen`, receber uma janela do portal e conceder `loopback` entrega o
@@ -6095,6 +6098,43 @@ depois de o renderer ter declarado `screen`. Nesse caminho:
 
 Fora do seletor do sistema (Windows, Linux/X11) declarado e concedido são o mesmo valor por
 construção — o `sourceId` é casado contra a lista viva — e nada disto muda.
+
+**Emenda de 2026-12-07 — no portal, o pedido é de um tipo só, e o tipo é escolhido no
+seletor do produto (fecha `B32`).** A emenda acima supunha que, pedidos os dois tipos ao
+portal, a fonte devolvida diria qual deles a pessoa apontou. **Não diz.** Pedidos tela e
+janela juntos, o Electron monta uma lista só, do tipo janela ("treating both as window
+capture"), e o Chromium tira o tipo do `id` **da lista**, não da escolha. O tipo que o
+portal conhece de fato fica preso dentro do WebRTC, sem saída.
+
+Medido no `smoke:portal` (portal real, backend `wlr`, PipeWire, duas telas): com o pedido de
+dois tipos, a pessoa apontou a **tela inteira** e a fonte voltou `window:1:0:s`. O main
+concluiu "janela", negou o som pela regra do item 1 acima, e a trilha chegou ao outro lado
+**sem áudio nenhum**. Toda tela inteira com som subia muda no Wayland, com a mensagem
+culpando o sistema. A regra de §17.5 não errou; ela recebeu um tipo falso.
+
+1. **O main pede ao portal só o tipo declarado.** O concedido passa a ser o declarado por
+   construção, como fora do portal. Medido: pedido `["screen"]`, a caixa oferece só telas, a
+   fonte volta `screen:`, o som concedido é o `loopback`, a imagem que chega é a da tela
+   apontada (a segunda, não a primária) e a trilha de áudio chega ao outro lado.
+2. **Tela ou janela é escolhida no seletor do produto, também no Wayland.** As abas voltam
+   ao seletor; a caixa do sistema continua escolhendo **qual** tela ou janela, e continua
+   abrindo uma vez só (§96). O que §96 tirou de cena foi a lista de fontes do produto, que
+   no Wayland seria uma segunda caixa; o tipo nunca abriu caixa nenhuma.
+3. **O seletor só oferece o tipo que a caixa do sistema tem.** O main lê do portal a
+   propriedade `AvailableSourceTypes` da interface `ScreenCast` e a devolve em
+   `captureSupport.systemSourceTypes`. Ler essa propriedade não abre caixa. O tipo que o
+   portal não oferece fica desligado no seletor, com o motivo escrito. Sem resposta do
+   portal (`null`), nada é escondido. A razão é medida: pedir ao portal um tipo que ele não
+   tem chega ao renderer como `AbortError`, que é o mesmo erro de quem desistiu na caixa —
+   sem esta regra o botão não faria nada e não diria por quê.
+4. **Os itens 1 a 3 da emenda de 2026-09-05 continuam valendo**, como segunda tranca: o
+   tipo ainda é lido do `id` concedido, e um portal que entregue outro tipo mesmo assim
+   continua sem levar o som da máquina a quem escolheu uma janela.
+
+**Não medido:** a captura de **janela** pelo portal — o sway 1.11 com
+`xdg-desktop-portal-wlr` 0.8 só oferece telas (`AvailableSourceTypes = 1`), e o smoke o
+declara não medido — e as caixas do GNOME e do KDE, que são backends diferentes do mesmo
+portal. O lado do Electron e do Chromium, onde estava o defeito, é o mesmo nos três.
 
 **E, onde o seletor é do produto, `window` sem `sourceId` é recusa.** "A primeira fonte do
 tipo" é resposta legítima para tela (a primária) e para o Modo Música; para janela não é
