@@ -3,7 +3,8 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-07: **B21** e **B22** fecharam.
+Não normativo. Atualizado em 2026-12-07: **B20**, **B21** e **B22** fecharam, e a seção
+*Qualidade* saiu da lista.
 
 **B21** — a fronteira da IPC-R passou a recusar o tipo errado em vez de ignorá-lo. Campo
 opcional de tipo errado era descartado em silêncio: `invite.create` com `maxUses: "5"` criava
@@ -24,6 +25,16 @@ volta, o main que não responde e, sem ambiente de desktop (WSL2, SSH), o probe 
 ADR A13: a cadeia de candidatos, o esgotamento datado e o backend aprovado reaplicado no boot
 seguinte. Com o oráculo que decide pelo nome do backend em vez de `isEncryptionAvailable()`,
 ele reprova. Não medido: o Windows, onde o DPAPI não some, e um KWallet de verdade.
+
+**B20** — o frontend ganhou teste de render (jsdom e Testing Library, ligados arquivo a
+arquivo). São 61 testes nas superfícies que as fatias declararam "a função tem teste, a tela
+não" (§129, §131 a §134): os divisores de não lidas do canal e da conversa direta, o painel de
+chamada, o cartão de anexo, o editor e a lista de cargos, as ações de moderação, as abas das
+configurações, a prévia e a lista de convites, a saída do host, o deep link de mensagem, o
+botão de reconectar e o indicador de digitação. Vinte e cinco mutações nas ligações entre a
+regra e o controle, todas pegas. O teste achou um defeito: o host manda a lista de quem digita
+igual a todo assinante do canal, inclusive a quem está digitando, e o indicador não tirava a
+identidade local — quem escrevia lia o próprio nome no rodapé.
 
 Atualizado antes em 2026-12-07: **B42** fechou, e a medida achou defeitos de
 produto, não só uma lacuna de prova. Na comunidade a câmera já funcionava: o `smoke:voz` mede
@@ -641,12 +652,6 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 |---|---|---|---|
 | B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita nunca é passado. As três variáveis dele (`P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS`, `P2P_BG_ROTATION_MS`) já são lidas e chegam ao swarm desde o B82, declaradas sem efeito até aqui — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
 | B9 | Residência `light` efetiva no projector. Exige um `MessageLookup` injetado no `fold` — que hoje não existe — e mexe na assinatura do módulo mais puro e mais testado do sistema, com o teste de determinismo de §28.4 no caminho | A medida de G9. §8.1 estima 24 MiB por 200 mil mensagens e marca "a medir em G9"; nada mais no caminho depende disto | §8.1, §57.3 |
-
-### Qualidade
-
-| # | Item | Referência |
-|---|---|---|
-| B20 | Nenhuma tela tem teste de render | §58.6 |
 
 ## Fora do v1
 

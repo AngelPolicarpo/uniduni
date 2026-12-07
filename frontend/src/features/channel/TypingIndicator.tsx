@@ -1,12 +1,14 @@
 import { useTypingIn } from "../../store/messageStore";
-import { useFindMember } from "../../store/communityStore";
+import { useFindMember, useLocalMemberId } from "../../store/communityStore";
 
 /**
  * "X está digitando…" (§9, 2.1) — rodapé do canal, acima do composer, com
  * os pontos animados de §17.
  *
- * Sem rede, ninguém digita sozinho: quem alimenta este estado no mock é o
- * afinador de desenvolvimento (§19.1).
+ * Quem alimenta este estado é `typing.changed` (§15.5), e o delta do host é o conjunto
+ * INTEIRO de quem digita no canal, mandado igual a todo assinante (§17.6) — inclusive a quem
+ * está digitando, que também assinou o canal que tem aberto. Sem tirar a identidade local,
+ * quem escrevia lia o próprio nome no rodapé: "Ana está digitando…" para a Ana (B20).
  */
 export function TypingIndicator({
   channelId,
@@ -16,7 +18,8 @@ export function TypingIndicator({
   communityId: string;
 }) {
   const findMember = useFindMember();
-  const typingIds = useTypingIn(channelId);
+  const euId = useLocalMemberId(communityId).toLowerCase();
+  const typingIds = useTypingIn(channelId).filter((id) => id.toLowerCase() !== euId);
   if (typingIds.length === 0) return null;
 
   const names = typingIds.map(

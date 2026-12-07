@@ -68,8 +68,13 @@ npm run test:contrato
 ```
 
 `npm test` roda o Vitest (adicionado em 2026-08-23, §58). A cobertura existente é a de
-`src/live/`, `src/store/` e `src/ipc/`, mais lógica de `src/features/` e `src/components/`;
-nenhuma tela tem teste de render (B20). `src/live/__testes__/contrato.test.ts` testa o cliente
+`src/live/`, `src/store/` e `src/ipc/`, mais lógica de `src/features/` e `src/components/`.
+Os testes de render (`*.render.test.tsx`, B20) ligam o jsdom arquivo a arquivo com
+`// @vitest-environment jsdom` — o resto da suíte continua em Node — e chamam
+`afterEach(cleanup)`, porque o Vitest roda sem globais. Quem abre um `Modal` importa
+`src/testes/dialogoJsdom.ts`: o jsdom não tem `showModal()`. Eles prendem a ligação entre a
+regra pura e o controle; escreva um ao encostar numa tela cuja regra já tem teste.
+`src/live/__testes__/contrato.test.ts` testa o cliente
 contra o roteador real do núcleo e importa `core/dist`, então `npm test` exige o núcleo
 compilado; `npm run test:contrato` compila o `core/` e roda só esse teste. `npm run build` e
 `npm run lint` continuam obrigatórios — o build é quem typecheca a árvore inteira.

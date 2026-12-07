@@ -1,0 +1,217 @@
+// @vitest-environment jsdom
+/**
+ * B20 — render das três superfícies que §134.7 deixou "cobertas pelo dado que as alimenta,
+ * não pelo JSX": o divisor de não lidas do canal, o botão de reconectar do guarda de conexão e
+ * o indicador de digitação.
+ *
+ * Foi este último que o teste achou: o delta de `typing.changed` é o conjunto inteiro de quem
+ * digita, mandado igual a todo assinante do canal (§17.6) — inclusive a quem está digitando.
+ * O indicador não tirava a identidade local, e quem escrevia lia o próprio nome no rodapé.
+ */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Channel, Member, Message } from "../../../domain/types";
+import { useSessao } from "../../../live/sessao";
+import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
+import { useIdentityStore } from "../../../store/identityStore";
+import { useMessageStore } from "../../../store/messageStore";
+
+let soltarReconexao: () => void = () => {};
+vi.mock("../../../live/sincronizacao", async (original) => ({
+  ...(await original<typeof import("../../../live/sincronizacao")>()),
+  iniciarSincronizacao: vi.fn(async () => undefined),
+  abrirComunidade: vi.fn(async () => undefined),
+  sincronizarMensagens: vi.fn(async () => undefined),
+  assinarTypingDoCanal: vi.fn(),
+  reconectarSincronizacao: vi.fn(
+    () =>
+      new Promise<void>((r) => {
+        soltarReconexao = r;
+      }),
+  ),
+}));
+
+import { assinarTypingDoCanal, reconectarSincronizacao } from "../../../live/sincronizacao";
+import { Sincronizador } from "../../../live/Sincronizador";
+import { MessageList } from "../MessageList";
+import { TypingIndicator } from "../TypingIndicator";
+
+const C = "c1";
+const EU = "aa".repeat(32);
+const BIA = "bb".repeat(32);
+const CAIO = "cc".repeat(32);
+
+const canal: Channel = {
+  id: "ch1",
+  communityId: C,
+  categoryId: "cat1",
+  type: "text",
+  name: "geral",
+  unreadCount: 2,
+  pendingMentions: 0,
+  muted: false,
+} as Channel;
+
+function mensagem(seq: number, autor: string, content: string): Message {
+  return {
+    id: `m${seq}`,
+    seq,
+    channelId: canal.id,
+    authorId: autor,
+    content,
+    timestamp: new Date(Date.UTC(2026, 11, 7, 12, seq)).toISOString(),
+    edited: false,
+    pinned: false,
+    reactions: [],
+    attachments: [],
+    mentions: [],
+    deliveryState: "sent",
+  } as Message;
+}
+
+function membro(identityId: string, displayName: string): Member {
+  return {
+    identityId,
+    communityId: C,
+    displayName,
+    handle: `@${displayName.toLowerCase()}`,
+    avatarColor: "accent",
+    roleIds: [],
+    joinedAt: "2026-12-01T00:00:00.000Z",
+    presence: "online",
+    banned: false,
+  } as Member;
+}
+
+const estadoInicial = {
+  comunidade: useCommunityStore.getState(),
+  mensagens: useMessageStore.getState(),
+  identidade: useIdentityStore.getState(),
+  sessao: useSessao.getState(),
+};
+
+beforeEach(() => {
+  useCommunityStore.setState(estadoInicial.comunidade, true);
+  useMessageStore.setState(estadoInicial.mensagens, true);
+  useIdentityStore.setState(estadoInicial.identidade, true);
+  useSessao.setState(estadoInicial.sessao, true);
+  useCommunityStore.setState({
+    remote: {
+      ...ESPELHO_VAZIO,
+      channels: { [canal.id]: canal },
+      membersByCommunity: { [C]: [membro(EU, "Ana"), membro(BIA, "Bia"), membro(CAIO, "Caio")] },
+      euId: EU,
+    },
+  });
+  useIdentityStore.setState({
+    identity: { id: EU, handle: "@ana", displayName: "Ana", avatarColor: "accent", publicKey: EU, presence: "online" } as never,
+  });
+  vi.mocked(assinarTypingDoCanal).mockClear();
+  vi.mocked(reconectarSincronizacao).mockClear();
+});
+afterEach(cleanup);
+
+/* ─── Divisor de não lidas ────────────────────────────────────────────────── */
+
+describe("divisor de não lidas do canal (§134.3, `firstUnreadSeq`)", () => {
+  function lista(firstUnreadSeq: number | undefined) {
+    useMessageStore.setState({
+      remoteMessages: {
+        [canal.id]: [mensagem(1, BIA, "bom dia"), mensagem(2, EU, "oi"), mensagem(3, CAIO, "novidade"), mensagem(4, BIA, "outra")],
+      },
+    });
+    return render(<MessageList channel={{ ...canal, firstUnreadSeq }} readOnly={false} onReply={() => {}} />);
+  }
+
+  it("ancora na posição do log: uma vez, logo antes da mensagem de `seq` igual", () => {
+    const { container } = lista(3);
+    expect(screen.getAllByText("Novas mensagens")).toHaveLength(1);
+    const texto = container.textContent ?? "";
+    expect(texto.indexOf("Novas mensagens")).toBeGreaterThan(texto.indexOf("oi"));
+    expect(texto.indexOf("Novas mensagens")).toBeLessThan(texto.indexOf("novidade"));
+  });
+
+  it("sem `firstUnreadSeq`, não há divisor", () => {
+    lista(undefined);
+    expect(screen.queryByText("Novas mensagens")).toBeNull();
+  });
+});
+
+/* ─── Indicador de digitação ──────────────────────────────────────────────── */
+
+describe("indicador de digitação (§134.3, §17.6)", () => {
+  function digitando(ids: string[]) {
+    useMessageStore.getState().setTyping(canal.id, ids);
+    return render(<TypingIndicator channelId={canal.id} communityId={C} />);
+  }
+
+  it("nomeia quem digita, pelo nome do membro", () => {
+    digitando([BIA]);
+    expect(screen.getByText("Bia está digitando…")).toBeTruthy();
+  });
+
+  it("junta dois nomes com \"e\"", () => {
+    digitando([BIA, CAIO]);
+    expect(screen.getByText("Bia e Caio estão digitando…")).toBeTruthy();
+  });
+
+  it("quem está digitando não lê o próprio nome — o host manda o conjunto inteiro a todo assinante", () => {
+    const { container } = digitando([EU]);
+    expect(container.textContent).toBe("");
+  });
+
+  it("comigo e mais uma pessoa, só a outra aparece", () => {
+    digitando([BIA, EU.toUpperCase()]);
+    expect(screen.getByText("Bia está digitando…")).toBeTruthy();
+  });
+});
+
+/* ─── Guarda de conexão ───────────────────────────────────────────────────── */
+
+describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
+  it("falhou: diz que o núcleo não respondeu e oferece refazer o aperto de mão, uma vez por vez", async () => {
+    useSessao.setState({ estado: "falhou", motivo: "O núcleo não voltou depois de três reinícios." } as never);
+    render(
+      <Sincronizador>
+        <p>conteúdo</p>
+      </Sincronizador>,
+    );
+    expect(screen.getByText("O núcleo não respondeu")).toBeTruthy();
+    expect(screen.queryByText("conteúdo")).toBeNull();
+    const botao = screen.getByRole("button", { name: "Tentar novamente" });
+    fireEvent.click(botao);
+    expect(reconectarSincronizacao).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Tentando…" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Tentando…" }));
+    expect(reconectarSincronizacao).toHaveBeenCalledTimes(1);
+    await act(async () => soltarReconexao());
+    expect(screen.getByRole("button", { name: "Tentar novamente" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("reconectando: a tela continua, com a faixa por cima — não volta à tela de conexão", () => {
+    useSessao.setState({ estado: "reconectando" } as never);
+    render(
+      <Sincronizador>
+        <p>conteúdo</p>
+      </Sincronizador>,
+    );
+    expect(screen.getByText("conteúdo")).toBeTruthy();
+    expect(screen.getByText("Reconectando ao núcleo local…")).toBeTruthy();
+  });
+
+  it("pronto: declara interesse de digitação no canal aberto e troca quando o canal troca", () => {
+    useSessao.setState({ estado: "pronto" } as never);
+    useCommunityStore.setState({ activeCommunityId: C, activeChannelByCommunity: { [C]: "ch1" } });
+    render(
+      <Sincronizador>
+        <p>conteúdo</p>
+      </Sincronizador>,
+    );
+    expect(assinarTypingDoCanal).toHaveBeenLastCalledWith(C, "ch1");
+    act(() => {
+      useCommunityStore.setState({ activeChannelByCommunity: { [C]: "ch2" } });
+    });
+    expect(assinarTypingDoCanal).toHaveBeenLastCalledWith(C, "ch2");
+  });
+});

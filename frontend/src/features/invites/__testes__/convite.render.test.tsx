@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+/**
+ * B20 — render das telas de convite que §132.3, §132.8 e §133.3 corrigiram e deixaram
+ * "função coberta, JSX não": a prévia de entrada (`JoinCommunityOverlay`) e a lista de
+ * convites das configurações (`CommunityInvitesSection`).
+ *
+ * `desfechoDaRecusa` e `normalizeInviteCode` têm teste; aqui se prende o que a tela faz com a
+ * resposta deles — a saída que não trava durante o resgate, o desfecho de §12.3 em vez do
+ * código cru, o convite pendente consumido na abertura e o botão de copiar que só existe
+ * quando há código para copiar.
+ */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import "../../../testes/dialogoJsdom";
+import type { Community, Invite } from "../../../domain/types";
+import { api } from "../../../ipc/api";
+import type { InvitePreview } from "../../../ipc/dto";
+import { IpcCommandError } from "../../../ipc/frames";
+import { useSessao } from "../../../live/sessao";
+import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
+import { usePendingInviteStore } from "../../../store/inviteStore";
+import { useUiStore } from "../../../store/uiStore";
+
+vi.mock("../../../lib/copiar", () => ({ copiarTexto: vi.fn(async () => true) }));
+vi.mock("../../../live/sincronizacao", async (original) => ({
+  ...(await original<typeof import("../../../live/sincronizacao")>()),
+  sincronizarConvites: vi.fn(async () => undefined),
+}));
+
+import { copiarTexto } from "../../../lib/copiar";
+import { CommunityInvitesSection } from "../../settings/CommunityInvitesSection";
+import { JoinCommunityOverlay } from "../JoinCommunityOverlay";
+
+const CODIGO = "X7K2QM9FRT4BN8ZP";
+
+const PREVIA_OK: InvitePreview = {
+  status: "ok",
+  community: { id: "c1", name: "Oficina", iconColor: 2, memberCount: 12 },
+  invitedBy: { key: "aa".repeat(32), displayName: "Ana", handle: "@ana" },
+};
+
+function recusa(code: string): IpcCommandError {
+  return new IpcCommandError({ code, message: code } as never);
+}
+
+const estadoInicial = {
+  ui: useUiStore.getState(),
+  convite: usePendingInviteStore.getState(),
+  comunidade: useCommunityStore.getState(),
+  sessao: useSessao.getState(),
+};
+
+beforeEach(() => {
+  useUiStore.setState(estadoInicial.ui, true);
+  usePendingInviteStore.setState(estadoInicial.convite, true);
+  useCommunityStore.setState(estadoInicial.comunidade, true);
+  useSessao.setState(estadoInicial.sessao, true);
+  vi.restoreAllMocks();
+  vi.mocked(copiarTexto).mockClear();
+});
+afterEach(cleanup);
+
+/* ─── JoinCommunityOverlay ────────────────────────────────────────────────── */
+
+function abrirPorLink(codigo: string) {
+  usePendingInviteStore.getState().setPendingInvite(codigo);
+  useUiStore.getState().openJoinCommunity("link");
+  return render(<JoinCommunityOverlay layout="modal" />);
+}
+
+describe("prévia de convite (§132.3, §132.8)", () => {
+  it("o convite pendente é consumido quando a tela abre, não quando ela fecha", async () => {
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(PREVIA_OK);
+    abrirPorLink(CODIGO);
+    expect(usePendingInviteStore.getState().pendingInviteCode).toBeNull();
+    expect(await screen.findByText("Oficina")).toBeTruthy();
+    expect(api.inviteResolve).toHaveBeenCalledWith(CODIGO);
+  });
+
+  it("link que não serve abre direto no desfecho inválido, sem perguntar ao host", () => {
+    const resolve = vi.spyOn(api, "inviteResolve");
+    abrirPorLink("comunidadep2p://join/CURTO");
+    expect(screen.getByText("Este convite não é válido ou expirou")).toBeTruthy();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("durante o resgate, cancelar continua ativo e a tela diz que sair não desfaz", async () => {
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(PREVIA_OK);
+    const resgate = new Promise<never>(() => {});
+    useSessao.setState({ entrarComunidade: vi.fn(() => resgate) } as never);
+    abrirPorLink(CODIGO);
+    fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
+    expect(screen.getByText(/Dá para fechar — se o resgate completar/)).toBeTruthy();
+    const cancelar = screen.getByRole("button", { name: "Cancelar" });
+    expect(cancelar.hasAttribute("disabled")).toBe(false);
+    expect(useUiStore.getState().overlay).toBe("join-community");
+    act(() => cancelar.click());
+    expect(useUiStore.getState().overlay).toBeNull();
+  });
+
+  it("convite que morreu entre a prévia e o clique vai ao desfecho, não ao código cru", async () => {
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(PREVIA_OK);
+    useSessao.setState({ entrarComunidade: vi.fn(async () => Promise.reject(recusa("E_INVITE_EXHAUSTED"))) } as never);
+    abrirPorLink(CODIGO);
+    fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
+    expect(await screen.findByText("Este convite não é válido ou expirou")).toBeTruthy();
+    expect(screen.queryByText(/E_INVITE_EXHAUSTED/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Entrar em Oficina/ })).toBeNull();
+  });
+
+  it("recusa que não é desfecho de convite continua nomeada, por cima da prévia", async () => {
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(PREVIA_OK);
+    useSessao.setState({ entrarComunidade: vi.fn(async () => Promise.reject(recusa("E_VALIDATION"))) } as never);
+    abrirPorLink(CODIGO);
+    fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
+    expect(await screen.findByText("Não foi possível entrar (E_VALIDATION)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Entrar em Oficina/ })).toBeTruthy();
+  });
+
+  it("host inalcançável na resolução é desfecho com \"Tentar novamente\", que pergunta de novo", async () => {
+    const resolve = vi
+      .spyOn(api, "inviteResolve")
+      .mockRejectedValueOnce(recusa("E_TIMEOUT"))
+      .mockResolvedValueOnce(PREVIA_OK);
+    abrirPorLink(CODIGO);
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Oficina")).toBeTruthy();
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+});
+
+/* ─── CommunityInvitesSection ─────────────────────────────────────────────── */
+
+describe("lista de convites (§133.3, U-04)", () => {
+  const comunidade = {
+    id: "c1",
+    name: "Oficina",
+    iconColor: "accent",
+    hostPeerId: "bb".repeat(32),
+    isHostedByMe: true,
+    memberCount: 1,
+    categoryIds: [],
+    roleIds: [],
+    connectionHealth: { hostStatus: "online" },
+  } as Community;
+
+  function convite(extra: Partial<Invite>): Invite {
+    return {
+      invitePublicKey: "cc".repeat(32),
+      communityId: "c1",
+      createdById: "aa".repeat(32),
+      createdAt: "2026-12-01T00:00:00.000Z",
+      uses: 0,
+      revoked: false,
+      ...extra,
+    } as Invite;
+  }
+
+  function semear(invites: Invite[]) {
+    useCommunityStore.setState({
+      remote: { ...ESPELHO_VAZIO, communities: { c1: comunidade }, order: ["c1"], invites, euId: "aa".repeat(32) },
+    });
+  }
+
+  it("com o código nesta instalação: mostra o código e copia o link de §3.5", async () => {
+    semear([convite({ code: "X7K2-QM9F-RT4B-N8ZP" })]);
+    render(<CommunityInvitesSection community={comunidade} />);
+    expect(screen.getByText("X7K2-QM9F-RT4B-N8ZP")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Copiar link do convite/ }));
+    await waitFor(() => expect(copiarTexto).toHaveBeenCalledWith(`comunidadep2p://join/${CODIGO}`));
+    expect(screen.queryByText(/Só quem criou um convite/)).toBeNull();
+  });
+
+  it("convite de outra pessoa: nem código, nem chave no lugar dele, nem botão de copiar — revogar continua", () => {
+    const chave = "dd".repeat(32);
+    semear([convite({ invitePublicKey: chave })]);
+    render(<CommunityInvitesSection community={comunidade} />);
+    expect(screen.getByText("Código não disponível neste dispositivo")).toBeTruthy();
+    expect(screen.queryByText(chave)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Copiar link do convite/ })).toBeNull();
+    expect(screen.getByText(/Só quem criou um convite consegue ver o código dele/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revogar" })).toBeTruthy();
+  });
+});
