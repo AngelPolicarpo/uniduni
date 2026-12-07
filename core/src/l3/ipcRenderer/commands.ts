@@ -418,6 +418,39 @@ function str(arg: Arg, key: string): string {
   return v;
 }
 
+/** `E_VALIDATION` com o campo nomeado (§20.1), para o erro inline de quem chamou. */
+function recusarCampo(field: string): never {
+  throw Object.assign(new Error('E_VALIDATION'), { code: 'E_VALIDATION', field });
+}
+
+/*
+ * B21 — campo opcional na fronteira: ausente continua ausente; presente com outro tipo é
+ * recusa (§15.1 regra 8: forma errada é recusada antes de L2), **nunca** descarte. Descartar
+ * em silêncio muda o que o pedido significa: `invite.create` com `maxUses: "5"` criava
+ * convite sem limite, e `voice.setSelf{muted: "sim"}` respondia `{}` sem silenciar ninguém.
+ * Faixa e limite continuam de quem os conhece (§8.6, L2); aqui só o tipo.
+ */
+function textoOpcional(arg: Arg, key: string): string | undefined {
+  const v = arg[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string') recusarCampo(key);
+  return v;
+}
+
+function numeroOpcional(arg: Arg, key: string): number | undefined {
+  const v = arg[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'number' || !Number.isFinite(v)) recusarCampo(key);
+  return v;
+}
+
+function booleanoOpcional(arg: Arg, key: string): boolean | undefined {
+  const v = arg[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'boolean') recusarCampo(key);
+  return v;
+}
+
 /**
  * Registra no `IpcServer` os comandos das superfícies integradas nesta fase:
  * diag.*, query.search, relay.* e voz/tela. As classes seguem §15.3 (`query.search` é
@@ -473,6 +506,10 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const identity = deps.identity;
     if (identity === undefined) refuse('E_UNKNOWN_COMMAND');
     const arg = (rawArg ?? {}) as Arg;
+    // O tipo se decide aqui (§15.1 regra 8); o valor — normalização e faixa de §8.6 — é da
+    // composição, que conhece as regras e responde com `field`.
+    if (typeof arg['displayName'] !== 'string') recusarCampo('displayName');
+    if (typeof arg['avatarColor'] !== 'number') recusarCampo('avatarColor');
     const r = await identity.create({ displayName: arg['displayName'], avatarColor: arg['avatarColor'] });
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return { publicKey: r.publicKey, handle: r.handle, createdAt: r.createdAt };
@@ -484,7 +521,10 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const identity = deps.identity;
     if (identity === undefined) refuse('E_UNKNOWN_COMMAND');
     const arg = (rawArg ?? {}) as Arg;
-    const r = await identity.update({ displayName: arg['displayName'], avatarColor: arg['avatarColor'] });
+    const r = await identity.update({
+      displayName: textoOpcional(arg, 'displayName'),
+      avatarColor: numeroOpcional(arg, 'avatarColor'),
+    });
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return { queued: r.queued };
   });
@@ -493,7 +533,9 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('identity.setPresence', 'standard', (rawArg) => {
     const identity = deps.identity;
     if (identity === undefined) refuse('E_UNKNOWN_COMMAND');
-    const r = identity.setPresence(((rawArg ?? {}) as Arg)['presence']);
+    const presence = ((rawArg ?? {}) as Arg)['presence'];
+    if (typeof presence !== 'string') recusarCampo('presence');
+    const r = identity.setPresence(presence);
     if (!r.ok) refuse(r.code);
     return {};
   });
@@ -503,7 +545,9 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('identity.export', 'main-confirmed', async (rawArg) => {
     const identity = deps.identity;
     if (identity === undefined) refuse('E_UNKNOWN_COMMAND');
-    const r = await identity.export(((rawArg ?? {}) as Arg)['passphrase']);
+    const passphrase = ((rawArg ?? {}) as Arg)['passphrase'];
+    if (typeof passphrase !== 'string') recusarCampo('passphrase');
+    const r = await identity.export(passphrase);
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return {};
   });
@@ -511,7 +555,9 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('identity.import', 'main-confirmed', async (rawArg) => {
     const identity = deps.identity;
     if (identity === undefined) refuse('E_UNKNOWN_COMMAND');
-    const r = await identity.import(((rawArg ?? {}) as Arg)['passphrase']);
+    const passphrase = ((rawArg ?? {}) as Arg)['passphrase'];
+    if (typeof passphrase !== 'string') recusarCampo('passphrase');
+    const r = await identity.import(passphrase);
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return { publicKey: r.publicKey, handle: r.handle, communities: r.communities };
   });
@@ -583,32 +629,39 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('query.search', 'open', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
     const communityId = str(arg, 'communityId');
-    const query = typeof arg['query'] === 'string' ? arg['query'] : '';
-    const filtersRaw = (arg['filters'] ?? {}) as Arg;
-    const authorKeyHex =
-      typeof filtersRaw['authorKey'] === 'string'
-        ? Buffer.from(filtersRaw['authorKey'] as string, 'hex')
-        : undefined;
-    const rawDate = filtersRaw['date'];
-    const date =
-      rawDate === 'today' || rawDate === '7d' || rawDate === '30d' ? (rawDate as 'today' | '7d' | '30d') : undefined;
-    const kind =
-      filtersRaw['kind'] === 'attachment' || filtersRaw['kind'] === 'pinned' || filtersRaw['kind'] === 'link'
-        ? (filtersRaw['kind'] as 'attachment' | 'pinned' | 'link')
-        : undefined;
+    // §23.1 — `query` é obrigatório. Vazio é consulta válida (só filtros); outro tipo, não.
+    const query = arg['query'];
+    if (typeof query !== 'string') recusarCampo('query');
+    const filtersRaw = arg['filters'] ?? {};
+    if (typeof filtersRaw !== 'object' || filtersRaw === null || Array.isArray(filtersRaw)) recusarCampo('filters');
+    const f = filtersRaw as Arg;
+    const authorKey = textoOpcional(f, 'authorKey');
+    if (authorKey !== undefined && !/^[0-9a-f]{64}$/i.test(authorKey)) recusarCampo('authorKey');
+    const channelId = textoOpcional(f, 'channelId');
+    // §23.1 enumera `date` e `kind`. Valor fora da lista é pedido malformado, não "sem filtro":
+    // descartá-lo devolveria o resultado de outra busca como se fosse desta.
+    const date = f['date'];
+    if (date !== undefined && date !== 'today' && date !== '7d' && date !== '30d') recusarCampo('date');
+    const kind = f['kind'];
+    if (kind !== undefined && kind !== 'attachment' && kind !== 'pinned' && kind !== 'link') recusarCampo('kind');
+    const scopeChannelId = textoOpcional(arg, 'scopeChannelId');
+    const limitPerGroup = numeroOpcional(arg, 'limitPerGroup');
+    if (limitPerGroup !== undefined && (!Number.isInteger(limitPerGroup) || limitPerGroup < 1)) {
+      recusarCampo('limitPerGroup');
+    }
     const filters = {
-      ...(authorKeyHex !== undefined && authorKeyHex.length === 32 ? { authorKey: authorKeyHex } : {}),
-      ...(typeof filtersRaw['channelId'] === 'string' ? { channelId: filtersRaw['channelId'] as string } : {}),
-      ...(date !== undefined ? { date } : {}),
-      ...(kind !== undefined ? { kind } : {}),
+      ...(authorKey !== undefined ? { authorKey: Buffer.from(authorKey, 'hex') } : {}),
+      ...(channelId !== undefined ? { channelId } : {}),
+      ...(date !== undefined ? { date: date as 'today' | '7d' | '30d' } : {}),
+      ...(kind !== undefined ? { kind: kind as 'attachment' | 'pinned' | 'link' } : {}),
     };
     const partial = deps.partialReason?.(communityId);
     return deps.search.search({
       communityId,
       query,
       filters,
-      ...(typeof arg['scopeChannelId'] === 'string' ? { scopeChannelId: arg['scopeChannelId'] as string } : {}),
-      ...(typeof arg['limitPerGroup'] === 'number' ? { limitPerGroup: arg['limitPerGroup'] as number } : {}),
+      ...(scopeChannelId !== undefined ? { scopeChannelId } : {}),
+      ...(limitPerGroup !== undefined ? { limitPerGroup } : {}),
       ...(partial !== undefined ? { partialReason: partial } : {}),
     });
   });
@@ -637,7 +690,8 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     if (deps.relayConsent === undefined) refuse('E_UNKNOWN_COMMAND');
     if (typeof arg['accept'] !== 'boolean') refuse('E_VALIDATION');
     const communityId = str(arg, 'communityId');
-    const remember = arg['remember'] !== false;
+    // Ausente vale "lembrar"; de outro tipo é recusa — antes, `remember: "não"` lembrava.
+    const remember = booleanoOpcional(arg, 'remember') ?? true;
     deps.relayConsent.set(communityId, arg['accept'] ? 'accepted' : 'declined', { remember });
     if (!remember) deps.relayConsent.forget(communityId);
     return {};
@@ -650,15 +704,23 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
    * da tabela (permissão nomeada quando há), payload direto para a ponte e o resultado
    * `{opId, state}`. Erros síncronos restantes são da validação advisória da ponte (§8.7).
    */
+  /**
+   * O que toda superfície enfileirável carrega além do payload, lido **antes** de qualquer
+   * consulta ao domínio: a forma do pedido inteiro se decide na fronteira (§15.1 regra 8).
+   */
+  function formaDaFila(arg: Arg): { communityId: string; clientRef: string | undefined } {
+    return { communityId: str(arg, 'communityId'), clientRef: textoOpcional(arg, 'clientRef') };
+  }
+
   function enfileira(
-    arg: Arg,
+    fila: { communityId: string; clientRef: string | undefined },
     kindName: SubmissionInput['kindName'],
     payload: Record<string, unknown>,
     perm?: Parameters<typeof memberHasPermission>[2],
   ): { opId: string; state: string } {
     const messages = deps.messages;
     if (messages === undefined) refuse('E_UNKNOWN_COMMAND');
-    const communityId = str(arg, 'communityId');
+    const communityId = fila.communityId;
     const state = messages.writeStateFor(communityId);
     if (state === null) refuse('E_NOT_FOUND');
     const selfKeyHex = messages.selfKeyHex();
@@ -667,7 +729,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const result = messages.submitQueued(communityId, {
       kindName,
       payload,
-      ...(typeof arg['clientRef'] === 'string' ? { clientRef: arg['clientRef'] } : {}),
+      ...(fila.clientRef !== undefined ? { clientRef: fila.clientRef } : {}),
     });
     if (!result.ok) {
       throw Object.assign(new Error(result.code), {
@@ -680,12 +742,18 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
 
   server.register('message.send', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
+    const fila = formaDaFila(arg);
     // Coluna Perm. de §15.4 — `send_messages` sobre o recorte do DS. O readOnly do canal
     // (R-22) é E_CHANNEL_READ_ONLY e é da ponte, não daqui.
+    const mentions = arg['mentions'] ?? [];
+    // Menção de tipo errado é recusa: filtrá-la publicaria a mensagem sem avisar quem devia.
+    if (!Array.isArray(mentions) || mentions.some((m) => typeof m !== 'string')) recusarCampo('mentions');
+    const replyToId = textoOpcional(arg, 'replyToId');
+    const threadId = textoOpcional(arg, 'threadId');
     const payload: Record<string, unknown> = {
       channelId: str(arg, 'channelId'),
       content: str(arg, 'content'),
-      mentions: Array.isArray(arg['mentions']) ? arg['mentions'].filter((m) => typeof m === 'string') : [],
+      mentions,
     };
     const anexo = arg['attachment'];
     if (anexo !== undefined) {
@@ -699,7 +767,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
       // "só é enfileirada depois que o `blob.stage` completou": sem o staging, recusa.
       if (staged === null) refuse('E_BLOB_NOT_STAGED');
       // Coluna Perm. de §7.4: `send_messages` **+ `attach_files`** quando há anexo.
-      const state = deps.messages?.writeStateFor(str(arg, 'communityId'));
+      const state = deps.messages?.writeStateFor(fila.communityId);
       const selfKeyHex = deps.messages?.selfKeyHex();
       if (state != null && selfKeyHex != null && !memberHasPermission(state, selfKeyHex, 'attach_files')) {
         refuse('E_PERMISSION_DENIED');
@@ -720,20 +788,22 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         hash: Buffer.from(staged.hash, 'hex'),
       };
     }
-    if (typeof arg['replyToId'] === 'string') payload['replyToId'] = arg['replyToId'];
-    if (typeof arg['threadId'] === 'string') payload['threadId'] = arg['threadId'];
-    return enfileira(arg, 'message.send', payload, 'send_messages');
+    if (replyToId !== undefined) payload['replyToId'] = replyToId;
+    if (threadId !== undefined) payload['threadId'] = threadId;
+    return enfileira(fila, 'message.send', payload, 'send_messages');
   });
 
   server.register('message.edit', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    return enfileira(arg, 'message.edit', { messageId: str(arg, 'messageId'), content: str(arg, 'content') });
+    return enfileira(formaDaFila(arg), 'message.edit', { messageId: str(arg, 'messageId'), content: str(arg, 'content') });
   });
 
   server.register('message.delete', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const communityId = str(arg, 'communityId');
+    const fila = formaDaFila(arg);
+    const communityId = fila.communityId;
     const messageId = str(arg, 'messageId');
+    const reason = textoOpcional(arg, 'reason');
     // Coluna Perm. "própria \| manage_messages": apagar o próprio registro é de todo
     // membro; o alheio exige a permissão nomeada. A hierarquia (E_HIERARCHY) é do fold.
     const state = deps.messages?.writeStateFor(communityId);
@@ -744,17 +814,14 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         if (!memberHasPermission(state, selfKeyHex, 'manage_messages')) refuse('E_PERMISSION_DENIED');
       }
     }
-    return enfileira(arg, 'message.delete', {
-      messageId,
-      ...(typeof arg['reason'] === 'string' ? { reason: arg['reason'] } : {}),
-    });
+    return enfileira(fila, 'message.delete', { messageId, ...(reason !== undefined ? { reason } : {}) });
   });
 
   server.register('message.pin', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
     if (typeof arg['pinned'] !== 'boolean') refuse('E_VALIDATION');
     return enfileira(
-      arg,
+      formaDaFila(arg),
       'message.pin',
       { messageId: str(arg, 'messageId'), pinned: arg['pinned'] as boolean },
       'pin_messages',
@@ -765,7 +832,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const arg = (rawArg ?? {}) as Arg;
     if (typeof arg['present'] !== 'boolean') refuse('E_VALIDATION');
     return enfileira(
-      arg,
+      formaDaFila(arg),
       'reaction.set',
       { messageId: str(arg, 'messageId'), emoji: str(arg, 'emoji'), present: arg['present'] as boolean },
       'add_reactions',
@@ -774,7 +841,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
 
   server.register('thread.create', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    return enfileira(arg, 'thread.create', { rootMessageId: str(arg, 'rootMessageId') }, 'send_messages');
+    return enfileira(formaDaFila(arg), 'thread.create', { rootMessageId: str(arg, 'rootMessageId') }, 'send_messages');
   });
 
   server.register('message.retry', 'standard', (rawArg) => {
@@ -882,14 +949,16 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
 
   server.register('invite.create', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const expiresInDays = arg['expiresInDays'];
-    const maxUses = arg['maxUses'];
-    const label = arg['label'];
+    // A faixa é do serviço de convites (`field` na recusa); aqui, o tipo. Antes, `maxUses`
+    // de tipo errado sumia e o convite nascia sem limite de usos.
+    const expiresInDays = numeroOpcional(arg, 'expiresInDays');
+    const maxUses = numeroOpcional(arg, 'maxUses');
+    const label = textoOpcional(arg, 'label');
     const r = await convites().create({
       communityId: str(arg, 'communityId'),
-      ...(typeof expiresInDays === 'number' ? { expiresInDays } : {}),
-      ...(typeof maxUses === 'number' ? { maxUses } : {}),
-      ...(typeof label === 'string' ? { label } : {}),
+      ...(expiresInDays !== undefined ? { expiresInDays } : {}),
+      ...(maxUses !== undefined ? { maxUses } : {}),
+      ...(label !== undefined ? { label } : {}),
     });
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return {
@@ -918,12 +987,12 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
 
   server.register('invite.redeem', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const displayName = arg['displayName'];
-    const avatarColor = arg['avatarColor'];
+    const displayName = textoOpcional(arg, 'displayName');
+    const avatarColor = numeroOpcional(arg, 'avatarColor');
     const r = await convites().redeem({
       codeOrLink: str(arg, 'codeOrLink'),
-      ...(typeof displayName === 'string' ? { displayName } : {}),
-      ...(typeof avatarColor === 'number' ? { avatarColor } : {}),
+      ...(displayName !== undefined ? { displayName } : {}),
+      ...(avatarColor !== undefined ? { avatarColor } : {}),
     });
     if (!r.ok) refuse(r.code);
     return { communityId: r.communityId, defaultChannelId: r.defaultChannelId, seq: r.seq };
@@ -1450,6 +1519,9 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('channel.setMuted', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
     if (typeof arg['muted'] !== 'boolean') refuse('E_VALIDATION');
+    // §15.4 declara `{communityId, channelId, muted}`. A preferência é por canal e não usa a
+    // comunidade, mas o argumento é o do contrato: um `communityId` torto é pedido torto.
+    str(arg, 'communityId');
     return preferencias().channelSetMuted({ channelId: str(arg, 'channelId'), muted: arg['muted'] as boolean });
   });
 
@@ -1496,14 +1568,17 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('settings.setVolume', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
     if (typeof arg['kind'] !== 'string') refuse('E_VALIDATION');
-    return preferencias().settingsSetVolume({ kind: arg['kind'] as string, value: arg['value'] as number });
+    // A faixa 0..100 é da composição (`inteiroNoIntervalo`); o tipo, daqui.
+    if (typeof arg['value'] !== 'number') recusarCampo('value');
+    return preferencias().settingsSetVolume({ kind: arg['kind'] as string, value: arg['value'] });
   });
 
   server.register('settings.setParticipantVolume', 'standard', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
     const identityKey = str(arg, 'identityKey');
     if (!/^[0-9a-f]{64}$/i.test(identityKey)) refuse('E_VALIDATION');
-    return preferencias().settingsSetParticipantVolume({ communityId: str(arg, 'communityId'), identityKey, volume: arg['volume'] as number });
+    if (typeof arg['volume'] !== 'number') recusarCampo('volume');
+    return preferencias().settingsSetParticipantVolume({ communityId: str(arg, 'communityId'), identityKey, volume: arg['volume'] });
   });
 
   server.register('settings.setNotifications', 'standard', (rawArg) => {
@@ -1653,7 +1728,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
 
   server.register('voice.leave', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const sessionId = typeof arg['sessionId'] === 'string' ? arg['sessionId'] : undefined;
+    const sessionId = textoOpcional(arg, 'sessionId');
     okOrThrow(await midia().voiceLeave(sessionId !== undefined ? { sessionId } : undefined));
     return {};
   });
@@ -1662,7 +1737,8 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const arg = (rawArg ?? {}) as Arg;
     const patch: { muted?: boolean; deafened?: boolean; cameraOn?: boolean; speaking?: boolean } = {};
     for (const key of ['muted', 'deafened', 'cameraOn', 'speaking'] as const) {
-      if (typeof arg[key] === 'boolean') patch[key] = arg[key] as boolean;
+      const v = booleanoOpcional(arg, key);
+      if (v !== undefined) patch[key] = v;
     }
     okOrThrow(await midia().voiceSetSelf(patch));
     return {};
@@ -1683,16 +1759,16 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
 
   server.register('voice.signal', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const sdp = arg['sdp'];
-    const ice = arg['ice'];
+    const sdp = textoOpcional(arg, 'sdp');
+    const ice = textoOpcional(arg, 'ice');
     // O núcleo não lê SDP: encaminha (§16.2 `voiceSignal`) e a mídia segue DTLS-SRTP ponta
     // a ponta (§17.2). O ticket é o que autoriza o par do outro lado (§17.4 passo 3).
     okOrThrow(
       await midia().voiceSignal({
         peerKey: str(arg, 'peerKey'),
         ticketId: str(arg, 'ticketId'),
-        ...(typeof sdp === 'string' ? { sdp } : {}),
-        ...(typeof ice === 'string' ? { ice } : {}),
+        ...(sdp !== undefined ? { sdp } : {}),
+        ...(ice !== undefined ? { ice } : {}),
       }),
     );
     return {};
@@ -1733,13 +1809,14 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const acaoBruta = arg['action'];
     const acoes = ['promote', 'skip', 'remove', 'addTime', 'open', 'close'] as const;
     if (typeof acaoBruta !== 'string' || !(acoes as readonly string[]).includes(acaoBruta)) refuse('E_VALIDATION');
-    const seconds = arg['seconds'];
+    const targetKey = textoOpcional(arg, 'targetKey');
+    const seconds = numeroOpcional(arg, 'seconds');
     okOrThrow(
       await midia().queueModerate({
         channelId: str(arg, 'channelId'),
         action: acaoBruta as (typeof acoes)[number],
-        ...(typeof arg['targetKey'] === 'string' ? { targetKey: arg['targetKey'] as string } : {}),
-        ...(typeof seconds === 'number' ? { seconds } : {}),
+        ...(targetKey !== undefined ? { targetKey } : {}),
+        ...(seconds !== undefined ? { seconds } : {}),
       }),
     );
     return {};
@@ -1748,6 +1825,8 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   server.register('share.start', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
     const quality = arg['quality'];
+    // Perfil fora de §17.5 é recusa; descartá-lo abriria a transmissão em outro perfil.
+    if (quality !== undefined && !isShareQuality(quality)) recusarCampo('quality');
     const result = okOrThrow(
       await midia().shareStart({
         communityId: str(arg, 'communityId'),
@@ -1797,12 +1876,14 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
    * (§15.5/§16.3). Sem esta metade o evento existia nas duas tabelas e nunca tinha número
    * para carregar, e a qualidade por espectador de §17.5 não saía do papel.
    *
-   * Amostra malformada é **descartada**, não recusada: relatar saúde não pode derrubar a
-   * transmissão de ninguém, e a cadência seguinte traz outra medida.
+   * Amostra malformada é **descartada**, não recusada (§17.5): relatar saúde não pode
+   * derrubar a transmissão de ninguém, e a cadência seguinte traz outra medida. A regra é da
+   * amostra, não do pedido: `samples` que não é lista é pedido malformado, e é recusado.
    */
   server.register('share.report', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const brutas = Array.isArray(arg['samples']) ? arg['samples'] : [];
+    const brutas = arg['samples'];
+    if (!Array.isArray(brutas)) recusarCampo('samples');
     const samples: Array<{ viewerKey: string; rttMs: number; lossPct: number }> = [];
     for (const bruta of brutas) {
       if (typeof bruta !== 'object' || bruta === null) continue;

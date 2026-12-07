@@ -3,7 +3,20 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-07: **B42** fechou, e a medida achou defeitos de
+Não normativo. Atualizado em 2026-12-07: **B21** fechou.
+
+**B21** — a fronteira da IPC-R passou a recusar o tipo errado em vez de ignorá-lo. Campo
+opcional de tipo errado era descartado em silêncio: `invite.create` com `maxUses: "5"` criava
+um convite **sem limite** e respondia sucesso, e a cor de `identity.create` passava crua até o
+domínio. Agora a recusa é `E_VALIDATION` com o `field`, antes do domínio; a única exceção é a
+normativa, a amostra malformada de `share.report` (§17.5). O teste de contrato ganhou os 32
+comandos que faltavam e um envenenamento campo a campo de toda chamada: cada campo chega
+intacto ao domínio ou é recusado na fronteira, e o único que se perde é o descarte de §17.5.
+`core/test/validacao-fronteira.test.ts` faz o mesmo contra a composição real, onde o efeito se
+vê. Falta o aval da emenda de §15.1 regra 8, que ainda manda `E_MALFORMED` onde a fronteira
+sempre respondeu `E_VALIDATION`.
+
+Atualizado antes em 2026-12-07: **B42** fechou, e a medida achou defeitos de
 produto, não só uma lacuna de prova. Na comunidade a câmera já funcionava: o `smoke:voz` mede
 ~170 KB em 3 s chegando, zero ao desligar, de volta ao religar, e as duas pontas ligadas
 juntas. Na conversa direta, desligar a câmera ou parar a tela deixava o último quadro
@@ -625,7 +638,6 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 | # | Item | Referência |
 |---|---|---|
 | B20 | Nenhuma tela tem teste de render | §58.6 |
-| B21 | Metade da validação fora do alcance do teste de contrato | §58.9 |
 | B22 | Migração entre modos do cofre não exercitada — os modos se forçam por `--password-store`, sem depender do chaveiro do sistema | §60.5 |
 
 ## Fora do v1

@@ -222,6 +222,7 @@ export function registerDmCommands(server: IpcServer, deps: DmSurfaceDeps): void
     const content = arg['content'];
     if (typeof content !== 'string') refuse('E_VALIDATION', { field: 'content' });
     const replyToId = opcionalTexto(arg, 'replyToId');
+    const clientRef = opcionalTexto(arg, 'clientRef');
     const anexo = arg['attachment'];
     const r = await deps.sendMessage({
       conversationId,
@@ -233,7 +234,7 @@ export function registerDmCommands(server: IpcServer, deps: DmSurfaceDeps): void
       messageId: r.messageId,
       ordSum: r.ordSum,
       state: 'written',
-      ...(typeof arg['clientRef'] === 'string' ? { clientRef: arg['clientRef'] } : {}),
+      ...(clientRef !== undefined ? { clientRef } : {}),
     };
   });
 
@@ -404,11 +405,23 @@ export function registerDmCommands(server: IpcServer, deps: DmSurfaceDeps): void
 
   server.register('query.dmMessages', 'open', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
+    // B21 — opcional ausente fica ausente; de outro tipo é recusa (§15.1 regra 8). Antes,
+    // `limit` atravessava sem conferência e `cursor`/`direction` tortos sumiam: a página
+    // devolvida era de outra consulta.
+    const cursor = opcionalTexto(arg, 'cursor');
+    const limit = arg['limit'];
+    if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1)) {
+      refuse('E_VALIDATION', { field: 'limit' });
+    }
+    const direction = arg['direction'];
+    if (direction !== undefined && direction !== 'before' && direction !== 'after') {
+      refuse('E_VALIDATION', { field: 'direction' });
+    }
     return deps.queries.messages({
       conversationId: texto(arg, 'conversationId'),
-      ...(typeof arg['cursor'] === 'string' ? { cursor: arg['cursor'] } : {}),
-      ...(arg['limit'] !== undefined ? { limit: arg['limit'] as number } : {}),
-      ...(typeof arg['direction'] === 'string' ? { direction: arg['direction'] } : {}),
+      ...(cursor !== undefined ? { cursor } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(direction !== undefined ? { direction } : {}),
     });
   });
 

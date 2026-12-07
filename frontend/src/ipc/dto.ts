@@ -567,7 +567,8 @@ export interface ReactorsDto {
 export interface SearchArgs {
   communityId: string;
   query: string;
-  filters?: { authorKey?: Key; channelId?: string; date?: string; kind?: string };
+  /** §23.1 enumera `date` e `kind`; valor fora da lista é recusado pela fronteira (B21). */
+  filters?: { authorKey?: Key; channelId?: string; date?: "today" | "7d" | "30d"; kind?: "attachment" | "pinned" | "link" };
   scopeChannelId?: string;
   limitPerGroup?: number;
 }

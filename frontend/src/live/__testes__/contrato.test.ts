@@ -13,13 +13,14 @@
  * `E_MALFORMED` e `E_UNKNOWN_COMMAND` significam "a fronteira recusou o que você mandou";
  * qualquer outro desfecho significa que o argumento chegou ao domínio.
  *
- * **O alcance é menor do que parece, e isso precisa estar escrito.** A validação de tipo não
- * mora toda no roteador: 55 pontos de `commands.ts` recusam com `E_VALIDATION` ali mesmo,
- * mas comandos como `identity.create` apenas encaminham `arg['avatarColor']` e quem confere
- * o tipo é a composição — que aqui é esboço. Para esses, o teste prova que o argumento
- * *chega*, não que ele é aceito. Foi por isso que o defeito de cor sobreviveu em
- * `identity.create` e não em `role.create`: só o segundo é validado na fronteira. Fechar a
- * outra metade exige compor as portas reais, e está registrado como pendência.
+ * **E o tipo errado nunca passa (B21, fechado em 2026-12-07).** O último `describe` envenena
+ * cada campo de cada chamada, um de cada vez, e exige que a fronteira recuse — §15.1 regra 8:
+ * forma errada é recusada **antes** de L2. Os dois desfechos que reprovam são o campo
+ * descartado ou convertido (`invite.create` com `maxUses` de tipo errado criava convite sem
+ * limite; `voice.setSelf` com `muted` de tipo errado respondia `{}` sem fazer nada) e o campo
+ * entregue cru ao domínio. O valor — faixa, normalização, tabela fechada — continua de quem
+ * conhece a regra, e `core/test/validacao-fronteira.test.ts` mede essa parte contra a
+ * composição real.
  *
  * **Custo declarado:** este arquivo importa `core/dist`, então `npm test` no frontend exige
  * o núcleo compilado (`cd core && npm run build`). É acoplamento de teste, não de bundle: o
@@ -35,6 +36,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { IpcServer } from "../../../../core/dist/src/l3/ipcRenderer/index.js";
 // @ts-expect-error — idem.
 import { registerCoreCommands } from "../../../../core/dist/src/l3/ipcRenderer/commands.js";
+// @ts-expect-error — idem.
+import { registerDmCommands } from "../../../../core/dist/src/l3/ipcRenderer/dmCommands.js";
 import { api, cliente } from "../../ipc/api";
 import { CATALOGO } from "../../ipc/cores";
 import type { RendererPort } from "../../ipc/frames";
@@ -46,6 +49,11 @@ const RECUSA_DE_FORMA = new Set(["E_VALIDATION", "E_MALFORMED", "E_UNKNOWN_COMMA
 const COMUNIDADE = "ab".repeat(32);
 const CHAVE = "cd".repeat(32);
 const MSG = "msg-1";
+const CONVERSA = "ef".repeat(32);
+const BLOB_ID = { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 10 };
+
+/** Tudo o que a fronteira entregou ao domínio (o esboço), em ordem — lido pelo último `describe`. */
+const entreguesAoDominio: unknown[][] = [];
 
 /**
  * Esboço recursivo das dependências. Qualquer acesso devolve algo chamável; qualquer chamada
@@ -58,7 +66,8 @@ function esboco(): unknown {
   };
   return new Proxy(alvo, {
     get: (_a, prop) => (prop === "then" ? undefined : esboco()),
-    apply: () => {
+    apply: (_a, _este, args: unknown[]) => {
+      entreguesAoDominio.push(args);
       throw Object.assign(new Error("esboço"), { code: "E_ESBOCO" });
     },
   });
@@ -126,6 +135,7 @@ beforeAll(() => {
     buildChannel: "prod",
   });
   (registerCoreCommands as unknown as (s: unknown, d: unknown) => void)(server, esboco());
+  (registerDmCommands as unknown as (s: unknown, d: unknown) => void)(server, esboco());
 
   // `main-confirmed` passa pelo `window.electron` do preload; aqui ele é um duplo.
   (globalThis as unknown as { window: unknown }).window = {
@@ -146,9 +156,14 @@ async function codigo(chamada: () => Promise<unknown>): Promise<string | null> {
   }
 }
 
-/** Cada entrada é um comando que a UI usa, com o argumento que a UI monta. */
+/**
+ * Cada entrada é um comando que a UI usa, com o argumento que a UI monta — **na forma
+ * completa**: todo campo opcional que o tipo de `api.ts` declara vai preenchido, porque o
+ * último `describe` só envenena o que está no argumento. Uniões viram duas entradas.
+ */
 const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["core.status", () => api.coreStatus()],
+  ["core.storageCheck", () => api.coreStorageCheck()],
   ["query.identity", () => api.identity()],
   ["identity.create", () => api.identityCreate({ displayName: "Ana", avatarColor: 1 })],
   ["identity.update", () => api.identityUpdate({ displayName: "Ana", avatarColor: 2 })],
@@ -160,106 +175,248 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["query.communities", () => api.communities()],
   ["query.community", () => api.community(COMUNIDADE)],
   ["query.structure", () => api.structure(COMUNIDADE)],
-  ["query.messages", () => api.messages({ communityId: COMUNIDADE, channelId: "ch", limit: 50, direction: "before" })],
+  [
+    "query.messages",
+    () => api.messages({ communityId: COMUNIDADE, channelId: "ch", cursor: "c1", limit: 50, direction: "before" }),
+  ],
   ["query.message", () => api.message({ communityId: COMUNIDADE, messageId: MSG })],
-  ["query.thread", () => api.thread({ communityId: COMUNIDADE, threadId: "th" })],
-  ["query.thread.unread", () => api.threadUnread({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["query.pinned", () => api.pinned({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["query.files", () => api.files({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["query.links", () => api.links({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["query.reactors", () => api.reactors({ communityId: COMUNIDADE, messageId: MSG, emoji: "👍" })],
-  ["query.members", () => api.members({ communityId: COMUNIDADE })],
-  ["query.members (filtrado)", () => api.membersFiltrados({ communityId: COMUNIDADE, filter: { query: "an" }, limit: 100 })],
+  ["query.thread", () => api.thread({ communityId: COMUNIDADE, threadId: "th", cursor: "c1", limit: 50 })],
+  [
+    "query.thread.unread",
+    () => api.threadUnread({ communityId: COMUNIDADE, channelId: "ch", cursor: "c1", limit: 20 }),
+  ],
+  ["query.pinned", () => api.pinned({ communityId: COMUNIDADE, channelId: "ch", cursor: "c1", limit: 20 })],
+  ["query.files", () => api.files({ communityId: COMUNIDADE, channelId: "ch", cursor: "c1", limit: 20 })],
+  ["query.links", () => api.links({ communityId: COMUNIDADE, channelId: "ch", cursor: "c1", limit: 20 })],
+  ["query.reactors", () => api.reactors({ communityId: COMUNIDADE, messageId: MSG, emoji: "👍", limit: 20 })],
+  ["query.members", () => api.members({ communityId: COMUNIDADE, limit: 100, cursor: "c1" })],
+  [
+    "query.members (filtrado)",
+    () =>
+      api.membersFiltrados({
+        communityId: COMUNIDADE,
+        filter: { query: "an", roleId: "r1", onlyOnline: true },
+        cursor: "c1",
+        limit: 100,
+      }),
+  ],
   ["query.member", () => api.member({ communityId: COMUNIDADE, identityKey: CHAVE })],
   ["query.roles", () => api.roles(COMUNIDADE)],
-  ["query.bans", () => api.bans({ communityId: COMUNIDADE })],
-  ["query.timeouts", () => api.timeouts({ communityId: COMUNIDADE })],
-  ["query.auditLog", () => api.auditLog({ communityId: COMUNIDADE })],
+  ["query.bans", () => api.bans({ communityId: COMUNIDADE, cursor: "c1", limit: 20 })],
+  ["query.timeouts", () => api.timeouts({ communityId: COMUNIDADE, cursor: "c1", limit: 20 })],
+  [
+    "query.auditLog",
+    () => api.auditLog({ communityId: COMUNIDADE, type: "mod.ban", byKey: CHAVE, cursor: "c1", limit: 20 }),
+  ],
   ["query.invites", () => api.invites(COMUNIDADE)],
   ["query.outbox", () => api.outbox(COMUNIDADE)],
   ["query.preferences", () => api.preferences()],
   ["query.hostStatus", () => api.hostStatus(COMUNIDADE)],
   ["query.selfModeration", () => api.selfModeration(COMUNIDADE)],
   ["query.resolveMessageLink", () => api.resolveMessageLink("A".repeat(86))],
-  ["query.search", () => api.search({ communityId: COMUNIDADE, query: "teste" })],
-  ["message.send", () => api.messageSend({ communityId: COMUNIDADE, channelId: "ch", content: "oi", clientRef: "cr" })],
-  ["message.edit", () => api.messageEdit({ communityId: COMUNIDADE, messageId: MSG, content: "oi" })],
-  ["message.delete", () => api.messageDelete({ communityId: COMUNIDADE, messageId: MSG })],
-  ["message.pin", () => api.messagePin({ communityId: COMUNIDADE, messageId: MSG, pinned: true })],
-  ["message.react", () => api.messageReact({ communityId: COMUNIDADE, messageId: MSG, emoji: "👍", present: true })],
-  ["thread.create", () => api.threadCreate({ communityId: COMUNIDADE, rootMessageId: MSG })],
+  [
+    "query.search",
+    () =>
+      api.search({
+        communityId: COMUNIDADE,
+        query: "teste",
+        filters: { authorKey: CHAVE, channelId: "ch", date: "7d", kind: "attachment" },
+        scopeChannelId: "ch",
+        limitPerGroup: 5,
+      }),
+  ],
+  [
+    "message.send",
+    () =>
+      api.messageSend({
+        communityId: COMUNIDADE,
+        channelId: "ch",
+        content: "oi",
+        mentions: [CHAVE],
+        clientRef: "cr",
+        replyToId: MSG,
+        threadId: "th",
+        attachment: { ticketId: "tk" },
+      }),
+  ],
+  ["message.edit", () => api.messageEdit({ communityId: COMUNIDADE, messageId: MSG, content: "oi", clientRef: "cr" })],
+  ["message.delete", () => api.messageDelete({ communityId: COMUNIDADE, messageId: MSG, reason: "r", clientRef: "cr" })],
+  ["message.pin", () => api.messagePin({ communityId: COMUNIDADE, messageId: MSG, pinned: true, clientRef: "cr" })],
+  [
+    "message.react",
+    () => api.messageReact({ communityId: COMUNIDADE, messageId: MSG, emoji: "👍", present: true, clientRef: "cr" }),
+  ],
+  ["thread.create", () => api.threadCreate({ communityId: COMUNIDADE, rootMessageId: MSG, clientRef: "cr" })],
   ["message.retry", () => api.messageRetry("op-1")],
   ["message.cancelQueued", () => api.messageCancelQueued("op-1")],
   ["channel.markRead", () => api.channelMarkRead({ communityId: COMUNIDADE, channelId: "ch" })],
   ["thread.markRead", () => api.threadMarkRead({ communityId: COMUNIDADE, threadId: "th" })],
   ["channel.subscribeTyping", () => api.channelSubscribeTyping({ communityId: COMUNIDADE, channelId: "ch", on: true })],
+  ["channel.typing", () => api.channelTyping({ communityId: COMUNIDADE, channelId: "ch" })],
   ["channel.setMuted", () => api.channelSetMuted({ communityId: COMUNIDADE, channelId: "ch", muted: true })],
   ["category.setCollapsed", () => api.categorySetCollapsed({ communityId: COMUNIDADE, categoryId: "cat", collapsed: true })],
   ["nav.setActive", () => api.navSetActive({ communityId: COMUNIDADE, channelId: "ch" })],
   ["settings.setDevice", () => api.settingsSetDevice({ kind: "microphone", deviceId: "dev" })],
   ["settings.setVolume", () => api.settingsSetVolume({ kind: "input", value: 80 })],
   ["settings.setNotifications", () => api.settingsSetNotifications({ enabled: true })],
+  [
+    "settings.setNotifications (comunidade)",
+    () => api.settingsSetNotifications({ communityId: COMUNIDADE, level: "mentions" }),
+  ],
   ["settings.setThirdPartyStun", () => api.settingsSetThirdPartyStun({ enabled: true })],
-  ["community.create", () => api.communityCreate({ name: "Nova", iconColor: 1 })],
-  ["community.update", () => api.communityUpdate({ communityId: COMUNIDADE, name: "N", iconColor: 2 })],
+  [
+    "community.create",
+    () => api.communityCreate({ name: "Nova", iconEmoji: "🎲", iconColor: 1, description: "d" }),
+  ],
+  [
+    "community.update",
+    () => api.communityUpdate({ communityId: COMUNIDADE, name: "N", iconEmoji: "🎲", iconColor: 2, description: "d" }),
+  ],
   ["community.activate", () => api.communityActivate(COMUNIDADE)],
   ["community.activate (null)", () => api.communityActivate(null)],
   ["community.leave", () => api.communityLeave(COMUNIDADE)],
   ["community.end", () => api.communityEnd({ communityId: COMUNIDADE, reason: "fim" })],
   ["community.forget", () => api.communityForget(COMUNIDADE)],
-  // §18.9 (emenda de 2026-12-02, B70) — "Continuar hospedando aqui" / "Verificar de novo".
   ["community.keepCopy", () => api.communityKeepCopy(COMUNIDADE)],
   ["community.assumeHost", () => api.communityAssumeHost(COMUNIDADE)],
   ["community.setSuccessors", () => api.communitySetSuccessors({ communityId: COMUNIDADE, successorKeys: [CHAVE] })],
-  ["channel.create", () => api.channelCreate({ communityId: COMUNIDADE, categoryId: "cat", type: 0, name: "geral" })],
-  ["channel.update", () => api.channelUpdate({ communityId: COMUNIDADE, channelId: "ch", name: "geral" })],
-  ["channel.move", () => api.channelMove({ communityId: COMUNIDADE, channelId: "ch", categoryId: "cat" })],
+  [
+    "channel.create",
+    () =>
+      api.channelCreate({
+        communityId: COMUNIDADE,
+        categoryId: "cat",
+        type: 1,
+        name: "voz",
+        topic: "t",
+        readOnlyForRoleIds: ["r1"],
+        speechMode: 1,
+        queueTurnSeconds: 60,
+        maxParticipants: 8,
+        afterChannelId: "ch0",
+      }),
+  ],
+  [
+    "channel.update",
+    () =>
+      api.channelUpdate({
+        communityId: COMUNIDADE,
+        channelId: "ch",
+        name: "geral",
+        topic: "t",
+        readOnlyForRoleIds: ["r1"],
+        speechMode: 1,
+        queueTurnSeconds: 60,
+        maxParticipants: 8,
+      }),
+  ],
+  ["channel.update (sem limite)", () => api.channelUpdate({ communityId: COMUNIDADE, channelId: "ch", maxParticipants: null })],
+  ["channel.move", () => api.channelMove({ communityId: COMUNIDADE, channelId: "ch", categoryId: "cat", afterChannelId: "ch0" })],
   ["channel.delete", () => api.channelDelete({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["category.create", () => api.categoryCreate({ communityId: COMUNIDADE, name: "Geral" })],
+  ["category.create", () => api.categoryCreate({ communityId: COMUNIDADE, name: "Geral", afterCategoryId: "cat0" })],
   ["category.rename", () => api.categoryRename({ communityId: COMUNIDADE, categoryId: "cat", name: "Geral" })],
   ["category.delete", () => api.categoryDelete({ communityId: COMUNIDADE, categoryId: "cat", deleteChannels: true })],
-  ["role.create", () => api.roleCreate({ communityId: COMUNIDADE, name: "Mod", color: 6, permissions: ["kick_members"], mentionable: false })],
-  ["role.update", () => api.roleUpdate({ communityId: COMUNIDADE, roleId: "r1", color: 3 })],
+  ["category.delete (mover)", () => api.categoryDelete({ communityId: COMUNIDADE, categoryId: "cat", moveChannelsTo: "cat2" })],
+  [
+    "role.create",
+    () =>
+      api.roleCreate({
+        communityId: COMUNIDADE,
+        name: "Mod",
+        color: 6,
+        permissions: ["kick_members"],
+        mentionable: false,
+        afterRoleId: "r0",
+      }),
+  ],
+  [
+    "role.update",
+    () =>
+      api.roleUpdate({ communityId: COMUNIDADE, roleId: "r1", name: "Mod", color: 3, permissions: ["kick_members"], mentionable: true }),
+  ],
   ["role.move", () => api.roleMove({ communityId: COMUNIDADE, roleId: "r1", afterRoleId: "r2" })],
+  ["role.move (antes)", () => api.roleMove({ communityId: COMUNIDADE, roleId: "r1", beforeRoleId: "r2" })],
   ["role.delete", () => api.roleDelete({ communityId: COMUNIDADE, roleId: "r1" })],
   ["member.setRoles", () => api.memberSetRoles({ communityId: COMUNIDADE, targetKey: CHAVE, roleIds: ["r1"] })],
   ["member.setNickname", () => api.memberSetNickname({ communityId: COMUNIDADE, nickname: "Aninha" })],
-  // §17.4 — voz. O roteador só valida forma; a decisão é do host, e aqui não há host.
   ["voice.join", () => api.voiceJoin({ communityId: COMUNIDADE, channelId: "ch" })],
   ["voice.leave", () => api.voiceLeave()],
-  ["voice.setSelf", () => api.voiceSetSelf({ muted: true })],
+  ["voice.setSelf", () => api.voiceSetSelf({ muted: true, deafened: false, cameraOn: true, speaking: false })],
   ["voice.muteParticipant", () => api.voiceMuteParticipant({ communityId: COMUNIDADE, identityKey: CHAVE, muted: true })],
   ["voice.signal", () => api.voiceSignal({ peerKey: CHAVE, ticketId: "t1", sdp: "v=0" })],
-  // §17.5/§16.4 (emenda de 2026-08-28) — Modo Música e fila de karaokê. A AUSÊNCIA destes
-  // registros fez "Entrar na fila" responder E_UNKNOWN_COMMAND no produto inteiro com a
-  // suíte verde: nenhum teste de unidade passa pelo roteador, e a tabela de CHAMADAS daqui
-  // é o único lugar que prova que o comando que a UI chama EXISTE no núcleo.
+  ["voice.signal (ice)", () => api.voiceSignal({ peerKey: CHAVE, ticketId: "t1", ice: "{}" })],
   ["music.start", () => api.musicStart({ communityId: COMUNIDADE })],
   ["voice.queueJoin", () => api.voiceQueueJoin({ communityId: COMUNIDADE, channelId: "ch" })],
   ["voice.queueLeave", () => api.voiceQueueLeave({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["voice.queueModerate", () => api.voiceQueueModerate({ communityId: COMUNIDADE, channelId: "ch", action: "skip" })],
+  [
+    "voice.queueModerate",
+    () => api.voiceQueueModerate({ communityId: COMUNIDADE, channelId: "ch", action: "addTime", targetKey: CHAVE, seconds: 30 }),
+  ],
   ["query.voiceQueue", () => api.voiceQueue({ communityId: COMUNIDADE, channelId: "ch" })],
+  ["share.start", () => api.shareStart({ communityId: COMUNIDADE, channelId: "ch", quality: "balanced" })],
+  ["share.stop", () => api.shareStop({ sessionId: "s1" })],
+  ["share.setQuality", () => api.shareSetQuality({ sessionId: "s1", quality: "low" })],
+  ["share.join", () => api.shareJoin({ sessionId: "s1" })],
+  ["share.leave", () => api.shareLeave({ sessionId: "s1" })],
+  ["share.report", () => api.shareReport({ sessionId: "s1", samples: [{ viewerKey: CHAVE, rttMs: 40, lossPct: 1 }] })],
   ["mod.kick", () => api.modKick({ communityId: COMUNIDADE, targetKey: CHAVE, reason: "spam" })],
-  ["mod.ban", () => api.modBan({ communityId: COMUNIDADE, targetKey: CHAVE })],
+  ["mod.ban", () => api.modBan({ communityId: COMUNIDADE, targetKey: CHAVE, reason: "spam" })],
   ["mod.revokeBan", () => api.modRevokeBan({ communityId: COMUNIDADE, targetKey: CHAVE })],
-  ["mod.timeout", () => api.modTimeout({ communityId: COMUNIDADE, targetKey: CHAVE, until: Date.now() + 3600_000 })],
+  [
+    "mod.timeout",
+    () => api.modTimeout({ communityId: COMUNIDADE, targetKey: CHAVE, until: Date.now() + 3600_000, reason: "spam" }),
+  ],
   ["mod.removeTimeout", () => api.modRemoveTimeout({ communityId: COMUNIDADE, targetKey: CHAVE })],
-  ["invite.create", () => api.inviteCreate({ communityId: COMUNIDADE, maxUses: 5 })],
+  ["invite.create", () => api.inviteCreate({ communityId: COMUNIDADE, expiresInDays: 7, maxUses: 5, label: "amigos" })],
   ["invite.revoke", () => api.inviteRevoke({ communityId: COMUNIDADE, invitePublicKey: CHAVE })],
   ["invite.resolve", () => api.inviteResolve("0123456789ABCDEF")],
-  ["invite.redeem", () => api.inviteRedeem({ codeOrLink: "0123456789ABCDEF" })],
+  ["invite.redeem", () => api.inviteRedeem({ codeOrLink: "0123456789ABCDEF", displayName: "Ana" })],
   ["file.pickForAttachment", () => api.filePickForAttachment(COMUNIDADE)],
   ["blob.stage", () => api.blobStage("ticket-1")],
-  [
-    "blob.download",
-    () => api.blobDownload({ communityId: COMUNIDADE, blobsCoreKey: CHAVE, blobId: { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 10 } }),
-  ],
-  ["blob.cancel", () => api.blobCancel({ blobsCoreKey: CHAVE, blobId: { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 10 } })],
+  ["blob.download", () => api.blobDownload({ communityId: COMUNIDADE, blobsCoreKey: CHAVE, blobId: BLOB_ID })],
+  ["blob.cancel", () => api.blobCancel({ blobsCoreKey: CHAVE, blobId: BLOB_ID })],
+  ["blob.reveal", () => api.blobReveal({ blobsCoreKey: CHAVE, blobId: BLOB_ID, mode: "folder" })],
+  ["relay.respondConsent", () => api.relayRespondConsent({ communityId: COMUNIDADE, accept: true, remember: true })],
   ["host.exitImpact", () => api.hostExitImpact()],
   ["diag.run", () => api.diagRun()],
   ["diag.snapshot", () => api.diagSnapshot()],
-  ["core.reproject", () => api.coreReproject()],
+  ["core.reproject", () => api.coreReproject(COMUNIDADE)],
   ["core.shutdown", () => api.coreShutdown()],
+  // §31.16 — a conversa direta. `registerDmCommands` é a outra metade da fronteira.
+  ["dm.open", () => api.dmOpen(CHAVE)],
+  ["dm.accept", () => api.dmAccept(CONVERSA)],
+  ["dm.block", () => api.dmBlock(CONVERSA)],
+  ["dm.unblock", () => api.dmUnblock(CONVERSA)],
+  [
+    "dm.send",
+    () =>
+      api.dmSend({
+        conversationId: CONVERSA,
+        content: "oi",
+        attachment: { blobsCoreKey: CHAVE, blobId: BLOB_ID, name: "a.png", sizeBytes: 10, kind: 1, hash: CHAVE },
+        replyToId: "m0",
+        clientRef: "cr",
+      }),
+  ],
+  ["dm.edit", () => api.dmEdit({ conversationId: CONVERSA, messageId: "m1", content: "oi" })],
+  ["dm.delete", () => api.dmDelete({ conversationId: CONVERSA, messageId: "m1" })],
+  ["dm.react", () => api.dmReact({ conversationId: CONVERSA, messageId: "m1", emoji: "👍", present: true })],
+  ["dm.setProfile", () => api.dmSetProfile({ conversationId: CONVERSA, displayName: "Ana", avatarColor: 2 })],
+  ["dm.markRead", () => api.dmMarkRead(CONVERSA)],
+  ["dm.setTyping", () => api.dmSetTyping({ conversationId: CONVERSA, on: true })],
+  ["dm.setContactPolicy", () => api.dmSetContactPolicy("shared-community")],
+  ["dm.forget", () => api.dmForget(CONVERSA)],
+  ["dm.callJoin", () => api.dmCallJoin(CONVERSA)],
+  ["dm.callLeave", () => api.dmCallLeave(CONVERSA)],
+  ["dm.signal", () => api.dmSignal({ conversationId: CONVERSA, sdp: "v=0" })],
+  ["dm.signal (ice)", () => api.dmSignal({ conversationId: CONVERSA, ice: "{}" })],
+  ["dm.activate", () => api.dmActivate(CONVERSA)],
+  ["dm.activate (null)", () => api.dmActivate(null)],
+  ["query.dmConversations", () => api.dmConversations()],
+  ["query.dmConversation", () => api.dmConversation(CONVERSA)],
+  ["query.dmMessages", () => api.dmMessages({ conversationId: CONVERSA, cursor: "c1", limit: 50, direction: "before" })],
+  ["query.dmMessage", () => api.dmMessage({ conversationId: CONVERSA, messageId: "m1" })],
+  ["query.dmPrefs", () => api.dmPrefs()],
 ];
 
 describe("o roteador real aceita a forma dos argumentos que a UI monta", () => {
@@ -305,6 +462,145 @@ describe("o teste tem dente", () => {
 
   it("comando inexistente é `E_UNKNOWN_COMMAND`", async () => {
     expect(await codigo(() => cliente.request("nao.existe", {}))).toBe("E_UNKNOWN_COMMAND");
+  });
+});
+
+/*
+ * ── B21 (fechado em 2026-12-07) — o tipo errado nunca passa ──────────────────────────────
+ *
+ * Cada campo de cada chamada acima é trocado, um de cada vez, por um valor de outro tipo
+ * (objeto no lugar de escalar ou lista; texto no lugar de objeto), e a fronteira tem de
+ * recusar (`E_VALIDATION`/`E_MALFORMED`). Os dois outros desfechos reprovam:
+ *
+ * - **descartado ou convertido**: o pedido segue com outro significado. Era assim que
+ *   `invite.create` com `maxUses: "5"` criava convite sem limite;
+ * - **entregue cru ao domínio**: o valor chega intacto a quem só devia receber forma já
+ *   conferida (§15.1 regra 8). Era assim que `identity.create` deixava o tipo da cor para a
+ *   composição — o caminho pelo qual o defeito de cor de §58 sobreviveu.
+ *
+ * A única exceção é norma escrita, e está em `DESCARTES_NORMATIVOS` com a seção que a manda.
+ * A igualdade vale nos dois sentidos: descarte novo reprova, e exceção que deixou de
+ * acontecer também — a lista não envelhece calada.
+ */
+
+/** `comando · caminho` → a regra normativa que manda descartar em vez de recusar. */
+const DESCARTES_NORMATIVOS = new Map<string, string>([
+  ["share.report · samples.0", "§17.5, emenda de 2026-08-25: amostra malformada é descartada, nunca recusada"],
+  ["share.report · samples.0.viewerKey", "idem"],
+  ["share.report · samples.0.rttMs", "idem"],
+  ["share.report · samples.0.lossPct", "idem"],
+]);
+
+type Desfecho = "fronteira" | "cru" | "perdido";
+
+/** Os caminhos de folha de um argumento: objetos por chave; listas pelo todo e pelo 1º item. */
+function caminhos(valor: unknown, prefixo: string[] = []): string[][] {
+  if (valor === null || typeof valor !== "object") return prefixo.length > 0 ? [prefixo] : [];
+  const saida: string[][] = prefixo.length > 0 ? [prefixo] : [];
+  if (Array.isArray(valor)) {
+    if (valor.length > 0) saida.push(...caminhos(valor[0], [...prefixo, "0"]).filter((c) => c.length > prefixo.length));
+    return saida;
+  }
+  for (const [k, v] of Object.entries(valor)) saida.push(...caminhos(v, [...prefixo, k]));
+  return saida;
+}
+
+/** Cópia do argumento com o valor do caminho trocado por um de outro tipo. */
+function envenenar(arg: unknown, caminho: string[], marca: string): { arg: unknown; veneno: unknown } {
+  const copia = structuredClone(arg) as Record<string, unknown>;
+  let alvo: Record<string, unknown> = copia;
+  for (const passo of caminho.slice(0, -1)) alvo = alvo[passo] as Record<string, unknown>;
+  const ultimo = caminho[caminho.length - 1]!;
+  const original = alvo[ultimo];
+  const veneno =
+    original !== null && typeof original === "object" && !Array.isArray(original) ? `veneno:${marca}` : { veneno: marca };
+  alvo[ultimo] = veneno;
+  return { arg: copia, veneno };
+}
+
+/** O veneno chegou ao domínio intacto? Busca profunda no que o esboço recebeu. */
+function chegouIntacto(veneno: unknown, entregue: unknown, profundidade = 0): boolean {
+  if (profundidade > 8) return false;
+  if (typeof veneno === "string") {
+    if (entregue === veneno) return true;
+  } else if (
+    entregue !== null &&
+    typeof entregue === "object" &&
+    (entregue as { veneno?: unknown }).veneno === (veneno as { veneno: unknown }).veneno
+  ) {
+    return true;
+  }
+  if (entregue === null || typeof entregue !== "object" || entregue instanceof Uint8Array) return false;
+  return Object.values(entregue).some((v) => chegouIntacto(veneno, v, profundidade + 1));
+}
+
+describe("B21 — campo de tipo errado é recusado na fronteira, nunca descartado nem entregue cru", () => {
+  const resultado = new Map<string, Desfecho>();
+  /** O código com que a chamada envenenada terminou — vai na mensagem de quem reprova. */
+  const codigos = new Map<string, string | null>();
+  const PIOR: Record<Desfecho, number> = { fronteira: 0, cru: 1, perdido: 2 };
+
+  beforeAll(async () => {
+    const capturadas: Array<{ nome: string; cmd: string; arg: unknown; token?: string }> = [];
+    const original = cliente.request.bind(cliente);
+    let atual = "";
+    (cliente as { request: unknown }).request = (cmd: string, arg: unknown, token?: string, t?: number) => {
+      capturadas.push({ nome: atual, cmd, arg, ...(token !== undefined ? { token } : {}) });
+      return original(cmd, arg, token, t);
+    };
+    try {
+      for (const [nome, chamada] of CHAMADAS) {
+        atual = nome;
+        await codigo(chamada);
+      }
+    } finally {
+      (cliente as { request: unknown }).request = original;
+    }
+    // `blob.reveal` refaz com token quando o núcleo pede confirmação: a última captura de
+    // cada nome é a que vale.
+    const porNome = new Map(capturadas.map((c) => [c.nome, c]));
+    let n = 0;
+    for (const c of porNome.values()) {
+      for (const caminho of caminhos(c.arg)) {
+        const { arg, veneno } = envenenar(c.arg, caminho, String(++n));
+        entreguesAoDominio.length = 0;
+        const r = await codigo(() => original(c.cmd, arg, c.token));
+        const chave = `${c.cmd} · ${caminho.join(".")}`;
+        const desfecho: Desfecho =
+          r !== null && RECUSA_DE_FORMA.has(r)
+            ? "fronteira"
+            : entreguesAoDominio.some((args) => chegouIntacto(veneno, args))
+              ? "cru"
+              : "perdido";
+        // A mesma chave pode vir de duas chamadas (uniões): o pior desfecho vale.
+        const anterior = resultado.get(chave);
+        if (anterior === undefined || PIOR[desfecho] > PIOR[anterior]) {
+          resultado.set(chave, desfecho);
+          codigos.set(chave, r);
+        }
+      }
+    }
+  }, 60_000);
+
+  const listar = (d: Desfecho) =>
+    [...resultado]
+      .filter(([, x]) => x === d)
+      .map(([k]) => k)
+      .sort();
+
+  it("a sonda envenenou campos de todas as chamadas", () => {
+    expect(resultado.size).toBeGreaterThan(250);
+  });
+
+  it("nenhum campo de tipo errado chega cru ao domínio", () => {
+    expect(listar("cru"), "§15.1 regra 8 — confira o tipo na fronteira, antes de L2").toEqual([]);
+  });
+
+  it("os únicos campos descartados são os que a norma manda descartar", () => {
+    const perdidos = listar("perdido").map((k) => (DESCARTES_NORMATIVOS.has(k) ? k : `${k} → ${codigos.get(k) ?? "ok"}`));
+    expect(perdidos, "a fronteira seguiu sem o campo de tipo errado — recuse com E_VALIDATION").toEqual(
+      [...DESCARTES_NORMATIVOS.keys()].sort(),
+    );
   });
 });
 
