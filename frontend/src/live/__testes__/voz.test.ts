@@ -1389,6 +1389,35 @@ describe("§99.13 — a fase 1 não entrega o terceiro ao agente antes de o host
     expect(cfg?.iceServers).toEqual([doHost]);
   });
 
+  // §17.3 (emenda de 2026-12-06) — a entrada de relay em loopback que o núcleo compõe.
+  const relay = { urls: "turn:127.0.0.1:41000?transport=udp", username: "s:1", credential: "c", terceiro: false };
+
+  it("a entrada de relay em loopback não é de terceiro: vai na fase 1, junto do STUN do host", async () => {
+    const { midia } = await entrar([doHost, relay, terceiro]);
+    const cfg = (midia.conexao as unknown as { mock: { calls: RTCConfiguration[][] } }).mock.calls[0]?.[0];
+    expect(cfg?.iceServers).toEqual([doHost, relay]);
+  });
+
+  it("`relay` sem `srflx` NÃO encerra a fase 1: o relay em loopback não prova que o STUN do host respondeu", async () => {
+    const { criadas } = await entrar([doHost, relay, terceiro]);
+    const pc = criadas[0]!;
+    pc.onicecandidate?.({
+      candidate: { type: "relay", protocol: "udp", candidate: "candidate:1 1 udp 1 198.19.0.1 1 typ relay", toJSON: () => ({}) },
+    } as unknown as RTCPeerConnectionIceEvent);
+    await vi.advanceTimersByTimeAsync(2_600);
+    // Sem escalar, a chamada ficaria no relay sem nem tentar o caminho direto pelo terceiro.
+    expect(pc.setConfiguration).toHaveBeenCalledWith({ iceServers: [doHost, relay, terceiro] });
+    expect(pc.restartIce).toHaveBeenCalled();
+  });
+
+  it("host sem `stun:` e com relay: nasce na fase 2 — não há `srflx` do host a esperar", async () => {
+    const { midia, criadas } = await entrar([relay, terceiro]);
+    const cfg = (midia.conexao as unknown as { mock: { calls: RTCConfiguration[][] } }).mock.calls[0]?.[0];
+    expect(cfg?.iceServers).toEqual([relay, terceiro]);
+    await vi.advanceTimersByTimeAsync(2_600);
+    expect(criadas[0]!.setConfiguration).not.toHaveBeenCalled();
+  });
+
   it("a renovação de credencial NÃO desfaz a fase 1", async () => {
     // `voice.tickets` traz a lista inteira a cada TTL/3. Aplicá-la crua entregaria o
     // terceiro ao agente antes de o host ter falhado — o que a fase 1 existe para impedir.

@@ -86,13 +86,6 @@ export type AppConfig = {
   readonly turnAllocTtlMs: number;
   readonly turnAllocPerMember: number;
   readonly turnSessionMaxBytes: number;
-  /**
-   * §17.3 — anunciar o TURN do host em `iceServers`. **Desligado**: o caminho relayado tem
-   * teste de loopback e nenhuma medida em rede real, e anunciá-lo quebrou chamada — o
-   * `TurnPort` do Chromium retenta, a coleta de candidatos não termina e o ICE reinicia
-   * antes de convergir. `P2P_TURN_ANNOUNCE=1` liga para quem for medir.
-   */
-  readonly turnAnnounce: boolean;
   readonly relayMaxAllocs: number;
   readonly dmMaxConversations: number;
   readonly dmPendingMax: number;
@@ -116,7 +109,6 @@ type VariavelInteira = {
   readonly min: number;
   readonly max: number;
 };
-type VariavelBooleana = { readonly tipo: 'bool'; readonly campo: Campo; readonly padrao: boolean };
 type VariavelDeOpcao = {
   readonly tipo: 'enum';
   readonly campo: Campo;
@@ -139,7 +131,6 @@ type VariavelDoShell = { readonly tipo: 'shell' };
 
 export type Variavel = (
   | VariavelInteira
-  | VariavelBooleana
   | VariavelDeOpcao
   | VariavelDeTaxa
   | VariavelDeStun
@@ -228,7 +219,6 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_TURN_ALLOC_TTL_MS: int('turnAllocTtlMs', 600_000, 60_000, 3_600_000),
   P2P_TURN_ALLOC_PER_MEMBER: int('turnAllocPerMember', 2, 1, 8),
   P2P_TURN_SESSION_MAX_BYTES: int('turnSessionMaxBytes', 2 * GiB, 64 * MiB, SEM_TETO),
-  P2P_TURN_ANNOUNCE: { tipo: 'bool', campo: 'turnAnnounce', padrao: false },
   P2P_RELAY_MAX_ALLOCS: int('relayMaxAllocs', 4, 1, 32),
   P2P_DM_MAX_CONVERSATIONS: int('dmMaxConversations', 500, 1, 5_000),
   P2P_DM_PENDING_MAX: int('dmPendingMax', 100, 0, 1_000),
@@ -309,15 +299,6 @@ function inteiro(v: unknown): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-function booleano(v: unknown): boolean | null {
-  if (typeof v === 'boolean') return v;
-  if (typeof v !== 'string') return null;
-  const t = v.trim().toLowerCase();
-  if (t === '1' || t === 'true') return true;
-  if (t === '0' || t === 'false') return false;
-  return null;
-}
-
 /** `"10/60"` ou `"10 / 60 s"` — pedidos por janela em segundos, a forma da tabela. */
 function taxa(v: unknown): { max: number; janelaS: number } | null {
   if (typeof v !== 'string') return null;
@@ -338,12 +319,6 @@ function interpretar(v: Variavel, bruto: unknown): Leitura {
       if (n === null) return { valor: v.padrao, invalida: { given: comoTexto(bruto), used: String(v.padrao) } };
       const preso = prender(n, v.min, v.max);
       return preso === n ? { valor: n } : { valor: preso, invalida: { given: comoTexto(bruto), used: String(preso) } };
-    }
-    case 'bool': {
-      const b = booleano(bruto);
-      return b === null
-        ? { valor: v.padrao, invalida: { given: comoTexto(bruto), used: String(v.padrao) } }
-        : { valor: b };
     }
     case 'enum': {
       const s = typeof bruto === 'string' ? bruto.trim().toLowerCase() : null;
@@ -405,8 +380,8 @@ function lerObjetoDoArquivo(arquivo: ArquivoDeConfig, invalidas: ConfigInvalida[
  * PRESENÇA; um valor presente e ilegível usa o default, nunca a fonte seguinte — escolher a
  * seguinte faria um erro de digitação no ambiente reativar um arquivo esquecido.
  *
- * Fora da faixa: clampado para o limite mais próximo. Ilegível (não é inteiro, booleano,
- * opção ou taxa): o default. Cada caso entra em `invalid`, que o boot registra como
+ * Fora da faixa: clampado para o limite mais próximo. Ilegível (não é inteiro, opção ou
+ * taxa): o default. Cada caso entra em `invalid`, que o boot registra como
  * `config.invalid` e a aba Rede mostra.
  */
 export function resolveConfig(

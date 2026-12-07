@@ -14,6 +14,10 @@
  *   descoberta e admissão reais pela DHT local; §16.1 inteiro; tickets de §17.4;
  *   sinalização §16.2/§16.3 nas duas direções; a chamada fechando de verdade com mídia
  *   fluindo nos dois sentidos; troca de canal e reentrada limpas (§97).
+ *
+ * `--relay` (`npm run smoke:relay`, §17.3, emenda de 2026-12-06): as conexões são forçadas
+ * a `iceTransportPolicy: "relay"`, e o que se prova é o relay pelo túnel — na comunidade e
+ * numa conversa direta, com o par selecionado `relay`↔`relay` dos dois lados.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -51,6 +55,7 @@ if (build.status !== 0 || !fs.existsSync(PAGINA)) {
   process.exit(2);
 }
 
+const MODO = process.argv.includes('--relay') ? 'relay' : 'voz';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-voz-'));
 
 const saida = [];
@@ -61,6 +66,7 @@ const filho = spawn(
     `--utility=${UTILITY}`,
     `--pagina=${PAGINA}`,
     `--data-dir=${tmp}`,
+    `--modo=${MODO}`,
     '--no-sandbox',
     '--password-store=basic_text',
   ],
@@ -86,7 +92,7 @@ const codigo = await new Promise((resolve) => {
 const texto = saida.join('');
 fs.rmSync(tmp, { recursive: true, force: true });
 
-const exigidos = [
+const comuns = [
   ['DHT_LOCAL', 'a DHT local de verdade subiu'],
   ['NUCLEOS', 'os DOIS núcleos reais bootaram (utility do produto)'],
   ['PAGINAS', 'as duas páginas com a MalhaDeVoz real receberam a porta e o hello'],
@@ -96,12 +102,26 @@ const exigidos = [
   ['CONECTADOS', 'as duas pontas chegam a `connected` na malha WebRTC real'],
   ['FLUXO_A_PARA_B', 'bytes de áudio de A chegam a B (mídia de verdade, não negociação só)'],
   ['FLUXO_B_PARA_A', 'bytes de áudio de B chegam a A'],
-  ['TROCA_DE_CANAL', 'trocar de canal não derruba a chamada nova (§97.1)'],
-  ['REENTRADA_LIMPA', 'reentrar fica conectado com UMA conexão por par — nada duplicado'],
-  ['FLUXO_POS_TROCA', 'a mídia volta a fluir depois da troca e da reentrada'],
 ];
+const exigidos =
+  MODO === 'relay'
+    ? [
+        ...comuns,
+        ['PAR_RELAY', 'na comunidade, o par selecionado é relay↔relay nas duas pontas'],
+        ['DM_ACEITA', 'a conversa direta entre A e B foi aberta e aceita'],
+        ['DM_CONECTADOS', 'a chamada da conversa direta chega a `connected` só com relay'],
+        ['DM_FLUXO_A_PARA_B', 'na DM, bytes de áudio de A chegam a B'],
+        ['DM_FLUXO_B_PARA_A', 'na DM, bytes de áudio de B chegam a A'],
+        ['DM_PAR_RELAY', 'na DM, o par selecionado é relay↔relay nas duas pontas'],
+      ]
+    : [
+        ...comuns,
+        ['TROCA_DE_CANAL', 'trocar de canal não derruba a chamada nova (§97.1)'],
+        ['REENTRADA_LIMPA', 'reentrar fica conectado com UMA conexão por par — nada duplicado'],
+        ['FLUXO_POS_TROCA', 'a mídia volta a fluir depois da troca e da reentrada'],
+      ];
 
-console.log('\nsmoke de voz de duas pontas (B45)');
+console.log(MODO === 'relay' ? '\nsmoke de voz forçado a relay (B52)' : '\nsmoke de voz de duas pontas (B45)');
 let problemas = 0;
 for (const [marca, descricao] of exigidos) {
   const re = new RegExp(`SMOKE_VOZ:META:${marca}=(.+)$`, 'm');

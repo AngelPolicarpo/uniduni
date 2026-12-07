@@ -59,6 +59,9 @@ import {
 } from '../l2/voiceCoordinator/index.ts';
 import { ShareHealthMonitor, ShareHostSessions, type ShareRevokedTarget, type ShareSessionEvent } from '../l2/shareStar/index.ts';
 import { MediaHost } from './media.ts';
+import { criarTunelDeMidia, type TunelDeMidia } from './tunelDeMidia.ts';
+import { abrirPortaDeTurnLocal, type PortaDeTurnLocal } from './turnLocal.ts';
+import type { TurnCredential } from '../l2/communityHost/stunTurn.ts';
 import { RelayVolunteer, type RelayConsentPort } from '../l2/relay/index.ts';
 import { identitySeedOf } from './community.ts';
 import { RELAY_TTL_MS } from '../l1/fold/constants.ts';
@@ -69,7 +72,7 @@ import {
   type CausaDeRemocao,
   type RemocaoDeps,
 } from './removido.ts';
-import { sondarStun } from './relayPort.ts';
+import { sondarStun } from './sondaStun.ts';
 import { consultados, stunDeTerceiros } from './stunDeTerceiros.ts';
 import { DEFAULT_CONFIG, resolveConfig, type ConfigResolvida } from '../l0/config/index.ts';
 import { classificarNat, Diagnostics } from '../l2/diagnostics/index.ts';
@@ -380,6 +383,42 @@ export type HostSide = {
 };
 
 /**
+ * §17.3 (emenda de 2026-12-06, B52) — o despachante de uma comunidade com a entrada de relay
+ * acrescentada à lista que vai ao renderer.
+ *
+ * Quem hospeda emite a credencial TURN em todo `voiceJoin` (§17.3), e ela vai ao renderer
+ * costurada numa entrada `turn:127.0.0.1` composta AQUI — no núcleo de cada renderer, que é
+ * o único que sabe qual porta local leva a quem hospeda. A renovação de `refreshSession`
+ * (credencial nova a cada `MEDIA_TICKET_TTL_MS/3`) passa pelo mesmo lugar, senão a entrada
+ * vencia com a credencial e o relay morria no meio da chamada.
+ */
+export function comRelayPeloTunel(
+  d: MediaDispatcher,
+  a: {
+    servidor(): string;
+    entrada(servidor: string, credencial: TurnCredential): Promise<IceServer | null>;
+  },
+): MediaDispatcher {
+  const acrescentar = async (servers: readonly IceServer[], cred: TurnCredential | undefined): Promise<readonly IceServer[]> => {
+    if (cred === undefined || cred.username === '') return servers;
+    const e = await a.entrada(a.servidor(), cred).catch(() => null);
+    return e === null ? servers : [...servers, e];
+  };
+  return Object.assign(Object.create(d) as MediaDispatcher, {
+    voiceJoin: async (args: { communityId: string; channelId: string }) => {
+      const r = await d.voiceJoin(args);
+      if (!r.ok) return r;
+      return { ...r, iceServers: await acrescentar(r.iceServers, r.turnCredential) };
+    },
+    refreshSession: async () => {
+      const r = await d.refreshSession();
+      if (!r.ok) return r;
+      return { ...r, iceServers: await acrescentar(r.iceServers, r.turnCredential) };
+    },
+  });
+}
+
+/**
  * Roteador de mídia por comunidade (§42.3, §43.3). §15.4 dá ao roteador **um** dispatcher, e
  * §15.4 `voice.leave` declara que "voz é uma só": a instalação tem no máximo uma sessão de
  * voz. As duas coisas juntas dizem exatamente o que este objeto faz — `voiceJoin` fixa a
@@ -479,7 +518,7 @@ class MediaRouter implements MediaDispatcher {
   }
 
   async refreshSession(): Promise<
-    { ok: true; sessionId: string; iceServers: readonly IceServer[] } | MediaFail
+    { ok: true; sessionId: string; iceServers: readonly IceServer[]; turnCredential?: TurnCredential } | MediaFail
   > {
     return (await this.#current()?.refreshSession()) ?? { ok: false, code: 'E_NOT_IN_CALL' };
   }
@@ -671,6 +710,54 @@ export class CoreRuntime {
   }
 
   /**
+   * §17.3 (emenda de 2026-12-06, B52) — o túnel do relay de mídia, sobre as conexões que o
+   * swarm já mantém. Nasce com o runtime, e não sob demanda: `onConexao` não repete as
+   * conexões que já existiam, e o túnel precisa de todas.
+   */
+  readonly #tunel: TunelDeMidia;
+  /** Lado de quem usa: uma porta de loopback por núcleo que serve (chave), aberta sob demanda. */
+  readonly #portasDeQuemUsa = new Map<string, Promise<PortaDeTurnLocal>>();
+  readonly #portasAbertasDeQuemUsa = new Map<string, PortaDeTurnLocal>();
+
+  /**
+   * §17.3 (emenda de 2026-12-06, B52) — a entrada `turn:` que leva o renderer DESTE nó ao
+   * relay do núcleo `servidorHex`, com a credencial que ele emitiu.
+   *
+   * O renderer sempre pede relay em loopback. Quando quem serve é este mesmo nó (o host na
+   * própria comunidade, cada lado na conversa direta), a porta é a do `MediaHost` daqui;
+   * quando é outro núcleo, a porta é a deste nó que leva tudo pelo túnel até ele. `null` só
+   * quando este nó serve e não tem serviço de mídia (sem rede).
+   */
+  async entradaDeTurn(servidorHex: string, credencial: TurnCredential): Promise<IceServer | null> {
+    const eu = this.#deps.identity()?.publicKey.toString('hex') ?? null;
+    let porta: number;
+    if (servidorHex === eu) {
+      const media = this.garantirMediaHost();
+      if (media === null) return null;
+      porta = await media.entradaLocal();
+    } else {
+      let aberta = this.#portasDeQuemUsa.get(servidorHex);
+      if (aberta === undefined) {
+        aberta = abrirPortaDeTurnLocal({
+          encaminhar: (cliente, d) => this.#tunel.paraQuemServe(servidorHex, cliente, d),
+        }).then((p) => {
+          this.#portasAbertasDeQuemUsa.set(servidorHex, p);
+          return p;
+        });
+        this.#portasDeQuemUsa.set(servidorHex, aberta);
+      }
+      porta = (await aberta).porta;
+    }
+    return {
+      urls: `turn:127.0.0.1:${porta}?transport=udp`,
+      username: credencial.username,
+      credential: credencial.password,
+      // §17.2 — servido por quem serve a chamada, não por terceiro: entra na fase 1.
+      terceiro: false,
+    };
+  }
+
+  /**
    * O serviço de mídia do PROCESSO, criado sob demanda. Criar aqui, e não no boot, é o que
    * garante que ele exista quando há algo para servir: uma instalação que não hospeda nada e
    * não está em chamada nenhuma não abre porta nenhuma.
@@ -681,6 +768,21 @@ export class CoreRuntime {
    * outro é o `turnSecret` registrado por id. Uma instalação que só tem DM passa a servir
    * STUN/TURN, que é exatamente o que "simétrico" quer dizer.
    */
+  /**
+   * Os escopos que se registraram no serviço de mídia (§17.3), guardados aqui e não só nele.
+   *
+   * A comunidade criada logo depois do boot se registra antes de a DHT ligar as sockets:
+   * `garantirMediaHost()` devolvia `null`, o registro se perdia, e o `MediaHost` criado depois
+   * — pela primeira chamada — não conhecia a sessão: todo pedido de relay voltava 401. Achado
+   * pelo smoke forçado a relay (B52); o mesmo buraco deixava o host sem STUN nessa janela.
+   */
+  readonly #escoposDeMidia = new Map<string, Parameters<MediaHost['registrar']>[0]>();
+
+  registrarNaMidia(c: Parameters<MediaHost['registrar']>[0]): void {
+    this.#escoposDeMidia.set(c.communityId, c);
+    this.garantirMediaHost()?.registrar(c);
+  }
+
   garantirMediaHost(): MediaHost | null {
     if (this.#mediaHost !== null) return this.#mediaHost;
     const tap = this.#deps.swarm.backend?.mediaSocket?.() ?? null;
@@ -690,7 +792,8 @@ export class CoreRuntime {
     const manifest = this.#deps.manifest;
     const media = new MediaHost(tap, 'comunidade', {
       stunDeTerceiros: () => consultados(stunDeTerceiros((k) => manifest.devicePref(k))),
-      anunciaTurn: this.config.turnAnnounce,
+      tunel: this.#tunel,
+      chaveLocal: () => this.#deps.identity()?.publicKey.toString('hex') ?? null,
       turnKnobs: {
         allocTtlMs: this.config.turnAllocTtlMs,
         maxAllocsPerMember: this.config.turnAllocPerMember,
@@ -699,6 +802,7 @@ export class CoreRuntime {
       },
     });
     this.#mediaHost = media;
+    for (const c of this.#escoposDeMidia.values()) media.registrar(c);
     // §17.3 (B27) — a perna do transporte da ponte par→endereço. O transporte pode já ter
     // anexado (comunidade que nasce depois do boot) ou ainda não; `onTransport` resolve os
     // dois casos e não deixa a ponte depender da ordem de subida.
@@ -745,6 +849,8 @@ export class CoreRuntime {
     this.#dispatchers = a.dispatchers;
     this.#open = a.open;
     this.#now = a.deps.now ?? Date.now;
+    this.#tunel = criarTunelDeMidia(a.deps.swarm);
+    this.#tunel.aoChegarDeQuemServe((chave, cliente, d) => this.#portasAbertasDeQuemUsa.get(chave)?.responder(cliente, d));
   }
 
   /**
@@ -1236,6 +1342,10 @@ export class CoreRuntime {
     // caminho de TODO datagrama, e um núcleo em `draining` não deve continuar nele.
     this.#mediaHost?.close();
     this.#mediaHost = null;
+    for (const p of this.#portasAbertasDeQuemUsa.values()) p.close();
+    this.#portasAbertasDeQuemUsa.clear();
+    this.#portasDeQuemUsa.clear();
+    this.#tunel.close();
     // §10.6 — snapshot no `draining`, antes de qualquer fechamento: é cache (perder custa
     // tempo de boot, nunca dado), mas custar tempo sem necessidade também é bug.
     for (const c of this.#open.values()) {
@@ -1357,6 +1467,8 @@ export class CoreRuntime {
     this.#dispatchers.delete(communityId);
     this.hostStatus?.forget(communityId);
     this.#router.forget(communityId);
+    this.#escoposDeMidia.delete(communityId);
+    this.#mediaHost?.esquecer(communityId);
   }
 
   /**
@@ -1762,7 +1874,7 @@ export class CoreRuntime {
       // O serviço de mídia é do PROCESSO; a comunidade só se registra nele. Criar aqui, e
       // não no boot, é o que garante que ele exista quando há algo para servir: uma
       // instalação que não hospeda nada não abre porta nenhuma.
-      this.garantirMediaHost()?.registrar({ communityId, voice, turnSecret });
+      this.registrarNaMidia({ communityId, voice, turnSecret });
 
       const share = new ShareHostSessions({
         hostSecretKey: identidade?.secretKey ?? Buffer.alloc(64),
@@ -2061,6 +2173,13 @@ export class CoreRuntime {
     // primeiro append depois do boot aprofundaria um ramo que pode ser o descartado.
     if (row.forked_at != null) this.client.markForked(communityId);
 
+    // §17.3 (emenda de 2026-12-06, B52) — o relay de quem hospeda, pedido em loopback. A
+    // chave é lida a cada entrada pelo mesmo motivo de `hostPublicKey` abaixo: a comunidade
+    // abre antes de o log replicar, e até lá ela é zero.
+    dispatcher = comRelayPeloTunel(dispatcher, {
+      servidor: () => projector.ds.community.hostKey.toString('hex'),
+      entrada: (servidor, credencial) => this.entradaDeTurn(servidor, credencial),
+    });
     this.#dispatchers.set(communityId, dispatcher);
     // DR-29/DR-33 — a comunidade entra no acompanhamento de conexão; modo hospedeiro nasce
     // `online` (o host sou eu), membro nasce `unknown` até o canal dizer algo.
@@ -2990,6 +3109,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // A porta abre sob demanda, e só quando alguém entra em chamada: uma instalação que
       // nunca ligou para ninguém não passa a escutar STUN por causa desta fatia.
       midia: () => runtime.garantirMediaHost(),
+      entradaDeTurn: (servidor, credencial) => runtime.entradaDeTurn(servidor, credencial),
       onEvent: (topic, data) =>
         fanout.emit(
           { topic, data },

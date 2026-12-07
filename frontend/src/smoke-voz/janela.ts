@@ -13,12 +13,19 @@
  *
  * Este arquivo NÃO entra no bundle do produto: nada do app importa `src/smoke-voz/` — o
  * build dele é separado (`vite.smoke-voz.config.ts`), disparado pelo próprio smoke.
+ *
+ * **Modo relay (`?relay=1`, `smoke:relay` — §17.3, emenda de 2026-12-06).** Toda
+ * `RTCPeerConnection` nasce com `iceTransportPolicy: "relay"`, e todo `setConfiguration`
+ * da malha (escalada de fase, renovação de credencial) é forçado ao mesmo: o Chromium só
+ * coleta candidato `relay`, então a chamada só fecha se o relay pelo túnel funcionar. A
+ * segunda malha é a da conversa direta, ligada como `live/dmVoz.ts` a liga no produto.
  */
 import { MalhaDeVoz } from "../live/voz";
 import { api, cliente } from "../ipc/api";
 import type { RendererPort } from "../ipc/frames";
 
 const papel = new URLSearchParams(location.search).get("papel") ?? "A";
+const soRelay = new URLSearchParams(location.search).get("relay") === "1";
 const rotulo = (marca: string, valor: unknown = "") =>
   console.log(`SMOKE_VOZ:${papel}:${marca}=${valor}`);
 
@@ -56,7 +63,23 @@ const midia = {
     }),
   conexao: (config: RTCConfiguration) => {
     pcsCriados++;
-    const pc = new RTCPeerConnection(config);
+    const pc = new RTCPeerConnection(soRelay ? { ...config, iceTransportPolicy: "relay" } : config);
+    if (soRelay) {
+      // A malha reconfigura na escalada de fase e na renovação: sem isto, o primeiro
+      // `setConfiguration` devolveria a política a `all` e o smoke mediria o caminho direto.
+      const original = pc.setConfiguration.bind(pc);
+      pc.setConfiguration = (c?: RTCConfiguration) => original({ ...c, iceTransportPolicy: "relay" });
+      pc.addEventListener("iceconnectionstatechange", () => rotulo("ICE_ESTADO", pc.iceConnectionState));
+    }
+    // O que o TURN/STUN respondeu de errado, por servidor: sem isto, um relay que não aloca é
+    // só "o candidato não apareceu".
+    pc.addEventListener("icecandidateerror", (e) => {
+      const ev = e as RTCPeerConnectionIceErrorEvent;
+      rotulo("ICE_ERRO", `${ev.errorCode} ${ev.errorText} · ${ev.url} · ${ev.address ?? "?"}:${ev.port ?? "?"}`);
+    });
+    pc.addEventListener("icecandidate", (e) => {
+      if (e.candidate !== null) rotulo("CANDIDATO", `${e.candidate.type} ${e.candidate.address ?? ""}:${e.candidate.port ?? ""}`);
+    });
     pcsVivos.push(pc);
     return pc;
   },
@@ -72,10 +95,68 @@ const malha = new MalhaDeVoz(
   {
     aoMudarPar: (peerHex, estado) => rotulo(`PAR_${estado.toUpperCase()}`, peerHex.slice(0, 8)),
     aoChegarAudio: (peerHex, stream) => tocar(peerHex, stream),
-    aoFalhar: (motivo) => rotulo("AOFALHAR", motivo),
+    aoFalhar: (motivo) => {
+      rotulo("AOFALHAR", motivo);
+      void despejar();
+    },
     aoSair: () => rotulo("SAIU"),
   },
 );
+
+/** A conversa da chamada de DM corrente — o `corrente` de `live/dmVoz.ts`. */
+let conversaDm: string | null = null;
+
+/**
+ * A malha da conversa direta, com a porta que `live/dmVoz.ts` monta: `communityId` e
+ * `channelId` carregam o `conversationId` (§31.14), o roster é o par, e quem autoriza é o
+ * cabo (§31.15).
+ */
+const malhaDm = new MalhaDeVoz(
+  {
+    join: async (a) => {
+      const r = await api.dmCallJoin(a.communityId);
+      return {
+        sessionId: r.sessionId,
+        roster: [{ keyHex: r.peerKey }],
+        iceServers: r.iceServers,
+        tickets: [],
+        autorizacaoPorTransporte: true,
+      };
+    },
+    leave: () => (conversaDm === null ? Promise.resolve({}) : api.dmCallLeave(conversaDm)),
+    signal: (a) =>
+      conversaDm === null
+        ? Promise.resolve({})
+        : api.dmSignal({
+            conversationId: conversaDm,
+            ...(a.sdp !== undefined ? { sdp: a.sdp } : {}),
+            ...(a.ice !== undefined ? { ice: a.ice } : {}),
+          }),
+  },
+  midia,
+  {
+    aoMudarPar: (peerHex, estado) => rotulo(`DM_PAR_${estado.toUpperCase()}`, peerHex.slice(0, 8)),
+    aoChegarAudio: (peerHex, stream) => tocar(peerHex, stream),
+    aoFalhar: (motivo) => {
+      rotulo("DM_AOFALHAR", motivo);
+      void despejar();
+    },
+    aoSair: () => rotulo("DM_SAIU"),
+  },
+);
+
+/** O que cada conexão viva sabe do ICE — a evidência quando a chamada não fecha. */
+async function despejar(): Promise<void> {
+  for (const pc of pcsVivos) {
+    rotulo("PC", `ice=${pc.iceConnectionState} coleta=${pc.iceGatheringState} sinal=${pc.signalingState}`);
+    const st = await pc.getStats();
+    st.forEach((r) => {
+      const x = r as RTCStats & Record<string, unknown>;
+      if (x.type === "candidate-pair") rotulo("STAT_PAR", `${x.state} nominated=${x.nominated} req=${x.requestsSent} resp=${x.responsesReceived} ${x.localCandidateId}→${x.remoteCandidateId}`);
+      if (x.type === "local-candidate" || x.type === "remote-candidate") rotulo("STAT_CAND", `${x.type} ${x.id} ${x.candidateType} ${x.address}:${x.port}`);
+    });
+  }
+}
 
 /** O `<audio>` por par — o caminho do produto (`sincronizacao.tocar`), sem `<audio>` inventado. */
 function tocar(peerHex: string, stream: MediaStream): void {
@@ -90,20 +171,62 @@ let ultimaIdentidade: string | null = null;
 
 /** Entrar de verdade: o `voice.join` de §15.4 e a malha abrindo contra o roster real. */
 async function entrar(communityId: string, channelId: string): Promise<void> {
-  if (ultimaIdentidade === null) {
-    const ident = await cliente.request("query.identity");
-    // §15.6 — `IdentityDto.key` É a chave pública hex que o §15.4 chama de `euHex`
-    // (`adaptadores.identidade`: `id: d.key`).
-    ultimaIdentidade = (ident as { key?: string }).key ?? null;
-  }
-  if (ultimaIdentidade === null) throw new Error("sem identidade local");
   await malha.entrar({
     communityId,
     channelId,
-    euHex: ultimaIdentidade,
+    // §15.6 — `IdentityDto.key` É a chave pública hex que o §15.4 chama de `euHex`
+    // (`adaptadores.identidade`: `id: d.key`).
+    euHex: await minhaChave(),
     microfoneId: "default",
     agora: Date.now(),
   });
+}
+
+async function minhaChave(): Promise<string> {
+  if (ultimaIdentidade === null) {
+    const ident = await cliente.request("query.identity");
+    ultimaIdentidade = (ident as { key?: string }).key ?? null;
+  }
+  if (ultimaIdentidade === null) throw new Error("sem identidade local");
+  return ultimaIdentidade;
+}
+
+/** Entrar na chamada da conversa direta pela malha real — o `subirMalha` de `dmVoz.ts`. */
+async function entrarDm(conversationId: string): Promise<void> {
+  conversaDm = conversationId;
+  await malhaDm.entrar({
+    communityId: conversationId,
+    channelId: conversationId,
+    euHex: await minhaChave(),
+    microfoneId: "default",
+    agora: Date.now(),
+  });
+}
+
+/**
+ * O par de candidatos que cada conexão viva ESCOLHEU — `local`/`remoto` são os tipos
+ * (`host`, `srflx`, `relay`). É o veredito do modo relay: conectar não basta, o par
+ * selecionado tem de ser relayado dos dois lados.
+ */
+async function parSelecionado(): Promise<Array<{ local: string; remoto: string }>> {
+  const pares: Array<{ local: string; remoto: string }> = [];
+  for (const pc of pcsVivos) {
+    if (pc.connectionState !== "connected") continue;
+    const stats = await pc.getStats();
+    const porId = new Map<string, RTCStats & Record<string, unknown>>();
+    stats.forEach((s) => porId.set(s.id, s as RTCStats & Record<string, unknown>));
+    let parId: string | undefined;
+    stats.forEach((s) => {
+      const r = s as RTCStats & { type?: string; selectedCandidatePairId?: string };
+      if (r.type === "transport" && r.selectedCandidatePairId !== undefined) parId = r.selectedCandidatePairId;
+    });
+    const par = parId === undefined ? undefined : porId.get(parId);
+    if (par === undefined) continue;
+    const local = porId.get(String(par["localCandidateId"]));
+    const remoto = porId.get(String(par["remoteCandidateId"]));
+    pares.push({ local: String(local?.["candidateType"] ?? "?"), remoto: String(remoto?.["candidateType"] ?? "?") });
+  }
+  return pares;
 }
 
 /**
@@ -156,6 +279,16 @@ async function executar(op: string, a: Record<string, unknown>): Promise<unknown
       return estado();
     case "voz.medirFluxo":
       return { bytes: await medirFluxo() };
+    case "voz.sair":
+      await malha.sair();
+      return estado();
+    case "voz.parSelecionado":
+      return await parSelecionado();
+    case "eu":
+      return { key: await minhaChave() };
+    case "dm.entrar":
+      await entrarDm(a.conversationId as string);
+      return estado();
     default:
       throw new Error(`op desconhecida: ${op}`);
   }
@@ -213,6 +346,26 @@ function assinarVoz(): void {
     }
     rotulo("REVOGADA");
     void malha.sair().catch((e) => rotulo("SAIR_FALHOU", String(e)));
+  });
+
+  // §31.16.2 — os dois eventos de mídia da conversa direta, como `assinarDmVoz` os liga.
+  cliente.subscribe("dm.signal", (d) => {
+    const ev = d as { conversationId: string; peerKey: string; sdp?: string; ice?: string };
+    if (conversaDm === null || ev.conversationId !== conversaDm) return;
+    void malhaDm
+      .aplicarSinal({
+        peerKey: ev.peerKey,
+        ticketId: "",
+        ...(ev.sdp !== undefined ? { sdp: ev.sdp } : {}),
+        ...(ev.ice !== undefined ? { ice: ev.ice } : {}),
+      })
+      .catch((e) => rotulo("DM_SINAL_RECUSADO", (e as { code?: string })?.code ?? String(e)));
+  });
+  cliente.subscribe("dm.callState", (d) => {
+    const ev = d as { conversationId: string; on: boolean; iceServers?: RTCIceServer[] };
+    rotulo("DM_ESTADO", `${ev.on ? "on" : "off"} · ${ev.iceServers?.length ?? 0} servidor(es)`);
+    if (ev.conversationId !== conversaDm || !ev.on) return;
+    if (ev.iceServers !== undefined) malhaDm.aplicarIceServers(ev.iceServers);
   });
 
   cliente.subscribe("voice.failed", (d) => {

@@ -132,9 +132,10 @@ export type DmSurfaceDeps = {
    * §31.15 — a chamada de dois. `sessionId` é o `conversationId`: o escopo do serviço de
    * §17.3 é a conversa, e não há host que emita um id de sessão.
    */
-  callJoin(conversationId: string):
+  callJoin(conversationId: string): Promise<
     | { ok: true; sessionId: string; peerKey: string; iceServers: readonly DmIceServer[]; peerOnCall: boolean }
-    | { ok: false; code: string };
+    | { ok: false; code: string }
+  >;
   callLeave(conversationId: string): { ok: true } | { ok: false; code: string };
   /** SDP/ICE ao par, pelo `p2p-dm/1`. **Sem `ticketId` e sem `toPeerKey`** (§31.15). */
   callSignal(a: { conversationId: string; sdp?: string; ice?: string }): { ok: true } | { ok: false; code: string };
@@ -341,9 +342,9 @@ export function registerDmCommands(server: IpcServer, deps: DmSurfaceDeps): void
    * roster respondia é "o outro está aqui?", e ela é um booleano. Ele pode nascer `false` e
    * virar `true` por `dm.callState` — chamar antes de o outro atender é o caso normal.
    */
-  server.register('dm.callJoin', 'standard', (rawArg) => {
+  server.register('dm.callJoin', 'standard', async (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;
-    const r = lancarSeRecusa(deps.callJoin(texto(arg, 'conversationId')));
+    const r = lancarSeRecusa(await deps.callJoin(texto(arg, 'conversationId')));
     return { sessionId: r.sessionId, peerKey: r.peerKey, iceServers: r.iceServers, peerOnCall: r.peerOnCall };
   });
 

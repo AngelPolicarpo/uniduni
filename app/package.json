@@ -23,6 +23,7 @@
     "dist:win": "npm run montar && electron-builder --config electron-builder.json --win --publish never",
     "dist:linux": "npm run montar && electron-builder --config electron-builder.json --linux --publish never",
     "smoke:voz": "node scripts/smoke-voz.mjs",
+    "smoke:relay": "node scripts/smoke-voz.mjs --relay",
     "smoke:tela": "node scripts/smoke-tela.mjs"
   },
   "dependencies": {

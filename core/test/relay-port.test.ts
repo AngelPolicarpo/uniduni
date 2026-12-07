@@ -1,16 +1,16 @@
-// B27 — o caminho relayado de §17.3, nas duas peças que faltavam: a porta de relay com
-// endereço externo descoberto, e a ponte par→endereço que decide o que o TURN permite.
+// B27 — a ponte par→endereço que decide o que o TURN de §17.3 permite, e (B11) a sonda STUN
+// de `diag.run` sobre a socket real.
 //
-// O que estes testes provam que o G7 não podia provar: o G7 ligou a socket relayada em
-// `127.0.0.1:0` e anunciou loopback, com o NAT emulado no mesmo processo. Aqui a descoberta
-// é um Binding RFC 5389 de verdade contra um respondedor de verdade, e o que se afirma é o
-// desfecho quando ele responde e quando ele não responde.
+// A porta relayada com mapeamento descoberto por STUN, que estes testes também cobriam, saiu
+// com a emenda de 2026-12-06 (B52): o relay passou a ser pedido em loopback, levado pelo túnel
+// da conexão que já atravessa, e o repasse entre alocações é interno — os testes dele estão em
+// `relay-pelo-tunel.test.ts`.
 
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { after, describe, it } from 'node:test';
 
-import { abrirPortaDeRelay, sondarStun } from '../src/composition/relayPort.ts';
+import { sondarStun } from '../src/composition/sondaStun.ts';
 import { MediaHost } from '../src/composition/media.ts';
 import {
   BINDING_REQUEST,
@@ -53,60 +53,6 @@ async function stunFalso(mentir?: MediaAddr): Promise<{ url: string; addr: Media
   fechar.push(close);
   return { url: `stun:127.0.0.1:${port}`, addr: { host: '127.0.0.1', port }, close };
 }
-
-describe('§17.3 — a porta de relay descobre o próprio mapeamento externo (B27)', () => {
-  it('anuncia o endereço que o STUN observou, e não o endereço ligado', async () => {
-    const stun = await stunFalso({ host: '203.0.113.77', port: 41_234 });
-    const porta = await abrirPortaDeRelay({ stunServers: [stun.url] });
-    fechar.push(() => porta.close());
-
-    // É a resposta do STUN que vira `XOR-RELAYED-ADDRESS`. A porta LIGADA é local e não
-    // serve para ninguém do outro lado do NAT — foi o que o G7 não teve como distinguir.
-    assert.deepEqual(porta.addr, { host: '203.0.113.77', port: 41_234 });
-    porta.close();
-  });
-
-  it('sem STUN configurado, recusa em vez de anunciar um palpite', async () => {
-    // `P2P_STUN_SERVERS=""` é opt-out explícito de §17.2 e desliga a descoberta junto.
-    await assert.rejects(
-      () => abrirPortaDeRelay({ stunServers: [] }),
-      (e: unknown) => (e as { code?: string }).code === 'E_NO_MAPPING',
-    );
-  });
-
-  it('STUN que não responde dentro do orçamento recusa — a L-11 declarada, não um 0.0.0.0', async () => {
-    // Porta fechada em loopback: nada responde. O desfecho honesto é o 508 de quem chama.
-    await assert.rejects(
-      () => abrirPortaDeRelay({ stunServers: ['stun:127.0.0.1:9'], budgetMs: 300 }),
-      (e: unknown) => (e as { code?: string }).code === 'E_NO_MAPPING',
-    );
-  });
-
-  it('entrega o tráfego do par e filtra a resposta do próprio keepalive', async () => {
-    const stun = await stunFalso();
-    const porta = await abrirPortaDeRelay({ stunServers: [stun.url] });
-    fechar.push(() => porta.close());
-
-    const recebidos: Array<{ data: Uint8Array; from: MediaAddr }> = [];
-    porta.onData((data, from) => recebidos.push({ data, from }));
-
-    const par = dgram.createSocket('udp4');
-    fechar.push(() => {
-      try {
-        par.close();
-      } catch {
-        /* já fechada */
-      }
-    });
-    await new Promise<void>((r) => par.bind(0, '127.0.0.1', r));
-    par.send(Buffer.from('srtp'), porta.addr.port, '127.0.0.1');
-    await new Promise((r) => setTimeout(r, 120));
-
-    assert.equal(recebidos.length, 1, 'o datagrama do par chega; o do STUN não');
-    assert.deepEqual(Buffer.from(recebidos[0]!.data), Buffer.from('srtp'));
-    porta.close();
-  });
-});
 
 // ─── A ponte par→endereço, nas duas pernas (§17.3) ──────────────────────────────────────
 
@@ -154,23 +100,11 @@ describe('§17.3 — rosterAddresses une as duas pernas da ponte (B27)', () => {
     // Sessão que não é de nenhuma comunidade registrada aqui não permite ninguém.
     assert.deepEqual([...host.ipsDaSessao('sess-de-outro')], []);
 
-    // Por padrão o host anuncia só o `stun:` — ver `iceServers()` para o porquê.
+    // O host anuncia só o `stun:` no endereço público. O `turn:` não sai daqui desde a emenda
+    // de 2026-12-06: o relay é pedido em loopback, numa entrada que o núcleo de cada renderer
+    // compõe (`CoreRuntime.entradaDeTurn`).
     const servers = host.iceServers();
     assert.deepEqual(servers.map((s) => s.urls), ['stun:203.0.113.9:3478']);
-
-    // Ligado explicitamente (`P2P_TURN_ANNOUNCE=1`), o `turn:` sai no MESMO endereço,
-    // porque §17.3 põe os dois serviços na mesma socket — e sem credencial: quem a costura
-    // é o `voiceJoin`.
-    const comTurn = new MediaHost(tapFalso({ host: '203.0.113.9', port: 3478 }), 'comunidade', {
-      stunDeTerceiros: [],
-      anunciaTurn: true,
-    });
-    fechar.push(() => comTurn.close());
-    assert.deepEqual(
-      comTurn.iceServers().map((s) => s.urls),
-      ['stun:203.0.113.9:3478', 'turn:203.0.113.9:3478?transport=udp'],
-    );
-    assert.equal(comTurn.iceServers()[1]!.username, undefined);
   });
 
   it('`voiceJoin` costura a credencial no `turn:` e deixa o `stun:` sem ela', () => {

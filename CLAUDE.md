@@ -101,6 +101,7 @@ xvfb-run -a npm run smoke:atualizacao
 xvfb-run -a npm run smoke:rede
 xvfb-run -a npm run smoke:token
 xvfb-run -a npm run smoke:voz
+xvfb-run -a npm run smoke:relay
 xvfb-run -a npm run smoke:tela
 ```
 
@@ -165,6 +166,15 @@ suíte de unidade finge o WebRTC por necessidade, e todo defeito de voz de §77�
 do tipo que só duas pontas revelam. Ele reconstrói o bundle do driver a cada rodada e leva
 alguns minutos. Rode-o ao encostar em `frontend/src/live/voz.ts`, em
 `frontend/src/live/sincronizacao.ts` ou no caminho de mídia do núcleo (§17.4).
+
+`smoke:relay` (§17.3, emenda de 2026-12-06, B52) é o `smoke:voz` com o Chromium proibido de
+tentar o caminho direto (`iceTransportPolicy: 'relay'`), na comunidade **e** na conversa
+direta. Exige o par selecionado `relay↔relay` nas duas pontas e áudio nos dois sentidos: é a
+única medida de que o TURN alcançado pela conexão do swarm fecha com o agente ICE real. Foi
+ele que achou a `Send indication` descartada desde a fase 7, a porta relayada que o Chromium
+ignorava e o teto de 4 KiB que sumia com a oferta SDP da conversa direta. Rode-o ao encostar
+em `core/src/composition/media.ts`, `tunelDeMidia.ts`, `turnLocal.ts`, `dmCall.ts`, em
+`core/src/l2/communityHost/stunTurn.ts` ou no teto do canal `p2p-dm/1`.
 
 ## Conventions
 

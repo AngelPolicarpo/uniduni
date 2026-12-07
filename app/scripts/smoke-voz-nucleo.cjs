@@ -25,6 +25,13 @@
  *      chamada nova, e fica UMA conexão por par.
  *   6. B reentra no canal 2 — reentrada limpa, `connected` de novo.
  *   7. Os bytes voltam a fluir depois da troca e da reentrada.
+ *
+ * **Modo relay (`--modo=relay`, `npm run smoke:relay` — §17.3, emenda de 2026-12-06).** As
+ * páginas forçam `iceTransportPolicy: "relay"`: o Chromium só coleta candidato relayado, e a
+ * chamada só fecha pelo relay pedido em loopback e levado pelo túnel da conexão. Depois dos
+ * passos 1–5 (o par selecionado tem de ser `relay` dos dois lados), o cenário troca a
+ * comunidade por uma conversa direta entre A e B e mede o mesmo: conexão, bytes nos dois
+ * sentidos e par relayado. Troca de canal e reentrada ficam com o modo normal.
  */
 const { app, BrowserWindow, utilityProcess, MessageChannelMain, ipcMain } = require('electron');
 const HyperDHT = require('hyperdht');
@@ -34,7 +41,8 @@ const arg = (nome) => (process.argv.find((a) => a.startsWith(`--${nome}=`)) ?? '
 const PAGINA = arg('pagina');
 const DATA_DIR = arg('data-dir');
 const UTILITY = arg('utility');
-const PRAZO_MS = Number(arg('prazo') ?? 180_000);
+const PRAZO_MS = Number(arg('prazo') || 180_000);
+const MODO = arg('modo') || 'voz';
 
 const t0 = Date.now();
 const log = (m) => console.log(`[smoke-voz ${String(Date.now() - t0).padStart(6)}ms] ${m}`);
@@ -139,7 +147,7 @@ async function janela(papel) {
   w.webContents.on('console-message', (_e, _nivel, mensagem) => {
     console.log(`[${papel}] ${mensagem}`);
   });
-  await w.loadFile(PAGINA, { query: { papel } });
+  await w.loadFile(PAGINA, { query: { papel, relay: MODO === 'relay' ? '1' : '0' } });
   // A página avisa quando está escutando (`voz-pagina-pronta`); entre o loadFile e o
   // registro do `once` o aviso pode ter chegado — checar as duas vezes fecha a corrida.
   await new Promise((resolve) => {
@@ -290,6 +298,12 @@ async function cenario() {
   marca('FLUXO_A_PARA_B', fluxoB.bytes > 0 ? `OK(${fluxoB.bytes}B)` : 'FALHOU');
   marca('FLUXO_B_PARA_A', fluxoA.bytes > 0 ? `OK(${fluxoA.bytes}B)` : 'FALHOU');
 
+  if (MODO === 'relay') {
+    marca('PAR_RELAY', await parRelayadoDosDois());
+    await cenarioDm();
+    return;
+  }
+
   // 6. As DUAS trocam para o canal 2 — é o defeito de §97.1: a revogação da sessão ANTIGA
   // (que o host emite no mesmo fôlego em que admite a nova) não pode derrubar a chamada
   // nova, e a reentrada não pode duplicar conexões. A de cá primeiro: é quem vai estar no
@@ -322,9 +336,80 @@ async function cenario() {
   marca('FLUXO_POS_TROCA', fluxoFim.bytes > 0 ? `OK(${fluxoFim.bytes}B)` : 'FALHOU');
 }
 
+/** O par selecionado de cada conexão viva, nas duas pontas, tem de ser `relay`↔`relay`. */
+async function parRelayadoDosDois() {
+  const a = await pedir('A', 'voz.parSelecionado');
+  const b = await pedir('B', 'voz.parSelecionado');
+  const todos = [...a, ...b];
+  const ok = a.length > 0 && b.length > 0 && todos.every((p) => p.local === 'relay' && p.remoto === 'relay');
+  return ok ? `OK(${todos.length} par(es) relay↔relay)` : `FALHOU(${JSON.stringify({ a, b })})`;
+}
+
+/**
+ * A conversa direta forçada a relay (§31.15 + §17.3, emenda de 2026-12-06): cada lado serve
+ * o próprio relay e alcança o do outro pelo túnel da conversa — o par que fecha é o que mora
+ * no mesmo núcleo.
+ */
+async function cenarioDm() {
+  // "Voz é uma só" (§15.4): as duas saem da chamada da comunidade antes de ligar.
+  await pedir('A', 'voz.sair');
+  await pedir('B', 'voz.sair');
+  const chaveB = (await pedir('B', 'eu')).key;
+  const aberta = await pedir('A', 'cmd', { cmd: 'dm.open', arg: { peerKey: chaveB } });
+  const id = aberta.conversationId;
+  let tentativa = 0;
+  await esperar(
+    'aceite da conversa',
+    async () => {
+      tentativa++;
+      try {
+        await pedir('B', 'cmd', { cmd: 'dm.accept', arg: { conversationId: id } });
+        return true;
+      } catch (e) {
+        if (tentativa % 5 === 1) log(`dm.accept tentativa ${tentativa}: ${e.message}`);
+        return null;
+      }
+    },
+    60_000,
+    1_000,
+  );
+  marca('DM_ACEITA', 'OK');
+
+  // A liga; B atende quando o toque chegou; A sobe a malha quando sabe que B está na chamada
+  // — a ordem da tela (`dmVoz.ts`), e é ela que põe a oferta de cada lado na lista do outro.
+  await pedir('A', 'cmd', { cmd: 'dm.callJoin', arg: { conversationId: id } });
+  await esperar('toque em B', async () => {
+    const r = await pedir('B', 'cmd', { cmd: 'dm.callJoin', arg: { conversationId: id } });
+    return r.peerOnCall === true ? r : null;
+  }, 30_000, 500);
+  await esperar('B na chamada, visto por A', async () => {
+    const r = await pedir('A', 'cmd', { cmd: 'dm.callJoin', arg: { conversationId: id } });
+    return r.peerOnCall === true ? r : null;
+  }, 30_000, 500);
+  await pedir('B', 'dm.entrar', { conversationId: id });
+  await pedir('A', 'dm.entrar', { conversationId: id });
+  await esperar('conexão da DM', async () => {
+    const a = await pedir('A', 'voz.estado');
+    const b = await pedir('B', 'voz.estado');
+    return a.conectados >= 1 && b.conectados >= 1 ? { a, b } : null;
+  }, 60_000, 1_000);
+  marca('DM_CONECTADOS', 'OK');
+
+  const fluxoA = await pedir('A', 'voz.medirFluxo');
+  const fluxoB = await pedir('B', 'voz.medirFluxo');
+  marca('DM_FLUXO_A_PARA_B', fluxoB.bytes > 0 ? `OK(${fluxoB.bytes}B)` : 'FALHOU');
+  marca('DM_FLUXO_B_PARA_A', fluxoA.bytes > 0 ? `OK(${fluxoA.bytes}B)` : 'FALHOU');
+  marca('DM_PAR_RELAY', await parRelayadoDosDois());
+}
+
+const EXIGIDOS = {
+  voz: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'TROCA_DE_CANAL', 'REENTRADA_LIMPA', 'FLUXO_POS_TROCA'],
+  relay: ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'PAR_RELAY', 'DM_ACEITA', 'DM_CONECTADOS', 'DM_FLUXO_A_PARA_B', 'DM_FLUXO_B_PARA_A', 'DM_PAR_RELAY'],
+};
+
 function finalizar(falha) {
   if (falha !== undefined) marca('FALHA', String(falha.message ?? falha).slice(0, 300));
-  const exigidos = ['DHT_LOCAL', 'NUCLEOS', 'PAGINAS', 'COMUNIDADE', 'ADMISSAO', 'REPLICACAO', 'CONECTADOS', 'FLUXO_A_PARA_B', 'FLUXO_B_PARA_A', 'TROCA_DE_CANAL', 'REENTRADA_LIMPA', 'FLUXO_POS_TROCA'];
+  const exigidos = EXIGIDOS[MODO] ?? EXIGIDOS.voz;
   const reprovado = exigidos.some((k) => marcas[k] === undefined || String(marcas[k]).startsWith('FALHOU'));
   marca('VEREDITO', reprovado ? 'REPROVA' : 'PASSA');
   const saida = () => app.exit(reprovado || falha !== undefined ? 1 : 0);

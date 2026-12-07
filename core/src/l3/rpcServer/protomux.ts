@@ -25,6 +25,11 @@ export type ProtomuxTransport = RpcTransportPort & {
    * notificação perdida de `onDown` bloquearia a reabertura para sempre (§65).
    */
   readonly down: boolean;
+  /**
+   * §31.18 — a conversa foi aceita com o canal já de pé: a coluna do par aceito passa a valer
+   * neste cabo, sem reabri-lo. Só sobe; um teto menor que o atual é ignorado.
+   */
+  elevarTeto(maxFrameBytes: number): void;
 };
 
 /**
@@ -51,7 +56,7 @@ export function protomuxChannelTransport(
     readonly maxFrameBytes?: number;
   },
 ): ProtomuxTransport | null {
-  const maxFrameBytes = opts.maxFrameBytes ?? RPC_FRAME_MAX_BYTES[opts.protocol];
+  let maxFrameBytes = opts.maxFrameBytes ?? RPC_FRAME_MAX_BYTES[opts.protocol];
   const frameListeners = new Set<(frame: Uint8Array) => void>();
   const downListeners = new Set<() => void>();
   let down = false;
@@ -110,6 +115,9 @@ export function protomuxChannelTransport(
     },
     get droppedOversize(): number {
       return dropped;
+    },
+    elevarTeto(n: number): void {
+      if (n > maxFrameBytes) maxFrameBytes = n;
     },
     get down(): boolean {
       return down;

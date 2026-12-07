@@ -196,6 +196,13 @@ type Canal = {
    * esquecido volta a falar, e não o que servia a conversa antes. Só o segundo é fechado.
    */
   readonly abertoEmLeft: boolean;
+  /**
+   * §31.18 — a coluna em que o canal está. Nasce com a do estado da conversa na abertura e
+   * sobe uma vez, no aceite, por `promover`.
+   */
+  aceito: boolean;
+  /** Passa este cabo à coluna do par aceito: teto de frame, requests em voo e bucket. */
+  promover(): void;
 };
 
 /**
@@ -309,6 +316,16 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       fecharCanal(row.conversation_id);
     }
     for (const conn of vivas) avaliar(conn);
+    // §31.18 — a coluna é escolhida quando o canal abre, e o canal de uma conversa costuma
+    // abrir **antes** do aceite: é por ele que o pedido chega. A conexão continua a mesma
+    // depois de aceitar, e sem esta promoção o par aceito seguia pagando a coluna do
+    // desconhecido até ela cair — 4 KiB de teto, e a oferta SDP de uma chamada, maior que
+    // isso, sumia sem erro enquanto os candidatos ICE passavam (achado pelo smoke de voz
+    // forçado a relay, emenda de 2026-12-06). Promover no lugar, e não fechar e reabrir: o
+    // canal carrega a chamada e o `dm.typing`, e reabrir derrubaria os dois à toa.
+    for (const canal of canais.values()) {
+      if (!canal.aceito && aceito(deps.dm.conversa(canal.conversationId))) canal.promover();
+    }
     // O aceite cria o meu core **depois** de o canal já existir (§31.9 regra 1), e é o
     // `dmHello` que leva a `coreKey` ao par: sem esta releitura, quem aceitou ficaria com um
     // canal vivo e mudo até a conexão cair, e o outro lado nunca saberia que agora há core.
@@ -618,7 +635,7 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     const maxFrameBytes = parAceito
       ? (deps.limites?.maxFrameBytesAceito ?? RPC_FRAME_MAX_BYTES_DM_ACCEPTED)
       : (deps.limites?.maxFrameBytesDesconhecido ?? RPC_FRAME_MAX_BYTES.dm);
-    const limitador = parAceito ? limiteAceito : limiteDesconhecido;
+    let limitador = parAceito ? limiteAceito : limiteDesconhecido;
 
     let canalCriado: Canal | undefined;
     const transport = protomuxChannelTransport(mux(conn.stream as unknown as object) as never, {
@@ -745,6 +762,17 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       client,
       apresentado: false,
       abertoEmLeft: row?.state === 'left',
+      aceito: parAceito,
+      promover() {
+        if (canal.aceito) return;
+        canal.aceito = true;
+        const teto = deps.limites?.maxFrameBytesAceito ?? RPC_FRAME_MAX_BYTES_DM_ACCEPTED;
+        transport.elevarTeto(teto);
+        server.elevarTeto(teto);
+        client.elevarTeto(teto);
+        client.setRole('member');
+        limitador = limiteAceito;
+      },
     };
     canalCriado = canal;
     canais.set(conversationId, canal);

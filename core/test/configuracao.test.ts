@@ -57,7 +57,6 @@ describe('§27.2 — o registro resolve, clampa e nomeia o que ajustou', () => {
     assert.equal(c.drainBudgetMs, 5_000);
     assert.equal(c.logLevel, 'info');
     assert.deepEqual(c.inviteRatePerPeer, { max: 10, janelaMs: 60_000 });
-    assert.equal(c.turnAnnounce, false);
     assert.ok(Object.isFrozen(c));
   });
 
@@ -88,21 +87,19 @@ describe('§27.2 — o registro resolve, clampa e nomeia o que ajustou', () => {
 
   it('ilegível usa o DEFAULT — inclusive o `NaN` que passava adiante', () => {
     const c = resolveConfig({}, {
-      env: semAmbiente({ P2P_TURN_RATE_KBPS: 'abc', P2P_IPC_STALE_MS: '1.5', P2P_TURN_ANNOUNCE: 'yes', P2P_LOG_LEVEL: 'verboso' }),
+      env: semAmbiente({ P2P_TURN_RATE_KBPS: 'abc', P2P_IPC_STALE_MS: '1.5', P2P_LOG_LEVEL: 'verboso' }),
     });
     assert.equal(c.turnRateKbps, 512);
     assert.equal(c.ipcStaleMs, 3_000);
-    assert.equal(c.turnAnnounce, false);
     assert.equal(c.logLevel, 'info');
-    assert.equal(c.invalid.length, 4);
+    assert.equal(c.invalid.length, 3);
     assert.ok(c.invalid.every((i) => i.source === 'env'));
   });
 
-  it('booleano, opção e taxa nas formas da tabela', () => {
+  it('opção e taxa nas formas da tabela', () => {
     const c = resolveConfig({}, {
-      env: semAmbiente({ P2P_TURN_ANNOUNCE: '1', P2P_LOG_LEVEL: 'TRACE', P2P_INVITE_RATE_PER_PEER: '20 / 30 s', P2P_INVITE_RATE_PER_SUBNET: '5000/60' }),
+      env: semAmbiente({ P2P_LOG_LEVEL: 'TRACE', P2P_INVITE_RATE_PER_PEER: '20 / 30 s', P2P_INVITE_RATE_PER_SUBNET: '5000/60' }),
     });
-    assert.equal(c.turnAnnounce, true);
     assert.equal(c.logLevel, 'trace');
     assert.deepEqual(c.inviteRatePerPeer, { max: 20, janelaMs: 30_000 });
     assert.deepEqual(c.inviteRatePerSubnet, { max: 1_000, janelaMs: 60_000 });
@@ -138,11 +135,10 @@ describe('§27.2 — o registro resolve, clampa e nomeia o que ajustou', () => {
   it('`config.json` aceita número ou texto, e o clamp vale igual', () => {
     const c = resolveConfig({}, {
       env: semAmbiente(),
-      arquivo: { texto: JSON.stringify({ P2P_HOST_QUEUE_DEPTH: '64', P2P_IPC_SUB_WINDOW: 1, P2P_TURN_ANNOUNCE: true }) },
+      arquivo: { texto: JSON.stringify({ P2P_HOST_QUEUE_DEPTH: '64', P2P_IPC_SUB_WINDOW: 1 }) },
     });
     assert.equal(c.hostQueueDepth, 64);
     assert.equal(c.ipcSubWindow, 16);
-    assert.equal(c.turnAnnounce, true);
     assert.deepEqual(c.invalid, [{ key: 'P2P_IPC_SUB_WINDOW', given: '1', used: '16', source: 'file' }]);
   });
 

@@ -145,7 +145,7 @@ function encodeRequest(id: number, method: string, body: Uint8Array): Uint8Array
  */
 export class RpcClient {
   readonly #protocol: RpcProtocolName;
-  readonly #frameMaxBytes: number;
+  #frameMaxBytes: number;
   #transport: RpcTransportPort | null;
   #role: RpcRole;
   readonly #pending = new Map<number, Pending>();
@@ -179,6 +179,11 @@ export class RpcClient {
   setRole(role: RpcRole): void {
     this.#role = role;
     this.#pump();
+  }
+
+  /** §31.18 — a contrapartida de `RpcServer.elevarTeto` neste lado do cabo. Só sobe. */
+  elevarTeto(maxFrameBytes: number): void {
+    if (maxFrameBytes > this.#frameMaxBytes) this.#frameMaxBytes = maxFrameBytes;
   }
 
   get inFlight(): number {

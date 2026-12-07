@@ -210,6 +210,14 @@ declare module 'hyperswarm' {
     readonly publicKey: Buffer;
     on(event: 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
     once(event: 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
+    /**
+     * `@hyperswarm/secret-stream` 6.9 — datagrama cifrado e **não confiável** pela mesma
+     * conexão UDX, fora do fluxo ordenado. `enableSend` vem ligado por padrão. Medido em
+     * 2026-12-06 sobre a DHT local: MTU informado de 1200 bytes.
+     */
+    trySend?(buffer: Uint8Array): void;
+    on(event: 'message', listener: (buffer: Buffer) => void): SwarmStream;
+    off(event: 'message', listener: (buffer: Buffer) => void): SwarmStream;
     destroy(err?: Error): void;
   };
 

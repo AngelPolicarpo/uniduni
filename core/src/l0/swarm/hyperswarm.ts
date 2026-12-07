@@ -137,6 +137,16 @@ export class HyperswarmBackend implements SwarmBackendPort {
           return topicsHex();
         },
         ...(endereco !== undefined ? { remoteAddress: endereco } : {}),
+        datagramas: {
+          enviar: (d) => stream.trySend?.(d),
+          aoReceber: (ouvinte) => {
+            const l = (b: Buffer): void => ouvinte(b);
+            stream.on('message', l);
+            return () => {
+              stream.off('message', l);
+            };
+          },
+        },
         close: () => stream.destroy(),
       };
       // O par ganhou tópico depois de conectado: avisa quem reavalia canais. O `PeerInfo`

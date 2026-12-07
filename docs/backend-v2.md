@@ -196,7 +196,7 @@ orientação:
 | **A18** | ADR-06/07 de v1 (candidato ICE via DHT; UDX como fallback de voz) **revogadas** | Revogada |
 | **A19** | Compartilhamento de tela no v1 é **estrela WebRTC** | Aceita — o teto de 8 espectadores saiu em 2026-08-26 (§90); a topologia, que é o que A19 sustenta, continua |
 | **A20** | Árvore de multicast de tela **especificada e adiada** para além do v1, bloqueada por POC-09 | Adiada, **REQUIRES POC** |
-| **A21** | Relay voluntário retransmite **TURN/SRTP opaco**, com prova de posse, TTL e cota | Aceita, implementada em parte; G7 `parcial`, endereço e credencial em aberto (`backlog.md` B30) |
+| **A21** | Relay voluntário retransmite **TURN/SRTP opaco**, com prova de posse, TTL e cota | ~~Aceita, implementada em parte; G7 `parcial`, endereço e credencial em aberto (`backlog.md` B30)~~ **Fora do v1 (2026-12-06):** o caso dela é coberto pelo relay do túnel de §17.3; a parte de protocolo implementada fica |
 | **A22** | Autorização de mídia por **ticket assinado pelo host**; ban/kick revogam tickets | Aceita |
 | **A23** | Sucessão de host por **escrow de semente + migração para core novo** | Aceita |
 | **A24** | Backup/exportação de identidade protegida por frase secreta | Aceita — **muda a premissa 3 da UX** |
@@ -4972,8 +4972,12 @@ substitui.
 ### 17.2 A arquitetura de mídia v2
 
 > **Toda mídia do v1 — voz, câmera e tela — é WebRTC no renderer, ponta a ponta, com
-> DTLS-SRTP. O núcleo nunca vê mídia. A conectividade é resolvida por ICE, com os serviços
-> STUN e TURN prestados pelo *host da própria comunidade*, que já é um par dela.**
+> DTLS-SRTP. O núcleo nunca vê mídia em claro. A conectividade é resolvida por ICE, com os
+> serviços STUN e TURN prestados pelo *host da própria comunidade*, que já é um par dela.**
+>
+> **Emenda de 2026-12-06 (§17.3, `B52`):** "nunca vê mídia" passou a "nunca vê mídia **em
+> claro**". Quando relaya, o núcleo encaminha DTLS-SRTP cujas chaves não tem — o TURN do host
+> é alcançado pela conexão do swarm, e o núcleo local é quem leva os datagramas até ele.
 
 Por que isso é coerente com "sem servidor central": o host **já** é a autoridade daquela
 comunidade, já precisa estar online para a voz existir (`VOZ-09`), e já é alcançável. Ele
@@ -5224,7 +5228,9 @@ Controles obrigatórios do TURN do host:
 O endereço público do host é obtido do próprio `hyperdht` (ele é um servidor DHT) e
 entregue em `voiceJoin` na lista `iceServers`. A `turnCredential` é costurada na entrada
 `turn:` pelo próprio `voiceJoin`: ela é de curta duração e amarrada ao par, e uma lista com
-`turn:` sem credencial anuncia um caminho que responde 401.
+`turn:` sem credencial anuncia um caminho que responde 401. **Desde a emenda de 2026-12-06
+(fim desta seção) o endereço público serve só ao `stun:`; o `turn:` é alcançado pelo túnel, e
+a entrada que costura a credencial é composta pelo núcleo local.**
 
 **Emenda de 2026-08-28 (mesmo dia) — o `turn:` NÃO é anunciado até ser medido.** A emenda
 anterior o pôs na lista, e isso **quebrou chamada em uso real**. O Chromium abre um
@@ -5386,10 +5392,14 @@ mesmo 5-tuple** responder 437 Allocation Mismatch para sempre — um `Refresh` p
 do vencimento matava o caminho relayado até o host reiniciar. **Registro vencido não é
 conflito:** ele é recolhido e o pedido novo é atendido.
 
-**LIMITAÇÃO DECLARADA (L-11):** se o host estiver atrás de CGNAT sem porta alcançável, o
+**LIMITAÇÃO DECLARADA (L-11):** ~~se o host estiver atrás de CGNAT sem porta alcançável, o
 serviço STUN/TURN dele não funciona para quem precisa dele. Nesse caso a voz depende dos
 voluntários de relay (§17.7); sem voluntário, a conexão falha com `conn-failed`, que é um
-estado desenhado. Não há TURN de terceiro e não haverá.
+estado desenhado.~~ **Redação de 2026-12-06:** se o host estiver atrás de CGNAT sem porta
+alcançável, o STUN dele não responde a quem precisa, e o caminho direto depende do STUN de
+terceiro (§17.2). A chamada fecha mesmo assim pelo relay do túnel (emenda de 2026-12-06, no
+fim desta seção), enquanto houver conexão com o host; sem ela, `conn-failed`. Não há TURN de
+terceiro e não haverá.
 
 
 #### Emenda de 2026-08-30 — a L-11 são DUAS falhas, e só uma delas é sobre o host (§99)
@@ -5534,6 +5544,90 @@ anunciado nada muda: a L-11 continua falhando em 20 s, que é o comportamento de
 3. **Inanição de fallback STUN:** a descoberta de mapeamento externo para relay voluntário tenta
    individualmente cada servidor configurado, impedindo que falhas no primeiro servidor esgotem o prazo global
    e causem inanição dos servidores de contingência.
+
+#### Emenda de 2026-12-06 — o TURN pela conexão que já atravessa (fecha `B52`)
+
+A proposta de 2026-08-30 de §17.7 foi decidida e está implementada, para a comunidade e para
+a conversa direta. **O renderer não recebe mais `turn:` em endereço público.** Ele recebe
+`turn:127.0.0.1:<porta>?transport=udp`, com a `turnCredential` de sempre e `terceiro: false`.
+Quem compõe essa entrada é o **próprio núcleo local**, na resposta de `voice.join`, na
+renovação de §17.4 e em `dm.callJoin`/`dm.callState`. Nenhum campo do fio muda: `voiceJoin`
+(§16.2) e `dm.call` (§31.8) já carregavam a `turnCredential`.
+
+| Peça | Como fica |
+|---|---|
+| **Porta em loopback** | O núcleo local abre uma porta UDP em `127.0.0.1`. No nó que serve — o host, ou cada lado numa conversa direta — ela entrega direto ao serviço desta seção. Nos outros nós, cada datagrama segue pela conexão do swarm que já existe com quem serve |
+| **O túnel** | É o canal de datagramas do `secret-stream`: a mesma conexão e o mesmo Noise, sem confiabilidade. O quadro é `[tipo:1][cliente:2][datagrama]`, com `0x54` indo para quem serve e `0x74` voltando. Mídia nunca vai pelo stream confiável, onde uma perda viraria atraso para tudo o que vem depois |
+| **Quem é o cliente** | Para o serviço, cada caminho é um endereço virtual em `198.18.0.0/16` (um IP por caminho; a porta é o cliente). Os endereços relayados ficam em `198.19.0.0/16` (um IP por sessão). As duas faixas são as de RFC 2544, que não são roteadas |
+| **Autenticação** | Vale a credencial de sempre **e** a chave do caminho: pela porta local, só a chave deste nó; pelo túnel, só a chave que o Noise provou. Uma credencial vazada não serve por outro caminho |
+| **Porta relayada** | É interna e não abre socket nenhuma. O repasse acontece entre alocações **da mesma sessão** dentro do mesmo serviço, então o NAT de quem serve deixou de importar. A porta fica na faixa dinâmica (49152–65535): o Chromium descarta sem erro nenhum candidato remoto em porta abaixo de 1024 |
+| **Sem caminho** | A porta local responde **508** na hora quando não há conexão com quem serve, e depois de 5 s quando o pedido foi encaminhado e nada voltou. Binding responde **400**: STUN em loopback não descobriria nada |
+| **O túnel caiu** | As alocações daquele caminho são revogadas na hora |
+| **Conversa direta** | Cada renderer recebe **duas** entradas: a do próprio núcleo, com uma credencial que ele emite para si a partir do `dmTurnSecret`, e a do núcleo do par pelo túnel, com a credencial da oferta. O par relayado que fecha é o que tem as duas pontas no mesmo núcleo |
+
+**Quatro regras do serviço que mudam.** As quatro foram achadas pelo smoke forçado a relay e
+estavam latentes porque o relay nunca tinha sido anunciado:
+
+1. **Send indication não é autenticada** (RFC 5766 §10). O libwebrtc a manda só com
+   `XOR-PEER-ADDRESS` e `DATA`, e é por ela que saem todas as verificações ICE pelo relay. A
+   exigência de MESSAGE-INTEGRITY, vigente desde a fase 7, descartava todas. Se a mensagem
+   traz MI, ele é conferido. Se não traz, vale o mesmo que já valia para ChannelData: precisa
+   existir uma alocação viva para aquele 5-tupla, com o membro ainda na sessão.
+2. **A alocação viva sobrevive à credencial vencida enquanto o membro estiver na sessão.** O
+   Chromium renova com a credencial que criou a alocação e não a troca no meio da chamada.
+   Recusar a renovação derrubava o relay depois de `MEDIA_TICKET_TTL_MS`. Uma alocação
+   **nova** com credencial vencida continua recusada.
+3. **O teto de alocações por membro acompanha a malha.** Ele passa a ser
+   `TURN_ALLOC_PER_MEMBER × max(1, pares da sessão − 1)`. Na malha, cada par é uma
+   `RTCPeerConnection` com a própria alocação, e o teto fixo de 2 cortava a terceira pessoa.
+   O Chromium também pede uma alocação por interface de rede: com mais de duas interfaces,
+   as excedentes recebem **486** e o caminho continua pelas que passaram (medido no smoke,
+   com três interfaces).
+4. **O registro do escopo sobrevive à ordem de criação.** O serviço de mídia nasce sob
+   demanda. Uma comunidade registrada antes dele passa a ser guardada e aplicada quando ele
+   nasce. Antes, a comunidade criada antes do serviço respondia 401 a todo Allocate.
+
+**O que sai:**
+
+- `P2P_TURN_ANNOUNCE` e o anúncio de `turn:` no endereço público (emenda de 2026-08-28). Não
+  há mais nada a ligar.
+- O primer e a descoberta do mapeamento externo da socket relayada (emenda de 2026-08-28, "de
+  onde vem o endereço RELAYADO"). Não existe mais socket relayada.
+
+**O que muda na coleta (§99.13):**
+
+- A fase 1 passa a ser do `stun:` do host. Ela só existe quando ele está na lista, e só
+  termina com `srflx`: um `relay` em loopback não prova que o STUN respondeu.
+- A entrada de relay vai junto na fase 1. Ela também não é de terceiro.
+
+**O que muda no diagnóstico** (tabela da emenda de 2026-08-30):
+
+| Código | Leitura nova |
+|---|---|
+| `furo-falhou` | `srflx` dos dois lados e nenhuma entrada de relay na lista (o núcleo não conseguiu compô-la) |
+| `turn-nao-alocou` | Havia entrada de relay e nenhum `relay` foi coletado: a conexão com quem serve caiu, ou ele não respondeu |
+
+O prazo esticado de 2026-08-30 continua, mas quase nunca é usado: a porta local recusa em no
+máximo 5 s.
+
+**Declarado:**
+
+- **§17.2 muda de sentido numa frase.** O núcleo passa a encaminhar mídia **cifrada**. O
+  DTLS-SRTP continua negociado entre os renderers, e o núcleo não tem as chaves.
+- **O custo** é um salto a mais (loopback e uma travessia de processo) em toda mídia
+  relayada, mais o upload de quem serve, limitado por `TURN_RATE_KBPS` e
+  `TURN_SESSION_MAX_BYTES` como antes. **Nada disso foi medido em rede real**:
+  `sequenciamento-pos-fase-0.md` §123.2 continua valendo para medida.
+- **O que prova o caminho:**
+  - testes de unidade (`relay-pelo-tunel.test.ts`, `media-stun-turn.test.ts`,
+    `dm-chamada.test.ts`);
+  - dois núcleos reais na DHT local (`relay-pelo-tunel-rede.test.ts`);
+  - `smoke:relay`, o Electron com `iceTransportPolicy: 'relay'` na comunidade e na conversa
+    direta, com par selecionado `relay↔relay` nas duas pontas e áudio nos dois sentidos.
+- **IPv6 (fecha `B51`).** O relay não depende mais da família do endereço, porque o caminho é
+  a conexão do swarm e os endereços do serviço são virtuais. O que continua só IPv4 é o
+  `stun:` do host, e servir STUN em IPv6 não teria uso: um endereço IPv6 global já é o
+  próprio endereço reflexivo.
 
 ### 17.4 Autorização de sessão de mídia — tickets
 
@@ -5834,8 +5928,11 @@ existente com material fresco — é o mesmo caminho de reconsulta que a emenda 
 nomeava —, e o evento `voice.tickets` ganha `iceServers` **opcional** com a credencial
 recém-costurada (§15.5). Quem aplica é o renderer, por `setConfiguration` nas conexões
 vivas: não recria conexão, não renegocia, só alimenta as próximas coletas de candidatos.
-Sem TURN anunciado (`P2P_TURN_ANNOUNCE` desligado, §17.3) a lista renovada não muda nada e
-o campo pode nem viajar.
+~~Sem TURN anunciado (`P2P_TURN_ANNOUNCE` desligado, §17.3) a lista renovada não muda nada e
+o campo pode nem viajar.~~ **Desde a emenda de 2026-12-06 de §17.3** a lista renovada traz a
+entrada de relay em loopback com a credencial nova, composta pelo núcleo local a partir da
+`turnCredential` que a renovação devolve. A alocação que já está viva continua com a
+credencial que a criou (§17.3, regra 2 da mesma emenda); a nova serve às próximas coletas.
 
 **Emenda de 2026-08-22 — o `captureToken` é uma capacidade local, não um segredo de rede.**
 Quem o cunha é o núcleo **do apresentador**, no instante em que o host autoriza a sessão, e
@@ -6285,6 +6382,16 @@ lugar do produto onde essa regra tem como ser desobedecida.
 
 ### 17.7 Relay voluntário (v2)
 
+> **Fora do v1 (emenda de 2026-12-06, `B30`).** O caso para o qual o voluntário existia é o
+> host que não serve a quem precisa (L-11). Esse caso passou a ser coberto pelo relay do
+> próprio host, alcançado pela conexão que já atravessa (§17.3, emenda de 2026-12-06). O que
+> sobraria para o voluntário é tirar carga do upload de quem hospeda, e isso é capacidade,
+> não conectividade. A superfície de protocolo já implementada (kinds 60/61,
+> `relay.enable`/`relay.disable`/`relay.respondConsent` e `local_relay_consent`) **fica como
+> está**: o fold continua aceitando e projetando. O que não existe no v1 é um nó usar um
+> voluntário como caminho. As três lacunas da emenda de 2026-08-28 abaixo deixam de ser
+> pendência do v1.
+
 O voluntário passa a rodar **um TURN restrito**, não um repasse de bytes de aplicação.
 Isso é o que torna "cego" verdadeiro: ele encaminha SRTP que não decifra.
 
@@ -6352,9 +6459,11 @@ que a spec não declara. A **prova** do caminho, quando ele existir, continua de
 CGNAT real de `B4`.
 
 
-#### Proposta de 2026-08-30 — o TURN alcançado pela conexão que JÁ atravessa (§99, `B52`)
+#### Proposta de 2026-08-30 — o TURN alcançado pela conexão que JÁ atravessa (§99, `B52`) — decidida e implementada em 2026-12-06 (§17.3)
 
-**Não implementada. É proposta de protocolo e a decisão é do operador.** Registrada aqui
+~~**Não implementada. É proposta de protocolo e a decisão é do operador.**~~ **Decidida em
+2026-12-06** e implementada como a emenda do mesmo dia em §17.3 descreve — que é onde mora a
+forma normativa; o texto abaixo é o argumento que a originou. Registrada aqui
 porque as três lacunas que a emenda acima declara (endereço, credencial, seleção) têm uma
 causa comum, e uma causa comum admite uma resposta só.
 
@@ -6403,9 +6512,9 @@ do host, e quem precisa alcançá-la é o **par**, não este membro.
 4. **Não dispensa `B4`.** Continua sendo preciso medir em CGNAT real — o que muda é que a
    medida passa a ter chance de dar certo.
 
-Enquanto isto não for decidido, a saída viável para o caso **(b)** da emenda de §17.3 é a
+~~Enquanto isto não for decidido, a saída viável para o caso **(b)** da emenda de §17.3 é a
 que já existe pronta e desligada: anunciar o TURN do host (`P2P_TURN_ANNOUNCE=1`), que
-resolve membro-atrás-de-CGNAT sempre que quem hospeda for alcançável.
+resolve membro-atrás-de-CGNAT sempre que quem hospeda for alcançável.~~
 
 ### 17.8 Árvore de multicast — especificada e adiada
 
@@ -7586,8 +7695,8 @@ interface**, na superfície indicada.
 | **L-8** | Identidade é gratuita: convite limita quem entra, não quantas identidades uma pessoa tem | §12.6 | Texto em 0.3 e em 3.1b |
 | **L-9** | Disponibilidade de anexo depende de haver ao menos um par com os blocos | §13.7 | Estado `unavailable` no card do anexo |
 | **L-10** | `view_audit_log` é confidencialidade **local**, não segredo criptográfico | §15.6 | Texto em 3.3 |
-| **L-11** | Host atrás de CGNAT sem porta alcançável não serve STUN/TURN | §17.3 | Diagnóstico de rede + estado `conn-failed` |
-| **L-11b** | **Membro** atrás de NAT com mapeamento dependente do destino (CGNAT simétrico, típico de operadora móvel) não fecha conexão direta **mesmo com o host alcançável**. Separada da L-11 em 2026-08-30 (§99): a causa é outra e a saída é outra — aqui o TURN do host **resolve**, e o que falta é anunciá-lo (`B4`/`P2P_TURN_ANNOUNCE`) | §17.3 | `conn-failed` com motivo `furo-falhou`/`turn-nao-alocou`; relay |
+| **L-11** | ~~Host atrás de CGNAT sem porta alcançável não serve STUN/TURN~~ **Redação de 2026-12-06:** host atrás de CGNAT sem porta alcançável não serve **STUN** a quem precisa. O caminho direto depende do STUN de terceiro, e a chamada fecha pelo relay do túnel (§17.3, emenda de 2026-12-06) | §17.3 | Relay pelo túnel; `conn-failed` só sem conexão com o host |
+| **L-11b** | **Membro** atrás de NAT com mapeamento dependente do destino (CGNAT simétrico, típico de operadora móvel) não fecha conexão direta **mesmo com o host alcançável**. Separada da L-11 em 2026-08-30 (§99): a causa é outra e a saída é outra — aqui o TURN do host **resolve**. **Redação de 2026-12-06:** ~~e o que falta é anunciá-lo (`B4`/`P2P_TURN_ANNOUNCE`)~~ a chamada fecha pelo relay do túnel (§17.3), pagando o upload de quem serve e um salto a mais | §17.3 | Relay pelo túnel, e o par selecionado aparece como relayado; `conn-failed` com motivo `furo-falhou`/`turn-nao-alocou` quando nem ele abre |
 | **L-15** | O serviço STUN/TURN do host é **IPv4-only** — a pilha do `hyperdht` de onde sai o endereço público é IPv4. Um par IPv6↔IPv6 fecha sem ele; o que não existe é o host servindo em IPv6 (§99) | §17.3 | Declarada; `B51` |
 | **L-12** | `voice_mute_others` é **conselho** ao cliente do alvo; o enforcement é remover do roster | §17.4 | Dois controles distintos (U-08) |
 | **L-13** | Presença e digitando são **at-most-once** | §17.6 | — (comportamento, sem superfície) |
@@ -7606,7 +7715,7 @@ interface**, na superfície indicada.
 | **L-26** | **A entrega de uma DM exige as duas pontas online ao mesmo tempo**, em algum momento. Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a replicação | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que viu e posicionar as próprias mensagens fora da ordem causal; a outra vê isso **marcado** (`ackAhead`), não corrigido | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear uma conversa direta é silencioso e indistinguível de estar offline.** O bloqueado vê o `ack` parar de avançar, e nada mais. É deliberado: avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
-| **L-29** | **Voz numa conversa direta falha mais que voz numa comunidade**: não há relay voluntário, porque ele pressupõe uma comunidade com terceiros e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece | §31.15 | Diagnóstico de rede + `conn-failed` com o motivo, sem oferecer relay |
+| **L-29** | **Retirada em 2026-12-06.** ~~Voz numa conversa direta falha mais que voz numa comunidade: não há relay voluntário, porque ele pressupõe uma comunidade com terceiros e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece~~ Cada lado serve o relay ao outro pelo `p2p-dm/1` que já está de pé (§17.3, §31.15), então a conversa direta deixou de falhar mais que a comunidade. Sem conexão entre os dois não há conversa nenhuma, nem texto nem voz | §31.15 | — |
 
 **Regra:** uma limitação que não está nesta lista **não é aceita** — é buraco de spec e
 deve ser levantada. Acrescentar uma linha aqui é decisão de produto e segurança, não de
@@ -7847,7 +7956,7 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 | `P2P_TURN_ALLOC_PER_MEMBER` | 2 | 1–8 | Alocações simultâneas por membro (§17.3) |
 | `TURN_PERMISSION_LIFETIME_MS` | 300 000 | — | **Constante de protocolo, não configuração** (RFC 5766 §9): vida de uma permissão de par, renovada por `CreatePermission`/`ChannelBind`. Está nesta tabela por vizinhança com os controles de §17.3; o valor é o da RFC e não se ajusta por ambiente |
 | `P2P_TURN_SESSION_MAX_BYTES` | 2 GiB | ≥ 64 MiB | Teto de bytes por sessão TURN (§17.3) |
-| `P2P_TURN_ANNOUNCE` | `0` | bool | Anunciar o `turn:` do host em `iceServers` (§17.3). Desligado até haver medida em rede real; `1` liga para quem for medir |
+| ~~`P2P_TURN_ANNOUNCE`~~ | ~~`0`~~ | ~~bool~~ | ~~Anunciar o `turn:` do host em `iceServers` (§17.3)~~ **Sai em 2026-12-06 (B52):** o relay é alcançado pelo túnel (§17.3), e não há anúncio a ligar. `P2P_TURN_ANNOUNCE` deixou de ser lida |
 | `P2P_RELAY_MAX_ALLOCS` | 4 | 1–32 | Alocações simultâneas aceitas por um voluntário (§17.7) |
 | `P2P_DM_MAX_CONVERSATIONS` | 500 | 1–5 000 | Conversas diretas em estado `accepted` por instalação (§31.18) |
 | `P2P_DM_PENDING_MAX` | 100 | 0–1 000 | Conversas em `pending-in` simultâneas (§31.9) |
@@ -8056,7 +8165,7 @@ com hipótese, critério e consequência de falha, está em
 | **6** | **Busca e anexos** | FTS5, core de blobs por autor, ticket de staging, download, seeding, cotas, allowlist de tipo | **G5** |
 | **7** | **Voz e câmera** | WebRTC mesh, STUN/TURN comunitário, tickets, revogação, dispositivos | **G7** |
 | **8** | **Tela (estrela)** | Captura autorizada, estrela sem teto de audiência (§90), qualidade por espectador, saúde ao apresentador | **G8** |
-| **9** | **Relay voluntário** | TURN voluntário com prova de posse, TTL, cota, consentimento | **G7** |
+| **9** | **Relay voluntário** | TURN voluntário com prova de posse, TTL, cota, consentimento. **Fora do v1 (2026-12-06):** a parte de protocolo existe; o caminho, não. O relay do v1 é o do host pelo túnel (§17.3) | **G7** |
 | **10** | **Continuidade** | Escrow, sucessão, migração, detecção de fork | **G12** |
 | **11** | **Conversa direta (DM)** | §31 — par de logs de escritor único, merge determinístico, sem host e sem outbox; anexos herdam a fase 6 e mídia herda G7/G8 | **G14** |
 | **— (fora do v1)** | **Árvore de multicast** | §17.8 | **G13 / POC-09** |
@@ -9190,18 +9299,18 @@ todos para continuar conversando com quem atualizou. Foi descartada por isso.
 **`REQUIRES POC` — G7, G8 e G14.** Nada aqui pode ser implementado antes deles.
 
 Vale §17.2 sem alteração: **toda mídia é WebRTC no renderer, ponta a ponta, com DTLS-SRTP; o
-núcleo nunca vê mídia.** O que muda é quem faz o papel que §17 dá ao host, e a mudança é
+núcleo nunca vê mídia em claro** (emenda de 2026-12-06 de §17.2). O que muda é quem faz o papel que §17 dá ao host, e a mudança é
 sempre no sentido de **remover** mecanismo:
 
 | Peça de §17 | Numa conversa direta |
 |---|---|
 | **Sinalização encaminhada pelo host** (§16.3, emenda de 2026-08-22) | **Não existe.** A justificativa declarada para o encaminhamento é que "antes de o ICE fechar não existe canal direto entre os dois membros". Aqui **existe**: é o canal `p2p-dm/1`, autenticado por Noise contra exatamente a chave do par. SDP e ICE viajam por ele |
 | **Ticket de mídia assinado pelo host** (§17.4) | **Não existe.** O ticket prova a um terceiro que ele está autorizado a sinalizar comigo. Com sinalização que só chega pelo canal autenticado do próprio par, a `remotePublicKey` do Noise **é** a autorização. A propriedade de `T-15` — "qualquer chave conhecida abria conexão com qualquer membro" — fica fechada por transporte, não por assinatura |
-| **STUN/TURN do host** (§17.3) | **Simétrico.** O serviço de §17.3 é por **nó**, não por comunidade: cada lado o oferece ao outro na mesma socket UDP do UDX, com a mesma demultiplexação por magic cookie. Quem estiver alcançável serve. A credencial TURN usa `dmTurnSecret` (§31.3) no lugar de `hostTurnSecret`, com o mesmo `'turn-cred/1'` e o mesmo TTL |
+| **STUN/TURN do host** (§17.3) | **Simétrico.** O serviço de §17.3 é por **nó**, não por comunidade: cada lado o oferece ao outro na mesma socket UDP do UDX, com a mesma demultiplexação por magic cookie. Quem estiver alcançável serve. A credencial TURN usa `dmTurnSecret` (§31.3) no lugar de `hostTurnSecret`, com o mesmo `'turn-cred/1'` e o mesmo TTL. **Emenda de 2026-12-06 (§17.3):** o TURN de cada lado é alcançado pelo outro pelo `p2p-dm/1` que já está de pé. Cada renderer recebe duas entradas em loopback — a do próprio núcleo e a do núcleo do par —, e a oferta de `dm.call` leva a `turnCredential` mesmo sem endereço público |
 | **STUN de terceiro** | **Reutilizado sem alteração**, inclusive a coleta em duas fases da emenda de 2026-08-25 / §99.13 e o carimbo `terceiro: true` |
 | **Roster, ocupação e fila** (§17.6, §16.4) | **Não existem.** Numa chamada de duas pessoas o roster é a própria conversa. O estado "o outro está na chamada" é uma notificação efêmera em `p2p-dm/1`, com a mesma disciplina at-most-once de §16.3 regra 1 |
 | **Revogação por moderação** (§17.4) | **Não existe** — não há moderação. O que encerra a sessão é sair, cair, ou bloquear |
-| **Relay voluntário** (§17.7) | **Não existe.** Ele pressupõe uma comunidade com terceiros; numa dupla não há terceiro. Consequência: **L-11 morde mais forte numa DM** — sem nenhum dos dois lados alcançável, não há voz, e não há voluntário a quem recorrer. Declarado em **L-29** |
+| **Relay voluntário** (§17.7) | **Não existe**, ~~Ele pressupõe uma comunidade com terceiros; numa dupla não há terceiro. Consequência: **L-11 morde mais forte numa DM** — sem nenhum dos dois lados alcançável, não há voz, e não há voluntário a quem recorrer. Declarado em **L-29**~~ e desde 2026-12-06 não faz falta: o relay de cada lado passa pela conexão que a conversa já tem (§17.3). **L-29** foi retirada |
 | **A estrela de tela** (§17.5) — **linha acrescentada em 2026-09-03** | **É a malha de dois.** Uma estrela com um espectador é a conexão que já existe. Somem a sessão, o `sessionId`, o ticket, o `share.join`, o roster de espectadores, o `E_ALREADY_SHARING` do host e o laço de saúde inteiro; sobra `replaceTrack` no m-line 2 de §17.2. Ver abaixo |
 
 **Onde cada linha desta tabela vira superfície (emenda de 2026-09-02).** A tabela diz o que
@@ -9531,6 +9640,18 @@ variável não tinha leitor: nenhuma conta, nenhum campo, nenhuma tela. Agora:
    aceito e `P2P_PREMEMBER_MAX_FRAME_BYTES` para o desconhecido. Até esta data eles eram números
    fixos no transporte de DM, que coincidiam com os defaults.
 
+**Emenda de 2026-12-06 — o aceite promove o canal que já está de pé.** "A coluna que se aplica
+é escolhida por conexão" valia só na abertura do canal. Só que o canal de uma conversa abre
+**antes** do aceite, porque é por ele que o pedido chega. A conexão continuava a mesma depois
+de aceitar, e o par aceito seguia pagando a coluna do desconhecido até ela cair. Na prática, o
+teto de 4 KiB derrubava em silêncio a oferta SDP de toda chamada, que passa disso, enquanto os
+candidatos ICE, pequenos, passavam.
+
+Fica assim: quando a conversa passa a `accepted`, o canal vivo é **promovido no lugar** à
+coluna do par aceito, nos dois lados, sem ser reaberto — teto de frame, requests em voo e
+bucket. Reabrir derrubaria à toa a chamada e o `dm.typing` que o canal carrega. A promoção só
+sobe. Achado pelo smoke de relay (§17.3, emenda de 2026-12-06).
+
 ### 31.19 Retenção e exclusão local
 
 Quatro coisas diferentes, e confundi-las é o erro que esta subseção existe para impedir:
@@ -9702,7 +9823,7 @@ As cinco entram na lista consolidada de §25.8, que se declara **completa e fech
 | **L-26** | **A entrega exige as duas pontas online ao mesmo tempo, em algum momento.** Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a **replicação**. Uma mensagem para alguém que nunca mais aparece nunca chega | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é um acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que realmente viu e posicionar as próprias mensagens fora da ordem causal. A outra vê isso **marcado** (`ackAhead`), não corrigido — não há terceiro a enganar, e recusar daria a um contador quebrado o poder de parar a conversa | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear é silencioso e indistinguível de estar offline.** O bloqueado vê o mesmo que veria se você estivesse desligado: o `ack` dele não avança. É deliberado — avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
-| **L-29** | **Voz numa conversa direta falha mais que voz numa comunidade.** Não há relay voluntário: ele pressupõe uma comunidade com terceiros, e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (**L-11**, **L-11b**), a chamada não acontece e não há a quem recorrer | §31.15 | Diagnóstico de rede + `conn-failed` com o motivo, sem oferecer relay |
+| **L-29** | **Retirada em 2026-12-06.** ~~Voz numa conversa direta falha mais que voz numa comunidade. Não há relay voluntário: ele pressupõe uma comunidade com terceiros, e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece e não há a quem recorrer~~ Cada lado serve o relay ao outro pelo `p2p-dm/1` que já está de pé (§17.3), e a conversa direta deixou de falhar mais que a comunidade | §31.15 | — |
 
 ### 31.25 Edições exigidas em outras seções
 

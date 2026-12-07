@@ -21,12 +21,46 @@
 // §9 ignora a porta na permissão, e é o que torna a ponte possível — a porta de origem do
 // `RTCPeerConnection` é de outra socket, com outro mapeamento NAT, e o host não tem como
 // sabê-la.
+//
+// **O relay pela conexão que já atravessa (emenda de 2026-12-06, B52).** O TURN deste nó
+// deixou de ser alcançado pela internet. Quem pede relay é o renderer, sempre em loopback: o
+// do próprio nó pela porta local (`entradaLocal`), o de quem usa este nó pelo túnel de
+// `tunelDeMidia.ts`, na conexão autenticada que a replicação já mantém. Cada cliente recebe
+// aqui um endereço **virtual** — um IP por caminho, a porta é o índice que a porta de loopback
+// de lá deu ao socket do renderer —, e a resposta volta pelo caminho por onde ele chegou.
+//
+// E a porta relayada deixou de ser uma socket na internet: é **interna**. Todos os que
+// relayam uma chamada alocam AQUI, então o repasse entre duas alocações é entregue por dentro,
+// sem sair pela rede — e o NAT deste nó deixa de importar. O endereço relayado é um por
+// sessão, numa faixa que não é roteável (RFC 2544, `198.18.0.0/15`): duas chamadas nunca
+// dividem o IP, e a permissão por IP de RFC 5766 §9 não atravessa de uma para a outra.
 
-import { MediaServer, type MediaAddr, type RelayPort } from '../l2/communityHost/stunTurn.ts';
+import { classifyInbound, MediaServer, type MediaAddr, type RelayPort } from '../l2/communityHost/stunTurn.ts';
 import type { MediaSocketTap } from '../l0/swarm/ports.ts';
 import type { IceServer } from '../l2/voiceCoordinator/index.ts';
 import { resolveConfig } from '../l0/config/index.ts';
-import { abrirPortaDeRelay, RELAY_PRIMER } from './relayPort.ts';
+import type { TunelDeMidia } from './tunelDeMidia.ts';
+import { abrirPortaDeTurnLocal, type PortaDeTurnLocal } from './turnLocal.ts';
+
+/** Clientes virtuais: `198.18.x.y` — um IP por caminho (a porta local, ou um túnel). */
+const PREFIXO_DE_CLIENTE = '198.18.';
+/** Endereços relayados: `198.19.x.y` — um IP por sessão. */
+const PREFIXO_DE_RELAY = '198.19.';
+const MAX_POR_FAIXA = 0xfffe;
+/**
+ * As portas relayadas vivem na faixa dinâmica (RFC 6335): o Chromium recusa par com destino em
+ * porta abaixo de 1024 (salvo 53, 80 e 443), e um candidato `relay` em `198.19.0.1:3` era
+ * descartado sem erro nenhum — achado pelo smoke forçado a relay.
+ */
+const PRIMEIRA_PORTA_RELAYADA = 49_152;
+const ULTIMA_PORTA_RELAYADA = 65_535;
+
+function ipDaFaixa(prefixo: string, n: number): string {
+  return `${prefixo}${(n >>> 8) & 0xff}.${n & 0xff}`;
+}
+
+/** O caminho por onde um cliente virtual chegou: a porta local, ou o túnel com aquela chave. */
+type Caminho = { readonly tipo: 'local' } | { readonly tipo: 'tunel'; readonly chaveHex: string };
 
 /**
  * Quem é o roster de uma sessão que este nó serve. Porta mínima, e não `VoiceHostSessions`,
@@ -57,14 +91,19 @@ export type EnderecosObservadosPort = {
 
 export type MediaHostOptions = {
   /**
+   * §17.3 (emenda de 2026-12-06, B52) — o túnel por onde chegam os clientes que usam o relay
+   * deste nó. Ausente na suíte que monta o serviço sozinho: aí só a porta local existe.
+   */
+  readonly tunel?: TunelDeMidia;
+  /** A chave deste nó — a que a credencial de quem chega pela porta local tem de carregar. */
+  readonly chaveLocal?: () => string | null;
+  /**
    * §17.2 — o STUN de terceiro. Função quando a lista pode mudar com o processo vivo (a chave
    * da aba Rede, emenda de 2026-12-01): ela é lida a cada `iceServers()`, a cada porta de
    * relay e a cada `servindoRelay`. Default: a da config (ambiente ou default), fixa.
    */
   readonly stunDeTerceiros?: readonly string[] | (() => readonly string[]);
   readonly enderecos?: EnderecosObservadosPort;
-  /** §17.3 — anunciar o `turn:` do host. Default: o da config (`P2P_TURN_ANNOUNCE`). */
-  readonly anunciaTurn?: boolean;
   /**
    * §27.2 — os controles operacionais do TURN. Default: os da config (`P2P_TURN_*`).
    * Antes eram lidos na config e jogados fora: ajustá-los por ambiente não tinha efeito
@@ -90,10 +129,24 @@ export class MediaHost {
 
   readonly #terceiros: () => readonly string[];
   #enderecos: EnderecosObservadosPort | null;
-  /** §17.3 — anunciar o TURN do host em `iceServers`. Ver `iceServers()` para o porquê do não. */
-  readonly #anunciaTurn: boolean;
   /** Perna (2): `sessionId` → `peerKeyHex` → IP provado por MESSAGE-INTEGRITY. */
   readonly #observados = new Map<string, Map<string, string>>();
+
+  readonly #tunel: TunelDeMidia | null;
+  readonly #chaveLocal: () => string | null;
+  #portaLocal: Promise<PortaDeTurnLocal> | null = null;
+  #portaLocalAberta: PortaDeTurnLocal | null = null;
+  /** Caminho → IP virtual dos clientes dele, e o inverso. Estável pela vida do processo. */
+  readonly #ipDoCaminho = new Map<string, string>();
+  readonly #caminhoDoIp = new Map<string, Caminho>();
+  /** `sessionId` → o IP relayado da sessão. */
+  readonly #ipDeRelay = new Map<string, string>();
+  /** `host:port` relayado → a alocação interna que o recebe. */
+  readonly #portasInternas = new Map<string, { readonly sessionId: string; entregar(d: Uint8Array, de: MediaAddr): void }>();
+  #proximoCaminho = 1;
+  #proximaSessao = 1;
+  #proximaPorta = PRIMEIRA_PORTA_RELAYADA;
+  #fechado = false;
 
   constructor(tap: MediaSocketTap, realm: string, opts: MediaHostOptions | readonly string[] = {}) {
     // A forma antiga (terceiro parâmetro = lista de STUN) continua aceita: é o que a suíte
@@ -101,11 +154,12 @@ export class MediaHost {
     const o: MediaHostOptions = Array.isArray(opts) ? { stunDeTerceiros: opts as readonly string[] } : (opts as MediaHostOptions);
     // O núcleo vivo entrega tudo da configuração congelada do boot (§27.2); resolver aqui só
     // acontece no rig que monta o serviço sozinho.
-    const cfg = o.stunDeTerceiros !== undefined && o.anunciaTurn !== undefined && o.turnKnobs !== undefined ? null : resolveConfig();
+    const cfg = o.stunDeTerceiros !== undefined && o.turnKnobs !== undefined ? null : resolveConfig();
     const terceiros = o.stunDeTerceiros ?? cfg!.stunServers;
     this.#terceiros = typeof terceiros === 'function' ? terceiros : () => terceiros;
     this.#enderecos = o.enderecos ?? null;
-    this.#anunciaTurn = o.anunciaTurn ?? cfg!.turnAnnounce;
+    this.#tunel = o.tunel ?? null;
+    this.#chaveLocal = o.chaveLocal ?? (() => null);
     const knobs = o.turnKnobs ?? {
       allocTtlMs: cfg!.turnAllocTtlMs,
       maxAllocsPerMember: cfg!.turnAllocPerMember,
@@ -116,18 +170,23 @@ export class MediaHost {
     this.#server = new MediaServer({
       realm,
       hostTurnSecret: (sessionId) => this.#daSessao(sessionId)?.turnSecret ?? null,
-      socket: { send: (d, a) => tap.send(d, a) },
-      // O endereço relayado de uma alocação é de uma socket NOVA, e o mapeamento externo
-      // dela não é o do DHT. Ver `relayPort.ts` para a lacuna de §17.3 e a decisão.
-      openRelayPort: () => abrirPortaDeRelay({ stunServers: this.#terceiros() }),
+      socket: { send: (d, a) => this.#responder(d, a) },
+      openRelayPort: (_allocId, sessionId) => Promise.resolve(this.#abrirPortaInterna(sessionId)),
       sessionPeerKeys: (sessionId) => this.#daSessao(sessionId)?.voice.participantKeys(sessionId) ?? new Set<string>(),
       rosterAddresses: (sessionId) => this.ipsDaSessao(sessionId),
-      primeRelayTo: (relay: RelayPort, peer: MediaAddr) => relay.send(RELAY_PRIMER, peer),
+      chaveExigida: (addr) => {
+        const c = this.#caminhoDoIp.get(addr.host);
+        if (c === undefined) return null;
+        return c.tipo === 'local' ? this.#chaveLocal() : c.chaveHex;
+      },
       allocTtlMs: knobs.allocTtlMs,
       maxAllocsPerMember: knobs.maxAllocsPerMember,
       rateKbps: knobs.rateKbps,
       sessionMaxBytes: knobs.sessionMaxBytes,
       onPeerObserved: (sessionId, peerKeyHex, addr) => {
+        // O endereço virtual de um cliente não é endereço de rede de ninguém: não vira IP
+        // permitido da sessão.
+        if (addr.host.startsWith(PREFIXO_DE_CLIENTE)) return;
         let porSessao = this.#observados.get(sessionId);
         if (porSessao === undefined) {
           // O mapa é índice por SESSÃO de voz, e sessão é entidade efêmera (§6.16): sem
@@ -145,6 +204,109 @@ export class MediaHost {
       // `udx` volta ao dono da socket; STUN e dados de canal foram consumidos aqui.
       return this.#server.handleDatagram(data, { host: from.host, port: from.port }) !== 'udx';
     });
+    // O lado de quem serve do túnel: o que um par manda pelo relay entra no MESMO servidor,
+    // com o endereço virtual do caminho dele. A conexão que cai leva as alocações junto —
+    // elas não têm mais por onde responder, e esperar o prazo seria servir a ninguém.
+    this.#tunel?.aoChegarDeQuemUsa((chaveHex, cliente, d) => this.#atender({ tipo: 'tunel', chaveHex }, cliente, d));
+    this.#tunel?.aoCair((chaveHex) => {
+      this.#server.revoke(chaveHex);
+    });
+  }
+
+  /**
+   * §17.3 (emenda de 2026-12-06, B52) — a porta de loopback onde o renderer DESTE nó pede
+   * relay a este mesmo servidor. Aberta na primeira vez que alguém precisa dela.
+   */
+  entradaLocal(): Promise<number> {
+    if (this.#portaLocal === null) {
+      this.#portaLocal = abrirPortaDeTurnLocal({
+        encaminhar: (cliente, d) => {
+          if (this.#fechado) return false;
+          this.#atender({ tipo: 'local' }, cliente, d);
+          return true;
+        },
+      }).then((p) => {
+        if (this.#fechado) p.close();
+        this.#portaLocalAberta = p;
+        return p;
+      });
+    }
+    return this.#portaLocal.then((p) => p.porta);
+  }
+
+  #ipDe(caminho: Caminho): string {
+    const nome = caminho.tipo === 'local' ? 'local' : `tunel:${caminho.chaveHex}`;
+    const ja = this.#ipDoCaminho.get(nome);
+    if (ja !== undefined) return ja;
+    const ip = ipDaFaixa(PREFIXO_DE_CLIENTE, this.#proximoCaminho);
+    this.#proximoCaminho = this.#proximoCaminho >= MAX_POR_FAIXA ? 1 : this.#proximoCaminho + 1;
+    const anterior = this.#caminhoDoIp.get(ip);
+    if (anterior !== undefined) this.#ipDoCaminho.delete(anterior.tipo === 'local' ? 'local' : `tunel:${anterior.chaveHex}`);
+    this.#ipDoCaminho.set(nome, ip);
+    this.#caminhoDoIp.set(ip, caminho);
+    return ip;
+  }
+
+  #atender(caminho: Caminho, cliente: number, d: Uint8Array): void {
+    if (this.#fechado || classifyInbound(d) === 'udx') return;
+    this.#server.handleDatagram(d, { host: this.#ipDe(caminho), port: cliente });
+  }
+
+  /** A resposta do servidor volta pelo caminho por onde o cliente chegou. */
+  #responder(d: Uint8Array, addr: MediaAddr): void {
+    const caminho = this.#caminhoDoIp.get(addr.host);
+    if (caminho === undefined) {
+      // Um endereço virtual sem caminho é de um cliente que já se foi: nunca vai à internet.
+      if (addr.host.startsWith(PREFIXO_DE_CLIENTE)) return;
+      this.#tap.send(d, addr);
+      return;
+    }
+    if (caminho.tipo === 'local') this.#portaLocalAberta?.responder(addr.port, d);
+    else this.#tunel?.paraQuemUsa(caminho.chaveHex, addr.port, d);
+  }
+
+  /**
+   * A porta relayada interna de uma alocação. O que ela manda só chega a outra alocação da
+   * MESMA sessão neste servidor; o resto é descartado — não há socket na internet atrás dela.
+   */
+  #abrirPortaInterna(sessionId: string): RelayPort {
+    let ip = this.#ipDeRelay.get(sessionId);
+    if (ip === undefined) {
+      ip = ipDaFaixa(PREFIXO_DE_RELAY, this.#proximaSessao);
+      this.#proximaSessao = this.#proximaSessao >= MAX_POR_FAIXA ? 1 : this.#proximaSessao + 1;
+      this.#podarRelaysMortos();
+      this.#ipDeRelay.set(sessionId, ip);
+    }
+    const seguinte = (p: number): number => (p >= ULTIMA_PORTA_RELAYADA ? PRIMEIRA_PORTA_RELAYADA : p + 1);
+    let porta = this.#proximaPorta;
+    while (this.#portasInternas.has(`${ip}:${porta}`)) porta = seguinte(porta);
+    this.#proximaPorta = seguinte(porta);
+    const addr: MediaAddr = { host: ip, port: porta };
+    const chave = `${ip}:${porta}`;
+    let entregar: ((d: Uint8Array, de: MediaAddr) => void) | null = null;
+    this.#portasInternas.set(chave, { sessionId, entregar: (d, de) => entregar?.(d, de) });
+    return {
+      addr,
+      send: (d, para) => {
+        const alvo = this.#portasInternas.get(`${para.host}:${para.port}`);
+        if (alvo === undefined || alvo.sessionId !== sessionId) return;
+        alvo.entregar(d, addr);
+      },
+      onData: (cb) => {
+        entregar = cb;
+      },
+      close: () => {
+        entregar = null;
+        this.#portasInternas.delete(chave);
+      },
+    };
+  }
+
+  /** IPs relayados de sessões que nenhum escopo registrado conhece mais. */
+  #podarRelaysMortos(): void {
+    for (const sessionId of [...this.#ipDeRelay.keys()]) {
+      if (this.#daSessao(sessionId) === null) this.#ipDeRelay.delete(sessionId);
+    }
   }
 
   /** Perna (1) da ponte, ligada depois do boot: o transporte nasce depois deste objeto. */
@@ -161,55 +323,19 @@ export class MediaHost {
   }
 
   /**
-   * O que `voice.join` entrega ao renderer (§17.4). Sem endereço público observado a lista
-   * vai vazia — e vazia é honesto: o WebRTC junta só candidato de host e a chamada fecha
-   * apenas em rede local. Anunciar um `0.0.0.0` seria pior do que não anunciar nada.
+   * O que `voice.join` entrega ao renderer (§17.4): o `stun:` deste nó e o STUN de terceiro.
+   * Sem endereço público observado a parte do host vai vazia — e vazia é honesto: anunciar um
+   * `0.0.0.0` seria pior do que não anunciar nada.
    *
-   * **O `turn:` NÃO é anunciado por padrão, e isto é uma correção de 2026-08-28.**
-   *
-   * **Emenda de 2026-08-30 (§99) — metade da causa registrada abaixo não se sustenta.** A
-   * releitura do renderer desmente "cada repetição reinicia o ICE antes de ele convergir":
-   * `#tentarNegociacoesParadas` chama `createOffer()` **sem** `iceRestart`, na MESMA
-   * `RTCPeerConnection`, e uma oferta assim reusa o par ufrag/pwd — ela não reinicia coleta
-   * nenhuma. A malha também é trickle desde sempre (`onicecandidate` sinaliza cada candidato
-   * na hora), então a coleta inacabada nunca segurou a oferta.
-   *
-   * O que a releitura CONFIRMA é a outra metade, e ela basta: contra um TURN que não
-   * responde o Chromium só desiste do `TurnPort` depois de perto de um minuto e meio de
-   * retransmissões, enquanto `PRAZO_DE_CONEXAO_MS` do renderer vencia em 20 s. O produto
-   * declarava `conn-failed` antes de o `relay` ter tido chance de existir. O renderer passa
-   * a esticar o prazo uma vez quando há `turn:` anunciado e o `relay` ainda não apareceu
-   * (`PRAZO_EXTRA_COM_TURN_MS`) — sem isso a medida de `B4` mediria o relógio, não o relay.
-   *
-   * O default segue `false` porque o caminho relayado continua **não medido em rede real**
-   * (`B4`), não porque anunciá-lo seja sabidamente destrutivo. O registro original:
-   * o Chromium abre um `TurnPort` contra o endereço
-   * anunciado e o mantém retentando enquanto o Allocate não fecha. Enquanto ele retenta, a
-   * **coleta de candidatos não termina**. Medido no log de uma chamada real: nove candidatos locais (host e
-   * srflx), nenhum `relay`, `coleta de candidatos terminada` nunca, e `failed` no fim — numa
-   * chamada que fechava antes do anúncio.
-   *
-   * A causa de fundo é a mesma que §17.3 já declara em nota: o endereço relayado sai de uma
-   * socket NOVA, e que ele seja alcançável de fora depende de um NAT que ninguém mediu. O
-   * caminho existe, tem teste de loopback ponta a ponta, e **não foi medido em rede real**
-   * (`B4`). Anunciá-lo era exatamente o que `CLAUDE.md` proíbe: oferecer o que ainda não foi
-   * medido — só que aqui o custo não é uma promessa errada na tela, é a chamada não fechar.
-   *
-   * `P2P_TURN_ANNOUNCE=1` liga o anúncio para quem for medir. Quando a medida existir, o
-   * default vira o valor medido, e esta nota vira registro.
+   * **O `turn:` não sai daqui (emenda de 2026-12-06, B52).** Anunciar o TURN no endereço
+   * público quebrou chamada em 2026-08-28 e ficou desligado desde então: o pedido de relay
+   * chegava não solicitado e o NAT de quem hospeda o descartava. O relay passou a ser pedido
+   * em loopback, e quem compõe a entrada é o núcleo de cada renderer — é ele que sabe qual
+   * porta local leva a qual servidor (`entradaLocal` aqui; o túnel, no núcleo de quem usa).
    */
   iceServers(): readonly IceServer[] {
     const addr = this.#tap.publicAddress();
-    const doHost: IceServer[] =
-      addr === null
-        ? []
-        : [
-            { urls: `stun:${addr.host}:${addr.port}` },
-            // O `turn:` sai no MESMO endereço do `stun:` porque §17.3 põe os dois na mesma
-            // socket, e **sem credencial**: quem a tem é a sessão, e é `voiceJoin` que a
-            // costura (§17.3 — `turnCredential` é de curta duração e amarrada ao par).
-            ...(this.#anunciaTurn ? [{ urls: `turn:${addr.host}:${addr.port}?transport=udp` }] : []),
-          ];
+    const doHost: IceServer[] = addr === null ? [] : [{ urls: `stun:${addr.host}:${addr.port}` }];
     // §17.2 — o do host vem primeiro, e **a ordem não é garantia de privacidade nenhuma**.
     //
     // A emenda de 2026-08-25 ligou o STUN de terceiro por default apoiada em três guardas, e
@@ -221,17 +347,12 @@ export class MediaHost {
     // §5.1.1.2: "the agent pairs each host candidate with the STUN or TURN servers with
     // which it is configured or has discovered by some means". Não há curto-circuito.
     //
-    // A consequência é de política, não de código: com um terceiro na lista, ele vê o IP de
-    // quem entra em chamada SEMPRE — inclusive quando o host responde primeiro. A ordem
-    // segue aqui porque um servidor mais próximo responde antes e o par é testado antes;
-    // o que ela não faz é impedir a consulta.
-    //
     // **A garantia foi devolvida por outro caminho (§99.13):** quem a entrega é a coleta em
     // DUAS FASES do renderer — ele monta a primeira `RTCPeerConnection` só com o que NÃO
     // está marcado `terceiro`, e só reconfigura com o resto (`setConfiguration` +
-    // `restartIce`) se nenhum `srflx` aparecer no prazo. Aí sim o terceiro não é consultado
-    // quando o host resolve. Por isso a marca existe: posição não identifica o host, porque
-    // `doHost` é vazio sob L-11 e o terceiro passa a ser `servers[0]`.
+    // `restartIce`) se nenhum `srflx` aparecer no prazo. Por isso a marca existe: posição
+    // não identifica o host, porque `doHost` é vazio sob L-11 e o terceiro passa a ser
+    // `servers[0]`.
     return [...doHost, ...this.#terceiros().map((urls) => ({ urls, terceiro: true }))];
   }
 
@@ -243,12 +364,11 @@ export class MediaHost {
   /**
    * §15.4 `diag.run` — há caminho relayado servível aqui? (`relayAvailable`, B11).
    *
-   * Servível é o que este nó **consegue** fazer: endereço público observado e STUN para
-   * descobrir o mapeamento da porta relayada. Não depende do anúncio: `diag.run` diz o que a
-   * máquina tem, e o anúncio é política de §17.3.
+   * Desde a emenda de 2026-12-06 (B52) a resposta não depende de rede: o relay é servido pela
+   * porta local e pelo túnel, e o repasse é interno. Este nó existe, então serve.
    */
   get servindoRelay(): boolean {
-    return this.#tap.publicAddress() !== null && this.#terceiros().length > 0;
+    return !this.#fechado;
   }
 
   get counters(): MediaServer['counters'] {
@@ -275,10 +395,15 @@ export class MediaHost {
   }
 
   close(): void {
+    this.#fechado = true;
     this.#desinstalar();
+    this.#tunel?.aoChegarDeQuemUsa(null);
+    this.#tunel?.aoCair(null);
     this.#server.close();
+    this.#portaLocalAberta?.close();
     this.#observados.clear();
     this.#hospedadas.clear();
+    this.#portasInternas.clear();
   }
 
   /**
@@ -301,6 +426,10 @@ export class MediaHost {
     for (const [peerKeyHex, ip] of this.#observados.get(sessionId) ?? []) {
       if (roster?.has(peerKeyHex) === true) ips.add(ip);
     }
+    // §17.3 (emenda de 2026-12-06, B52) — o endereço relayado da própria sessão: é o destino
+    // de quem relaya para quem também relaya, e o repasse entre os dois é interno.
+    const relay = c === null ? undefined : this.#ipDeRelay.get(sessionId);
+    if (relay !== undefined) ips.add(relay);
     return ips;
   }
 

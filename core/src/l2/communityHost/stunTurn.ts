@@ -459,8 +459,8 @@ interface AllocRecord {
 }
 
 /**
- * Limites de §17.3 sobre estado próprio: tela recusada no v1, `TURN_ALLOC_PER_MEMBER`
- * simultâneas por membro, TTL renovável enquanto a sessão viver. Os valores vêm da config
+ * Limites de §17.3 sobre estado próprio: `TURN_ALLOC_PER_MEMBER` simultâneas por membro e
+ * por par da sessão (emenda de 2026-12-06), TTL renovável enquanto a sessão viver. Os valores vêm da config
  * operacional de §27.2 (`config`, L0), injetados no boot.
  */
 export class TurnControls {
@@ -479,14 +479,20 @@ export class TurnControls {
     return this.#ttlMs;
   }
 
-  allocate(memberKeyHex: string, now: number): AllocDecision {
+  /**
+   * `paresDaSessao` — quantos outros participantes a sessão tem (emenda de 2026-12-06, B52).
+   * Na malha cada `RTCPeerConnection` aloca por conta própria, então um membro numa chamada
+   * de N pessoas precisa de N−1 alocações: o teto é `TURN_ALLOC_PER_MEMBER` **por par**, e a
+   * folga de 2 é a que cobre a alocação nova de um ICE restart enquanto a velha vence.
+   */
+  allocate(memberKeyHex: string, now: number, paresDaSessao = 1): AllocDecision {
     let set = this.#allocs.get(memberKeyHex);
     if (set === undefined) {
       set = new Map();
       this.#allocs.set(memberKeyHex, set);
     }
     for (const [id, a] of set) if (a.expiresAt <= now) set.delete(id);
-    if (set.size >= this.#maxPerMember) return { ok: false, reason: 'member-limit' };
+    if (set.size >= this.#maxPerMember * Math.max(1, paresDaSessao)) return { ok: false, reason: 'member-limit' };
     const allocId = this.#allocIdFactory();
     const expiresAt = now + this.#ttlMs;
     set.set(allocId, { allocId, memberKeyHex, expiresAt });
@@ -555,7 +561,13 @@ export interface MediaServerOptions {
    */
   hostTurnSecret: Buffer | ((sessionId: string) => Buffer | null);
   socket: MediaSocketPort;
-  openRelayPort: (allocId: string) => Promise<RelayPort>;
+  /**
+   * A porta relayada de uma alocação. Recebe a sessão porque, desde a emenda de 2026-12-06
+   * (B52), quem a implementa é o próprio `MediaHost` e o endereço dela é por sessão: duas
+   * chamadas nunca dividem o endereço relayado, e a permissão por IP de §9 não atravessa de
+   * uma para a outra.
+   */
+  openRelayPort: (allocId: string, sessionId: string) => Promise<RelayPort>;
   /** Chaves (hex) dos pares com sessão de voz ativa naquele `sessionId`. */
   sessionPeerKeys: (sessionId: string) => ReadonlySet<string>;
   /**
@@ -571,12 +583,12 @@ export interface MediaServerOptions {
    */
   rosterAddresses: (sessionId: string) => ReadonlySet<string>;
   /**
-   * §17.3 — abre o mapeamento de volta para o par recém-permitido. Sob NAT restrito por
-   * porta, a permissão sozinha não basta: o par só alcança o endereço relayado depois que
-   * ele mandou alguma coisa primeiro. Opcional porque um host em endereço público não
-   * precisa (e a suíte unitária não tem NAT).
+   * §17.3 (emenda de 2026-12-06, B52) — a chave que o transporte já autenticou para quem
+   * manda deste endereço, ou `null` quando o transporte não sabe. O cliente que chega pelo
+   * túnel é o par do Noise, e o que chega pela porta de loopback é o próprio nó: a credencial
+   * TURN tem de ser DESSA chave. Sem isto, uma credencial vazada valeria por qualquer conexão.
    */
-  primeRelayTo?: (relay: RelayPort, peer: MediaAddr) => void;
+  chaveExigida?: (addr: MediaAddr) => string | null;
   /**
    * Ponte par→endereço observado, na direção que só o TURN conhece: um Allocate/Refresh
    * autenticado prova que **aquela chave** está **naquele IP** agora. É a segunda fonte de
@@ -630,10 +642,10 @@ interface Allocation {
 
 export class MediaServer {
   readonly #socket: MediaSocketPort;
-  readonly #openRelayPort: (allocId: string) => Promise<RelayPort>;
+  readonly #openRelayPort: (allocId: string, sessionId: string) => Promise<RelayPort>;
   readonly #sessionPeerKeys: (sessionId: string) => ReadonlySet<string>;
   readonly #rosterAddresses: (sessionId: string) => ReadonlySet<string>;
-  readonly #primeRelayTo: (relay: RelayPort, peer: MediaAddr) => void;
+  readonly #chaveExigida: (addr: MediaAddr) => string | null;
   readonly #onPeerObserved: (sessionId: string, peerKeyHex: string, addr: MediaAddr) => void;
   readonly #now: () => number;
   readonly #controls: TurnControls;
@@ -668,7 +680,7 @@ export class MediaServer {
     this.#openRelayPort = options.openRelayPort;
     this.#sessionPeerKeys = options.sessionPeerKeys;
     this.#rosterAddresses = options.rosterAddresses;
-    this.#primeRelayTo = options.primeRelayTo ?? (() => {});
+    this.#chaveExigida = options.chaveExigida ?? (() => null);
     this.#onPeerObserved = options.onPeerObserved ?? (() => {});
     this.#now = options.now ?? Date.now;
     const segredo = options.hostTurnSecret;
@@ -816,7 +828,7 @@ export class MediaServer {
       return { ok: false, challenge: true };
     }
     const parsed = parseTurnUsername(dec.username);
-    if (parsed === null || now >= parsed.expiresAt) {
+    if (parsed === null) {
       this.counters.authFailures++;
       return { ok: false, challenge: true };
     }
@@ -829,15 +841,32 @@ export class MediaServer {
     }
 
     const clientAddr = keyOf(addr);
+    const exigida = this.#chaveExigida(addr);
     const existing = this.#allocations.get(clientAddr);
-    if (existing !== undefined && existing.sessionId === parsed.sessionId && existing.username === dec.username) {
-      if (verifyMessageIntegrity(msg, existing.key)) {
-        this.#onPeerObserved(parsed.sessionId, existing.memberKeyHex, addr);
-        return { ok: true, sessionId: parsed.sessionId, peerKeyHex: existing.memberKeyHex, username: dec.username, key: existing.key };
-      }
+    // **A alocação viva continua com a credencial que a criou (emenda de 2026-12-06).** O
+    // `TurnPort` do Chromium guarda a credencial da coleta e com ela faz todo `Refresh`,
+    // `CreatePermission` e `ChannelBind` seguinte; a lista renovada por `setConfiguration` só
+    // alimenta a PRÓXIMA coleta. Exigir validade aqui derrubava o relay de toda chamada mais
+    // longa que `MEDIA_TICKET_TTL_MS`. O que continua mandando é a sessão: quem saiu dela, foi
+    // banido ou teve o escopo esquecido não passa daqui — e `revoke`/`sweep` já levam a
+    // alocação junto.
+    if (
+      existing !== undefined &&
+      existing.sessionId === parsed.sessionId &&
+      existing.username === dec.username &&
+      this.#sessionPeerKeys(parsed.sessionId).has(existing.memberKeyHex) &&
+      verifyMessageIntegrity(msg, existing.key)
+    ) {
+      this.#onPeerObserved(parsed.sessionId, existing.memberKeyHex, addr);
+      return { ok: true, sessionId: parsed.sessionId, peerKeyHex: existing.memberKeyHex, username: dec.username, key: existing.key };
+    }
+    if (now >= parsed.expiresAt) {
+      this.counters.authFailures++;
+      return { ok: false, challenge: true };
     }
 
     for (const peerKeyHex of this.#sessionPeerKeys(parsed.sessionId)) {
+      if (exigida !== null && peerKeyHex !== exigida) continue;
       const cacheKey = `${parsed.sessionId}:${peerKeyHex}:${dec.username}`;
       const cached = this.#derivedKeyCache.get(cacheKey);
       let key: Buffer;
@@ -913,14 +942,18 @@ export class MediaServer {
       // que se perde depois do vencimento não tinha volta nenhuma.
       this.#terminate(anterior);
     }
-    const decision = this.#controls.allocate(auth.peerKeyHex, now);
+    const decision = this.#controls.allocate(
+      auth.peerKeyHex,
+      now,
+      Math.max(1, this.#sessionPeerKeys(auth.sessionId).size - 1),
+    );
     if (!decision.ok) {
       // membro no teto de §17.3 → cota de alocação atingida
       this.#sendAuthed(encodeTurnError(dec.type, dec.txId, 486, 'Allocation Quota Reached'), auth.key, addr);
       return;
     }
     this.#pending.set(clientAddr, dec.txId);
-    void this.#openRelayPort(decision.allocId).then(
+    void this.#openRelayPort(decision.allocId, auth.sessionId).then(
       (relayPort) => {
         this.#pending.delete(clientAddr);
         // entre o Allocate e a porta abrir, outro pode ter tomado o mesmo 5-tuple
@@ -1015,9 +1048,6 @@ export class MediaServer {
     }
     alloc.permissions.set(peer.host, now + PERMISSION_LIFETIME_MS);
     this.counters.permissionsGranted++;
-    // A porta vem no atributo mesmo sem valer para a permissão, e é ela que o primer usa:
-    // é o único instante em que o host sabe para onde furar o próprio NAT.
-    this.#primeRelayTo(alloc.relayPort, peer);
     this.#sendAuthed(encodePermissionSuccess(dec.txId), auth.key, addr);
   }
 
@@ -1057,20 +1087,36 @@ export class MediaServer {
       alloc.peersByChannel.set(peerKey, channel);
     }
     alloc.permissions.set(peer.host, now + PERMISSION_LIFETIME_MS);
-    this.#primeRelayTo(alloc.relayPort, peer);
     this.counters.channelBinds++;
     this.#sendAuthed(encodeChannelBindSuccess(dec.txId), auth.key, addr);
   }
 
+  /**
+   * Send indication (RFC 5766 §10.2).
+   *
+   * **Indicação não é autenticada (emenda de 2026-12-06).** RFC 5766 §10: a indicação não tem
+   * resposta e não carrega credencial — quem a identifica é o 5-tupla, que aponta a alocação.
+   * O libwebrtc segue isso à risca: `TurnEntry::Send` monta a Send indication só com
+   * `XOR-PEER-ADDRESS` e `DATA`, e é por ela que saem TODAS as verificações de conectividade
+   * do ICE pelo relay (o `ChannelBind` só é pedido quando passa mídia). Exigir
+   * MESSAGE-INTEGRITY aqui, como a fase 7 exigia, descartava cada verificação, e nenhum par
+   * relayado chegava a fechar — medido pelo smoke forçado a relay. Com MI, ele é conferido;
+   * sem MI, vale o mesmo que vale para ChannelData: a alocação daquele endereço, viva, e o
+   * membro ainda na sessão. Pelo relay do túnel o endereço é virtual e o caminho que o deu
+   * foi autenticado (loopback deste nó, ou a chave que o Noise provou).
+   */
   #handleSendIndication(msg: Buffer, dec: DecodedStun, addr: MediaAddr): void {
     const now = this.#now();
-    const auth = this.#authenticate(msg, dec, now, addr);
-    if (!auth.ok) {
-      this.counters.authFailures++; // indicação não tem resposta; só contabiliza
-      return;
+    if (dec.hasMessageIntegrity === true) {
+      const auth = this.#authenticate(msg, dec, now, addr);
+      if (!auth.ok) {
+        this.counters.authFailures++; // indicação não tem resposta; só contabiliza
+        return;
+      }
     }
     const alloc = this.#allocations.get(keyOf(addr));
     if (alloc === undefined || alloc.expiresAt <= now || dec.xorPeer === undefined || dec.data === undefined) return;
+    if (!this.#sessionPeerKeys(alloc.sessionId).has(alloc.memberKeyHex)) return;
     this.#relayOut(alloc, dec.data, dec.xorPeer, now);
   }
 

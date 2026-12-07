@@ -603,8 +603,10 @@ encaminha pacotes que não decifra. Deixa de ser afirmação e vira propriedade 
 **Consequências.** Custo de implementar um STUN completo e um subconjunto de TURN no
 núcleo — trabalho delimitado e padronizado, contra "construir uma pilha de mídia", que é o
 que ADR-07 escondia. **L-11:** host atrás de CGNAT sem porta alcançável não serve
-STUN/TURN; nesse caso a voz depende dos voluntários (A21) e, sem voluntário, falha com
-`conn-failed`.
+STUN/TURN; ~~nesse caso a voz depende dos voluntários (A21) e, sem voluntário, falha com
+`conn-failed`~~ **(emenda de 2026-12-06)** nesse caso a voz fecha pelo relay do host,
+alcançado pela conexão do swarm que já atravessa (`backend-v2.md` §17.3, emenda de
+2026-12-06); `conn-failed` fica para quem não tem conexão com o host.
 
 **Alternativas descartadas.** *TURN gerenciado de terceiro:* infraestrutura paga e
 centralização. *Manter UDX como fallback:* significa construir a pilha de mídia inteira.
@@ -700,8 +702,10 @@ ficava no log para sempre, sem TTL nem cota (`F-49`).
 **L-14:** o voluntário observa **metadados** — com quem, quando, quanto. Está no texto de
 consentimento.
 
-**Status.** Aceita, implementada em parte (fase 9). G7 saiu `parcial`, e o endereço e a
-credencial do voluntário seguem sem forma no protocolo (`backlog.md` B30). **Fecha:** `T-14`, `F-49`, corrige a afirmação
+**Status.** ~~Aceita, implementada em parte (fase 9). G7 saiu `parcial`, e o endereço e a
+credencial do voluntário seguem sem forma no protocolo (`backlog.md` B30).~~ **Fora do v1
+(2026-12-06).** A parte implementada (fase 9) fica. O caminho não entra no v1, porque o relay
+pelo túnel (`backend-v2.md` §17.3) cobre o caso que motivou a ADR. **Fecha:** `T-14`, `F-49`, corrige a afirmação
 falsa de confidencialidade da ADR-08.
 
 ---
@@ -1049,9 +1053,9 @@ metadados de release no repositório público do GitHub (`AngelPolicarpo/uniduni
 |---|---|
 | **Aceita, sem dependência experimental** | A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30** |
 | **Aceita, gate aprovado** | A13 (G10), A14 (G6, em Node), A16 (G0) |
-| **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A21 (G7, em parte — B30), A22 (G7), A23 (G12), **A29 (G14)** |
+| **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A22 (G7), A23 (G12), **A29 (G14)** |
 | **Aceita, `BENCHMARK REQUIRED`** | A27 (G9) |
-| **Adiada, fora do v1** | A20 (G13) |
+| **Adiada, fora do v1** | A20 (G13), **A21** (G7 — a parte de protocolo implementada fica; emenda de 2026-12-06) |
 | **Revogada** | A18 (registro da revogação de ADR-06 e ADR-07 de v1) |
 
 **Nenhuma ADR v2 está em estado `BLOCKER`.** As três com gate aprovado citam o artefato e o

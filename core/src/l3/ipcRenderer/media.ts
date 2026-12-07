@@ -125,7 +125,9 @@ export interface MediaDispatcher {
    * isto uma chamada que dependa de relay morria quando ela vencia: o Allocate novo voltava
    * 401 e não havia caminho de renovação nenhum até o re-join manual.
    */
-  refreshSession(): Promise<{ ok: true; sessionId: string; iceServers: readonly IceServer[] } | MediaFail>;
+  refreshSession(): Promise<
+    { ok: true; sessionId: string; iceServers: readonly IceServer[]; turnCredential?: TurnCredential } | MediaFail
+  >;
   /**
    * §17.4 passo 3 — o material que autoriza sinalização de um par nesta sessão: o ticket que
    * o host emitiu para o par (eu, ele). `null` fora de chamada. É o que o gate de entrada de
@@ -477,7 +479,7 @@ export function localMediaDispatcher(
       const r = deps.host.join({ state: st, channelId: sess.channelId, memberKeyHex: key });
       if (r.ok) {
         seguranca = { sessionId: r.sessionId, channelId: r.channelId, tickets: r.tickets };
-        return { ok: true as const, sessionId: r.sessionId, iceServers: r.iceServers };
+        return { ok: true as const, sessionId: r.sessionId, iceServers: r.iceServers, turnCredential: r.turnCredential };
       }
       return r;
     },
@@ -886,7 +888,7 @@ export function remoteMediaDispatcher(
         onSessionLost('host-unavailable');
         return { ok: false as const, code: 'E_SESSION_GONE' };
       }
-      return { ok: true as const, sessionId: joined.sessionId, iceServers: joined.iceServers };
+      return { ok: true as const, sessionId: joined.sessionId, iceServers: joined.iceServers, turnCredential: joined.turnCredential };
     },
 
     sessionSecurity: () => (sessionId === null ? null : seguranca),

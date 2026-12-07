@@ -172,7 +172,7 @@ function decodeResponse(raw: Uint8Array): ResFrame | null {
 
 export class RpcServer {
   readonly #protocol: RpcProtocolName;
-  readonly #maxFrameBytes: number;
+  #maxFrameBytes: number;
   readonly #transport: RpcTransportPort;
   readonly #handlers = new Map<string, RpcMethodHandler>();
   /**
@@ -203,6 +203,14 @@ export class RpcServer {
 
   get isDown(): boolean {
     return this.#down;
+  }
+
+  /**
+   * §31.18 — a conversa direta foi aceita com o canal já de pé: a coluna do par aceito passa
+   * a valer aqui. Só sobe — o teto menor de quem ainda é desconhecido não volta em silêncio.
+   */
+  elevarTeto(maxFrameBytes: number): void {
+    if (maxFrameBytes > this.#maxFrameBytes) this.#maxFrameBytes = maxFrameBytes;
   }
 
   register(method: string, handler: RpcMethodHandler): void {

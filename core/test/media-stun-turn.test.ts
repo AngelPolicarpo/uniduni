@@ -12,6 +12,7 @@ import {
   TURN_CREATE_PERMISSION,
   TURN_REFRESH,
   TURN_SEND,
+  TurnControls,
   addMessageIntegrity,
   classifyInbound,
   decode,
@@ -362,6 +363,56 @@ describe('TURN Allocate com credencial de curta duração (§17.3)', () => {
     assert.equal(decode(f.socket.sents.at(-1)!.data)?.errorCode, 401);
   });
 
+  it('a alocação viva continua com a credencial que a criou, mesmo vencida, enquanto o membro está na sessão (emenda de 2026-12-06)', async () => {
+    // O `TurnPort` do Chromium faz todo `Refresh` com a credencial da coleta: a renovada por
+    // `setConfiguration` só vale para a próxima. Exigir validade aqui derrubava o relay de
+    // toda chamada mais longa que `MEDIA_TICKET_TTL_MS`.
+    const naSessao = new Set<string>([keypairFromSeed('membro-voz').publicKey.toString('hex')]);
+    const f = fixture({ sessionPeerKeys: () => naSessao });
+    await allocate(f);
+    assert.equal(decode(f.socket.sents.at(-1)!.data)?.type, 0x0103);
+    f.clock.advance(301_000);
+    const refresh = async (): Promise<ReturnType<typeof decode>> => {
+      for (let i = 0; i < 2; i++) {
+        f.server.handleDatagram(authedRequest(f, TURN_REFRESH, [{ type: ATTR_LIFETIME, value: u32(120) }]), CLIENT);
+        await drain();
+        const r = decode(f.socket.sents.at(-1)!.data);
+        // Nonce velho: o desafio traz outro, e a segunda volta o usa.
+        if (r?.errorCode === 401 && r.nonce !== undefined) continue;
+        return r;
+      }
+      return decode(f.socket.sents.at(-1)!.data);
+    };
+    assert.equal((await refresh())?.type, 0x0104, 'o Refresh da alocação viva passa com a credencial vencida');
+
+    // Quem manda é a sessão: fora dela, a credencial vencida não vale nada.
+    naSessao.clear();
+    assert.equal((await refresh())?.errorCode, 401);
+  });
+
+  it('credencial vencida não abre alocação NOVA, nem no mesmo membro em sessão', async () => {
+    const f = fixture();
+    await allocate(f);
+    f.clock.advance(301_000);
+    const outro: MediaAddr = { host: CLIENT.host, port: CLIENT.port + 1 };
+    for (let i = 0; i < 2; i++) {
+      f.server.handleDatagram(authedRequest(f, TURN_ALLOCATE, []), outro);
+      await drain();
+    }
+    assert.equal(decode(f.socket.sents.at(-1)!.data)?.errorCode, 401);
+  });
+
+  it('o teto de alocações é por PAR da sessão: na malha cada conexão aloca a sua (emenda de 2026-12-06)', () => {
+    const c = new TurnControls({ ttlMs: 60_000, maxPerMember: 2 });
+    for (let i = 0; i < 6; i++) assert.equal(c.allocate('m', 0, 3).ok, true, `alocação ${i + 1} de 6`);
+    assert.deepEqual(c.allocate('m', 0, 3), { ok: false, reason: 'member-limit' });
+    // Sem o número de pares, o teto é o de sempre.
+    const d = new TurnControls({ ttlMs: 60_000, maxPerMember: 2 });
+    assert.equal(d.allocate('m', 0).ok, true);
+    assert.equal(d.allocate('m', 0).ok, true);
+    assert.equal(d.allocate('m', 0).ok, false);
+  });
+
   it('REQUESTED-TRANSPORT diferente de UDP é recusado com 442', async () => {
     const f = fixture();
     currentNonce(f);
@@ -474,7 +525,7 @@ describe('TURN Refresh, CreatePermission, ChannelBind e Send/Data', () => {
     assert.equal(f.server.counters.dataIndications, 1);
   });
 
-  it('Send indication de alocação inexistente ou sem MI não repassa', async () => {
+  it('Send indication de alocação inexistente não repassa — com MI ou sem', async () => {
     const f = fixture();
     indication(f, TURN_SEND, PEER_ADDR, Buffer.from('fantasma'));
     await drain();
@@ -482,12 +533,15 @@ describe('TURN Refresh, CreatePermission, ChannelBind e Send/Data', () => {
 
     await allocate(f);
     grantPermission(f);
+    // Sem MESSAGE-INTEGRITY, de um endereço que não tem alocação: o 5-tupla não aponta nada.
+    // (Do endereço DA alocação ela passa — RFC 5766 §10, e é o que o libwebrtc manda; ver o
+    // teste da Send indication crua abaixo.)
     const req = encodeTurnRequest(TURN_SEND, randomTxId(), [
       { type: ATTR_XOR_PEER, value: xorPeerValue(PEER_ADDR) },
       { type: ATTR_DATA, value: Buffer.from('sem-mi') },
     ]);
     const antes = f.relays[0]!.sents.length;
-    f.server.handleDatagram(req, CLIENT); // sem MESSAGE-INTEGRITY
+    f.server.handleDatagram(req, { host: '10.9.9.9', port: CLIENT.port });
     await drain();
     assert.equal(f.relays[0]!.sents.length, antes);
   });
@@ -627,9 +681,9 @@ describe('constantes de §27.1/§27.2 aplicáveis à mídia', () => {
   });
 });
 
-// ─── B27: a ponte par→endereço, a permissão por IP e o primer (§17.3) ───────────────────
+// ─── B27: a ponte par→endereço e a permissão por IP (§17.3) ─────────────────────────────
 
-describe('§17.3 — o caminho relayado: permissão por IP, primer e entrada filtrada (B27)', () => {
+describe('§17.3 — o caminho relayado: permissão por IP e entrada filtrada (B27)', () => {
   it('permissão casa por IP e ignora a porta — RFC 5766 §9', async () => {
     const f = fixture();
     await allocate(f);
@@ -652,23 +706,50 @@ describe('§17.3 — o caminho relayado: permissão por IP, primer e entrada fil
     assert.deepEqual(f.relays[0]!.sents.at(-1), { data: Buffer.from('voz'), addr: outraPorta });
   });
 
-  it('o primer sai pela porta relayada no CreatePermission, com o endereço COMPLETO do par', async () => {
-    const primers: Array<{ data: Uint8Array; addr: MediaAddr }> = [];
-    const f = fixture({
-      primeRelayTo: (relay, peer) => {
-        primers.push({ data: new Uint8Array([0]), addr: peer });
-        relay.send(new Uint8Array([0]), peer);
-      },
-    });
+  it('Send indication SEM MESSAGE-INTEGRITY, do endereço da alocação, é repassada — o libwebrtc não autentica indicação (RFC 5766 §10)', async () => {
+    const naSessao = new Set<string>([keypairFromSeed('membro-voz').publicKey.toString('hex')]);
+    const f = fixture({ sessionPeerKeys: () => naSessao });
     await allocate(f);
     grantPermission(f);
     await drain();
+    // A forma exata do `TurnEntry::Send`: só XOR-PEER-ADDRESS e DATA.
+    const crua = (): Buffer =>
+      encodeTurnRequest(TURN_SEND, randomTxId(), [
+        { type: ATTR_XOR_PEER, value: xorPeerValue(PEER_ADDR) },
+        { type: ATTR_DATA, value: Buffer.from('verificação do ICE') },
+      ]);
+    f.server.handleDatagram(crua(), CLIENT);
+    await drain();
+    assert.deepEqual(f.relays[0]!.sents.at(-1), { data: Buffer.from('verificação do ICE'), addr: PEER_ADDR });
 
-    // A porta não vale para casar a permissão (§9) mas VEM no atributo, e é o único
-    // instante em que o host sabe para onde furar o próprio NAT.
-    assert.equal(primers.length, 1);
-    assert.deepEqual(primers[0]!.addr, PEER_ADDR);
-    assert.deepEqual(f.relays[0]!.sents[0], { data: Buffer.from([0]), addr: PEER_ADDR });
+    // De outro endereço não há alocação a apontar: descartada.
+    const antes = f.relays[0]!.sents.length;
+    f.server.handleDatagram(crua(), { host: CLIENT.host, port: CLIENT.port + 7 });
+    await drain();
+    assert.equal(f.relays[0]!.sents.length, antes);
+
+    // Fora da sessão, nem do endereço certo.
+    naSessao.clear();
+    f.server.handleDatagram(crua(), CLIENT);
+    await drain();
+    assert.equal(f.relays[0]!.sents.length, antes);
+  });
+
+  it('Send indication COM MESSAGE-INTEGRITY errado continua descartada', async () => {
+    const f = fixture();
+    await allocate(f);
+    grantPermission(f);
+    await drain();
+    const antes = f.relays[0]!.sents.length;
+    f.server.handleDatagram(
+      authedRequest(f, TURN_SEND, [
+        { type: ATTR_XOR_PEER, value: xorPeerValue(PEER_ADDR) },
+        { type: ATTR_DATA, value: Buffer.from('x') },
+      ], { password: 'errada' }),
+      CLIENT,
+    );
+    await drain();
+    assert.equal(f.relays[0]!.sents.length, antes);
   });
 
   it('dado que chega à porta relayada de IP sem permissão é descartado — RFC 5766 §10', async () => {
@@ -690,8 +771,9 @@ describe('§17.3 — o caminho relayado: permissão por IP, primer e entrada fil
   });
 
   it('retransmissão do MESMO Allocate não vira 437 — RFC 5766 §6.2', async () => {
-    // Abrir a porta relayada leva mais que os 500 ms do primeiro retransmit do cliente: o
-    // mapeamento externo dela é descoberto por um Binding a um STUN de terceiro. Responder
+    // Abrir a porta relayada já levou mais que os 500 ms do primeiro retransmit do cliente,
+    // quando o mapeamento externo dela era descoberto por um Binding a um STUN de terceiro
+    // (até a emenda de 2026-12-06); pelo túnel, a ida e volta ainda pode passar disso. Responder
     // 437 à segunda cópia do mesmo pedido faz o cliente derrubar a porta TURN inteira — e
     // com ela a coleta de candidatos, que então NUNCA termina. Foi metade do que quebrou
     // uma chamada real; a outra metade era anunciar o `turn:` sem nunca fechar o Allocate.

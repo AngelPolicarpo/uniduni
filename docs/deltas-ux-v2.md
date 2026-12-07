@@ -188,6 +188,7 @@
 | **Muda para** | Nova seção "Ajudar outros a se conectarem", com: explicação do que é relay, o que o voluntário **vê** (volume e temporização — não conteúdo) e o que ele **não vê**; cota de banda; botão para ativar/desativar; e um indicador de quanto foi retransmitido. |
 | **Por quê** | Usar o upload de alguém para tráfego que **não é** da chamada dela exige pedir. `adr-v2.md` A21, L-14. |
 | **Texto obrigatório** | "Quem retransmite não consegue ler nada do que passa: áudio e vídeo são cifrados entre as duas pontas. Mas consegue ver **com quem** você fala, **quando** e **quanto**." |
+| **Status** | **Fora do v1** junto com `backend-v2.md` §17.7 (emenda de 2026-12-06). A tela não existe e não entra no v1 |
 
 ---
 
@@ -645,7 +646,7 @@ A matriz classificou 117 comportamentos: 38 `COMPLETE`, 50 `PARTIAL`, 16 `MISSIN
 | 9 | Anel de fala ativa | **Implementada** — `speaking` produzido por VAD no renderer, propagado em `voiceState` e no roster |
 | 10 | Anti-escalada de permissão e posição | **Nova na UX**: 3.2 precisa explicar as **três** regras (permissão, posição e cargo base), e desabilitar o que o autor não pode conceder |
 | 11 | Atraso de 1–2 s em árvore | **Não se aplica ao v1** — U-09/U-14 |
-| 12 | Consentimento de relay voluntário | **Implementada** — U-13 |
+| 12 | Consentimento de relay voluntário | ~~**Implementada** — U-13~~ **Fora do v1** (2026-12-06) — U-13. A linha dizia "implementada" para uma tela que nunca existiu |
 | 13 | Sem descoberta LAN | **U-26** |
 | 14 | Distinguir rate limit de host offline | **Implementada** — `E_RATE_LIMITED` com `retryAfterMs` tem estado visual próprio (`backend-v2.md` §20.3 regra 4) |
 | 15 | "Testar microfone" com medidor real | **Resolvida por fronteira**: a medição é **100 % do renderer** (é o dono da captura). `backend-v2.md` §3.4 declara a exceção explicitamente, então deixa de ser ambiguidade |

@@ -199,10 +199,12 @@ const VIGIA_DE_VIDEO_MS = 1_000;
 const PRAZO_DA_FASE_UM_MS = 2_500;
 
 /**
- * Quanto o prazo de L-11 estica, UMA vez, quando há `turn:` anunciado e o candidato `relay`
- * ainda não chegou. Ver `#armarPrazo`: contra um TURN que não responde o Chromium leva
- * perto de um minuto e meio para desistir do `TurnPort`, e vencer em 20 s seria declarar
- * a falha antes de o relay ter tido chance.
+ * Quanto o prazo de L-11 estica, UMA vez, quando há entrada `turn:` na lista e o candidato
+ * `relay` ainda não chegou. Ver `#armarPrazo`: contra um TURN que não responde o Chromium
+ * leva perto de um minuto e meio para desistir do `TurnPort`, e vencer em 20 s seria
+ * declarar a falha antes de o relay ter tido chance. Desde a emenda de 2026-12-06 (§17.3) o
+ * relay é pedido em loopback ao próprio núcleo, que recusa na hora quando não tem caminho —
+ * a espera longa ficou para o caso estreito de quem serve não responder.
  */
 const PRAZO_EXTRA_COM_TURN_MS = 45_000;
 
@@ -227,7 +229,8 @@ const PRAZO_EXTRA_COM_TURN_MS = 45_000;
  *
  * O resíduo — terceiro configurado por IP literal, sem `turn:` na lista — deixou de existir
  * em §99.13: o núcleo carimba `terceiro` na entrada que é dele, e quando a marca está
- * presente ela decide. A heurística fica para lista montada à mão (testes) e para qualquer
+ * presente ela decide. A entrada de relay em loopback (emenda de 2026-12-06) sai do núcleo
+ * sempre carimbada `terceiro: false`, então a regra (1) nunca a vê. A heurística fica para lista montada à mão (testes) e para qualquer
  * lista que chegue sem marca.
  */
 export function contarTerceiros(servers: readonly { urls: string | string[]; terceiro?: boolean }[]): number {
@@ -299,7 +302,7 @@ export interface ObservacaoDoIce {
   readonly tipos: ReadonlySet<string>;
   /** As famílias de endereço vistas. */
   readonly familias: ReadonlySet<"ipv4" | "ipv6" | "mdns">;
-  /** A lista `iceServers` desta sessão anunciava um `turn:`? (§17.3, `P2P_TURN_ANNOUNCE`) */
+  /** A lista `iceServers` desta sessão tinha entrada `turn:`? (§17.3 — o relay pelo túnel) */
   readonly turnAnunciado: boolean;
 }
 
@@ -332,8 +335,9 @@ export interface MotivoDaFalha {
  *   resolve. Dizer "quem hospeda não está alcançável" aqui é mandar a pessoa consertar a
  *   máquina errada.
  *
- * A distinção tem consequência direta em §17.3/§17.7: o primeiro caso é o TURN do host não
- * servir; o segundo é o TURN do host servir e não estar anunciado (`P2P_TURN_ANNOUNCE=0`).
+ * A distinção tem consequência direta em §17.3: no segundo caso o relay é o caminho, e
+ * desde a emenda de 2026-12-06 ele vem na lista — pedido em loopback ao núcleo e levado pela
+ * conexão que a replicação já atravessou. Sem `relay` coletado, ele não abriu.
  */
 export function motivoDaFalha(o: ObservacaoDoIce): MotivoDaFalha {
   const tem = (t: string): boolean => o.tipos.has(t);
@@ -363,8 +367,8 @@ export function motivoDaFalha(o: ObservacaoDoIce): MotivoDaFalha {
         codigo: "turn-nao-alocou",
         texto:
           "Os dois lados descobriram o endereço público, a conexão direta não fechou e o relay " +
-          "de quem hospeda não chegou a abrir. É NAT simétrico (CGNAT) de um dos lados, e o " +
-          "relay é o caminho — ele não respondeu.",
+          "não chegou a abrir. É NAT simétrico (CGNAT) de um dos lados, e o relay é o caminho — " +
+          "a conexão com quem o serve caiu ou ele não respondeu.",
       };
     }
     return {
@@ -372,7 +376,7 @@ export function motivoDaFalha(o: ObservacaoDoIce): MotivoDaFalha {
       texto:
         "Os dois lados têm endereço público e ainda assim a conexão direta não fechou — é o " +
         "NAT de uma das operadoras trocando a porta por destino (CGNAT). Esta chamada precisa " +
-        "de um relay, e não há nenhum ligado.",
+        "de um relay, e nenhum estava disponível.",
     };
   }
 
@@ -391,6 +395,14 @@ export function motivoDaFalha(o: ObservacaoDoIce): MotivoDaFalha {
     codigo: "sem-endereco-publico",
     texto: "Sem endereço público: quem hospeda a comunidade não está alcançável de fora da rede dela.",
   };
+}
+
+/** Há um `stun:` na lista — o que a fase 1 de §99.13 espera responder com `srflx`. */
+function temStun(servers: readonly { urls: string | string[] }[]): boolean {
+  return servers.some((s) => {
+    const urls = typeof s.urls === "string" ? [s.urls] : s.urls;
+    return urls.some((u) => /^stuns?:/i.test(u));
+  });
 }
 
 /**
@@ -805,15 +817,20 @@ export class MalhaDeVoz {
       // §99.13 — a coleta começa SÓ com o que o host serve. O terceiro entra por escalada,
       // e só se o host não resolver: é assim que a garantia da guarda 1 de §17.2 passa a
       // existir de verdade, já que a ordem da lista nunca a deu.
+      //
+      // **A fase 1 é do `stun:` do host (emenda de 2026-12-06).** A entrada de relay em
+      // loopback também não é de terceiro, e vai junto na fase 1 — mas sozinha ela não é
+      // motivo para esperar: sem `stun:` do host não há `srflx` a esperar, e segurar o
+      // terceiro por 2,5 s deixaria a chamada no relay sem nem tentar o caminho direto.
       const { doHost, temTerceiro } = separarPorOrigem(r.iceServers);
-      if (temTerceiro && doHost.length > 0) {
+      if (temTerceiro && temStun(doHost)) {
         this.#faseDoIce = 1;
         this.#config = { iceServers: [...doHost] };
         log(`ICE fase 1 — só o host (${doHost.length} servidor(es)); o terceiro entra em ${PRAZO_DA_FASE_UM_MS / 1000}s se não houver srflx`);
         this.#armarPrazoDaFaseUm();
       } else {
-        // Sem terceiro (nada a proteger) ou sem servidor do host (nada a tentar primeiro):
-        // a lista inteira desde o início, sem custo de espera.
+        // Sem terceiro (nada a proteger) ou sem STUN do host (nada a tentar primeiro): a
+        // lista inteira desde o início, sem custo de espera.
         this.#faseDoIce = 2;
         this.#config = { iceServers: [...r.iceServers] };
       }
@@ -1997,18 +2014,18 @@ export class MalhaDeVoz {
       if (this.#sessionId === null) return;
       if (this.#haParConectado()) return; // alguém conectou enquanto o relógio corria
 
-      // **Esticar UMA vez quando há `turn:` anunciado e o `relay` ainda não apareceu.**
+      // **Esticar UMA vez quando há `turn:` na lista e o `relay` ainda não apareceu.**
       // Contra um TURN que não responde, o Chromium só desiste do `TurnPort` depois de uma
       // sequência de retransmissões que leva perto de um minuto e meio — muito além destes
       // 20 s. Vencer o prazo aí é declarar `conn-failed` ANTES de o único candidato que
-      // poderia salvar a chamada ter tido chance de existir, e é o que tornaria a medida de
-      // B4 impossível de fazer honestamente: ela mediria o relógio, não o relay.
+      // poderia salvar a chamada ter tido chance de existir.
       //
-      // O default (`P2P_TURN_ANNOUNCE=0`) não paga nada por isto: sem `turn:` na lista não
-      // há relay a esperar, e a L-11 continua falhando rápido, em 20 s.
+      // Com o relay em loopback (emenda de 2026-12-06) isto quase nunca acontece: a porta
+      // do núcleo recusa na hora quando não tem caminho e, encaminhado sem resposta, em
+      // poucos segundos — o `TurnPort` termina e a coleta com ele.
       if (this.#esperandoRelay()) {
         this.#prazoEsticado = true;
-        log(`prazo esticado +${PRAZO_EXTRA_COM_TURN_MS / 1000}s — há turn: anunciado e o relay ainda não apareceu`);
+        log(`prazo esticado +${PRAZO_EXTRA_COM_TURN_MS / 1000}s — há turn: na lista e o relay ainda não apareceu`);
         this.#prazo = setTimeout(() => {
           this.#prazo = null;
           this.#veredito();
@@ -2023,14 +2040,15 @@ export class MalhaDeVoz {
    * §99.13 — o relógio da fase 1. Vencido sem `srflx`, o terceiro entra.
    *
    * `srflx` é o único sinal que importa: ele É a resposta do STUN. Um candidato `host` não
-   * prova nada (ele existe sempre) e `relay` implica `srflx` no caminho.
+   * prova nada (ele existe sempre), e `relay` também não: desde a emenda de 2026-12-06 ele é
+   * alocado em loopback, pela conexão com o núcleo, sem STUN nenhum no caminho.
    */
   #armarPrazoDaFaseUm(): void {
     this.#desarmarPrazoDaFaseUm();
     this.#prazoDaFaseUm = setTimeout(() => {
       this.#prazoDaFaseUm = null;
       if (this.#sessionId === null || this.#faseDoIce === 2) return;
-      if (this.#tiposDeCandidato.has("srflx") || this.#tiposDeCandidato.has("relay")) {
+      if (this.#tiposDeCandidato.has("srflx")) {
         // O host resolveu. É exatamente o que §17.2 prometia: o terceiro NÃO é consultado, e
         // o IP de quem entra na chamada não sai da comunidade.
         log("ICE fase 1 resolveu — o STUN do host respondeu; nenhum terceiro foi consultado (§17.2)");
@@ -2074,7 +2092,7 @@ export class MalhaDeVoz {
     }
   }
 
-  /** Há `turn:` anunciado, nenhum `relay` coletado e alguma coleta ainda em andamento? */
+  /** Há `turn:` na lista, nenhum `relay` coletado e alguma coleta ainda em andamento? */
   #esperandoRelay(): boolean {
     if (this.#prazoEsticado) return false;
     if (this.#tiposDeCandidato.has("relay")) return false;
@@ -2110,7 +2128,7 @@ export class MalhaDeVoz {
     log(
       `FALHOU [${motivo.codigo}] · candidatos: ${[...this.#tiposDeCandidato].join(", ") || "nenhum"}` +
         ` · famílias: ${[...this.#familiasDeCandidato].join(", ") || "nenhuma"}` +
-        ` · turn anunciado: ${turnAnunciado ? "sim" : "não"}`,
+        ` · turn na lista: ${turnAnunciado ? "sim" : "não"}`,
     );
     this.#eventos.aoFalhar(motivo.texto);
   }

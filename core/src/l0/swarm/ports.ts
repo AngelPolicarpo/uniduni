@@ -28,7 +28,20 @@ export type SwarmConnection = {
    * Opcional: nem todo backend entrega, e o rate limit degrada para por-chave só.
    */
   readonly remoteAddress?: string;
+  /**
+   * §17.3 (emenda de 2026-12-06, B52) — datagramas cifrados e **não confiáveis** pela MESMA
+   * conexão, fora do fluxo ordenado em que o `Protomux` vive. É por aqui que o relay de mídia
+   * atravessa: o fluxo é confiável e ordenado, e um pacote de áudio perdido seguraria todos
+   * os seguintes. Opcional: o backend sem rede real não tem.
+   */
+  readonly datagramas?: DatagramasDaConexao;
   close(): void;
+};
+
+/** O canal de datagrama de uma conexão — um ouvinte por quem o assina, sem ordem nem entrega garantida. */
+export type DatagramasDaConexao = {
+  enviar(datagrama: Uint8Array): void;
+  aoReceber(ouvinte: (datagrama: Uint8Array) => void): () => void;
 };
 
 /**

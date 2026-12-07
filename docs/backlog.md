@@ -3,7 +3,25 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-04: **B70** fechou, e a linha estava errada em duas
+Não normativo. Atualizado em 2026-12-06: **B52** fechou, e com ele **B51**; **B30** saiu do
+v1. O TURN do host passou a ser alcançado pela conexão do swarm que já atravessa NAT e CGNAT:
+o renderer pede o relay em `127.0.0.1` ao próprio núcleo, que leva os datagramas cifrados até
+quem serve pelo canal de datagramas da mesma conexão. Vale para a comunidade (o host serve) e
+para a conversa direta (cada lado serve ao outro). Não existe mais `turn:` em endereço
+público, nem `P2P_TURN_ANNOUNCE`, nem socket relayada: o repasse é interno à sessão, e o NAT
+de quem serve deixou de importar. O `smoke:relay` mede no Electron, com o Chromium proibido de
+tentar o caminho direto, a chamada fechando só por relay nos dois casos. Ele achou quatro
+defeitos que estavam latentes porque o relay nunca tinha sido anunciado: o servidor exigia
+assinatura na `Send indication` e descartava todas as verificações ICE; o Chromium ignorava
+porta relayada abaixo de 1024; a comunidade criada antes do serviço de mídia respondia 401; e
+— este afetava toda chamada de conversa direta — o canal `p2p-dm/1` nascido antes do aceite
+ficava com o teto de 4 KiB, e a oferta SDP sumia em silêncio. B51 fechou sem código: o relay
+não depende mais da família do endereço, e STUN em IPv6 não teria uso. B30 foi para "Fora do
+v1": o caso dele é coberto pelo relay do túnel. L-29 foi retirada. Nada disso foi medido em
+rede real. Emendas em §17.2, §17.3, §17.4, §17.7, §25.8, §27.2, §29, §31.15 e §31.18;
+`adr-v2.md` A17 e A21; U-13.
+
+Atualizado antes em 2026-12-04: **B70** fechou, e a linha estava errada em duas
 coisas — o hypercore é o 11.35.1, não o v10, e o fork vale também para a conversa direta.
 `forked` passou a ter produtor: o evento `conflict` do hypercore, medido nas duas pontas, com o
 core reaberto pelo núcleo, porque o hypercore fecha as sessões e esquece o congelamento ao
@@ -506,9 +524,6 @@ aqui sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
 | B37 | **Transmissões simultâneas sem teto.** O canal aceita várias telas (§87.4) e o custo é de quem assiste — download e decodificação multiplicam. Limite de máquina, não de protocolo; §17.5 é silenciosa e um número inventado seria medida que ninguém tomou | A medida em máquinas reais e, depois dela, a política. O agente monta o cenário; o número não sai de dentro do repositório | §87.5, §17.5 |
-| B52 | **TURN sobre a conexão UDX que já atravessa — a resposta comum às três lacunas de B30.** O produto já mantém, entre cada membro e o host, um canal autenticado que atravessa NAT e CGNAT (é por ele que passa a sinalização de voz); §17.3 o ignora e pede ao renderer que abra um caminho novo pela via que não funciona. A proposta: TURN em `127.0.0.1` servido pelo núcleo local, encapsulado na UDX até o host. Endereço e credencial **deixam de existir** como problema, e o RTT para seleção já é observado. Custa um salto a mais, e faz o núcleo encaminhar ciphertext — o que muda o sentido de uma frase de §17.2 ("o núcleo nunca vê mídia"), embora não a propriedade (DTLS-SRTP segue ponta a ponta) | O aval para mexer em §17.2/§17.7 e a decisão sobre o custo do salto. A proposta está escrita e argumentada; falta ser decidida | §99, §17.7, B30 |
-| B51 | **O serviço STUN/TURN do host é IPv4-only, e IPv6 é a travessia de CGNAT que não custa servidor.** `xorAddress` escreve família `0x01` fixa, o decodificador recusa `0x02`, o parser faz `split('.')` e a socket relayada abre `udp4`. A restrição não nasce ali: o endereço público vem de `dht.host`/`dht.port` do `hyperdht`, que é IPv4. Um par IPv6↔IPv6 já fecha sem nada disso — o que não existe é o host **servindo** em IPv6, e o Brasil passou de 50% de adoção | A decisão de escopo. **Verificado em §99**: `dht-rpc` fixa `family: 4` em `localIP()` e em `lookup()`, então servir em IPv6 exige mexer no transporte upstream — não é correção neste repositório | §99.5, L-15, §17.3 |
-| B30 | **O voluntário de relay não tem endereço nem credencial no protocolo.** A parte implementável saiu em §95: consentimento persistido, kinds 60/61 no log, `DecisionState.relays` com entradas. O que sobra são **três decisões de protocolo**: §6.14 carrega chave/prazo/posse e nenhum endereço; §16.3 tem tabela fechada sem tópico de relay; e a credencial do TURN do host deriva do `hostTurnSecret`, que o voluntário não tem. "Seleção por menor RTT" pressupõe a lista de candidatos com endereço, que é o que falta | A forma dos três em §17.7/§16.3 — é superfície de protocolo, não detalhe de implementação. A **prova**, depois disso, continua dependendo de CGNAT real — que **§123 não mediu**, e que saiu da lista de bloqueios sem deixar de ser verdade (§123.2 item 1). **`B52` propõe uma resposta comum às três**, aproveitando a conexão UDX que já atravessa | §17.7, §6.14, §16.3, L-11, B52 |
 
 ### Máquina, rede ou sessão que não existe aqui
 
@@ -577,3 +592,4 @@ Nem uma coisa nem outra: ninguém executa enquanto o escopo não voltar a se abr
 | # | Item | Referência |
 |---|---|---|
 | B24 | Árvore de multicast — especificada e adiada | `adr-v2.md` A20, `backend-v2.md` §17.8 |
+| B30 | Relay voluntário como caminho de mídia. A parte de protocolo existe (kinds 60/61, consentimento, `relay.*`); o caso que ele cobriria, o host que não serve a quem precisa, é coberto pelo relay do túnel (B52, fechado em 2026-12-06). Sobra tirar carga do upload de quem hospeda, que é capacidade | `backend-v2.md` §17.7 (emenda de 2026-12-06), `adr-v2.md` A21, U-13 |

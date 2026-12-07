@@ -637,6 +637,44 @@ describe('§31.18 — controle de admissão do transporte', () => {
     await b.transporte?.stop();
   });
 
+  it('o aceite promove o canal que já está de pé à coluna do par aceito — o SDP de 6 KiB passa', async () => {
+    // O canal nasce enquanto a conversa é pedido, com a coluna do desconhecido, e a conexão
+    // continua a mesma depois do aceite. Era assim que a oferta SDP de uma chamada (maior que
+    // 4 KiB) sumia em silêncio enquanto os candidatos ICE, pequenos, passavam — achado pelo
+    // smoke de voz forçado a relay. Aqui não há conexão nova depois do aceite.
+    const a = noDeRede('alice');
+    const b = noDeRede('bob');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    conectar(a, b);
+    await ate(() => b.dm.conversa(id) !== null, 'sem pedido');
+    await b.dm.aceitar(id);
+    b.transporte?.refresh();
+    await ate(() => a.dm.conversa(id)?.state === 'accepted', '`alice` não viu o aceite');
+    a.transporte?.refresh();
+    assert.equal(a.transporte?.channelCount(), 1);
+
+    const sdp = 'v=0\r\n' + 'a=x\r\n'.repeat(1200);
+    assert.ok(sdp.length > 4 * 1024);
+    for (const [de, para] of [[a, b], [b, a]] as const) {
+      assert.deepEqual(de.transporte?.sinalizar(id, { sdp }), { ok: true });
+      await ate(
+        () => para.eventos.some((e) => e.topic === 'dm.signal' && e.data['sdp'] === sdp),
+        `o SDP de ${de.rotulo} não chegou a ${para.rotulo}`,
+      );
+    }
+    // O bucket também é o do par aceito: 40 / 10 s, e não 10 / 60 s.
+    for (let i = 0; i < 20; i++) a.transporte?.sinalizar(id, { ice: `c${i}` });
+    await ate(
+      () => b.eventos.filter((e) => e.topic === 'dm.signal' && e.data['ice'] !== undefined).length === 20,
+      'o bucket do desconhecido continuou valendo depois do aceite',
+    );
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+
   it('o bucket do par desconhecido é 10 req / 60 s, e o 11º quadro não existe', async () => {
     const b = noDeRede('bob');
     subirTransporte(b);

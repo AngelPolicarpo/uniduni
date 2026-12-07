@@ -29,6 +29,14 @@
 // `dm.call{on:true}` do par (§31.8), junto do endereço que ele serve. É por isso que a
 // resposta de `dm.callJoin` pode nascer **sem** o par: numa dupla não há host que já saiba a
 // resposta dos dois lados, e o que o outro serve chega quando ele entra.
+//
+// **O relay pela conexão da conversa (emenda de 2026-12-06, B52).** Cada renderer recebe DUAS
+// entradas `turn:` em loopback: a do próprio núcleo e a que leva, pelo túnel, ao núcleo do
+// par. O repasse entre duas alocações só é interno quando as duas estão no MESMO núcleo, e
+// com as duas entradas cada lado tem uma alocação em cada núcleo — o par de candidatos
+// relayados que fecha é o que mora no mesmo lugar. Era aqui que a L-29 mordia: numa dupla não
+// há terceiro a quem recorrer, e agora não é preciso, porque a conexão da conversa já
+// atravessou.
 
 import { MEDIA_TICKET_TTL_MS } from '../l1/fold/constants.ts';
 import { dmTurnSecretFrom } from '../l0/corestore/index.ts';
@@ -57,6 +65,12 @@ export type DmCallDeps = {
   peerKeyOf(conversationId: string): Buffer | null;
   /** `null` quando esta instalação não tem socket de mídia: sem serviço a oferecer. */
   midia(): DmMediaPort | null;
+  /**
+   * §17.3 (emenda de 2026-12-06, B52) — a entrada `turn:` de loopback que leva o renderer ao
+   * relay do núcleo `servidorHex` (este, ou o do par pelo túnel). Ausente na suíte que monta
+   * a chamada sem rede: aí não há relay a oferecer.
+   */
+  entradaDeTurn?(servidorHex: string, credencial: TurnCredential): Promise<IceServer | null>;
   onEvent(topic: string, data: Readonly<Record<string, unknown>>): void;
   now?(): number;
 };
@@ -72,7 +86,7 @@ export type DmCallJoinOk = {
 };
 
 export type DmCall = {
-  join(conversationId: string): DmCallJoinOk | { ok: false; code: string };
+  join(conversationId: string): Promise<DmCallJoinOk | { ok: false; code: string }>;
   leave(conversationId: string): { ok: true } | { ok: false; code: string };
   signal(conversationId: string, a: { sdp?: string; ice?: string }): { ok: true } | { ok: false; code: string };
   /**
@@ -89,7 +103,7 @@ export type DmCall = {
 /**
  * A união do que os dois lados servem, na forma que o renderer consome.
  *
- * Duas regras, e as duas vêm de §17.2/§99.13:
+ * Três regras, as duas primeiras de §17.2/§99.13 e a terceira da emenda de 2026-12-06 (B52):
  *
  *   1. **O do par não é de terceiro.** Ele é o outro nó da conversa — o análogo exato do
  *      host —, então entra sem a marca e a coleta em duas fases o põe na fase 1. Marcá-lo
@@ -97,20 +111,22 @@ export type DmCall = {
  *   2. **O terceiro é o MEU**, e continua marcado. §31.15 reutiliza o STUN de terceiro "sem
  *      alteração", inclusive o carimbo `terceiro: true` — o servidor externo vê o IP de quem
  *      entra em chamada numa DM exatamente como vê numa comunidade.
+ *   3. **O relay é pedido em loopback, aos dois núcleos.** O `turn:` que o par anunciasse no
+ *      endereço público não entra: o relay vem das entradas compostas pelo núcleo daqui.
  *
- * O que ESTE nó serve não entra na lista: um `stun:` para o próprio endereço público não
- * descobre mapeamento nenhum, e um `turn:` para si mesmo relayaria a mídia por dentro da
- * própria máquina. Quem usa o meu serviço é o par.
+ * O `stun:` deste nó não entra: um `stun:` para o próprio endereço público não descobre
+ * mapeamento nenhum. Quem o usa é o par.
  */
-function listaParaOAgente(locais: readonly IceServer[], doPar: DmOfertaDeMidia | null): readonly IceServer[] {
+function listaParaOAgente(
+  locais: readonly IceServer[],
+  doPar: DmOfertaDeMidia | null,
+  relays: readonly (IceServer | null)[],
+): readonly IceServer[] {
   const terceiros = locais.filter((s) => s.terceiro === true);
-  const cred = doPar?.turnCredential;
-  const doOutro: IceServer[] = (doPar?.iceServers ?? []).map((s) =>
-    cred !== undefined && (s.urls.startsWith('turn:') || s.urls.startsWith('turns:'))
-      ? { urls: s.urls, username: cred.username, credential: cred.password }
-      : { urls: s.urls },
-  );
-  return [...doOutro, ...terceiros];
+  const doOutro: IceServer[] = (doPar?.iceServers ?? [])
+    .filter((s) => s.urls.startsWith('stun:') || s.urls.startsWith('stuns:'))
+    .map((s) => ({ urls: s.urls }));
+  return [...doOutro, ...relays.filter((r): r is IceServer => r !== null), ...terceiros];
 }
 
 export function criarDmCall(deps: DmCallDeps): DmCall {
@@ -162,10 +178,29 @@ export function criarDmCall(deps: DmCallDeps): DmCall {
     const meus = (m?.iceServers() ?? []).filter((s) => s.terceiro !== true);
     return {
       iceServers: meus.map((s) => ({ urls: s.urls })),
-      // Sem endereço servível não há credencial a emitir: uma credencial para um serviço
-      // que ninguém alcança é um caminho anunciado que responde 401 (§17.3).
-      ...(meus.length > 0 ? { turnCredential: credencialParaOPar(conversationId, peerKey) } : {}),
+      // §17.3 (emenda de 2026-12-06, B52) — a credencial vai sempre que há serviço: o relay
+      // deste nó é alcançado pelo túnel da conversa, e não depende de endereço público.
+      ...(m !== null ? { turnCredential: credencialParaOPar(conversationId, peerKey) } : {}),
     };
+  };
+
+  /**
+   * As duas entradas de relay de §17.3 (emenda de 2026-12-06): a do meu núcleo, com a
+   * credencial que EU emito para mim mesmo, e a do núcleo do par pelo túnel, com a que ele
+   * mandou na oferta. Cada uma é `null` quando não há como compô-la.
+   */
+  const entradasDeRelay = async (
+    conversationId: string,
+    peerKeyHex: string,
+    doPar: DmOfertaDeMidia | null,
+  ): Promise<readonly (IceServer | null)[]> => {
+    const entrada = deps.entradaDeTurn;
+    const eu = deps.identity();
+    if (entrada === undefined || eu === null || deps.midia() === null) return [];
+    const minha = entrada(eu.publicKey.toString('hex'), credencialParaOPar(conversationId, eu.publicKey)).catch(() => null);
+    const cred = doPar?.turnCredential;
+    const dele = cred === undefined ? Promise.resolve(null) : entrada(peerKeyHex, cred).catch(() => null);
+    return Promise.all([minha, dele]);
   };
 
   /**
@@ -176,18 +211,31 @@ export function criarDmCall(deps: DmCallDeps): DmCall {
    * juntasse as duas listas teria de saber a diferença, e é justamente ela que a coleta em
    * duas fases de §99.13 usa para decidir a fase.
    */
-  const emitirEstado = (conversationId: string, peerKeyHex: string, on: boolean): void => {
+  /**
+   * A geração do estado do par por conversa. Compor as entradas de relay espera a porta de
+   * loopback abrir, e um `on:false` que chegue nesse meio-tempo sairia ANTES do `on:true` que
+   * o precedeu — a tela ficaria com o par na chamada depois de ele sair. O que voltou de uma
+   * geração vencida não é emitido.
+   */
+  const geracaoDoEstado = new Map<string, number>();
+  const emitirEstado = async (conversationId: string, peerKeyHex: string, on: boolean): Promise<void> => {
+    const geracao = (geracaoDoEstado.get(conversationId) ?? 0) + 1;
+    geracaoDoEstado.set(conversationId, geracao);
     const doPar = on ? deps.transport.ofertaDoPar(conversationId) : null;
+    // As portas de relay só abrem para quem está NA chamada: o par entrando enquanto eu só
+    // vejo o toque não me faz escutar nada. Se eu atender, `join` compõe a lista inteira.
+    const relays = on && ativas.has(conversationId) ? await entradasDeRelay(conversationId, peerKeyHex, doPar) : [];
+    if (geracaoDoEstado.get(conversationId) !== geracao) return;
     deps.onEvent('dm.callState', {
       conversationId,
       peerKey: peerKeyHex,
       on,
-      ...(on ? { iceServers: listaParaOAgente(deps.midia()?.iceServers() ?? [], doPar) } : {}),
+      ...(on ? { iceServers: listaParaOAgente(deps.midia()?.iceServers() ?? [], doPar, relays) } : {}),
     });
   };
 
   return {
-    join(conversationId: string): DmCallJoinOk | { ok: false; code: string } {
+    async join(conversationId: string): Promise<DmCallJoinOk | { ok: false; code: string }> {
       const peerKey = deps.peerKeyOf(conversationId);
       if (peerKey === null) return { ok: false, code: 'E_NOT_FOUND' };
       const m = deps.midia();
@@ -209,12 +257,14 @@ export function criarDmCall(deps: DmCallDeps): DmCall {
       // **não** derruba a entrada: o par pode estar offline, e a chamada de um lado só é
       // uma chamada que ninguém atendeu ainda.
       deps.transport.anunciarChamada(conversationId, true, minhaOferta(conversationId, peerKey));
+      const doPar = deps.transport.ofertaDoPar(conversationId);
+      const relays = await entradasDeRelay(conversationId, peerKey.toString('hex'), doPar);
       return {
         ok: true,
         sessionId: conversationId,
         peerKey: peerKey.toString('hex'),
-        iceServers: listaParaOAgente(m?.iceServers() ?? [], deps.transport.ofertaDoPar(conversationId)),
-        peerOnCall: deps.transport.ofertaDoPar(conversationId) !== null,
+        iceServers: listaParaOAgente(m?.iceServers() ?? [], doPar, relays),
+        peerOnCall: doPar !== null,
       };
     },
 
@@ -255,7 +305,7 @@ export function criarDmCall(deps: DmCallDeps): DmCall {
           deps.transport.anunciarChamada(a.conversationId, true, minhaOferta(a.conversationId, peerKey));
         }
       }
-      emitirEstado(a.conversationId, a.peerKeyHex, a.on);
+      void emitirEstado(a.conversationId, a.peerKeyHex, a.on);
     },
 
     ativas(): ReadonlySet<string> {
