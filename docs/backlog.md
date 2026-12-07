@@ -3,7 +3,7 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-07: **B21** fechou.
+Não normativo. Atualizado em 2026-12-07: **B21** e **B22** fecharam.
 
 **B21** — a fronteira da IPC-R passou a recusar o tipo errado em vez de ignorá-lo. Campo
 opcional de tipo errado era descartado em silêncio: `invite.create` com `maxUses: "5"` criava
@@ -15,6 +15,15 @@ intacto ao domínio ou é recusado na fronteira, e o único que se perde é o de
 `core/test/validacao-fronteira.test.ts` faz o mesmo contra a composição real, onde o efeito se
 vê. Falta o aval da emenda de §15.1 regra 8, que ainda manda `E_MALFORMED` onde a fronteira
 sempre respondeu `E_VALIDATION`.
+
+**B22** — `smoke:cofre`, novo, roda o código de cofre do main (que saiu de `index.ts` para
+`main/cofre.ts` sem mudar comportamento) e o `utilityProcess` real, com um gnome-keyring de
+verdade num D-Bus isolado que aparece e some entre boots. Mede a migração de inseguro para
+seguro com a mesma identidade, a recusa nomeada quando o chaveiro some — sem apagar nada —, a
+volta, o main que não responde e, sem ambiente de desktop (WSL2, SSH), o probe de backend do
+ADR A13: a cadeia de candidatos, o esgotamento datado e o backend aprovado reaplicado no boot
+seguinte. Com o oráculo que decide pelo nome do backend em vez de `isEncryptionAvailable()`,
+ele reprova. Não medido: o Windows, onde o DPAPI não some, e um KWallet de verdade.
 
 Atualizado antes em 2026-12-07: **B42** fechou, e a medida achou defeitos de
 produto, não só uma lacuna de prova. Na comunidade a câmera já funcionava: o `smoke:voz` mede
@@ -638,7 +647,6 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 | # | Item | Referência |
 |---|---|---|
 | B20 | Nenhuma tela tem teste de render | §58.6 |
-| B22 | Migração entre modos do cofre não exercitada — os modos se forçam por `--password-store`, sem depender do chaveiro do sistema | §60.5 |
 
 ## Fora do v1
 

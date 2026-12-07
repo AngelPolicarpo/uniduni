@@ -103,6 +103,7 @@ xvfb-run -a npm run smoke:token
 xvfb-run -a npm run smoke:voz
 xvfb-run -a npm run smoke:relay
 xvfb-run -a npm run smoke:tela
+xvfb-run -a npm run smoke:cofre
 npm run smoke:portal
 ```
 
@@ -199,6 +200,18 @@ ele que achou a `Send indication` descartada desde a fase 7, a porta relayada qu
 ignorava e o teto de 4 KiB que sumia com a oferta SDP da conversa direta. Rode-o ao encostar
 em `core/src/composition/media.ts`, `tunelDeMidia.ts`, `turnLocal.ts`, `dmCall.ts`, em
 `core/src/l2/communityHost/stunTurn.ts` ou no teto do canal `p2p-dm/1`.
+
+`smoke:cofre` (§3.2 L-2, ADR A13(5)(6), B22) roda o código de cofre do main
+(`app/src/main/cofre.ts`: o probe de backend e as respostas da IPC-M) e o `utilityProcess`
+real contra um gnome-keyring de verdade, num D-Bus próprio **sem ativação de serviço**, que o
+smoke sobe e derruba entre boots — nada toca no chaveiro de quem roda. Duas instalações: com
+sessão GNOME, o inseguro aceito que migra para seguro com a mesma identidade, a recusa nomeada
+quando o chaveiro some, a volta e o main mudo; sem ambiente de desktop (WSL2, SSH), o probe
+por `--password-store` com a cadeia de candidatos e o backend aprovado reaplicado. A mutação
+embutida decide pelo nome do backend em vez de `isEncryptionAvailable()`. Exige `npm run build`
+em `app/`, o build do `core/` e, no Ubuntu, `sudo apt install gnome-keyring dbus-bin`; sem eles
+sai com 2 e diz **não medido**. Leva cerca de um minuto e meio. Rode-o ao encostar em
+`app/src/main/cofre.ts`, no canal IPC-M do cofre ou em `conciliarModoKeystore` no núcleo.
 
 ## Conventions
 
