@@ -182,4 +182,18 @@ describe("lista de convites (§133.3, U-04)", () => {
     expect(screen.getByText(/Só quem criou um convite consegue ver o código dele/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Revogar" })).toBeTruthy();
   });
+
+  it("a expiração diz o prazo que falta, não \"agora mesmo\"", () => {
+    const daqui = (dias: number) => new Date(Date.now() + dias * 86_400_000 + 60_000).toISOString();
+    semear([
+      convite({ invitePublicKey: "c1".repeat(32), expiresAt: daqui(7) }),
+      convite({ invitePublicKey: "c2".repeat(32) }),
+      convite({ invitePublicKey: "c3".repeat(32), expiresAt: new Date(Date.now() - 60_000).toISOString() }),
+    ]);
+    render(<CommunityInvitesSection community={comunidade} />);
+    expect(screen.getByText(/expira em 7 dias/)).toBeTruthy();
+    expect(screen.getByText(/sem expiração/)).toBeTruthy();
+    expect(screen.getByText(/· expirado/)).toBeTruthy();
+    expect(screen.queryByText(/agora mesmo/)).toBeNull();
+  });
 });

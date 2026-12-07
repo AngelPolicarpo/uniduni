@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
-import { formatRelativeTime } from "../../lib/format";
+import { formatTimeUntil } from "../../lib/format";
 import { linkDeConvite } from "../../mocks/dataset";
 import { copiarTexto } from "../../lib/copiar";
 import { api } from "../../ipc/api";
@@ -22,6 +22,13 @@ const EXPIRY_OPTIONS = [
   { value: "7", label: "7 dias" },
   { value: "30", label: "30 dias" },
 ];
+
+/** A expiração da linha do convite: o prazo que falta, não o que passou. */
+function textoDaExpiracao(expiresAt: string | undefined): string {
+  if (!expiresAt) return "sem expiração";
+  const prazo = formatTimeUntil(expiresAt);
+  return prazo === null ? "expirado" : `expira ${prazo}`;
+}
 
 const USES_OPTIONS = [
   { value: "0", label: "Ilimitado" },
@@ -195,9 +202,7 @@ export function CommunityInvitesSection({
                 "Alguém"}{" "}
               · {invite.uses}
               {invite.maxUses ? `/${invite.maxUses}` : ""} usos ·{" "}
-              {invite.expiresAt
-                ? `expira ${formatRelativeTime(invite.expiresAt)}`
-                : "sem expiração"}
+              {textoDaExpiracao(invite.expiresAt)}
             </span>
           </SettingsRow>
         ))}

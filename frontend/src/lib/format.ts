@@ -157,3 +157,25 @@ export function formatRelativeTime(iso: string, now = new Date()): string {
   if (months >= 12) return `em ${longDate.format(new Date(iso))}`;
   return `há ${months} ${months === 1 ? "mês" : "meses"}`;
 }
+
+/**
+ * Prazo do que vence no futuro (§10, 3.1b — a expiração na lista de convites): "em 7 dias",
+ * "em 5 h". `formatRelativeTime` é para o que JÁ passou e prende o futuro em zero, e era com
+ * ela que todo convite com prazo aparecia "expira agora mesmo". Os dias vão até 44 para que
+ * as escolhas do formulário (1, 7 e 30 dias) voltem com o número que a pessoa escolheu.
+ * `null` quando o prazo já venceu: quem chama decide o texto do vencido.
+ */
+export function formatTimeUntil(iso: string, now = new Date()): string | null {
+  const seconds = Math.round((new Date(iso).getTime() - now.getTime()) / 1000);
+  if (seconds <= 0) return null;
+  if (seconds < 60) return "em menos de 1 min";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `em ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `em ${hours} h`;
+  const days = Math.round(hours / 24);
+  if (days < 45) return `em ${days} ${days === 1 ? "dia" : "dias"}`;
+  const months = Math.round(days / 30);
+  if (months < 12) return `em ${months} ${months === 1 ? "mês" : "meses"}`;
+  return `em ${longDate.format(new Date(iso))}`;
+}
