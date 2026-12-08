@@ -235,6 +235,8 @@ export type CoreCommandDeps = {
       communityId: string;
       name: string;
       color: number;
+      /** §6.4.2 (emenda de 2026-12-08) — cor livre; `color` é a curada mais próxima. */
+      colorRgb?: number;
       permissions: readonly string[];
       mentionable: boolean;
       afterRoleId?: string;
@@ -244,6 +246,8 @@ export type CoreCommandDeps = {
       roleId: string;
       name?: string;
       color?: number;
+      /** Exige `color` na mesma chamada; `color` sem ele LIMPA a cor livre (§6.4.2). */
+      colorRgb?: number;
       permissions?: readonly string[];
       mentionable?: boolean;
     }): Promise<{ ok: true; seq: number } | { ok: false; code: string; field?: string }>;
@@ -294,6 +298,8 @@ export type CoreCommandDeps = {
    */
   reads?: {
     structure(communityId: string): unknown;
+    /** §15.6 (emenda de 2026-12-08) — `null` quando nenhuma linha tem a foto. */
+    avatarImage?(a: { imageId: string }): unknown;
     /** §15.6 (emenda de 2026-08-28) — `null` quando o canal não tem fila conhecida. */
     voiceQueue?(a: { communityId: string; channelId: string }): unknown;
     messages(a: { communityId: string; channelId: string; cursor?: string; limit?: number; direction?: string }): unknown;
@@ -357,12 +363,28 @@ export type CoreCommandDeps = {
    * a validação de campo é da mesma régua do `fold`, na composição; a fronteira só roteia.
    */
   identity?: {
-    self(): { key: string; displayName: string; handle: string; avatarColor: number; presence: string; createdAt: number } | null;
+    self(): {
+      key: string;
+      displayName: string;
+      handle: string;
+      avatarColor: number;
+      avatarRgb?: number;
+      avatarImageId?: string;
+      presence: string;
+      createdAt: number;
+    } | null;
     create(a: { readonly displayName: unknown; readonly avatarColor: unknown }): Promise<
       | { ok: true; publicKey: string; handle: string; createdAt: number }
       | { ok: false; code: string; field?: string }
     >;
-    update(a: { readonly displayName?: unknown; readonly avatarColor?: unknown }): Promise<
+    update(a: {
+      readonly displayName?: unknown;
+      readonly avatarColor?: unknown;
+      /** §6.4.2 (emenda de 2026-12-08) — `null` limpa; exige `avatarColor` na mesma chamada. */
+      readonly avatarRgb?: unknown;
+      /** WebP em base64; `null` ou `''` remove a foto. */
+      readonly avatarImage?: unknown;
+    }): Promise<
       | { ok: true; queued: ReadonlyArray<{ communityId: string; opId: string }> }
       | { ok: false; code: string; field?: string }
     >;
@@ -526,9 +548,14 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const identity = deps.identity;
     if (identity === undefined) refuse('E_UNKNOWN_COMMAND');
     const arg = (rawArg ?? {}) as Arg;
+    // `null` é valor (limpar), não ausência: passa adiante como veio.
+    const avatarRgb = arg['avatarRgb'] === null ? null : numeroOpcional(arg, 'avatarRgb');
+    const avatarImage = arg['avatarImage'] === null ? null : textoOpcional(arg, 'avatarImage');
     const r = await identity.update({
       displayName: textoOpcional(arg, 'displayName'),
       avatarColor: numeroOpcional(arg, 'avatarColor'),
+      ...(avatarRgb !== undefined ? { avatarRgb } : {}),
+      ...(avatarImage !== undefined ? { avatarImage } : {}),
     });
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return { queued: r.queued };
@@ -1219,11 +1246,13 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     if (typeof color !== 'number' || !Number.isInteger(color)) refuse('E_VALIDATION');
     if (typeof arg['mentionable'] !== 'boolean') refuse('E_VALIDATION');
     const afterRoleId = opcional(arg, 'afterRoleId');
+    const colorRgb = numeroOpcional(arg, 'colorRgb');
     return await entregar(
       moderacao().roleCreate({
         communityId: str(arg, 'communityId'),
         name: str(arg, 'name'),
         color,
+        ...(colorRgb !== undefined ? { colorRgb } : {}),
         permissions: nomesDePermissao(arg, 'permissions'),
         mentionable: arg['mentionable'] as boolean,
         ...(afterRoleId !== undefined ? { afterRoleId } : {}),
@@ -1236,6 +1265,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const name = opcional(arg, 'name');
     const color = arg['color'];
     if (color !== undefined && (typeof color !== 'number' || !Number.isInteger(color))) refuse('E_VALIDATION');
+    const colorRgb = numeroOpcional(arg, 'colorRgb');
     const permissions = arg['permissions'] === undefined ? undefined : nomesDePermissao(arg, 'permissions');
     const mentionable = arg['mentionable'];
     if (mentionable !== undefined && typeof mentionable !== 'boolean') refuse('E_VALIDATION');
@@ -1245,6 +1275,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         roleId: str(arg, 'roleId'),
         ...(name !== undefined ? { name } : {}),
         ...(typeof color === 'number' ? { color } : {}),
+        ...(colorRgb !== undefined ? { colorRgb } : {}),
         ...(permissions !== undefined ? { permissions } : {}),
         ...(typeof mentionable === 'boolean' ? { mentionable } : {}),
       }),
@@ -1461,6 +1492,15 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
   });
 
   server.register('query.roles', 'open', (rawArg) => reads().roles({ communityId: str((rawArg ?? {}) as Arg, 'communityId') }));
+
+  // §15.6 `query.avatarImage` (emenda de 2026-12-08) — endereçada por conteúdo: sem escopo.
+  server.register('query.avatarImage', 'open', (rawArg) => {
+    const r = reads();
+    if (r.avatarImage === undefined) refuse('E_UNKNOWN_COMMAND');
+    const imageId = str((rawArg ?? {}) as Arg, 'imageId');
+    if (!/^[0-9a-f]{64}$/.test(imageId)) refuse('E_VALIDATION');
+    return achado(r.avatarImage({ imageId }));
+  });
 
   server.register('query.bans', 'open', (rawArg) => {
     const arg = (rawArg ?? {}) as Arg;

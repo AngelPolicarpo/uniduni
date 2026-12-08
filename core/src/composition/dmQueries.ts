@@ -95,6 +95,9 @@ export type DmPeerRef = {
   readonly displayName: string;
   readonly handle: string;
   readonly avatarColor: number;
+  /** §31.16.3 (emenda de 2026-12-08) — cor livre e id da foto, como no `UserRef`. */
+  readonly avatarRgb?: number;
+  readonly avatarImageId?: string;
 };
 
 export type DmMessageDto = {
@@ -143,6 +146,8 @@ type LinhaParticipante = {
   core_key: Buffer | null;
   length: number;
   invalid: number;
+  avatar_rgb: number | null;
+  avatar_image_id: string | null;
 };
 
 export type DmQueryDeps = {
@@ -201,7 +206,10 @@ export function dmQueryPorts(deps: DmQueryDeps) {
   /** Os dois participantes materializados pelo projetor, por chave hex. */
   function participantes(conversationId: string): Map<string, LinhaParticipante> {
     const linhas = view
-      .prepare('SELECT identity_key, display_name, avatar_color, core_key, length, invalid FROM dm_participants WHERE conversation_id = ?')
+      .prepare(
+        'SELECT identity_key, display_name, avatar_color, core_key, length, invalid, avatar_rgb, avatar_image_id ' +
+          'FROM dm_participants WHERE conversation_id = ?',
+      )
       .all(conversationId) as LinhaParticipante[];
     return new Map(linhas.map((l) => [l.identity_key.toString('hex'), l]));
   }
@@ -218,6 +226,8 @@ export function dmQueryPorts(deps: DmQueryDeps) {
       displayName: p?.display_name ?? keyHex.slice(0, 8),
       handle: computeHandle(Buffer.from(keyHex, 'hex')),
       avatarColor: p?.avatar_color ?? 0,
+      ...(p?.avatar_rgb !== null && p?.avatar_rgb !== undefined ? { avatarRgb: p.avatar_rgb } : {}),
+      ...(p?.avatar_image_id !== null && p?.avatar_image_id !== undefined ? { avatarImageId: p.avatar_image_id } : {}),
     };
   }
 

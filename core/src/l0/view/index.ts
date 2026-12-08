@@ -55,8 +55,12 @@ import {
  * editada. Reprojetar do zero é o único jeito de o índice voltar a casar com `messages`.
  * `8` — `channels` ganha `max_participants` (emenda de 2026-12-01, §6.6, B38). Mesmo caso
  * da versão 5: coluna nova, e um `ds_snapshot` anterior carrega `Channel` sem o campo.
+ * `9` — cor livre e foto de perfil (emenda de 2026-12-08, §6.4.2): `members` ganha
+ * `avatar_rgb`, `avatar_image_id` e `avatar_image`, `roles` ganha `color_rgb` e
+ * `dm_participants` ganha as mesmas três de `members`. Registros antigos não mudam de
+ * sentido; quem ganha é a projeção dos novos.
  */
-export const VIEW_SCHEMA_VERSION = '8';
+export const VIEW_SCHEMA_VERSION = '9';
 
 /** O PRAGMA `synchronous` é por conexão, não por tabela — é a razão de dois bancos (§10.4). */
 const PRAGMAS = [

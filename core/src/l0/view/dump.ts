@@ -34,13 +34,13 @@ const DUMP_TABLES: ReadonlyArray<{
   },
   {
     table: 'members',
-    cols: ['identity_key', 'display_name', 'avatar_color', 'nickname', 'blobs_core_key', 'joined_at', 'left_at', 'banned', 'timeout_until', 'storage_used_bytes', 'display_name_collision'],
+    cols: ['identity_key', 'display_name', 'avatar_color', 'nickname', 'blobs_core_key', 'joined_at', 'left_at', 'banned', 'timeout_until', 'storage_used_bytes', 'display_name_collision', 'avatar_rgb', 'avatar_image_id', 'avatar_image'],
     order: ['identity_key'],
   },
   { table: 'member_roles', cols: ['identity_key', 'role_id'], order: ['identity_key', 'role_id'] },
   {
     table: 'roles',
-    cols: ['id', 'name', 'color', 'rank', 'permissions', 'mentionable', 'is_founder', 'is_default', 'member_count', 'deleted_at'],
+    cols: ['id', 'name', 'color', 'color_rgb', 'rank', 'permissions', 'mentionable', 'is_founder', 'is_default', 'member_count', 'deleted_at'],
     order: ['id'],
   },
   { table: 'categories', cols: ['id', 'name', 'rank', 'deleted_at'], order: ['id'] },
@@ -158,7 +158,7 @@ const DM_DUMP_TABLES: ReadonlyArray<{
 }> = [
   {
     table: 'dm_participants',
-    cols: ['identity_key', 'display_name', 'avatar_color', 'core_key', 'length', 'invalid'],
+    cols: ['identity_key', 'display_name', 'avatar_color', 'core_key', 'length', 'invalid', 'avatar_rgb', 'avatar_image_id', 'avatar_image'],
     order: ['identity_key'],
   },
   {

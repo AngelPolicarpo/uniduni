@@ -209,6 +209,34 @@ describe('§52 cargos — gênese, criação em posição, rank DESC, edição e
     }
   });
 
+  it('§6.4.2 (emenda de 2026-12-08) — cor livre de cargo: grava, a curada sozinha limpa, sem a curada recusa', async () => {
+    const r = await rig('cargos-cor-livre');
+    try {
+      const { communityId } = await r.comunidadeNova();
+      assert.equal(
+        (await r.request('role.create', { communityId, name: 'Fora', color: 1, colorRgb: 0x1_00_00_00, permissions: [], mentionable: false })).code,
+        'E_VALIDATION',
+      );
+      const c = (await r.ok('role.create', { communityId, name: 'Turquesa', color: 1, colorRgb: 0x1a_bc_9c, permissions: [], mentionable: false })) as { roleId: string };
+      const cor = async () => ((await r.roles(communityId)).roles.find((x) => x.id === c.roleId) as unknown as { colorRgb?: number; color: string });
+      assert.equal((await cor()).colorRgb, 0x1a_bc_9c);
+
+      // A cor livre não viaja sem a curada (§6.4.2 regra 1).
+      assert.equal((await r.request('role.update', { communityId, roleId: c.roleId, colorRgb: 0x11 })).code, 'E_VALIDATION');
+      await r.ok('role.update', { communityId, roleId: c.roleId, color: 2, colorRgb: 0x22_33_44 });
+      assert.equal((await cor()).colorRgb, 0x22_33_44);
+      await r.ok('role.update', { communityId, roleId: c.roleId, color: 4 });
+      assert.equal((await cor()).colorRgb, undefined);
+      assert.equal((await cor()).color, '4');
+      // Renomear não mexe na cor.
+      await r.ok('role.update', { communityId, roleId: c.roleId, color: 4, colorRgb: 0x0f_0f_0f });
+      await r.ok('role.update', { communityId, roleId: c.roleId, name: 'Outro Nome' });
+      assert.equal((await cor()).colorRgb, 0x0f_0f_0f);
+    } finally {
+      await r.close();
+    }
+  });
+
   it('role.update renomeia, role.move reposiciona e role.delete responde o que o fold limpou', async () => {
     const r = await rig('cargos-edita');
     try {

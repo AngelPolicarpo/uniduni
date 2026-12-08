@@ -9,7 +9,7 @@
 // layout. Se a mensagem alvo existe, se o autor pode editá-la, se o `u8` está na faixa de
 // §31.7.5 — tudo isso é o `dmFold`.
 
-import { DM_PAYLOAD_LAYOUT, type DmKindName } from './kinds.ts';
+import { DM_PAYLOAD_EXTENSIONS, DM_PAYLOAD_LAYOUT, type DmKindName } from './kinds.ts';
 import { Reader, Writer } from './wire.ts';
 
 // ─── Tipos compostos de §7.2.1 e §31.5 ────────────────────────────────────────────────
@@ -113,6 +113,24 @@ export const DM_PAYLOAD_FIELDS: Record<DmKindName, Field[]> = Object.fromEntries
   Object.entries(DM_PAYLOAD_LAYOUT).map(([k, v]) => [k, parseDmLayout(v)]),
 ) as Record<DmKindName, Field[]>;
 
+/**
+ * §7.2 regra 1 (via §31.4) — quantos campos do FIM de cada layout são extensão
+ * (`DM_PAYLOAD_EXTENSIONS`). Conferido no carregamento, como no `opCodec`.
+ */
+const EXTENSAO_A_PARTIR_DE: Partial<Record<DmKindName, number>> = Object.fromEntries(
+  Object.entries(DM_PAYLOAD_EXTENSIONS).map(([k, nomes]) => {
+    const campos = DM_PAYLOAD_FIELDS[k as DmKindName];
+    const inicio = campos.length - nomes.length;
+    nomes.forEach((nome, i) => {
+      const f = campos[inicio + i];
+      if (f === undefined || f.name !== nome || f.spec.t !== 'opt') {
+        throw new Error(`extensão de ${k} precisa ser sufixo opt do layout: ${nome}`);
+      }
+    });
+    return [k, inicio];
+  }),
+) as Partial<Record<DmKindName, number>>;
+
 function writeDmBlobRef(w: Writer, v: DmBlobRef): void {
   w.key(v.blobsCoreKey).u64(v.byteOffset).u64(v.blockOffset).u64(v.blockLength).u64(v.byteLength);
 }
@@ -195,7 +213,10 @@ export function encodeDmPayload<K extends DmKindName>(kind: K, v: DmPayloadOf<K>
 export function decodeDmPayload<K extends DmKindName>(kind: K, buf: Uint8Array): DmPayloadOf<K> | null {
   const r = new Reader(buf);
   const out: Record<string, unknown> = {};
-  for (const f of DM_PAYLOAD_FIELDS[kind]) {
+  const extensao = EXTENSAO_A_PARTIR_DE[kind];
+  for (const [i, f] of DM_PAYLOAD_FIELDS[kind].entries()) {
+    // §7.2 regra 1 — registro escrito antes da extensão termina aqui: ela está ausente.
+    if (extensao !== undefined && i >= extensao && r.remaining === 0) break;
     const v = readValue(r, f.spec);
     if (r.failed) return null;
     // Opcional ausente não vira chave: `{}` e `{x: undefined}` não podem divergir no fold.

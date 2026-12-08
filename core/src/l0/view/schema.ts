@@ -22,8 +22,12 @@ CREATE TABLE IF NOT EXISTS members (
   avatar_color TEXT NOT NULL, nickname TEXT, blobs_core_key BLOB, joined_at INT NOT NULL,
   left_at INT, banned INT NOT NULL DEFAULT 0, timeout_until INT,
   storage_used_bytes INT NOT NULL DEFAULT 0, display_name_collision INT NOT NULL DEFAULT 0,
+  avatar_rgb INT, avatar_image_id TEXT, avatar_image BLOB,
   PRIMARY KEY (community_id, identity_key));
 CREATE INDEX IF NOT EXISTS idx_members_active ON members(community_id, left_at, banned);
+-- §6.4.2 (emenda de 2026-12-08): a foto é endereçada por conteúdo (query.avatarImage).
+CREATE INDEX IF NOT EXISTS idx_members_avatar ON members(avatar_image_id)
+  WHERE avatar_image_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS member_roles (
   community_id TEXT NOT NULL, identity_key BLOB NOT NULL, role_id TEXT NOT NULL,
@@ -32,7 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_member_roles_role ON member_roles(community_id, r
 
 CREATE TABLE IF NOT EXISTS roles (
   community_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, color INT NOT NULL,
-  rank TEXT NOT NULL, permissions TEXT NOT NULL, mentionable INT NOT NULL,
+  color_rgb INT, rank TEXT NOT NULL, permissions TEXT NOT NULL, mentionable INT NOT NULL,
   is_founder INT NOT NULL, is_default INT NOT NULL, member_count INT NOT NULL DEFAULT 0,
   deleted_at INT, PRIMARY KEY (community_id, id));
 CREATE INDEX IF NOT EXISTS idx_roles_rank ON roles(community_id, rank DESC);
@@ -197,8 +201,10 @@ CREATE INDEX IF NOT EXISTS idx_dm_attachments_ref ON dm_attachments(blobs_core_k
 CREATE TABLE IF NOT EXISTS dm_participants (
   conversation_id TEXT NOT NULL, identity_key BLOB NOT NULL, display_name TEXT NOT NULL,
   avatar_color INT NOT NULL, core_key BLOB, length INT NOT NULL DEFAULT 0,
-  invalid INT NOT NULL DEFAULT 0,
+  invalid INT NOT NULL DEFAULT 0, avatar_rgb INT, avatar_image_id TEXT, avatar_image BLOB,
   PRIMARY KEY (conversation_id, identity_key));
+CREATE INDEX IF NOT EXISTS idx_dm_participants_avatar ON dm_participants(avatar_image_id)
+  WHERE avatar_image_id IS NOT NULL;
 
 -- Diagnóstico (§31.12). Podado acima de REJECTED_LOG_MAX linhas por conversa. kind vem
 -- do DmFoldResult e é NULL **exatamente** quando o cabeçalho não decodificou — o

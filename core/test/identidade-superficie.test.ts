@@ -27,7 +27,10 @@ import { CHAVE_MODO_KEYSTORE, composeKeystore, conciliarModoKeystore } from '../
 import { tempDir } from './helpers/composition.ts';
 import { OP_VERSION } from '../src/l1/opCodec/index.ts';
 import { silentLogger } from '../src/composition/logger.ts';
-import { T0 } from './helpers/world.ts';
+import { keypairFromSeed, T0 } from './helpers/world.ts';
+
+/** A chave pública de um par fictício: `dm.open` só precisa de uma chave Ed25519 válida. */
+const sodiumPar = (rotulo: string): string => keypairFromSeed(rotulo).publicKey.toString('hex');
 
 const DATA_KEY = Buffer.alloc(32, 77);
 
@@ -100,6 +103,7 @@ async function rigHost(
   runtime: CoreRuntime;
   manager: IdentityManager;
   manifest: ManifestDb;
+  view: ReturnType<typeof openViewDb>;
   io: ReturnType<typeof cabo>;
   dir: string;
   bundles: Buffer[];
@@ -150,6 +154,7 @@ async function rigHost(
     runtime,
     manager,
     manifest,
+    view,
     io,
     dir,
     bundles,
@@ -343,6 +348,134 @@ describe('§56.2 identity.update — **A**, uma op por comunidade (§15.4, §11.
         const fila = (await r.io.request('query.outbox', { communityId: c })).data as { items: unknown[] };
         assert.deepEqual(fila.items, []);
       }
+    } finally {
+      await r.fechar();
+    }
+  });
+});
+
+describe('§6.4.2 identity.update — cor livre e foto (emenda de 2026-12-08)', () => {
+  /** Um WebP mínimo: o núcleo confere só o cabeçalho RIFF/WEBP e o teto. */
+  function webp(tamanho = 96): Buffer {
+    const b = Buffer.alloc(tamanho, 3);
+    b.write('RIFF', 0, 'latin1');
+    b.writeUInt32LE(tamanho - 8, 4);
+    b.write('WEBP', 8, 'latin1');
+    return b;
+  }
+
+  it('valida, guarda no perfil local, vai ao log e volta pelas consultas', async () => {
+    const r = await rigHost('aparencia');
+    try {
+      const a = await r.io.request('community.create', { name: 'Aparência', iconColor: 1 });
+      assert.ok(a.ok, JSON.stringify(a));
+      const cid = (a.data as Record<string, unknown>)['communityId'] as string;
+
+      // A cor livre viaja com a curada: sem ela, o fio não sabe levá-la.
+      assert.equal((await r.io.request('identity.update', { avatarRgb: 0x33_66_99 })).code, 'E_VALIDATION');
+      assert.equal((await r.io.request('identity.update', { avatarColor: 2, avatarRgb: 0x1_00_00_00 })).code, 'E_VALIDATION');
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+      assert.equal((await r.io.request('identity.update', { avatarImage: png })).code, 'E_VALIDATION');
+      assert.equal((await r.io.request('identity.update', { avatarImage: webp(16_385).toString('base64') })).code, 'E_VALIDATION');
+
+      const foto = webp();
+      const upd = await r.io.request('identity.update', { avatarColor: 2, avatarRgb: 0x33_66_99, avatarImage: foto.toString('base64') });
+      assert.ok(upd.ok, JSON.stringify(upd));
+      assert.equal(r.manager.record?.avatarRgb, 0x33_66_99);
+      assert.deepEqual(r.manager.record?.avatarImage, foto);
+
+      const eu = (await r.io.request('query.identity', {})).data as Record<string, unknown>;
+      assert.equal(eu['avatarRgb'], 0x33_66_99);
+      const imageId = eu['avatarImageId'] as string;
+      assert.match(imageId, /^[0-9a-f]{64}$/);
+      // A própria foto responde antes de o log aplicar: vem do perfil local.
+      const propria = await r.io.request('query.avatarImage', { imageId });
+      assert.ok(propria.ok, JSON.stringify(propria));
+      assert.equal((propria.data as { base64: string }).base64, foto.toString('base64'));
+      assert.equal((await r.io.request('query.avatarImage', { imageId: 'xyz' })).code, 'E_VALIDATION');
+      assert.equal((await r.io.request('query.avatarImage', { imageId: '0'.repeat(64) })).code, 'E_NOT_FOUND');
+
+      await r.runtime.loops!.runNow('outbox.flush');
+      const com = r.runtime.get(cid)!;
+      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
+      const membro = com.projector.ds.members.get(dadosPublicKey(r.manager));
+      assert.equal(membro?.avatarRgb, 0x33_66_99);
+      assert.equal(membro?.avatarImageId, imageId);
+      const ficha = (await r.io.request('query.member', { communityId: cid, identityKey: dadosPublicKey(r.manager) })).data as Record<string, unknown>;
+      assert.equal(ficha['avatarRgb'], 0x33_66_99);
+      assert.equal(ficha['avatarImageId'], imageId);
+
+      // Trocar a cor para uma curada limpa a livre e não toca na foto.
+      assert.ok((await r.io.request('identity.update', { avatarColor: 5 })).ok);
+      assert.equal(r.manager.record?.avatarRgb, undefined);
+      assert.deepEqual(r.manager.record?.avatarImage, foto);
+      await r.runtime.loops!.runNow('outbox.flush');
+      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
+      assert.equal(com.projector.ds.members.get(dadosPublicKey(r.manager))?.avatarRgb, undefined);
+      assert.equal(com.projector.ds.members.get(dadosPublicKey(r.manager))?.avatarImageId, imageId);
+
+      // Remover a foto.
+      assert.ok((await r.io.request('identity.update', { avatarImage: null })).ok);
+      assert.equal(r.manager.record?.avatarImage, undefined);
+      await r.runtime.loops!.runNow('outbox.flush');
+      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
+      assert.equal(com.projector.ds.members.get(dadosPublicKey(r.manager))?.avatarImageId, undefined);
+      assert.equal((await r.io.request('query.avatarImage', { imageId })).code, 'E_NOT_FOUND');
+    } finally {
+      await r.fechar();
+    }
+  });
+
+  it('a aparência vai também às conversas diretas, e a conversa aberta depois a recebe', async () => {
+    const r = await rigHost('aparencia-dm');
+    try {
+      const eu = dadosPublicKey(r.manager);
+      const corDoMeuLado = (conversationId: string) =>
+        r.view
+          .prepare('SELECT avatar_rgb AS rgb, avatar_image_id AS img FROM dm_participants WHERE conversation_id = ? AND identity_key = ?')
+          .get(conversationId, Buffer.from(eu, 'hex')) as { rgb: number | null; img: string | null } | undefined;
+
+      const par1 = sodiumPar('par-um');
+      const aberta = await r.io.request('dm.open', { peerKey: par1 });
+      assert.ok(aberta.ok, JSON.stringify(aberta));
+      const c1 = (aberta.data as Record<string, unknown>)['conversationId'] as string;
+
+      // O nome é por conversa (`dm.setProfile`); a aparência acompanha a identidade.
+      assert.ok((await r.io.request('identity.update', { avatarColor: 2, avatarRgb: 0x44_55_66 })).ok);
+      await esperar(() => corDoMeuLado(c1)?.rgb === 0x44_55_66, 'o dm.profile não chegou à conversa aberta');
+
+      const foto = webp(70);
+      assert.ok((await r.io.request('identity.update', { avatarImage: foto.toString('base64') })).ok);
+      await esperar(() => typeof corDoMeuLado(c1)?.img === 'string', 'a foto não chegou à conversa aberta');
+      assert.equal(corDoMeuLado(c1)?.rgb, 0x44_55_66, 'trocar a foto não limpa a cor livre');
+
+      // A conversa aberta DEPOIS: o `dm.hello` leva só a curada, e o `dm.profile` vem atrás.
+      const outra = await r.io.request('dm.open', { peerKey: sodiumPar('par-dois') });
+      assert.ok(outra.ok, JSON.stringify(outra));
+      const c2 = (outra.data as Record<string, unknown>)['conversationId'] as string;
+      await esperar(() => corDoMeuLado(c2)?.rgb === 0x44_55_66 && typeof corDoMeuLado(c2)?.img === 'string', 'a conversa nova não recebeu a aparência');
+    } finally {
+      await r.fechar();
+    }
+  });
+
+  it('a comunidade criada depois recebe a aparência num identity.update logo após a gênese', async () => {
+    const r = await rigHost('aparencia-depois');
+    try {
+      const antes = await r.io.request('community.create', { name: 'Antes', iconColor: 1 });
+      assert.ok(antes.ok);
+      assert.ok((await r.io.request('identity.update', { avatarColor: 3, avatarRgb: 0x0a_0b_0c, avatarImage: webp(64).toString('base64') })).ok);
+
+      const depois = await r.io.request('community.create', { name: 'Depois', iconColor: 2 });
+      assert.ok(depois.ok, JSON.stringify(depois));
+      const cid = (depois.data as Record<string, unknown>)['communityId'] as string;
+      await r.runtime.loops!.runNow('outbox.flush');
+      const com = r.runtime.get(cid)!;
+      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
+      const membro = com.projector.ds.members.get(dadosPublicKey(r.manager));
+      assert.equal(membro?.avatarColor, 3);
+      assert.equal(membro?.avatarRgb, 0x0a_0b_0c);
+      assert.match(membro?.avatarImageId ?? '', /^[0-9a-f]{64}$/);
     } finally {
       await r.fechar();
     }

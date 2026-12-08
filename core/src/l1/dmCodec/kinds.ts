@@ -44,12 +44,23 @@ export const DM_OWN_ONLY: ReadonlySet<DmKindName> = new Set<DmKindName>([
  */
 export const DM_PAYLOAD_LAYOUT = {
   'dm.hello': 'key peerKey · sig coreProof · str displayName · u8 avatarColor',
-  'dm.profile': 'opt<str> displayName · opt<u8> avatarColor',
+  'dm.profile': 'opt<str> displayName · opt<u8> avatarColor · opt<u32> avatarRgb · opt<bytes> avatarImage',
   'dm.message': 'str content · opt<attachment> attachment · opt<id> replyToId',
   'dm.edit': 'id messageId · str content',
   'dm.delete': 'id messageId',
   'dm.react': 'id messageId · str emoji · bool present',
 } as const satisfies Record<DmKindName, string>;
+
+/**
+ * §7.2 regra 1, que §31.4 herda — os campos ACRESCENTADOS no fim de um layout depois que já
+ * havia registros no fio. A primeira extensão da conversa direta é a aparência do perfil
+ * (§6.4.2, emenda de 2026-12-08). Mesma mecânica de `PAYLOAD_EXTENSIONS` no `opCodec`: só
+ * estes campos são lidos como ausentes quando o payload termina antes deles, e precisam ser
+ * `opt<…>` e formar um sufixo do layout (conferido no carregamento).
+ */
+export const DM_PAYLOAD_EXTENSIONS: Partial<Record<DmKindName, readonly string[]>> = {
+  'dm.profile': ['avatarRgb', 'avatarImage'],
+};
 
 const BY_NUMBER = new Map<number, DmKindName>(DM_KIND_NAMES.map((n) => [DM_KINDS[n], n]));
 

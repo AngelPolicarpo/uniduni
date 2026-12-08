@@ -7,6 +7,7 @@
 
 import {
   DM_KINDS,
+  dmAvatarImageId,
   dmCorePossessionHash,
   verifyDmSignature,
   type DmOp,
@@ -15,7 +16,13 @@ import {
 import type { ErrorCode } from '../errors/index.ts';
 import { dmEntityId } from '../idgen/index.ts';
 
-import { DM_ATTACHMENT_MAX_BYTES, DM_MAX_REACTION_EMOJIS, isDmAvatarColor } from './constants.ts';
+import {
+  DM_ATTACHMENT_MAX_BYTES,
+  DM_MAX_REACTION_EMOJIS,
+  isDmAvatarColor,
+  isDmAvatarImage,
+  isDmColorRgb,
+} from './constants.ts';
 import type { DmEffect } from './effects.ts';
 import {
   checkDmDisplayName,
@@ -101,6 +108,10 @@ function participantRow(ctx: DmKindCtx): void {
       display_name: side.displayName,
       avatar_color: side.avatarColor,
       core_key: side.coreKey ?? null,
+      // §31.7.5 (emenda de 2026-12-08). Os bytes da foto não estão no estado e não vêm
+      // aqui: quem os grava é o `dm.profile` que os trouxe, num `patch` à parte.
+      avatar_rgb: side.avatarRgb ?? null,
+      avatar_image_id: side.avatarImageId ?? null,
     },
   });
 }
@@ -175,8 +186,33 @@ const dmProfile: Handler<'dm.profile'> = (ctx, p) => {
 
   const side = ctx.draft.side(ctx.origin);
   if (nome !== undefined) side.displayName = nome;
-  if (p.avatarColor !== undefined) side.avatarColor = p.avatarColor;
+  if (p.avatarColor !== undefined) {
+    side.avatarColor = p.avatarColor;
+    // §31.7.5 (emenda de 2026-12-08) — mesma regra de `identity.update`: a cor livre só vale
+    // ao lado do `u8` curado, o `u8` sem ela a limpa, e fora da faixa ela é ignorada.
+    if (isDmColorRgb(p.avatarRgb)) side.avatarRgb = p.avatarRgb;
+    else delete side.avatarRgb;
+  }
+  // A foto: ausente não muda; vazia remove; WebP dentro do teto define; o resto é ignorado.
+  let bytesDaFoto: Buffer | null | undefined;
+  if (p.avatarImage !== undefined) {
+    if (p.avatarImage.length === 0) {
+      delete side.avatarImageId;
+      bytesDaFoto = null;
+    } else if (isDmAvatarImage(p.avatarImage)) {
+      side.avatarImageId = dmAvatarImageId(p.avatarImage);
+      bytesDaFoto = Buffer.from(p.avatarImage);
+    }
+  }
   participantRow(ctx);
+  if (bytesDaFoto !== undefined) {
+    ctx.effects.push({
+      t: 'patch',
+      table: 'dm_participants',
+      key: [side.identityKey],
+      fields: { avatar_image: bytesDaFoto },
+    });
+  }
   ctx.effects.push({
     t: 'notify',
     topic: 'dm.conversationChanged',

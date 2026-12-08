@@ -82,6 +82,29 @@ export function isDmAvatarColor(n: number): boolean {
   return Number.isInteger(n) && n >= 0 && n <= DM_AVATAR_COLOR_MAX;
 }
 
+/**
+ * §31.7.5 (emenda de 2026-12-08) — cor livre e foto de `dm.profile`, reuso literal de §6.4.2 e
+ * §8.6: `0..0xFFFFFF` e WebP de até 16 KiB. São extensão (§7.2 regra 1, via §31.4): fora da
+ * faixa o campo é ignorado e o registro segue — recusar marcaria o lado `invalid` num binário
+ * e não no outro.
+ */
+export const DM_COLOR_RGB_MAX = 0xff_ff_ff;
+export const DM_AVATAR_IMAGE_MAX_BYTES = 16_384;
+
+export function isDmColorRgb(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= DM_COLOR_RGB_MAX;
+}
+
+/** `RIFF····WEBP`, como `isAvatarImage` do `fold`. */
+export function isDmAvatarImage(b: Uint8Array): boolean {
+  return (
+    b.length >= 12 &&
+    b.length <= DM_AVATAR_IMAGE_MAX_BYTES &&
+    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+    b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  );
+}
+
 // ─── Limites de campo (§31.7.5, reuso literal de §8.6) ─────────────────────────────────
 
 /**

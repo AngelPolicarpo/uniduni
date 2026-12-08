@@ -518,7 +518,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         : emptyDmState(id.conversationKey, id.loKey, id.hiKey, id.conversationId);
     const linhas = deps.view
       .prepare(
-        'SELECT identity_key, display_name, avatar_color, core_key, length, invalid FROM dm_participants WHERE conversation_id = ?',
+        'SELECT identity_key, display_name, avatar_color, core_key, length, invalid, avatar_rgb, avatar_image_id ' +
+          'FROM dm_participants WHERE conversation_id = ?',
       )
       .all(id.conversationId) as Array<{
       identity_key: Buffer;
@@ -527,11 +528,16 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       core_key: Buffer | null;
       length: number;
       invalid: number;
+      avatar_rgb: number | null;
+      avatar_image_id: string | null;
     }>;
     for (const l of linhas) {
       const lado = estado.sides[Buffer.from(l.identity_key).equals(id.loKey) ? 'lo' : 'hi'];
       lado.displayName = l.display_name;
       lado.avatarColor = Number(l.avatar_color);
+      // §31.7.5 (emenda de 2026-12-08) — a aparência estendida sobrevive ao corte também.
+      if (l.avatar_rgb !== null) lado.avatarRgb = Number(l.avatar_rgb);
+      if (l.avatar_image_id !== null) lado.avatarImageId = l.avatar_image_id;
       if (l.core_key !== null) lado.coreKey = Buffer.from(l.core_key);
       lado.invalid = Number(l.invalid) === 1;
       lado.length = Math.max(lado.length, Number(l.length));

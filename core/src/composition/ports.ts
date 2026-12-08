@@ -1007,6 +1007,12 @@ export interface QueryUserRef {
   readonly displayName: string;
   readonly handle: string;
   readonly avatarColor: string;
+  /**
+   * §15.6 (emenda de 2026-12-08, §6.4.2) — a cor livre `0x00RRGGBB`, quando há; ausente,
+   * vale `avatarColor`. E o id da foto, quando há: os bytes vêm de `query.avatarImage`.
+   */
+  readonly avatarRgb?: number;
+  readonly avatarImageId?: string;
   /** §15.6 — apelido por comunidade (`member.setNickname`), ausente quando não há. */
   readonly nickname?: string;
   /**
@@ -1021,13 +1027,15 @@ export interface QueryUserRef {
 /** `UserRef` a partir do roster do DS — a mesma forma para toda query de §15.6. */
 export function queryUserRef(
   keyHex: string,
-  membro?: { displayName: string; avatarColor: number; displayNameCollision?: true },
+  membro?: { displayName: string; avatarColor: number; avatarRgb?: number; avatarImageId?: string; displayNameCollision?: true },
 ): QueryUserRef {
   return {
     key: keyHex,
     displayName: membro?.displayName ?? keyHex.slice(0, 8),
     handle: computeHandle(Buffer.from(keyHex, 'hex')),
     avatarColor: String(membro?.avatarColor ?? 0),
+    ...(membro?.avatarRgb !== undefined ? { avatarRgb: membro.avatarRgb } : {}),
+    ...(membro?.avatarImageId !== undefined ? { avatarImageId: membro.avatarImageId } : {}),
     collision: membro?.displayNameCollision === true,
   };
 }

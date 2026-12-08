@@ -92,9 +92,9 @@ export const PAYLOAD_LAYOUT = {
   'category.delete': 'id categoryId · opt<id> moveChannelsTo · bool deleteChannels',
 
   'role.create':
-    'str name · u8 color · arr<u8> permissions · bool mentionable · opt<rank> afterRank · opt<rank> beforeRank',
+    'str name · u8 color · arr<u8> permissions · bool mentionable · opt<rank> afterRank · opt<rank> beforeRank · opt<u32> colorRgb',
   'role.update':
-    'id roleId · opt<str> name · opt<u8> color · opt<arr<u8>> permissions · opt<bool> mentionable',
+    'id roleId · opt<str> name · opt<u8> color · opt<arr<u8>> permissions · opt<bool> mentionable · opt<u32> colorRgb',
   'role.move': 'id roleId · opt<rank> afterRank · opt<rank> beforeRank',
   'role.delete': 'id roleId',
   'member.setRoles': 'key targetKey · arr<id> roleIds',
@@ -103,7 +103,7 @@ export const PAYLOAD_LAYOUT = {
   'member.leave': '',
   'member.setNickname': 'opt<str> nickname',
   'member.setBlobsCore': 'key blobsCoreKey',
-  'identity.update': 'opt<str> displayName · opt<u8> avatarColor',
+  'identity.update': 'opt<str> displayName · opt<u8> avatarColor · opt<u32> avatarRgb · opt<bytes> avatarImage',
 
   'mod.kick': 'key targetKey · opt<str> reason',
   'mod.ban': 'key targetKey · opt<str> reason',
@@ -141,6 +141,11 @@ export const PAYLOAD_LAYOUT = {
 export const PAYLOAD_EXTENSIONS: Partial<Record<KindName, readonly string[]>> = {
   'channel.create': ['maxParticipants'],
   'channel.update': ['maxParticipants'],
+  // §6.4.2 (emenda de 2026-12-08) — cor livre e foto de perfil. O `u8` curado continua no
+  // lugar e viaja junto: é o que um binário anterior desenha.
+  'role.create': ['colorRgb'],
+  'role.update': ['colorRgb'],
+  'identity.update': ['avatarRgb', 'avatarImage'],
 };
 
 const BY_NUMBER = new Map<number, KindName>(KIND_NAMES.map((n) => [KINDS[n], n]));

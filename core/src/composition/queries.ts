@@ -25,7 +25,7 @@ import type { ManifestDb, OutboxAcceptedRow, OutboxRow } from '../l0/manifest/in
 import type { ViewDb } from '../l0/view/index.ts';
 import type { DecisionState } from '../l1/fold/index.ts';
 import { hierarchyTargetOf } from '../l1/fold/targets.ts';
-import { KINDS, decodeEnvelope, decodeOp, decodePayload, kindName } from '../l1/opCodec/index.ts';
+import { KINDS, avatarImageId, decodeEnvelope, decodeOp, decodePayload, kindName } from '../l1/opCodec/index.ts';
 import { PERMISSION_BY_NUMBER, authorizeOverTarget, isReadOnlyFor, permissionFromNumber, topRank, type Permission } from '../l1/permissions/index.ts';
 import { modoDeRevelacao, type BlobManager, type ModoDeRevelacao } from '../l2/blobs/index.ts';
 import type { SearchPartialReason } from '../l2/search/service.ts';
@@ -132,6 +132,11 @@ export type QueryReadDeps = {
   readonly manifest: ManifestDb;
   stateFor(communityId: string): DecisionState | null;
   selfKeyHex(): string | null;
+  /**
+   * §15.6 `query.avatarImage` (emenda de 2026-12-08) — a minha própria foto, que existe antes
+   * de eu entrar em qualquer comunidade ou conversa (e por isso não está na `view.db`).
+   */
+  minhaFoto?(): Buffer | null;
   /** Relógio da instalação — a derivação de `inactiveDays` precisa do AGORA. */
   now?: () => number;
   replicationOf(communityId: string): { readonly state: string; readonly lag: number };
@@ -826,15 +831,22 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);
 
       // Cargos ativos e vínculos saem da `view.db` — quem materializou foi o `projector`.
-      type Cargo = { id: string; name: string; color: string; rank: string };
+      type Cargo = { id: string; name: string; color: string; colorRgb?: number; rank: string };
       const cargos = new Map<string, Cargo>();
-      for (const r of view.prepare('SELECT id, name, color, rank FROM roles WHERE community_id = ? AND deleted_at IS NULL').all(a.communityId) as Array<{
+      for (const r of view.prepare('SELECT id, name, color, color_rgb AS colorRgb, rank FROM roles WHERE community_id = ? AND deleted_at IS NULL').all(a.communityId) as Array<{
         id: string;
         name: string;
         color: number;
+        colorRgb: number | null;
         rank: string;
       }>) {
-        cargos.set(r.id, { id: r.id, name: r.name, color: String(r.color), rank: r.rank });
+        cargos.set(r.id, {
+          id: r.id,
+          name: r.name,
+          color: String(r.color),
+          ...(r.colorRgb !== null ? { colorRgb: r.colorRgb } : {}),
+          rank: r.rank,
+        });
       }
       const vinculos = new Map<string, Set<string>>();
       for (const v of view.prepare('SELECT identity_key AS k, role_id AS roleId FROM member_roles WHERE community_id = ?').all(a.communityId) as Array<{
@@ -957,6 +969,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           roleId: cargo.id,
           roleName: cargo.name,
           roleColor: cargo.color,
+          ...(cargo.colorRgb !== undefined ? { roleColorRgb: cargo.colorRgb } : {}),
           rank: cargo.rank,
           members,
         })),
@@ -988,6 +1001,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           id,
           name: r.name,
           color: String(r.color),
+          ...(r.colorRgb !== undefined ? { colorRgb: r.colorRgb } : {}),
           rank: r.rank,
           permissions: [...r.permissions].map(permissionFromNumber).filter((p): p is Permission => p !== null),
           isFounder: r.isFounder,
@@ -1021,11 +1035,19 @@ export function queryReadPorts(deps: QueryReadDeps) {
         displayName: base.displayName,
         handle: base.handle,
         avatarColor: base.avatarColor,
+        ...(base.avatarRgb !== undefined ? { avatarRgb: base.avatarRgb } : {}),
+        ...(base.avatarImageId !== undefined ? { avatarImageId: base.avatarImageId } : {}),
         ...(base.nickname !== undefined ? { nickname: base.nickname } : {}),
         collision: base.collision,
         ...(presence !== undefined ? { presence } : {}),
         roleIds: cargosDoAlvo.map((r) => r.id),
-        roles: cargosDoAlvo.map((r) => ({ id: r.id, name: r.name, color: r.color, rank: r.rank })),
+        roles: cargosDoAlvo.map((r) => ({
+          id: r.id,
+          name: r.name,
+          color: r.color,
+          ...(r.colorRgb !== undefined ? { colorRgb: r.colorRgb } : {}),
+          rank: r.rank,
+        })),
         joinedAt: alvo.joinedAt,
         banned: alvo.state === 'banned',
         ...(alvo.timeoutUntil !== undefined ? { timeoutUntil: alvo.timeoutUntil } : {}),
@@ -1038,15 +1060,35 @@ export function queryReadPorts(deps: QueryReadDeps) {
       };
     },
 
+    /**
+     * `query.avatarImage` (§15.6, emenda de 2026-12-08) — os bytes da foto pelo id, que é o
+     * hash deles (§6.4.2): a busca é por conteúdo, sem escopo de comunidade ou conversa, e
+     * qualquer linha que tenha o id serve. `null` quando nenhuma tem (a foto saiu da projeção).
+     * Base64, porque a IPC-R é JSON.
+     */
+    avatarImage(a: { imageId: string }): { base64: string } | null {
+      if (typeof a.imageId !== 'string' || !/^[0-9a-f]{64}$/.test(a.imageId)) recusar('E_VALIDATION');
+      const minha = deps.minhaFoto?.() ?? null;
+      if (minha !== null && avatarImageId(minha) === a.imageId) return { base64: minha.toString('base64') };
+      const linha =
+        (view
+          .prepare('SELECT avatar_image AS b FROM members WHERE avatar_image_id = ? AND avatar_image IS NOT NULL LIMIT 1')
+          .get(a.imageId) as { b: Uint8Array } | undefined) ??
+        (view
+          .prepare('SELECT avatar_image AS b FROM dm_participants WHERE avatar_image_id = ? AND avatar_image IS NOT NULL LIMIT 1')
+          .get(a.imageId) as { b: Uint8Array } | undefined);
+      return linha === undefined ? null : { base64: Buffer.from(linha.b).toString('base64') };
+    },
+
     /** `query.roles` (§15.6): cargos ativos em `rank` **decrescente** (§23.2 — topo primeiro). */
     roles(a: { communityId: string }) {
       ds(a.communityId);
       const linhas = view
         .prepare(
-          'SELECT id, name, color, rank, permissions, mentionable, is_founder AS isFounder, is_default AS isDefault, member_count AS memberCount ' +
+          'SELECT id, name, color, color_rgb AS colorRgb, rank, permissions, mentionable, is_founder AS isFounder, is_default AS isDefault, member_count AS memberCount ' +
             'FROM roles WHERE community_id = ? AND deleted_at IS NULL ORDER BY rank DESC',
         )
-        .all(a.communityId) as Array<{ id: string; name: string; color: number; rank: string; permissions: string; mentionable: number; isFounder: number; isDefault: number; memberCount: number }>;
+        .all(a.communityId) as Array<{ id: string; name: string; color: number; colorRgb: number | null; rank: string; permissions: string; mentionable: number; isFounder: number; isDefault: number; memberCount: number }>;
       return {
         roles: linhas.map((r) => {
           let nomes: string[] = [];
@@ -1065,6 +1107,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
             id: r.id,
             name: r.name,
             color: String(r.color),
+            ...(r.colorRgb !== null ? { colorRgb: r.colorRgb } : {}),
             rank: r.rank,
             permissions: nomes,
             mentionable: r.mentionable === 1,

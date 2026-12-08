@@ -28,6 +28,9 @@ type LadoDoCorte = {
   readonly coreKey: string | null;
   readonly displayName: string;
   readonly avatarColor: number;
+  /** §31.7.5 (emenda de 2026-12-08). Opcionais: corte gravado antes da emenda não os tem. */
+  readonly avatarRgb?: number;
+  readonly avatarImageId?: string;
   readonly blobsCoreKey: string | null;
 };
 
@@ -66,6 +69,10 @@ export function corteDoEstado(state: DmState, marcas: Readonly<Record<DmOrigin, 
       coreKey: s.coreKey?.toString('hex') ?? null,
       displayName: s.displayName,
       avatarColor: s.avatarColor,
+      // A linha de `dm_participants` sobrevive ao esquecimento com os bytes da foto: o id
+      // vai no corte para a retomada continuar apontando para eles.
+      ...(s.avatarRgb !== undefined ? { avatarRgb: s.avatarRgb } : {}),
+      ...(s.avatarImageId !== undefined ? { avatarImageId: s.avatarImageId } : {}),
       blobsCoreKey: s.blobsCoreKey?.toString('hex') ?? null,
     };
   };
@@ -93,6 +100,8 @@ export function estadoDoCorte(corte: DmCorte, id: DmIdentidadeDaConversa): DmSta
     lado.invalid = c.invalid;
     lado.displayName = c.displayName;
     lado.avatarColor = c.avatarColor;
+    if (c.avatarRgb !== undefined) lado.avatarRgb = c.avatarRgb;
+    if (c.avatarImageId !== undefined) lado.avatarImageId = c.avatarImageId;
     if (c.coreKey !== null) lado.coreKey = Buffer.from(c.coreKey, 'hex');
     if (c.blobsCoreKey !== null) lado.blobsCoreKey = Buffer.from(c.blobsCoreKey, 'hex');
     lado.tsWindow = [];
@@ -142,6 +151,8 @@ export function lerCorte(texto: string | null | undefined): DmCorte | null {
     if (!inteiro(l['lastAuthorSeq']) || !inteiro(l['lastAck']) || !inteiro(l['lastTs'])) return null;
     if (typeof l['invalid'] !== 'boolean' || typeof l['displayName'] !== 'string') return null;
     if (!inteiro(l['avatarColor'])) return null;
+    if (l['avatarRgb'] !== undefined && !inteiro(l['avatarRgb'])) return null;
+    if (l['avatarImageId'] !== undefined && !(typeof l['avatarImageId'] === 'string' && /^[0-9a-f]{64}$/.test(l['avatarImageId']))) return null;
     if (!hexOuNulo(l['coreKey']) || !hexOuNulo(l['blobsCoreKey'])) return null;
   }
   return bruto as DmCorte;

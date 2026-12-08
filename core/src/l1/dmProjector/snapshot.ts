@@ -51,6 +51,8 @@ type SideJson = {
   coreKey?: string;
   displayName: string;
   avatarColor: number;
+  avatarRgb?: number;
+  avatarImageId?: string;
   length: number;
   lastAuthorSeq: number;
   lastAck: number;
@@ -67,6 +69,8 @@ function serializeSide(s: DmSideState): SideJson {
     ...(s.coreKey !== undefined ? { coreKey: hex(s.coreKey) } : {}),
     displayName: s.displayName,
     avatarColor: s.avatarColor,
+    ...(s.avatarRgb !== undefined ? { avatarRgb: s.avatarRgb } : {}),
+    ...(s.avatarImageId !== undefined ? { avatarImageId: s.avatarImageId } : {}),
     length: s.length,
     lastAuthorSeq: s.lastAuthorSeq,
     lastAck: s.lastAck,
@@ -93,6 +97,9 @@ function deserializeSide(j: SideJson): DmSideState {
   };
   if (j.coreKey !== undefined) s.coreKey = buf(j.coreKey);
   if (j.blobsCoreKey !== undefined) s.blobsCoreKey = buf(j.blobsCoreKey);
+  // Snapshot anterior à emenda de 2026-12-08 não tem os dois campos: ausentes, como antes.
+  if (j.avatarRgb !== undefined) s.avatarRgb = j.avatarRgb;
+  if (j.avatarImageId !== undefined) s.avatarImageId = j.avatarImageId;
   return s;
 }
 

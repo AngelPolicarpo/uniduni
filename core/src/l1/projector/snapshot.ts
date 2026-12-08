@@ -81,6 +81,8 @@ export function serializeDs(s: DecisionState): Buffer {
         roleIds: [...m.roleIds].sort(),
         displayName: m.displayName,
         avatarColor: m.avatarColor,
+        avatarRgb: m.avatarRgb,
+        avatarImageId: m.avatarImageId,
         nickname: m.nickname,
         // L-5 (§6.1) — a marca é derivada do CONJUNTO ATIVO inteiro, não do registro corrente:
         // um `DS` reidratado sem ela não a recupera sozinho, porque nenhum registro futuro
@@ -103,6 +105,7 @@ export function serializeDs(s: DecisionState): Buffer {
       {
         name: r.name,
         color: r.color,
+        colorRgb: r.colorRgb,
         rank: r.rank,
         permissions: [...r.permissions].sort((a, b) => a - b),
         mentionable: r.mentionable,
@@ -136,6 +139,8 @@ type SerMember = {
   roleIds: string[];
   displayName: string;
   avatarColor: number;
+  avatarRgb?: number;
+  avatarImageId?: string;
   nickname?: string;
   /** §6.1 L-5 — ver `serializeDs`. */
   displayNameCollision?: true;
@@ -184,6 +189,9 @@ export function deserializeDs(blob: Buffer): DecisionState {
       roleIds: new Set(m.roleIds),
       displayName: m.displayName,
       avatarColor: m.avatarColor,
+      // Snapshot anterior à emenda de 2026-12-08 não tem os dois campos: ausentes, como antes.
+      ...(m.avatarRgb !== undefined ? { avatarRgb: m.avatarRgb } : {}),
+      ...(m.avatarImageId !== undefined ? { avatarImageId: m.avatarImageId } : {}),
       ...(m.nickname !== undefined ? { nickname: m.nickname } : {}),
       ...(m.displayNameCollision === true ? { displayNameCollision: true as const } : {}),
       ...(m.blobsCoreKey !== undefined ? { blobsCoreKey: buf(m.blobsCoreKey) } : {}),

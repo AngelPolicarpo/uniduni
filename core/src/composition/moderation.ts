@@ -18,7 +18,7 @@
 // `E_HIERARCHY`/`E_FOUNDER_IMMUNE`/`E_HOST_IMMUNE`/`E_SELF_TARGET` é ele (§8.7).
 
 import { entityId } from '../l1/idgen/index.ts';
-import { checkNickname, checkRoleName, isRoleColor } from '../l1/fold/index.ts';
+import { checkNickname, checkRoleName, isColorRgb, isRoleColor } from '../l1/fold/index.ts';
 import { PERMISSIONS, permissionNumber, type Permission } from '../l1/permissions/index.ts';
 import type { OpenCommunity } from './boot.ts';
 import type { InviteSurfaceDeps } from './community.ts';
@@ -77,7 +77,7 @@ async function submeter(
 
 export async function roleCreate(
   deps: ModerationDeps,
-  a: { communityId: string; name: string; color: number; permissions: readonly string[]; mentionable: boolean; afterRoleId?: string },
+  a: { communityId: string; name: string; color: number; colorRgb?: number; permissions: readonly string[]; mentionable: boolean; afterRoleId?: string },
 ): Promise<{ ok: true; roleId: string; seq: number; rank?: string } | StructureError> {
   const aberta = abrir(deps, a.communityId, 'manage_roles');
   if (ehErro(aberta)) return aberta;
@@ -85,12 +85,15 @@ export async function roleCreate(
   const nome = checkRoleName(a.name);
   if (!nome.ok) return { ok: false, code: 'E_VALIDATION', ...(nome.field !== undefined ? { field: nome.field } : {}) };
   if (!Number.isInteger(a.color) || !isRoleColor(a.color)) return { ok: false, code: 'E_VALIDATION', field: 'color' };
+  if (a.colorRgb !== undefined && !isColorRgb(a.colorRgb)) return { ok: false, code: 'E_VALIDATION', field: 'colorRgb' };
   const perms = permissoesParaNumeros(a.permissions);
   if (!perms.ok) return { ok: false, code: 'E_VALIDATION', field: perms.field };
 
   const payload: Record<string, unknown> = {
     name: a.name,
     color: a.color,
+    // §6.4.2 (emenda de 2026-12-08) — extensão: vai no fim do layout, ao lado do `u8`.
+    ...(a.colorRgb !== undefined ? { colorRgb: a.colorRgb } : {}),
     permissions: perms.numeros,
     mentionable: a.mentionable,
     ...dicasDeRank(cargosAtivos(c), a.afterRoleId),
@@ -107,7 +110,7 @@ export async function roleCreate(
 
 export async function roleUpdate(
   deps: ModerationDeps,
-  a: { communityId: string; roleId: string; name?: string; color?: number; permissions?: readonly string[]; mentionable?: boolean },
+  a: { communityId: string; roleId: string; name?: string; color?: number; colorRgb?: number; permissions?: readonly string[]; mentionable?: boolean },
 ): Promise<{ ok: true; seq: number } | StructureError> {
   const aberta = abrir(deps, a.communityId, 'manage_roles');
   if (ehErro(aberta)) return aberta;
@@ -119,6 +122,10 @@ export async function roleUpdate(
     if (!n.ok) return { ok: false, code: 'E_VALIDATION', ...(n.field !== undefined ? { field: n.field } : {}) };
   }
   if (a.color !== undefined && (!Number.isInteger(a.color) || !isRoleColor(a.color))) return { ok: false, code: 'E_VALIDATION', field: 'color' };
+  // A cor livre só viaja com a curada (§6.4.2): sem ela, o fio não tem como levá-la.
+  if (a.colorRgb !== undefined && (!isColorRgb(a.colorRgb) || a.color === undefined)) {
+    return { ok: false, code: 'E_VALIDATION', field: 'colorRgb' };
+  }
   let permissoes: number[] | undefined;
   if (a.permissions !== undefined) {
     const perms = permissoesParaNumeros(a.permissions);
@@ -128,6 +135,7 @@ export async function roleUpdate(
   const payload: Record<string, unknown> = { roleId: a.roleId };
   if (a.name !== undefined) payload['name'] = a.name;
   if (a.color !== undefined) payload['color'] = a.color;
+  if (a.colorRgb !== undefined) payload['colorRgb'] = a.colorRgb;
   if (permissoes !== undefined) payload['permissions'] = permissoes;
   if (a.mentionable !== undefined) payload['mentionable'] = a.mentionable;
   // E_FOUNDER_IMMUTABLE / E_BASE_ROLE_RESTRICTED / E_PERMISSION_ESCALATION são do `fold`.

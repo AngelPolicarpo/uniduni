@@ -25,7 +25,7 @@ import {
   SPEECH_MODE,
   type DecisionState,
 } from '../l1/fold/index.ts';
-import { KINDS, OP_VERSION } from '../l1/opCodec/index.ts';
+import { KINDS, OP_VERSION, avatarImageId } from '../l1/opCodec/index.ts';
 import { girarSaidas, seladoPorOutraVersao } from './saidaPendente.ts';
 import { MANIFEST_SCHEMA_VERSION } from '../l0/manifest/index.ts';
 import { VIEW_SCHEMA_VERSION } from '../l0/view/index.ts';
@@ -97,6 +97,7 @@ import {
 } from '../l3/ipcRenderer/media.ts';
 import type { CommunityTransport } from './transport.ts';
 import { criarDmRuntime, type DmRuntime } from './dmRuntime.ts';
+import type { DmPayloadOf } from '../l1/dmCodec/index.ts';
 import { criarDmCall } from './dmCall.ts';
 import { RpcClient } from '../l3/rpcClient/index.ts';
 import { RpcServer, type RpcTransportPort } from '../l3/rpcServer/index.ts';
@@ -160,7 +161,7 @@ import { executeWipe } from './wipe.ts';
 import { escopoDeConfirmacao } from '../l3/ipcMain/index.ts';
 import { NdjsonLogger, MetricsRegistry, serieId, type LoggerPort } from './logger.ts';
 import { VigiaDeEspaco, type EstadoDoEspaco, type VigiaDeEspacoDeps } from './espacoEmDisco.ts';
-import { isAvatarColor, checkDisplayName } from '../l1/fold/index.ts';
+import { isAvatarColor, isAvatarImage, isColorRgb, checkDisplayName } from '../l1/fold/index.ts';
 import type { DiagnosticsMetricsPort, MetricsSnapshot } from '../l2/diagnostics/index.ts';
 import {
   categoryCreate,
@@ -2622,6 +2623,54 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   }
 
   /**
+   * §6.4.2 (emenda de 2026-12-08) — a aparência local como vai no `identity.update` e no
+   * `dm.profile`. **A extensão nunca viaja sozinha:** o `u8` curado vai sempre, e é o que um
+   * binário anterior desenha; a cor livre vai ao lado dele, ou o `u8` sozinho a limparia.
+   * A foto só vai quando pedida — 16 KiB por comunidade a cada troca de cor seria log à toa.
+   */
+  function payloadDeAparencia(comFoto: boolean): { avatarColor: number; avatarRgb?: number; avatarImage?: Buffer } | null {
+    const rec = servicoIdentidade?.manager.record ?? null;
+    if (rec === null) return null;
+    return {
+      avatarColor: rec.avatarColor,
+      ...(rec.avatarRgb !== undefined ? { avatarRgb: rec.avatarRgb } : {}),
+      ...(comFoto && rec.avatarImage !== undefined && isAvatarImage(rec.avatarImage) ? { avatarImage: rec.avatarImage } : {}),
+    };
+  }
+
+  /** A identidade tem algo que `member.join`/`dm.hello` não carregam (cor livre ou foto)? */
+  function temAparenciaEstendida(): boolean {
+    const rec = servicoIdentidade?.manager.record ?? null;
+    return rec !== null && (rec.avatarRgb !== undefined || rec.avatarImage !== undefined);
+  }
+
+  /**
+   * `member.join` não carrega cor livre nem foto (R-9/R-27 ficam intactos): logo depois de
+   * entrar ou criar, a aparência estendida vai num `identity.update` na fila da comunidade.
+   */
+  function aparenciaNaComunidade(communityId: string): void {
+    if (!temAparenciaEstendida()) return;
+    const payload = payloadDeAparencia(true);
+    if (payload === null) return;
+    const r = client.submitQueued(communityId, { kindName: IDENTITY_UPDATE_KIND, payload });
+    if (!r.ok) logger.warn('perfil', 'aparência não enfileirada', { communityId, code: r.code });
+  }
+
+  /** A conversa direta viva, quando montada (`montarDm`). */
+  let dmVivo: DmRuntime | null = null;
+
+  /** O mesmo de `aparenciaNaComunidade` para a conversa direta: `dm.hello` também não leva. */
+  async function aparenciaNaConversa(conversationId: string, comFoto = true): Promise<void> {
+    const payload = payloadDeAparencia(comFoto);
+    if (dmVivo === null || payload === null) return;
+    try {
+      await dmVivo.escrever(conversationId, 'dm.profile', payload);
+    } catch (e) {
+      logger.warn('perfil', 'aparência não escrita na conversa', { code: (e as { code?: string }).code ?? 'E_INTERNAL' });
+    }
+  }
+
+  /**
    * §3.3 — a identidade chegou num núcleo que esperava por ela: awaiting-identity → ready,
    * a ponte de escrita liga (§19.3) e o evento de §15.5 avisa. Mesmo passo para `create`
    * e para `import`.
@@ -3186,8 +3235,20 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       }
     });
     const superficieDm: DmSurfaceDeps = {
-      open: (peerKey) => dmRuntime.dm.abrir(peerKey),
-      accept: (id) => dmRuntime.dm.aceitar(id),
+      // §6.4.2 (emenda de 2026-12-08) — o `dm.hello` leva só nome e cor curada: a cor livre
+      // e a foto vão num `dm.profile` logo depois que o meu core existe.
+      open: async (peerKey) => {
+        const r = await dmRuntime.dm.abrir(peerKey);
+        if (r.ok && (r.state === 'accepted' || r.state === 'pending-out') && temAparenciaEstendida()) {
+          void aparenciaNaConversa(r.conversationId);
+        }
+        return r;
+      },
+      accept: async (id) => {
+        const r = await dmRuntime.dm.aceitar(id);
+        if (r.ok && temAparenciaEstendida()) void aparenciaNaConversa(id);
+        return r;
+      },
       // §31.15 — bloquear e esquecer **encerram a chamada**. Quem garante a ordem é
       // `registerDmCommands`, e não esta montagem: a regra não pode depender de cada raiz de
       // composição se lembrar dela (ver o comentário de `dm.block` em `dmCommands.ts`).
@@ -3229,6 +3290,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       callSignal: (a) => dmCall.signal(a.conversationId, a),
       queries: dmRuntime.queries,
     };
+    dmVivo = dmRuntime;
     registerDmCommands(ipc, superficieDm);
   };
 
@@ -3279,6 +3341,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
                 displayName: rec.displayName,
                 handle: rec.handle,
                 avatarColor: rec.avatarColor,
+                // §6.4.2 (emenda de 2026-12-08). A foto não vem aqui, só o id: os bytes são
+                // de `query.avatarImage`, como os de qualquer outra pessoa.
+                ...(rec.avatarRgb !== undefined ? { avatarRgb: rec.avatarRgb } : {}),
+                ...(rec.avatarImage !== undefined ? { avatarImageId: avatarImageId(rec.avatarImage) } : {}),
                 presence: rec.presence,
                 createdAt: rec.createdAt,
               };
@@ -3292,7 +3358,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
               return r;
             },
             update: async (a) => {
-              if (a.displayName === undefined && a.avatarColor === undefined) {
+              if (
+                a.displayName === undefined &&
+                a.avatarColor === undefined &&
+                a.avatarRgb === undefined &&
+                a.avatarImage === undefined
+              ) {
                 return { ok: false as const, code: 'E_VALIDATION', field: 'displayName' };
               }
               if (a.displayName !== undefined) {
@@ -3303,18 +3374,42 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
               if (a.avatarColor !== undefined && (typeof a.avatarColor !== 'number' || !isAvatarColor(a.avatarColor))) {
                 return { ok: false as const, code: 'E_VALIDATION', field: 'avatarColor' };
               }
-              servicoIdentidade.manager.updateProfile(
-                typeof a.displayName === 'string' ? a.displayName : undefined,
-                typeof a.avatarColor === 'number' ? a.avatarColor : undefined,
-              );
+              // §6.4.2 (emenda de 2026-12-08) — a cor livre chega com a curada mais próxima, que
+              // quem escolhe calcula: o núcleo não tem os hex do tema. Mexer na cor livre sem a
+              // curada não é pedido que o fio saiba levar.
+              if (a.avatarRgb !== undefined && a.avatarRgb !== null && !isColorRgb(a.avatarRgb)) {
+                return { ok: false as const, code: 'E_VALIDATION', field: 'avatarRgb' };
+              }
+              if (a.avatarRgb !== undefined && a.avatarColor === undefined) {
+                return { ok: false as const, code: 'E_VALIDATION', field: 'avatarColor' };
+              }
+              // A foto chega em base64 (a IPC-R é JSON) e sai do formato fechado de §8.6.
+              let foto: Buffer | null | undefined;
+              if (a.avatarImage === null || a.avatarImage === '') foto = null;
+              else if (a.avatarImage !== undefined) {
+                if (typeof a.avatarImage !== 'string') return { ok: false as const, code: 'E_VALIDATION', field: 'avatarImage' };
+                const bytes = Buffer.from(a.avatarImage, 'base64');
+                if (!isAvatarImage(bytes)) return { ok: false as const, code: 'E_VALIDATION', field: 'avatarImage' };
+                foto = bytes;
+              }
+              servicoIdentidade.manager.updateProfile({
+                ...(typeof a.displayName === 'string' ? { displayName: a.displayName } : {}),
+                ...(typeof a.avatarColor === 'number' ? { avatarColor: a.avatarColor } : {}),
+                ...(a.avatarRgb === null || typeof a.avatarRgb === 'number' ? { avatarRgb: a.avatarRgb as number | null } : {}),
+                ...(foto !== undefined ? { avatarImage: foto } : {}),
+              });
               avisarIdentidade();
+              const aparenciaMudou = a.avatarColor !== undefined || foto !== undefined;
               // §15.4 — **A**, uma op POR comunidade participada. Falha síncrona em qualquer
               // delas recusa a chamada inteira; o que entrou antes continua na fila (a op é
               // idempotente no fold — reenviar não duplica efeito).
               const queued: Array<{ communityId: string; opId: string }> = [];
+              const aparencia = aparenciaMudou ? payloadDeAparencia(false) : null;
               const payload: Record<string, unknown> = {
                 ...(typeof a.displayName === 'string' ? { displayName: a.displayName } : {}),
-                ...(typeof a.avatarColor === 'number' ? { avatarColor: a.avatarColor } : {}),
+                ...(aparencia ?? {}),
+                // Vazia remove a foto (§6.4.2): o `fold` lê `avatarImage` de zero bytes assim.
+                ...(foto !== undefined ? { avatarImage: foto ?? Buffer.alloc(0) } : {}),
               };
               for (const cid of abertas.keys()) {
                 // Quem saiu não manda mais o perfil para lá; e a comunidade em que esta réplica
@@ -3324,6 +3419,23 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
                 const r = client.submitQueued(cid, { kindName: IDENTITY_UPDATE_KIND, payload });
                 if (!r.ok) return { ok: false as const, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
                 queued.push({ communityId: cid, opId: r.opId });
+              }
+              // §31.16.1 (emenda de 2026-12-08) — a aparência vale também nas conversas diretas.
+              // O NOME continua por conversa (`dm.setProfile`), e não vai daqui. Falha numa
+              // conversa não desfaz a troca: o registro é só do meu core, e a próxima troca leva
+              // o perfil inteiro de novo.
+              if (aparenciaMudou && dmVivo !== null) {
+                const dmPayload: DmPayloadOf<'dm.profile'> = {
+                  ...(aparencia ?? {}),
+                  ...(foto !== undefined ? { avatarImage: foto ?? Buffer.alloc(0) } : {}),
+                };
+                const conversas = dmVivo.dm
+                  .listar()
+                  .filter((c) => c.state === 'accepted' || c.state === 'pending-out')
+                  .map((c) => c.conversation_id);
+                await Promise.allSettled(
+                  conversas.map((id) => dmVivo!.escrever(id, 'dm.profile', dmPayload)),
+                );
               }
               return { ok: true as const, queued };
             },
@@ -3415,8 +3527,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // fica "saindo" (fora do recorte de escrita) e o giro de `outbox.flush` a encerra quando
       // a réplica vê a própria saída projetada.
       leave: (cid) => leave(cid),
-      create: async (input: CreateCommunityInput) =>
-        await createCommunity({ ...depsAdmissao, coresDir, classificarFalha }, input),
+      create: async (input: CreateCommunityInput) => {
+        const r = await createCommunity({ ...depsAdmissao, coresDir, classificarFalha }, input);
+        // §6.4.2 (emenda de 2026-12-08) — a gênese (R-27) leva só nome e cor curada.
+        if (r.ok) aparenciaNaComunidade(r.communityId);
+        return r;
+      },
       // §15.4 "Comunidade" — as três superfícies que faltavam: ativação (residência de
       // §8.1, escolha local), encerramento (⏱ main-confirmed, draining de §18.7) e
       // esquecimento (main-confirmed, réplica left/removed antes do retain_until).
@@ -3458,12 +3574,16 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       },
       revoke: async (args) => await inviteRevoke(depsAdmissao, { communityId: args.communityId, invitePublicKeyHex: args.invitePublicKey }),
       resolve: async ({ codeOrLink }) => await admissao.resolve({ codeOrLink }),
-      redeem: async ({ codeOrLink, displayName, avatarColor }) =>
-        await admissao.redeem({
+      redeem: async ({ codeOrLink, displayName, avatarColor }) => {
+        const r = await admissao.redeem({
           codeOrLink,
           ...(displayName !== undefined ? { displayName } : {}),
           ...(avatarColor !== undefined ? { avatarColor } : {}),
-        }),
+        });
+        // §6.4.2 (emenda de 2026-12-08) — `member.join` não carrega cor livre nem foto (R-9).
+        if (r.ok) aparenciaNaComunidade(r.communityId);
+        return r;
+      },
     },
     // §15.4 estrutura — as sete ops ⏱ de canal/categoria/comunidade sobre a mesma ponte de
     // submissão dos convites; a permissão é conferida no DS e revalidada pelo `fold`.
@@ -3503,6 +3623,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       clockSkewOf: (cid) => runtime.get(cid)?.host?.admission.clockSkewMs ?? null,
       stateFor,
       selfKeyHex,
+      minhaFoto: () => servicoIdentidade?.manager.record?.avatarImage ?? null,
       now,
       replicationOf: (cid) => client.getState(cid) ?? { state: 'catching-up', lag: 0 },
       blobs,

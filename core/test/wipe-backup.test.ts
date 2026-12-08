@@ -180,6 +180,37 @@ describe('§56.4 backup e restauração — export → import ponta a ponta (§5
   });
 });
 
+describe('§5.5 (emenda de 2026-12-08) — o backup leva a cor livre e a foto', () => {
+  it('export com aparência restaura igual; o blob continua sendo JSON opcional', async () => {
+    const a = await rig('backup-aparencia-a');
+    let b: Awaited<ReturnType<typeof rig>> | null = null;
+    try {
+      const foto = Buffer.alloc(60, 4);
+      foto.write('RIFF', 0, 'latin1');
+      foto.writeUInt32LE(52, 4);
+      foto.write('WEBP', 8, 'latin1');
+      const upd = await a.io.request('identity.update', { avatarColor: 6, avatarRgb: 0x20_40_60, avatarImage: foto.toString('base64') });
+      assert.ok(upd.ok, JSON.stringify(upd));
+      const exp = await a.io.request('identity.export', { passphrase: 'frase secreta 123' });
+      assert.ok(exp.ok, JSON.stringify(exp));
+
+      b = await rig('backup-aparencia-b', { semIdentidade: true });
+      b.estado.bundles.push(a.estado.bundles[0]!);
+      const imp = await b.io.request('identity.import', { passphrase: 'frase secreta 123' });
+      assert.ok(imp.ok, JSON.stringify(imp));
+      assert.equal(b.manager.record?.avatarColor, 6);
+      assert.equal(b.manager.record?.avatarRgb, 0x20_40_60);
+      assert.deepEqual(b.manager.record?.avatarImage, foto);
+      const eu = (await b.io.request('query.identity', {})).data as Record<string, unknown>;
+      assert.equal(eu['avatarRgb'], 0x20_40_60);
+      assert.match(String(eu['avatarImageId']), /^[0-9a-f]{64}$/);
+    } finally {
+      await a.fechar();
+      if (b !== null) await b.fechar();
+    }
+  });
+});
+
 describe('§56.5 máquina de wipe — executar, falhar e retomar (§18.6)', () => {
   it('execução inteira apaga bancos, cores, sentinela e libera o LOCK por último', async () => {
     const dir = tempDir('wipe-full');

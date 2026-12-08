@@ -28,6 +28,7 @@ export {
   DM_KINDS,
   DM_KIND_NAMES,
   DM_OWN_ONLY,
+  DM_PAYLOAD_EXTENSIONS,
   DM_PAYLOAD_LAYOUT,
   dmKindName,
   dmKindNumber,
@@ -53,6 +54,11 @@ function blake2b(outLen: number, domain: string, ...parts: Uint8Array[]): Buffer
   const out = Buffer.allocUnsafe(outLen);
   sodium.crypto_generichash_batch(out, [Buffer.from(domain, 'utf8'), ...parts]);
   return out;
+}
+
+/** `avatarImageId` do `opCodec`, a mesma conta — §6.4.2, emenda de 2026-12-08. */
+export function dmAvatarImageId(bytes: Uint8Array): string {
+  return blake2b(32, 'avatar-image/1', bytes).toString('hex');
 }
 
 const SIG_LEN = sodium.crypto_sign_BYTES;

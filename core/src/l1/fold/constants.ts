@@ -174,6 +174,38 @@ export function isAvatarColor(n: number): boolean {
   return Number.isInteger(n) && n >= 0 && n <= AVATAR_COLOR_MAX;
 }
 
+/**
+ * §6.4.2 (emenda de 2026-12-08) — a cor livre: `0x00RRGGBB` num `u32`, campo de **extensão**
+ * (§7.2 regra 1) de `identity.update` (`avatarRgb`) e `role.create`/`role.update`
+ * (`colorRgb`). Ela nunca substitui o `u8` curado, que continua obrigatório ao lado dela e é o
+ * que um binário anterior desenha.
+ *
+ * Fora da faixa o campo é **ignorado**, não recusado: §7.2 regra 1(c) proíbe o `fold` de
+ * recusar por campo de extensão, porque o binário anterior aplicaria o mesmo registro.
+ */
+export const COLOR_RGB_MAX = 0xff_ff_ff;
+
+export function isColorRgb(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= COLOR_RGB_MAX;
+}
+
+/**
+ * §6.4.2/§8.6 (emenda de 2026-12-08) — a foto de perfil viaja **dentro** do `identity.update`
+ * (`avatarImage`, extensão), e por isso tem teto de protocolo: 16 KiB, metade de
+ * `MAX_ENVELOPE_BYTES`. Formato fechado: WebP. Vazio remove a foto.
+ */
+export const AVATAR_IMAGE_MAX_BYTES = 16_384;
+
+/** `RIFF····WEBP` — o cabeçalho de contêiner de todo WebP. */
+export function isAvatarImage(b: Uint8Array): boolean {
+  return (
+    b.length >= 12 &&
+    b.length <= AVATAR_IMAGE_MAX_BYTES &&
+    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+    b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  );
+}
+
 // ─── Gênese (R-27) ──────────────────────────────────────────────────────────────────────
 
 /** R-27: os registros de `seq` 0 a 5 formam a gênese. */

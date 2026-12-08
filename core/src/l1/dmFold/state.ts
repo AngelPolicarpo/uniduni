@@ -54,6 +54,13 @@ export type DmSideState = {
   coreKey?: Buffer;
   displayName: string;
   avatarColor: number;
+  /** §31.7.5 (emenda de 2026-12-08) — cor livre `0x00RRGGBB`; ausente, vale `avatarColor`. */
+  avatarRgb?: number;
+  /**
+   * O id da foto (`dmAvatarImageId`). Os bytes vão só para `dm_participants.avatar_image`;
+   * o snapshot e o corte não carregam 16 KiB por lado.
+   */
+  avatarImageId?: string;
   /** Registros **interpretados** daquele lado, em qualquer desfecho (§31.7.3, estágio final). */
   length: number;
   lastAuthorSeq: number;

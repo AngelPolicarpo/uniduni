@@ -132,6 +132,10 @@ export type IdentityRecord = {
   readonly handle: string;
   readonly displayName: string;
   readonly avatarColor: number;
+  /** §6.4.2 (emenda de 2026-12-08) — cor livre `0x00RRGGBB`; ausente, vale `avatarColor`. */
+  readonly avatarRgb?: number;
+  /** A foto de perfil (WebP), como vai no `identity.update`/`dm.profile`. */
+  readonly avatarImage?: Buffer;
   readonly createdAt: number;
   readonly presence: string;
 };
@@ -139,8 +143,19 @@ export type IdentityRecord = {
 type IdentityMeta = {
   displayName: string;
   avatarColor: number;
+  avatarRgb?: number;
+  /** Base64: a meta é JSON (manifest `identity_meta` ou `identity.meta.json`). */
+  avatarImage?: string;
   createdAt: number;
   presence: string;
+};
+
+/** O que `updateProfile` aceita. `null` remove; ausente não muda. */
+export type ProfilePatch = {
+  readonly displayName?: string;
+  readonly avatarColor?: number;
+  readonly avatarRgb?: number | null;
+  readonly avatarImage?: Buffer | null;
 };
 
 export type ExportCommunity = {
@@ -206,6 +221,8 @@ export class IdentityManager {
       handle: computeHandle(this.#publicKey),
       displayName: this.#meta.displayName,
       avatarColor: this.#meta.avatarColor,
+      ...(this.#meta.avatarRgb !== undefined ? { avatarRgb: this.#meta.avatarRgb } : {}),
+      ...(this.#meta.avatarImage !== undefined ? { avatarImage: Buffer.from(this.#meta.avatarImage, 'base64') } : {}),
       createdAt: this.#meta.createdAt,
       presence: this.#meta.presence,
     };
@@ -226,13 +243,24 @@ export class IdentityManager {
     return { publicKey: Buffer.from(this.#publicKey), secretKey: Buffer.from(this.#secretKey) };
   }
 
-  updateProfile(displayName?: string, avatarColor?: number): void {
+  /**
+   * Perfil local. A regra da cor é a do `fold` (§6.4.2, emenda de 2026-12-08): a cor livre só
+   * existe ao lado de uma cor curada, e escolher uma cor curada sem cor livre a limpa. Quem
+   * valida faixa e formato é a composição; isto aqui só guarda.
+   */
+  updateProfile(p: ProfilePatch): void {
     if (this.#meta === null) throw new Error('Identidade não carregada');
-    this.#meta = {
+    const proximo: IdentityMeta = {
       ...this.#meta,
-      displayName: displayName ?? this.#meta.displayName,
-      avatarColor: avatarColor ?? this.#meta.avatarColor,
+      displayName: p.displayName ?? this.#meta.displayName,
+      avatarColor: p.avatarColor ?? this.#meta.avatarColor,
     };
+    if (p.avatarColor !== undefined && (p.avatarRgb === undefined || p.avatarRgb === null)) delete proximo.avatarRgb;
+    if (p.avatarRgb === null) delete proximo.avatarRgb;
+    else if (p.avatarRgb !== undefined) proximo.avatarRgb = p.avatarRgb;
+    if (p.avatarImage === null || p.avatarImage?.length === 0) delete proximo.avatarImage;
+    else if (p.avatarImage !== undefined) proximo.avatarImage = p.avatarImage.toString('base64');
+    this.#meta = proximo;
     this.#saveMeta();
   }
 
@@ -483,6 +511,10 @@ export class IdentityManager {
       identitySeed: this.#identitySeed,
       displayName: this.#meta.displayName,
       avatarColor: this.#meta.avatarColor,
+      // §5.5 (emenda de 2026-12-08) — opcionais: um backup anterior não os tem, e o import
+      // continua aceitando os dois formatos.
+      ...(this.#meta.avatarRgb !== undefined ? { avatarRgb: this.#meta.avatarRgb } : {}),
+      ...(this.#meta.avatarImage !== undefined ? { avatarImage: this.#meta.avatarImage } : {}),
       communities: communities.map((c) => ({
         communityId: c.communityId,
         coreKey: c.coreKey.toString('hex'),
@@ -528,6 +560,8 @@ export class IdentityManager {
     identitySeed: Buffer;
     displayName?: string;
     avatarColor?: number;
+    avatarRgb?: number;
+    avatarImage?: Buffer;
     communities: Array<{ communityId: string; coreKey: Buffer; blobsKey: Buffer; communitySeed?: Buffer }>;
   } {
     const domainPrefix = Buffer.from('identity-export/1\0', 'utf8');
@@ -561,6 +595,8 @@ export class IdentityManager {
         identitySeed?: string;
         displayName?: string;
         avatarColor?: number;
+        avatarRgb?: unknown;
+        avatarImage?: unknown;
         communities?: Array<{ communityId?: string; coreKey?: string; blobsKey?: string; communitySeed?: string }>;
       };
       try {
@@ -595,6 +631,14 @@ export class IdentityManager {
         identitySeed: Buffer.from(parsed.identitySeed, 'hex'),
         ...(parsed.displayName !== undefined ? { displayName: parsed.displayName } : {}),
         ...(parsed.avatarColor !== undefined ? { avatarColor: parsed.avatarColor } : {}),
+        // Fora da forma, o campo é descartado: a aparência é opcional, e um backup com ela
+        // estragada ainda restaura a identidade.
+        ...(typeof parsed.avatarRgb === 'number' && Number.isInteger(parsed.avatarRgb) && parsed.avatarRgb >= 0 && parsed.avatarRgb <= 0xff_ff_ff
+          ? { avatarRgb: parsed.avatarRgb }
+          : {}),
+        ...(typeof parsed.avatarImage === 'string' && parsed.avatarImage.length > 0
+          ? { avatarImage: Buffer.from(parsed.avatarImage, 'base64') }
+          : {}),
         communities,
       };
     } finally {
@@ -647,12 +691,20 @@ export class IdentityManager {
       }
     }
     try {
-      const record = await this.create(
+      const criado = await this.create(
         decoded.displayName ?? 'Membro',
         decoded.avatarColor ?? 0,
         decoded.identitySeed,
         dataKeyOverride,
       );
+      let record = criado;
+      if (decoded.avatarRgb !== undefined || decoded.avatarImage !== undefined) {
+        this.updateProfile({
+          ...(decoded.avatarRgb !== undefined ? { avatarRgb: decoded.avatarRgb } : {}),
+          ...(decoded.avatarImage !== undefined ? { avatarImage: decoded.avatarImage } : {}),
+        });
+        record = this.record ?? criado;
+      }
       return { record, communities: decoded.communities };
     } finally {
       sodium.sodium_memzero(decoded.identitySeed);

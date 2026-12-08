@@ -90,6 +90,16 @@ export type Member = {
   roleIds: Set<Id>;
   displayName: string;
   avatarColor: number;
+  /**
+   * §6.4.2 (emenda de 2026-12-08) — a cor livre `0x00RRGGBB`, quando há. Ausente, vale o
+   * `avatarColor` curado. `member.join` zera (o perfil recomeça a cada entrada).
+   */
+  avatarRgb?: number;
+  /**
+   * O id da foto (`avatarImageId`, hex). Os bytes **não** ficam aqui: vão só para
+   * `members.avatar_image` na `view.db`, e o snapshot de §10.6 não carrega 16 KiB por membro.
+   */
+  avatarImageId?: string;
   nickname?: string;
   /**
    * §6.1 L-5 — o `fold` marca todo membro ATIVO cujo `displayName` normalizado (NFKC +
@@ -123,6 +133,8 @@ export type Member = {
 export type Role = {
   name: string;
   color: number;
+  /** §6.4.2 (emenda de 2026-12-08) — cor livre do cargo; ausente, vale `color`. */
+  colorRgb?: number;
   rank: string;
   permissions: Set<number>;
   mentionable: boolean;

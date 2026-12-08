@@ -10,6 +10,7 @@
 import { entityId, type EntityType } from '../idgen/index.ts';
 import {
   KINDS,
+  avatarImageId,
   blake2b256,
   relayPossessionSigningHash,
   sequenceScopeKey,
@@ -52,6 +53,8 @@ import {
   TIMEOUT_MAX_MS,
   TIMEOUT_MIN_MS,
   isAvatarColor,
+  isAvatarImage,
+  isColorRgb,
   isRoleColor,
   isSpeechMode,
   isValidChannelType,
@@ -1334,9 +1337,12 @@ const roleCreate: Handler<'role.create'> = (ctx, p) => {
   const id = newId(ctx, 'role');
   if (ctx.draft.state.roles.has(id)) return rj('E_ID_COLLISION');
   const numeros = new Set(p.permissions);
+  // §6.4.2 (emenda de 2026-12-08) — extensão: fora da faixa é ignorada, nunca recusada.
+  const colorRgb = isColorRgb(p.colorRgb) ? p.colorRgb : undefined;
   const role: Role = {
     name: name.value,
     color: p.color,
+    ...(colorRgb !== undefined ? { colorRgb } : {}),
     rank,
     permissions: numeros,
     mentionable: p.mentionable,
@@ -1352,6 +1358,7 @@ const roleCreate: Handler<'role.create'> = (ctx, p) => {
       id,
       name: role.name,
       color: role.color,
+      color_rgb: colorRgb ?? null,
       rank,
       permissions: jsonPerms(numeros),
       mentionable: role.mentionable ? 1 : 0,
@@ -1414,6 +1421,13 @@ const roleUpdate: Handler<'role.update'> = (ctx, p) => {
   if (p.color !== undefined) {
     r.color = p.color;
     fields['color'] = p.color;
+    // §6.4.2 (emenda de 2026-12-08) — a cor livre só vale ao lado do `u8` curado, e o `u8`
+    // sem ela a LIMPA: é o que acontece quando alguém num binário anterior escolhe uma cor
+    // curada, e a cor livre antiga não pode continuar ganhando dela. Extensão fora da faixa
+    // é ignorada como ausente.
+    if (isColorRgb(p.colorRgb)) r.colorRgb = p.colorRgb;
+    else delete r.colorRgb;
+    fields['color_rgb'] = r.colorRgb ?? null;
   }
   if (p.mentionable !== undefined) {
     r.mentionable = p.mentionable;
@@ -1647,6 +1661,11 @@ const memberJoin: Handler<'member.join'> = (ctx, p) => {
       identity_key: ctx.op.author,
       display_name: membro.displayName,
       avatar_color: membro.avatarColor,
+      // §6.4.2 (emenda de 2026-12-08) — a aparência recomeça a cada entrada: o upsert
+      // atualiza só as colunas que traz, e sem estas uma foto de antes da saída voltaria.
+      avatar_rgb: null,
+      avatar_image_id: null,
+      avatar_image: null,
       nickname: null,
       blobs_core_key: p.blobsCoreKey,
       joined_at: membro.joinedAt,
@@ -1738,6 +1757,24 @@ const identityUpdate: Handler<'identity.update'> = (ctx, p) => {
   if (p.avatarColor !== undefined) {
     m.avatarColor = p.avatarColor;
     fields['avatar_color'] = p.avatarColor;
+    // §6.4.2 (emenda de 2026-12-08) — a cor livre só vale ao lado do `u8` curado, e o `u8`
+    // sem ela a limpa (quem escolhe cor curada num binário anterior volta a ser visto nela).
+    // Fora da faixa, a extensão é ignorada como ausente (§7.2 regra 1(c)).
+    if (isColorRgb(p.avatarRgb)) m.avatarRgb = p.avatarRgb;
+    else delete m.avatarRgb;
+    fields['avatar_rgb'] = m.avatarRgb ?? null;
+  }
+  // A foto: ausente não muda; vazia remove; WebP dentro do teto define; o resto é ignorado.
+  if (p.avatarImage !== undefined) {
+    if (p.avatarImage.length === 0) {
+      delete m.avatarImageId;
+      fields['avatar_image_id'] = null;
+      fields['avatar_image'] = null;
+    } else if (isAvatarImage(p.avatarImage)) {
+      m.avatarImageId = avatarImageId(p.avatarImage);
+      fields['avatar_image_id'] = m.avatarImageId;
+      fields['avatar_image'] = Buffer.from(p.avatarImage);
+    }
   }
   ctx.effects.push({ t: 'patch', table: 'members', key: [ctx.op.author], fields });
   ctx.effects.push({
@@ -1810,6 +1847,9 @@ function banSemMembresia(
       identity_key: targetKey,
       display_name: membro.displayName,
       avatar_color: membro.avatarColor,
+      avatar_rgb: null,
+      avatar_image_id: null,
+      avatar_image: null,
       nickname: null,
       blobs_core_key: null,
       joined_at: membro.joinedAt,

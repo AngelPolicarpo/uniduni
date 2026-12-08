@@ -542,6 +542,45 @@ describe('§31.16.3 — as cinco queries e o cursor por `(ordSum, authorKey, id)
     await b.close();
   });
 
+  it('§6.4.2 (emenda de 2026-12-08) — a cor livre e a foto do par chegam pelo `dm.profile`', async () => {
+    const a = await no('alice');
+    const b = await no('bob');
+    const id = idEntre(a, b);
+    ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+    a.dm.transport.refresh();
+    b.dm.transport.refresh();
+    await conectar(a, b);
+    await ate(() => b.manifest.getDmConversation(id) !== null, 'o pedido não chegou');
+    ok(await b.request('dm.accept', { conversationId: id }));
+    b.dm.transport.refresh();
+    await conectar(a, b);
+    await ate(() => a.manifest.getDmConversation(id)?.peer_core_key !== null, '`alice` não vinculou o core');
+
+    const foto = Buffer.alloc(80, 9);
+    foto.write('RIFF', 0, 'latin1');
+    foto.writeUInt32LE(72, 4);
+    foto.write('WEBP', 8, 'latin1');
+    await a.dm.escrever(id, 'dm.profile', { avatarColor: 2, avatarRgb: 0x12_34_56, avatarImage: foto });
+
+    const chaveA = a.identity.publicKey.toString('hex');
+    await ate(() => {
+      const par = b.dm.queries.conversation({ conversationId: id }).peer as Record<string, unknown>;
+      return par['avatarRgb'] === 0x12_34_56;
+    }, 'a cor livre não chegou ao par');
+    const par = ok(await b.request('query.dmConversation', { conversationId: id }))['peer'] as Record<string, unknown>;
+    assert.equal(par['key'], chaveA);
+    assert.equal(par['avatarColor'], 2);
+    assert.match(String(par['avatarImageId']), /^[0-9a-f]{64}$/);
+    // Os bytes ficam na `view.db` do par, endereçados pelo id (§10.3, `query.avatarImage`).
+    const linha = b.view
+      .prepare('SELECT avatar_image AS b FROM dm_participants WHERE avatar_image_id = ?')
+      .get(par['avatarImageId']) as { b: Uint8Array } | undefined;
+    assert.deepEqual(Buffer.from(linha!.b), foto);
+
+    await a.close();
+    await b.close();
+  });
+
   it('`query.dmConversation` e `query.dmConversations` trazem o estado, o par e o não-lido', async () => {
     const a = await no('alice');
     const b = await no('bob');
