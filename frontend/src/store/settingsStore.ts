@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { armazenamentoPorConta } from "./persistenciaPorConta";
 
 /**
  * Configurações de conta (§10, 3.1) — dispositivos, notificações e rede.
@@ -238,6 +239,19 @@ interface SettingsState {
  * do STUN de terceiro, o indicador de rede e a integridade, cujo valor efetivo é do núcleo — guardá-los
  * aqui mostraria, no boot seguinte, um "definido pelo ambiente" que pode não valer mais.
  */
+/** U-35 — os campos desta store que são da máquina, e não da conta. */
+export const PREFERENCIAS_DA_MAQUINA = [
+  "microphoneId",
+  "cameraId",
+  "outputId",
+  "inputVolume",
+  "outputVolume",
+  "processamentoVoz",
+  "sensibilidadeVoz",
+  "pttAtivo",
+  "pttTecla",
+] as const;
+
 export function persistido({
   diagnosticRunning: _running,
   connectedPeers: _peers,
@@ -413,6 +427,11 @@ export const useSettingsStore = create<SettingsState>()(
       name: "comunidade-p2p:settings",
       version: 1,
       partialize: persistido,
+      // §3.6/U-35 — dispositivos, volumes, processamento de voz e push-to-talk são da MÁQUINA
+      // e atravessam a troca; notificações, silêncio e nome local de contato são da conta. O
+      // `conversationId` de uma DM é o mesmo nas duas pontas: duas contas deste computador
+      // que conversassem entre si escreveriam na mesma chave se o nome fosse da máquina.
+      storage: armazenamentoPorConta<ReturnType<typeof persistido>>({ globais: PREFERENCIAS_DA_MAQUINA }),
     },
   ),
 );

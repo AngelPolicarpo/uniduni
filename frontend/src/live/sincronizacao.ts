@@ -28,6 +28,7 @@ import type {
   AuditItem,
   BanItem,
   Pagina,
+  PreferencesDto,
   TimeoutItem,
 } from "../ipc/dto";
 import { useCommunityStore } from "../store/communityStore";
@@ -54,6 +55,12 @@ import { marcarLeituraDaFila, useMessageStore } from "../store/messageStore";
 import { useDownloadStore } from "../store/downloadStore";
 import { useModerationStore } from "../store/moderationStore";
 import { reenviarPreferencias, useSettingsStore } from "../store/settingsStore";
+import {
+  esquecerHerancaDaContaNova,
+  lerHerancaDaContaNova,
+  podarContasAusentes,
+  preferenciasDaMaquinaGuardadas,
+} from "../store/persistenciaPorConta";
 import { assinarDm, resyncDm, sincronizarConversas, sincronizarPrefsDm } from "./dm";
 import { assinarDmVoz, desligar as desligarDmVoz } from "./dmVoz";
 import { mensagem as adaptarMensagem, threadsDaPagina } from "./adaptadores";
@@ -1107,7 +1114,58 @@ export async function sincronizarPreferencias(): Promise<void> {
   await reenviarPreferencias();
   const p = await api.preferences().catch(() => null);
   if (p === null) return;
-  useSettingsStore.getState().aplicarRemoto(p);
+  // §3.6/U-35 — dispositivos e volumes são da MÁQUINA, e cada conta tem a própria cópia no
+  // núcleo (`local_device_pref` mora no `manifest.db` da conta). Uma conta nova responderia
+  // "volume 100, microfone padrão" e apagaria a escolha que a pessoa fez em outra conta.
+  // Havendo preferência da máquina guardada aqui, ela manda, e o núcleo desta conta recebe
+  // a cópia; sem nada guardado (instalação nova, armazenamento limpo), o núcleo semeia.
+  const daMaquina = preferenciasDaMaquinaGuardadas();
+  useSettingsStore.getState().aplicarRemoto(daMaquina ? { ...p, device: undefined } : p);
+  if (daMaquina) espelharDispositivosNaConta(p.device);
+  aplicarHerancaDaContaNova(p.network?.thirdPartyStun);
+}
+
+/** O núcleo desta conta passa a guardar o que a máquina já escolheu, onde diverge. */
+function espelharDispositivosNaConta(device: PreferencesDto["device"] | undefined): void {
+  const s = useSettingsStore.getState();
+  const ids = [
+    ["microphone", s.microphoneId, device?.microphoneId],
+    ["camera", s.cameraId, device?.cameraId],
+    ["output", s.outputId, device?.outputId],
+  ] as const;
+  for (const [kind, local, doNucleo] of ids) if (local !== (doNucleo ?? "default")) s.setDevice(kind, local);
+  if (device?.inputVolume !== undefined && device.inputVolume !== s.inputVolume) s.setVolume("input", s.inputVolume);
+  if (device?.outputVolume !== undefined && device.outputVolume !== s.outputVolume) s.setVolume("output", s.outputVolume);
+}
+
+/**
+ * U-35 — a conta nova herda o STUN de terceiro da conta de onde foi criada, uma vez, na
+ * primeira sincronização COM identidade (antes dela o núcleo só aceita criar ou restaurar).
+ * Só onde a conta ainda está no default: escolha da pessoa e ambiente não são sobrescritos.
+ */
+function aplicarHerancaDaContaNova(stun: { enabled: boolean; source: string } | undefined): void {
+  if (useSessao.getState().estado !== "pronto") return;
+  const heranca = lerHerancaDaContaNova();
+  if (heranca === null) return;
+  esquecerHerancaDaContaNova();
+  if (stun !== undefined && stun.source === "default" && stun.enabled !== heranca.stunDeTerceiro) {
+    useSettingsStore.getState().setStunDeTerceiro(heranca.stunDeTerceiro);
+  }
+}
+
+/**
+ * §3.6 — o que o renderer guardou de uma conta que já saiu do registro (uma escrita tardia
+ * depois do wipe recria a chave). Só com a lista do main em mãos: sem ela não há órfão.
+ */
+async function podarEstadoDeContasRemovidas(): Promise<void> {
+  const contas = typeof window === "undefined" ? undefined : window.electron?.contas;
+  if (contas === undefined) return;
+  try {
+    const lista = await contas.listar();
+    podarContasAusentes(lista.contas.map((c) => c.id));
+  } catch {
+    // Sem lista, nada é podado.
+  }
 }
 
 
@@ -2244,6 +2302,7 @@ async function ligarProduto(): Promise<void> {
   if (estado === "sem-shell" || estado === "falhou") return;
   if (produtoLigado) return;
   produtoLigado = true;
+  void podarEstadoDeContasRemovidas();
   configurarEscritaDeMensagem();
   configurarEscritaDePreferencias();
   configurarVoz();

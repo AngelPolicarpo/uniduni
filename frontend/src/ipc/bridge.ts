@@ -45,8 +45,40 @@ export interface CaptureSource {
   displayId: string | null;
 }
 
+/** §3.6 (emenda de 2026-12-08) — o perfil local de uma conta, como o registro do main o guarda. */
+export interface ResumoDaConta {
+  publicKey: string;
+  handle: string;
+  displayName: string;
+  avatarColor: number;
+}
+
+export interface ContaNoComputador {
+  id: string;
+  resumo: ResumoDaConta | null;
+  ultimoUsoEm: number;
+  ativa: boolean;
+}
+
+export type RespostaDeConta = { ok: true; id?: string } | { ok: false; code: string };
+
+/** §3.6 — as contas desta instalação. Quem troca é o main; o documento recarrega em seguida. */
+export interface PonteDeContas {
+  listar(): Promise<{ ativa: string; contas: ContaNoComputador[] }>;
+  trocar(id: string): Promise<RespostaDeConta>;
+  adicionar(): Promise<RespostaDeConta>;
+  /** "Voltar para <conta>" da 0.1: descarta a conta vazia aberta. */
+  descartarNova(voltarPara?: string): Promise<RespostaDeConta>;
+}
+
 export interface PonteElectron {
   getEpoch(): number;
+  /**
+   * §3.6 — a conta deste documento, fixa enquanto ele viver (trocar recarrega). `null` ou
+   * ausente num shell anterior ou num harness: o renderer usa `padrao`.
+   */
+  contaAtiva?: string | null;
+  contas?: PonteDeContas;
   /** U-06 — o impacto de sair já foi mostrado e a pessoa confirmou; a janela pode fechar. */
   confirmExit(): Promise<void>;
   /**

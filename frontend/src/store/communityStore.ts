@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { useShallow } from "zustand/react/shallow";
 import { useIdentityStore } from "./identityStore";
 import type {
@@ -395,6 +396,8 @@ export const useCommunityStore = create<CommunityState>()(
       version: 1,
       // Cargo assumido é afinador de sessão (§19.1): não sobrevive ao reload.
       partialize: ({ localRoleOverrides: _, ...rest }) => rest,
+      // §3.6/U-35 — o espelho inteiro é da conta: nada desta store é da máquina.
+      storage: armazenamentoPorConta({ globais: [] }),
     },
   ),
 );

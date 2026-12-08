@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { codigoDoErro, IpcCommandError } from "../ipc/frames";
 import { useShallow } from "zustand/react/shallow";
 import type {
@@ -1820,6 +1821,9 @@ export const useVoiceStore = create<VoiceState>()(
         musicaVolume,
         musicaMutarMic,
       }),
+      // §3.6/U-35 — mudo, ensurdecer e as preferências do Modo Música são da máquina; a
+      // decisão de repasse é por comunidade, e comunidade é da conta.
+      storage: armazenamentoPorConta({ globais: ["selfMuted", "selfDeafened", "musicaVolume", "musicaMutarMic"] }),
     },
   ),
 );
