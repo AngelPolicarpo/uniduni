@@ -109,6 +109,7 @@ xvfb-run -a npm run smoke:voz
 xvfb-run -a npm run smoke:relay
 xvfb-run -a npm run smoke:tela
 xvfb-run -a npm run smoke:cofre
+xvfb-run -a npm run smoke:contas
 npm run smoke:portal
 ```
 
@@ -171,6 +172,18 @@ utility, na resolução da configuração (`core/src/l0/config`) ou em
 em timeout e todo comando `main-confirmed` vira morto-vivo, com a UI dizendo só "a resposta
 demorou". Exige `npm run build` em `app/` e o build do `core/`. Rode-o ao encostar no diálogo
 de confirmação do main ou no caminho IPC-M.
+
+`smoke:contas` (§3.6, emenda de 2026-12-08, B83) mede as contas de uma instalação em três
+níveis: em Node puro, o caminho de uma conta (o único que vira `rm -r`), o registro
+`contas.json` (gravação atômica, reconstrução), as decisões puras do main e a paridade das
+caixas de §15.3 entre o main e o núcleo; com o `utilityProcess` real e um main de mentira,
+duas contas em diretórios distintos, a recusa de `E_IDENTITY_IN_OTHER_ACCOUNT` com a mutação
+que prova quem recusa, o wipe que remove só a conta e `--conta` inválido; e com o **main
+real**, o preload real e uma página de roteiro no lugar do renderer, adicionar, descartar a
+conta vazia, trocar e voltar, conferindo que a porta IPC-R só chega ao documento da conta do
+núcleo vivo. Exige `npm run build` em `app/` e o build do `core/`. Rode-o ao encostar em
+`app/src/main/contas.ts`, em `app/src/main/caixas.ts`, nas mensagens `account.identity` e
+`accounts.otherIdentities`, na entrega da porta IPC-R ou na troca de conta do main.
 
 `smoke:tela` (§17.2) sobe UMA janela com duas `RTCPeerConnection` reais e os quatro
 m-lines de §17.2, e mede o ciclo **parar → recomeçar** de uma apresentação. Não há produto

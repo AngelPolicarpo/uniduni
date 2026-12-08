@@ -10667,3 +10667,143 @@ chegou nelas, não uma segunda cópia delas. Onde as duas discordarem, manda a s
   decodificam e tocam — sem bloqueio de autoplay e sem bloqueio de esquema. Durações medidas:
   `notificacao` 0,22 s, `entrarNoCanal`/`sairDoCanal` 0,23 s, `alguemEntrou`/`alguemSaiu` 0,38 s,
   `chamadaRecebida` 8,69 s (é o que toca em laço).
+
+## 137. Várias contas no mesmo computador, uma aberta por vez — 2026-12-08
+
+> **Data:** 2026-12-08.
+> **Escopo:** B83. Uma instalação passa a guardar N contas, cada uma com o seu diretório de
+> dados, a sua Data Key e o seu núcleo, e só uma aberta de cada vez; entram junto as telas de
+> backup e restauração de U-01, previstas e nunca feitas. Decisões do operador: uma conta
+> aberta por vez, conta nova criando **ou** restaurando, e o texto normativo antes do código.
+> **Resultado:** emendas em `backend-v2.md` (§3.6 nova e mais quinze seções), A31, U-35, L-30
+> e G10; o furo de keystore do import fechado; `app/src/main/contas.ts`, `caixas.ts` e o
+> `smoke:contas` novos; o estado do renderer separado por conta; e as telas de U-35. Suítes e smokes verdes; o `smoke:voz` mostrou uma falha
+> intermitente que já existia no HEAD (§137.6).
+
+### 137.1 O texto normativo, primeiro
+
+A regra antiga estava escrita em três lugares — "no máximo uma Identity por instalação" (§6.1),
+o slot único do `manifest.db` (§5.4) e o `<userData>/p2p` com LOCK (§10.1) — e no código, onde
+a única saída para ter uma segunda conta era apagar a primeira. A emenda não mexe em nenhuma
+das três peças: troca a unidade. O que era "a instalação" passa a ser "a conta", e a
+instalação ganha um registro (`<userData>/contas.json`, do main, sem segredo) que diz quais
+contas existem e qual está aberta. A primeira conta é a `padrao` e continua em
+`<userData>/p2p`: **não há migração de disco**.
+
+§3.6 é a seção nova e normativa; as outras emendas são consequência dela: §5.4 (uma Data Key
+por conta), §5.5 (import só em conta vazia, com os portões do create e a recusa
+`E_IDENTITY_IN_OTHER_ACCOUNT`), §6.1, §10.1, §10.8 (um núcleo por diretório de conta e no
+máximo um por instalação), §15.3 (as caixas nativas novas), §15.4, §15.7 (`account.identity` e
+`accounts.otherIdentities`), §18.6 (o wipe vale para a conta), §18.7 (trocar é saída do host),
+§18.8, §20.2, §25.5, §27.2 e a L-30 em §25.8. A31 registra as alternativas descartadas — várias
+identidades num núcleo (o par de chaves do swarm **é** a identidade, L-24), núcleos
+simultâneos e `--user-data-dir` manual. U-35 descreve a superfície e os três textos
+obrigatórios; U-01 ganhou a emenda de que foi implementado.
+
+**Um id de conta nunca é reusado, nem o `padrao`** (§3.6). O primeiro desenho devolvia o
+`padrao` quando a última conta era removida; o renderer guarda estado em `localStorage` com o
+id da conta no nome da chave, e uma conta nova com o id de uma removida herdaria o que tivesse
+sobrado dela. Removida a última, a conta vazia que a substitui recebe um id novo.
+
+### 137.2 O núcleo: o import que pulava o keystore, e a duplicata
+
+**O furo.** `IdentityService.import` não aplicava `E_KEYSTORE_UNAVAILABLE` nem
+`E_KEYSTORE_INSECURE`, que o `create` aplica: restaurar em `insecure-fallback` dispensava o
+aceite de L-2 que criar exige, e a identidade restaurada é a mesma chave privada. Os portões
+vêm agora antes do diálogo do arquivo, na ordem do `create`.
+
+**A duplicata.** A mesma identidade aberta em duas contas da mesma máquina é a L-4 sem nem
+precisar de outro computador: dois núcleos com o mesmo par de chaves no swarm. O import
+recebe do main a lista das chaves públicas das outras contas (`accounts.otherIdentities`, pela
+IPC-M) **antes** do diálogo, e `importBundle` recusa depois de decifrar e antes de gravar
+qualquer coisa — a chave pública é derivada num buffer temporário e a secreta é zerada. Lista
+indisponível é `E_INTERNAL`: a falta de conferência nunca libera. O furo declarado em §3.6: uma
+conta cujo resumo o registro ainda não conhece (registro reconstruído, conta nunca reaberta)
+fica fora da lista.
+
+**O main fica sabendo.** O núcleo emite `account.identity` com o resumo depois de create,
+import e update, e com `null` quando o wipe conclui — antes de o processo sair, que é o que
+deixa o main distinguir "removeu a conta" de "caiu".
+
+### 137.3 O shell: o registro, a troca e a porta
+
+`app/src/main/contas.ts` é a parte sem `electron`: o registro (gravação atômica; refeito
+varrendo `p2p/` e `contas/*/` quando falta ou está corrompido), `diretorioDaConta` — **o único
+caminho que vira `rm -r`**, que recusa id fora de 16 hex e nunca devolve o próprio `userData` —
+e duas decisões puras: `decidirAoSairNucleo` (a conta só sai do registro com o wipe concluído,
+ou quando era a conta vazia descartada e o núcleo saiu limpo) e `podeEntregarPorta`.
+
+**A regra nova da porta.** A porta IPC-R só vai a um documento que declarou a mesma conta do
+núcleo vivo. O documento declara a sua por um `sendSync` na carga (a chave do `persist` precisa
+dela síncrona), e o preload só faz essa chamada quando o main real a anunciou por
+`additionalArguments`: um `sendSync` sem ouvinte trava o renderer para sempre no Electron 43,
+e foi o `smoke:fechamento` — cujo main é de mentira — que mostrou isso, com quatro reprovações.
+
+**A troca** grava a conta ativa, solta o `powerSaveBlocker` e o guarda de saída, renova o canal
+e recarrega o documento — depois da resposta do `invoke`, num `setImmediate`, senão a resposta
+se perdia no reload. O reload é deliberado: apaga todo estado de módulo do renderer, inclusive
+escritas pendentes do `settingsStore` que iriam para o núcleo da outra conta. As caixas de §15.3
+saíram de `index.ts` para `caixas.ts`, e o smoke compara o texto delas com a cópia do núcleo.
+
+Se a conta aberta não sobe (`blocked` ou o teto de crashes) e há outra, a caixa do main oferece
+abri-la em vez de só fechar o app.
+
+### 137.4 O renderer: o estado por conta e as telas
+
+`persistenciaPorConta.ts` divide cada store persistido em duas chaves: a da máquina
+(`<nome>`: dispositivos, volumes, push-to-talk, mudo e ensurdecer, música) e a da conta
+(`<nome>@<id>`: o espelho das comunidades, notificações, silenciamentos e o nome de contato das
+conversas diretas — que **precisa** ser da conta, porque o `conversationId` é o mesmo nas duas
+pontas e duas contas locais colidiriam). A chave antiga migra só para a `padrao`; uma conta nova
+que lesse primeiro apagaria o que a `padrao` ainda não tinha migrado.
+
+O dispositivo de áudio fica no manifest de cada conta (`local_device_pref`) e começaria vazio na
+conta nova: quando a chave da máquina existe, o valor local vence e é espelhado no núcleo. O STUN
+de terceiro é da conta, e a conta nova herda o da conta de onde foi criada, uma vez, só se o
+dela ainda for o default.
+
+As telas: "Contas neste computador" no topo de 3.1, com o texto da L-30 e o do endereço comum;
+trocar mede o impacto e, com gente afetada, passa pelo modal de U-06 com o verbo da troca
+("Trocar de conta desconecta 2 pessoas"); "Remover esta conta deste computador" na zona de
+perigo, com o texto da conta que hospeda e um atalho para o backup; "Voltar para <conta>" na 0.1
+de uma conta vazia; a entrada "Trocar de conta" no perfil próprio; e "Abrindo a conta de <nome>…"
+na tela de conexão quando há mais de uma conta. Backup e restauração (U-01) entraram antes, sem
+depender de nada disso.
+
+### 137.5 O que não foi medido
+
+- **A corrida da porta.** A parte C do `smoke:contas` troca de conta com o main real e confere
+  que a porta só chega ao documento da conta do núcleo vivo, mas nunca provoca a corrida: o
+  documento novo sempre carrega depois do núcleo novo estar de pé. O caminho onde a regra mais
+  importa — `blocked` → "Abrir <outra conta>", com um documento da conta velha ainda vivo — é
+  coberto só pela decisão pura em (A), e a mutação que desliga a regra **só reprova ali**.
+- **O app de verdade, à mão.** Os sete passos da verificação manual do plano (criar, adicionar,
+  trocar, impacto da troca, import duplicado, remover, reabrir) não foram feitos aqui; o que os
+  cobre são os smokes e os testes de render.
+
+### 137.6 Validação
+
+- `core`: build, typecheck e **1547** testes passando (seis novos em
+  `identidade-superficie.test.ts`, entre eles a mutação "sem a chave de A na lista, o mesmo
+  import passa").
+- `frontend`: **1078** testes em 84 arquivos (os de `persistencia-por-conta`,
+  `preferencias-por-conta`, `restaurar.render`, `backup.render` e `contas.render` são novos),
+  `test:contrato` com 151, `tsc -b`, `lint` sem aviso e `build`. Para o lint ficar sem aviso,
+  `medirImpactoAgora` foi de `HostExitGuard.tsx` para `hostExit.ts`: arquivo de componente que
+  exporta função quebra o fast refresh.
+- `app`: build e typecheck. `smoke:contas` (novo) com as 46 verificações verdes, e
+  `smoke:fechamento`, `smoke:rede`, `smoke:cofre`, `smoke:token` e `smoke:deeplink` verdes.
+- **Mutação, para os testes não serem decorativos:** desligar `podeEntregarPorta` reprova a
+  parte A do `smoke:contas` (só ela, ver §137.5); `dmNomeDoContato` como campo da máquina, a
+  migração da chave antiga sem a guarda da `padrao`, o `aplicarRemoto` incondicional e a herança
+  do STUN aplicada fora de `pronto` reprovam os testes de `persistencia-por-conta` e
+  `preferencias-por-conta`; trocar sem medir o impacto reprova "trocar com gente conectada
+  passa pelo modal"; "Voltar para <conta>" sem exigir conta vazia reprova "numa conta com
+  identidade não há porta de volta".
+- **`smoke:voz`: uma falha intermitente que não é desta mudança.** Duas rodadas com a mudança
+  reprovaram em `DM_CAMERAS_JUNTAS` — as duas câmeras da conversa direta ligam juntas, apagam
+  juntas, e B nunca fica sabendo que A apagou (`acesas=true apagadas=false`). A bissecção
+  apontou primeiro para a linha nova da tabela de erros, o que não tinha mecanismo; seis
+  rodadas intercaladas desfizeram a suspeita: o **HEAD limpo reprovou 2 de 3** com a mesma
+  assinatura, e a árvore desta mudança passou nas 3. É a oferta cruzada da câmera na DM (B42),
+  e fica registrada aqui sem item no backlog até o operador decidir.
