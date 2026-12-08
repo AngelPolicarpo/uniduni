@@ -24,12 +24,14 @@ import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
 import type { Identity, PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
+import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
+import { TEXTO_BACKUP_SEM_RECUPERACAO } from "./fraseDoBackup";
 
 /**
  * §10, 3.1 — identidade local e a zona de perigo.
  *
- * "Sair desta identidade" diz o que ninguém pode desfazer: sem conta central,
- * não existe recuperação (§1, princípio 1).
+ * "Sair desta identidade" diz o que ninguém pode desfazer: sem conta central, a única
+ * recuperação é o backup de U-01 (§1, princípio 1; §5.5, emenda de 2026-12-08).
  */
 export function AccountIdentityTab({ identity }: { identity: Identity }) {
   const updateIdentity = useIdentityStore((state) => state.updateIdentity);
@@ -45,6 +47,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
   const showToast = useToastStore((state) => state.showToast);
 
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
+  const [fazendoBackup, setFazendoBackup] = useState(false);
   const [saindo, setSaindo] = useState(false);
   // U-34 — a chave **inteira**. `null` só enquanto a identidade não carregou.
   const chavePublica = chaveParaExibir(identity.publicKey);
@@ -183,11 +186,32 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
         </div>
       </SettingsSection>
 
+      {/* U-01 — a recuperação que a zona de perigo negava até 2026-12-08 (§5.5). */}
+      <SettingsSection title="Backup da identidade">
+        <p className="text-body text-text-secondary">
+          Um arquivo cifrado por uma frase secreta, para restaurar esta
+          identidade — com as comunidades dela — neste ou em outro computador.
+        </p>
+        <p className="text-meta text-text-tertiary">{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setFazendoBackup(true)}
+          className="self-start"
+        >
+          Fazer backup da identidade
+        </Button>
+      </SettingsSection>
+
+      {fazendoBackup && (
+        <BackupDaIdentidadeModal onClose={() => setFazendoBackup(false)} />
+      )}
+
       <DangerZone>
         <p className="text-body text-text-secondary">
           Apagar a identidade remove o par de chaves deste dispositivo.
-          Como não existe conta central, não há como recuperá-la — nem
-          voltar às comunidades em que você entrou com ela.
+          Sem um backup, não há como recuperá-la — nem voltar às
+          comunidades em que você entrou com ela.
         </p>
         <Button
           variant="danger"
@@ -209,8 +233,9 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
               A identidade {identity.displayName} será apagada deste
-              dispositivo. Não há conta central e não existe recuperação — você
-              precisaria de um convite novo para voltar a qualquer comunidade.
+              dispositivo. Não há conta central: sem um backup, não existe
+              recuperação, e você precisaria de um convite novo para voltar a
+              qualquer comunidade.
             </p>
             <div className="mt-2 flex justify-end gap-2">
               <Button

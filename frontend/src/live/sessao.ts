@@ -46,7 +46,8 @@ interface Sessao {
    * folga de volta, ele mesmo reinicia (§15.2), e a tela segue pelo ciclo de sempre.
    */
   conferirEspaco(): Promise<void>;
-  importarIdentidade(passphrase: string): Promise<void>;
+  /** §5.5 — devolve quantas comunidades o backup trouxe, para a tela dizer o que voltou. */
+  importarIdentidade(passphrase: string): Promise<{ communities: number }>;
   definirPresenca(presence: Presence): Promise<void>;
   /** §15.4 — `community.create`; ⏱ no fio, mas daqui parece await normal. */
   criarComunidade(arg: {
@@ -232,8 +233,9 @@ export const useSessao = create<Sessao>((set, get) => ({
   },
 
   async importarIdentidade(passphrase) {
-    await api.identityImport({ passphrase });
+    const r = await api.identityImport({ passphrase });
     await get().recarregar();
+    return { communities: r.communities };
   },
 
   async definirPresenca(presence) {

@@ -58,6 +58,14 @@ const FRASES: Record<string, string> = {
   // §18.9 (emenda de 2026-12-02, B70) — retentável: na fila, a mensagem espera a escolha.
   E_COMMUNITY_FORKED:
     "As cópias desta comunidade divergiram. Escrever fica suspenso até quem hospeda escolher a cópia que fica.",
+
+  // Identidade e backup (§15.4 "Identidade e app", §5.5; U-01 e U-35, emenda de 2026-12-08)
+  E_BAD_PASSPHRASE: "A frase secreta não abre este backup. Confira a frase, ou se o arquivo é o certo.",
+  E_MALFORMED: "Este arquivo não é um backup de identidade do Uniduni, ou está corrompido.",
+  E_IDENTITY_EXISTS: "Esta conta já tem uma identidade.",
+  E_IDENTITY_IN_OTHER_ACCOUNT: "Esta identidade já está neste computador, em outra conta. Use Trocar de conta.",
+  E_KEYSTORE_UNAVAILABLE: "O cofre de chaves do sistema não respondeu. Tente de novo em instantes.",
+  E_WIPE_INCOMPLETE: "Nem tudo foi apagado. Tente de novo — o que já saiu não volta.",
 };
 
 export function motivoDaRecusa(code: string): string {

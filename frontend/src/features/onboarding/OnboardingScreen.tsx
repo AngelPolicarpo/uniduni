@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { Network, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArchiveRestore, Network, RefreshCw, ShieldAlert } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
@@ -11,6 +11,14 @@ import { mensagemDeErro, useSessao } from "../../live/sessao";
 import { numeroDaCor } from "../../ipc/cores";
 import { codePointsNormalizados } from "../../lib/texto";
 import type { AvatarColor } from "../../domain/types";
+import { codigoDoErro } from "../../ipc/frames";
+import { motivoDaRecusa } from "../../live/recusas";
+import { useToastStore } from "../../store/toastStore";
+import { avisoDeRestauracao } from "./avisoDeRestauracao";
+import {
+  TEXTO_BACKUP_DOIS_COMPUTADORES,
+  TEXTO_BACKUP_SEM_RECUPERACAO,
+} from "../settings/fraseDoBackup";
 
 /**
  * §8.6 — `displayName`: 2 a 32 **code points**, medidos DEPOIS de `trim`, colapso de
@@ -50,6 +58,11 @@ function validate(rawName: string): string | undefined {
  * gera nada sozinha. Sem cofre de sistema, o núcleo recusa com
  * `E_KEYSTORE_INSECURE` (§3.2 L-2) e o aceite explícito entra aqui, na
  * decisão que a limitação declarada exige ser consciente.
+ *
+ * **U-01 (emenda de 2026-12-08) — a terceira porta.** "Restaurar a partir de um backup" troca
+ * o formulário pelo da frase secreta; o arquivo é escolhido pelo diálogo nativo do main e
+ * nunca passa por aqui (§5.5). O portão de L-2 vale para restaurar como vale para criar
+ * (§5.5 item 2), e o aceite retoma a ação que o pediu.
  */
 export function OnboardingScreen() {
   const [name, setName] = useState("");
@@ -61,6 +74,14 @@ export function OnboardingScreen() {
   /** L-2 — o aceite do modo inseguro; o botão só abre com a caixa marcada. */
   const [aceite, setAceite] = useState(false);
   const [aceitando, setAceitando] = useState(false);
+  /** U-01 — criar uma identidade nova ou restaurar uma de backup. */
+  const [modo, setModo] = useState<"criar" | "restaurar">("criar");
+  /** Qual ação o aceite de L-2 retoma: o portão vale para as duas (§5.5 item 2). */
+  const [aposAceite, setAposAceite] = useState<"criar" | "restaurar">("criar");
+  const [frase, setFrase] = useState("");
+  const [erroRestaurar, setErroRestaurar] = useState<string | undefined>();
+  const [restaurando, setRestaurando] = useState(false);
+  const showToast = useToastStore((s) => s.showToast);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const timers = useRef<number[]>([]);
@@ -103,6 +124,7 @@ export function OnboardingScreen() {
     } catch (e) {
       if ((e as { code?: string }).code === "E_KEYSTORE_INSECURE") {
         setAceite(false);
+        setAposAceite("criar");
         setPhase("gate");
         return;
       }
@@ -111,12 +133,46 @@ export function OnboardingScreen() {
     }
   }
 
-  /** L-2 — aceite registrado no núcleo; a criação é reencaixada em seguida. */
-  async function aceitarECriar() {
+  /**
+   * U-01 — `identity.import`. A frase fica no estado enquanto a tela vive: se o portão de
+   * L-2 aparecer no meio, o aceite refaz o import sem pedir a frase de novo.
+   */
+  async function restaurar() {
+    if (restaurando) return;
+    if (frase.length === 0) {
+      setErroRestaurar("Digite a frase secreta do backup.");
+      return;
+    }
+    setErroRestaurar(undefined);
+    setRestaurando(true);
+    try {
+      const r = await useSessao.getState().importarIdentidade(frase);
+      showToast(avisoDeRestauracao(r.communities));
+      setPhase("success");
+    } catch (e) {
+      const code = codigoDoErro(e);
+      if (code === "E_KEYSTORE_INSECURE") {
+        setAceite(false);
+        setAposAceite("restaurar");
+        setPhase("gate");
+        return;
+      }
+      // Desistir de uma das caixas do sistema não é erro: a pessoa sabe que desistiu.
+      if (code !== "E_CANCELLED") setErroRestaurar(motivoDaRecusa(code));
+      setPhase("editing");
+    } finally {
+      setRestaurando(false);
+    }
+  }
+
+  /** L-2 — aceite registrado no núcleo; a ação que o pediu é reencaixada em seguida. */
+  async function aceitarEContinuar() {
     setAceitando(true);
     try {
       await useSessao.getState().aceitarCofreInseguro();
-      await criar();
+      setPhase("editing");
+      if (aposAceite === "restaurar") await restaurar();
+      else await criar();
     } catch (e) {
       setError(mensagemDeErro(e));
       setPhase("editing");
@@ -170,10 +226,13 @@ export function OnboardingScreen() {
           </span>
         </div>
 
-        <h1 className="text-heading-1 text-text-primary">Crie sua identidade</h1>
+        <h1 className="text-heading-1 text-text-primary">
+          {modo === "restaurar" ? "Restaure sua identidade" : "Crie sua identidade"}
+        </h1>
         <p className="mt-2 text-body text-text-secondary">
-          Não existe conta nem servidor central aqui. Sua identidade é um par de
-          chaves gerado agora e guardado só neste dispositivo.
+          {modo === "restaurar"
+            ? "Digite a frase secreta do backup e escolha o arquivo. A identidade e as comunidades dela voltam para este computador."
+            : "Não existe conta nem servidor central aqui. Sua identidade é um par de chaves gerado agora e guardado só neste dispositivo."}
         </p>
 
         {phase === "gate" ? (
@@ -201,7 +260,11 @@ export function OnboardingScreen() {
             <Checkbox
               checked={aceite}
               onChange={setAceite}
-              label="Entendo os riscos e quero criar a identidade assim mesmo."
+              label={
+                aposAceite === "restaurar"
+                  ? "Entendo os riscos e quero restaurar a identidade assim mesmo."
+                  : "Entendo os riscos e quero criar a identidade assim mesmo."
+              }
             />
             {error !== undefined && (
               <p className="text-meta text-feedback-danger">{error}</p>
@@ -223,12 +286,57 @@ export function OnboardingScreen() {
                 size="sm"
                 disabled={!aceite}
                 loading={aceitando}
-                onClick={() => void aceitarECriar()}
+                onClick={() => void aceitarEContinuar()}
               >
                 Aceitar e continuar
               </Button>
             </div>
           </div>
+        ) : modo === "restaurar" ? (
+          <form
+            className="mt-6 flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void restaurar();
+            }}
+          >
+            <TextField
+              label="Frase secreta do backup"
+              type="password"
+              value={frase}
+              onChange={(v) => {
+                setFrase(v);
+                if (erroRestaurar !== undefined) setErroRestaurar(undefined);
+              }}
+              error={erroRestaurar}
+              autoComplete="current-password"
+              autoFocus
+              disabled={restaurando}
+            />
+            <p className="text-meta text-text-secondary">{TEXTO_BACKUP_DOIS_COMPUTADORES}</p>
+            <p className="text-meta text-text-tertiary">{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
+            <Button
+              type="submit"
+              size="lg"
+              fullWidth
+              loading={restaurando}
+              leadingIcon={<ArchiveRestore size={18} strokeWidth={2} />}
+            >
+              Escolher o arquivo e restaurar
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="self-center"
+              disabled={restaurando}
+              onClick={() => {
+                setModo("criar");
+                setErroRestaurar(undefined);
+              }}
+            >
+              Criar uma identidade nova
+            </Button>
+          </form>
         ) : (
           <>
             <form className="mt-6 flex flex-col gap-6" onSubmit={handleSubmit}>
@@ -290,12 +398,27 @@ export function OnboardingScreen() {
               </Button>
             </form>
 
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mt-4 w-full"
+              disabled={phase !== "editing"}
+              onClick={() => {
+                setModo("restaurar");
+                setError(undefined);
+              }}
+            >
+              Restaurar a partir de um backup
+            </Button>
+
             <p className="mt-6 text-meta text-text-tertiary">
-              A chave privada nunca sai deste dispositivo — e não há como
-              recuperá-la em outro lugar.
+              A chave privada nunca sai deste dispositivo. Para poder recuperá-la,
+              faça um backup em Configurações → Minha conta depois de criar.
             </p>
           </>
         )}
+
+        {/* U-35 — numa conta adicionada, a porta de volta para a conta anterior. */}
       </div>
     </main>
   );
