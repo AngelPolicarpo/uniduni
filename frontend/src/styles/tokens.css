@@ -36,6 +36,12 @@
   --color-accent-hover: #8f84f8;
   --color-accent-active: #6659e0;
   --color-accent-muted-bg: rgba(123, 110, 246, 0.16);
+  /*
+   * A cor 7 do catálogo de §6.4.2 (avatar e ícone). Nasce igual ao accent, mas não é ele:
+   * o accent acima é sobrescrito em :root pela cor de destaque da conta (`lib/tema.ts`,
+   * emenda de 2026-12-08), e a cor 7 é dado do log — não pode mudar com a minha escolha.
+   */
+  --color-avatar-accent: #7b6ef6;
 
   /* ─── §5.4 Presença ───────────────────────────────────────────── */
   --color-presence-online: #3bd16f;

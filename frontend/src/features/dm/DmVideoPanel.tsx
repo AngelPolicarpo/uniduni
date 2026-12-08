@@ -5,7 +5,7 @@ import { Avatar } from "../../components/ui/Avatar";
 import { cn } from "../../lib/cn";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
 import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
-import { corDoPar, nomeComHandle, palcoDeVideo } from "./dmRegras";
+import { aparenciaDoPar, corDoPar, nomeComHandle, palcoDeVideo } from "./dmRegras";
 import { useEscapeExitsFullscreen } from "../voice/screenShareHooks";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useIdentityStore } from "../../store/identityStore";
@@ -98,6 +98,7 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
             tipo="tela"
             ativo
             avatarColor={peer.avatarColor}
+            aparencia={aparenciaDoPar(peer)}
             nome={nome}
             obterStream={palco.tela === "par" ? () => telaRecebida(peer.key) : telaDoApresentador}
             seq={videoSeq}
@@ -134,6 +135,7 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
           rotulo="Você"
           ativo={cameraLigada}
           avatarColor={minhaCor ?? peer.avatarColor}
+          aparencia={{ rgb: meuPerfil?.avatarRgb, imageId: meuPerfil?.avatarImageId }}
           nome="Você"
           // A própria imagem vai espelhada e MUDA: espelhar é o que faz o gesto bater com o que
           // a pessoa vê, e o áudio do próprio microfone voltando seria eco.
@@ -146,6 +148,7 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
           rotulo={nomeComHandle({ displayName: nome, handle: peer.handle })}
           ativo={parComCamera}
           avatarColor={peer.avatarColor}
+          aparencia={aparenciaDoPar(peer)}
           nome={nome}
           obterStream={() => cameraRecebida(peer.key)}
           seq={videoSeq}
@@ -160,6 +163,7 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
             tipo="tela"
             ativo
             avatarColor={peer.avatarColor}
+            aparencia={aparenciaDoPar(peer)}
             nome={nome}
             obterStream={palco.tela === "par" ? () => telaRecebida(peer.key) : telaDoApresentador}
             seq={videoSeq}
@@ -195,6 +199,8 @@ interface DmVideoTileProps {
   /** Quando presente, a caixa oferece expandir/reduzir (duplo clique e botão). */
   aoExpandir?: () => void;
   avatarColor: number | AvatarColor;
+  /** §6.4.2 (emenda de 2026-12-08) — cor livre e foto, na forma de `<Avatar>`. */
+  aparencia?: { rgb?: string; imageId?: string };
   espelhada?: boolean;
   /** Tela vai inteira (`contain`); câmera preenche (`cover`). */
   inteira?: boolean;
@@ -221,6 +227,7 @@ function DmVideoTile({
   cheia = false,
   aoExpandir,
   avatarColor,
+  aparencia,
   espelhada = false,
   inteira = false,
   comSom = false,
@@ -289,6 +296,7 @@ function DmVideoTile({
           <Avatar
             name={nome}
             color={typeof avatarColor === "number" ? corDoPar(avatarColor) : avatarColor}
+            {...aparencia}
             size="md"
           />
           <span className="flex items-center gap-1 text-meta text-text-tertiary">

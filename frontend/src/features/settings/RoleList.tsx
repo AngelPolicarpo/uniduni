@@ -2,8 +2,7 @@ import { useRef, useState } from "react";
 import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { AVATAR_BG_CLASS } from "../../lib/avatar";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
+import { corDoCargoComoFundo, corDoCargoComoTexto } from "../../lib/role";
 import type { Role } from "../../domain/types";
 
 /** Altura da linha da lista — usada para saber quando o arrasto troca de posição. */
@@ -166,15 +165,17 @@ export function RoleList({
               <span
                 className={cn(
                   "size-2.5 shrink-0 rounded-full",
-                  AVATAR_BG_CLASS[role.color],
+                  corDoCargoComoFundo(role).className,
                 )}
+                style={corDoCargoComoFundo(role).style}
                 aria-hidden="true"
               />
               <span
                 className={cn(
                   "min-w-0 flex-1 truncate text-body",
-                  role.name ? ROLE_TEXT_CLASS[role.color] : "text-text-tertiary",
+                  role.name ? corDoCargoComoTexto(role).className : "text-text-tertiary",
                 )}
+                style={role.name ? corDoCargoComoTexto(role).style : undefined}
               >
                 {role.name || "Cargo sem nome"}
               </span>

@@ -11,6 +11,8 @@ import { DiscoCheioBanner } from "./components/shell/DiscoCheioBanner";
 import { TitleBar } from "./components/shell/TitleBar";
 import { LimiteDeErro } from "./components/shell/LimiteDeErro";
 import { WindowResizeHandles } from "./components/shell/WindowResizeHandles";
+import { useSettingsStore } from "./store/settingsStore";
+import { aplicarCorDeDestaque } from "./lib/tema";
 
 /**
  * Três rotas reais, resto é estado (§4).
@@ -36,6 +38,11 @@ function App() {
    * ainda conecta, e é o mesmo motivo pelo qual o `HostExitListener` mora na raiz (§92).
    */
   useEffect(() => assinarDeepLinks(), []);
+
+  // A cor de destaque da conta (aba Aparência). A store hidrata antes do primeiro render, e
+  // a conta do documento é fixa enquanto ele viver (§3.6): basta seguir o valor.
+  const corDeDestaque = useSettingsStore((s) => s.corDeDestaque);
+  useEffect(() => aplicarCorDeDestaque(corDeDestaque), [corDeDestaque]);
 
   return (
     <MemoryRouter>

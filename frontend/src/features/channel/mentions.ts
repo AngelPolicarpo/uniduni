@@ -30,6 +30,7 @@ export type MentionCandidate =
       label: string;
       secondary: string;
       color: RoleColor;
+      colorRgb?: string;
     }
   | {
       kind: "member";
@@ -37,8 +38,11 @@ export type MentionCandidate =
       label: string;
       secondary: string;
       avatarColor: AvatarColor;
+      avatarRgb?: string;
+      avatarImageId?: string;
       presence: PresenceStatus;
       roleColor: RoleColor;
+      roleColorRgb?: string;
     };
 
 /** O texto que entra no composer ao confirmar — e que vira pill depois. */
@@ -141,6 +145,7 @@ export function useMentionCandidates(communityId: string): MentionCandidate[] {
         label: role.name,
         secondary: `${role.memberCount} ${role.memberCount === 1 ? "membro" : "membros"}`,
         color: role.color,
+        ...(role.colorRgb !== undefined ? { colorRgb: role.colorRgb } : {}),
       });
     }
 
@@ -166,8 +171,11 @@ export function useMentionCandidates(communityId: string): MentionCandidate[] {
         label: memberLabel(member, nicknames),
         secondary: highest?.name ?? "Membro",
         avatarColor: member.avatarColor,
+        ...(member.avatarRgb !== undefined ? { avatarRgb: member.avatarRgb } : {}),
+        ...(member.avatarImageId !== undefined ? { avatarImageId: member.avatarImageId } : {}),
         presence: member.presence,
         roleColor: highest?.color ?? "role-neutral",
+        ...(highest?.colorRgb !== undefined ? { roleColorRgb: highest.colorRgb } : {}),
       });
     }
 

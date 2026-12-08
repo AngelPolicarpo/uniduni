@@ -281,6 +281,8 @@ export function ChannelListItem({
                   <Avatar
                     name={member.displayName}
                     color={member.avatarColor}
+                    rgb={member.avatarRgb}
+                    imageId={member.avatarImageId}
                     size="sm"
                   />
                   <span className="min-w-0 flex-1 truncate text-meta">

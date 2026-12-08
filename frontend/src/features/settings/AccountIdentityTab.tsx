@@ -13,7 +13,9 @@ import {
 } from "./chaveDeIdentidade";
 import { useToastStore } from "../../store/toastStore";
 import { copiarTexto } from "../../lib/copiar";
-import { nextAvatarColor } from "../../lib/avatar";
+import { AMOSTRAS_DE_AVATAR } from "../../lib/amostrasDeCor";
+import { ColorPicker } from "../../components/ui/ColorPicker";
+import { FotoDePerfilModal } from "./FotoDePerfilModal";
 import { useIdentityStore } from "../../store/identityStore";
 import { selectJoinedCommunities, useCommunityStore } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
@@ -22,7 +24,7 @@ import { usePendingInviteStore } from "../../store/inviteStore";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
-import type { Identity, PresenceStatus } from "../../domain/types";
+import type { AvatarColor, Identity, PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
 import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
 import { TEXTO_BACKUP_SEM_RECUPERACAO } from "./fraseDoBackup";
@@ -53,6 +55,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
 
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [fazendoBackup, setFazendoBackup] = useState(false);
+  const [escolhendoFoto, setEscolhendoFoto] = useState(false);
   const [saindo, setSaindo] = useState(false);
   // U-35 — quantas comunidades deixam de existir para todos se esta conta sair.
   const hospedadas = useCommunityStore((s) => selectJoinedCommunities(s).filter((c) => c.isHostedByMe).length);
@@ -94,22 +97,44 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           <Avatar
             name={identity.displayName}
             color={identity.avatarColor}
+            rgb={identity.avatarRgb}
+            imageId={identity.avatarImageId}
             size="lg"
             presence={identity.presence}
             presenceRingClass="border-surface-elevated"
           />
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              updateIdentity({
-                avatarColor: nextAvatarColor(identity.avatarColor),
-              })
-            }
-          >
-            Gerar outra cor
-          </Button>
+          <div className="flex flex-col items-start gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setEscolhendoFoto(true)}>
+              {identity.avatarImageId !== undefined ? "Trocar foto" : "Escolher foto"}
+            </Button>
+            {identity.avatarImageId !== undefined && (
+              <Button variant="ghost" size="sm" onClick={() => updateIdentity({ avatarImage: null })}>
+                Remover foto
+              </Button>
+            )}
+          </div>
         </div>
+
+        {/*
+          §6.4.2 (emenda de 2026-12-08) — as oito cores do catálogo, mais a personalizada.
+          Cada troca é um `identity.update` em toda comunidade e conversa: a personalizada só
+          sai no botão, não a cada arrasto.
+        */}
+        <ColorPicker
+          label="Cor do avatar"
+          amostras={AMOSTRAS_DE_AVATAR}
+          value={
+            identity.avatarRgb !== undefined
+              ? { tipo: "livre", hex: identity.avatarRgb }
+              : { tipo: "curada", id: identity.avatarColor }
+          }
+          onChange={(escolha) =>
+            escolha.tipo === "livre"
+              ? updateIdentity({ avatarRgb: escolha.hex })
+              : updateIdentity({ avatarColor: escolha.id as AvatarColor })
+          }
+          rotuloAplicar="Usar esta cor"
+        />
 
         <TextField
           label="Nome de exibição"
@@ -217,6 +242,13 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           Fazer backup da identidade
         </Button>
       </SettingsSection>
+
+      {escolhendoFoto && (
+        <FotoDePerfilModal
+          onClose={() => setEscolhendoFoto(false)}
+          onSalvar={(base64) => updateIdentity({ avatarImage: base64 })}
+        />
+      )}
 
       {fazendoBackup && (
         <BackupDaIdentidadeModal onClose={() => setFazendoBackup(false)} />

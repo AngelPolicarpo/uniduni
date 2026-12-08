@@ -1,4 +1,5 @@
 import { AVATAR_COLORS } from "../../lib/avatar";
+import { aparencia } from "../../live/adaptadores";
 import type { AvatarColor } from "../../domain/types";
 import type {
   DmConvState,
@@ -426,6 +427,18 @@ export function podeRenomearContato(state: DmConvState): boolean {
  */
 export function corDoPar(avatarColor: number): AvatarColor {
   return AVATAR_COLORS[Math.abs(Math.trunc(avatarColor)) % AVATAR_COLORS.length];
+}
+
+/**
+ * §31.16.3 (emenda de 2026-12-08) — a cor livre e a foto do par, na forma que `<Avatar>`
+ * recebe (`rgb`, `imageId`). Fora da faixa, a cor livre some e vale `corDoPar`.
+ */
+export function aparenciaDoPar(peer: { avatarRgb?: number; avatarImageId?: string }): { rgb?: string; imageId?: string } {
+  const a = aparencia(peer);
+  return {
+    ...(a.avatarRgb !== undefined ? { rgb: a.avatarRgb } : {}),
+    ...(a.avatarImageId !== undefined ? { imageId: a.avatarImageId } : {}),
+  };
 }
 
 /* ─── §31.15 / U-33 — a chamada de dois, e o que a tela não pode oferecer ─── */

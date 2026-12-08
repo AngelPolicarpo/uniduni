@@ -646,6 +646,7 @@ inventá-lo, que é o que `CLAUDE.md` proíbe.
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
 | B17 | Host de longa duração deixou de receber conexões (3h22 no smoke; voltou ao reiniciar). §97 eliminou os acumuladores concretos encontrados (`#observados` sem poda, `unsub` IPC-R que matava assinatura viva) e ligou os knobs `P2P_TURN_*` ignorados — o sintoma continua exigindo a observação de longa duração | Duas máquinas na DHT pública por horas. Não é observação que caiba num teste desta máquina | §63.4, §97.4 |
+| B90 | **Foto de perfil e cores livres — verificação em duas máquinas.** Implementado em 2026-12-08 (U-36, `backend-v2.md` §6.4.2): cor livre de avatar e de cargo e foto de perfil no log, por extensão de layout, com testes de fio, `fold`, núcleo e tela. Falta o ponta a ponta manual: duas instalações numa comunidade e numa conversa direta, trocar foto, cor livre e cor de cargo, conferir nos dois lados, desligar o dono da foto e ver que ela continua aparecendo. E ver como binário anterior (1.3.0) desenha a cor curada mais próxima. O resumo da conta (§3.6, `account.identity`) não leva a foto: a lista de contas mostra só a cor | Duas máquinas (ou duas contas em máquinas distintas) numa rede real, e um binário 1.3.0 ao lado | `backend-v2.md` §6.4.2, `deltas-ux-v2.md` U-36 |
 
 ## O agente pode fazer
 
@@ -690,6 +691,7 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 |---|---|---|---|
 | B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita era omitido — e omitido não era "sem teto": o hyperswarm aplicava 64 conexões de saída **divididas** pelo número de pares explícitos (cada conversa direta conta, mesmo offline), e um membro com quatro conversas parava em 16 e não alcançava mais o host de uma comunidade nova. Desde 2026-12-08 o backend passa `Infinity`: sem teto de verdade, que é o estado que esta linha já descrevia, até a medida decidir o número. As três variáveis dele (`P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS`, `P2P_BG_ROTATION_MS`) já são lidas e chegam ao swarm desde o B82, declaradas sem efeito até aqui — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
 | B9 | Residência `light` efetiva no projector. Exige um `MessageLookup` injetado no `fold` — que hoje não existe — e mexe na assinatura do módulo mais puro e mais testado do sistema, com o teste de determinismo de §28.4 no caminho | A medida de G9. §8.1 estima 24 MiB por 200 mil mensagens e marca "a medir em G9"; nada mais no caminho depende disto | §8.1, §57.3 |
+
 
 ## Fora do v1
 

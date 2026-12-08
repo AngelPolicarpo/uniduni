@@ -3,7 +3,7 @@ import { Phone, PhoneOff } from "lucide-react";
 
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
-import { acoesDeChamada, corDoPar, nomeDoContato } from "./dmRegras";
+import { acoesDeChamada, aparenciaDoPar, corDoPar, nomeDoContato } from "./dmRegras";
 import { useNomeLocalDoContato } from "./useNomeDoContato";
 import { abrirConversa } from "../../live/dm";
 import { chamar, desligar } from "../../live/dmVoz";
@@ -148,7 +148,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
           <span className="absolute -inset-1.5 animate-call-ring rounded-full border-2 border-accent-default" />
           <span className="absolute -inset-1.5 rounded-full border-2 border-accent-default/40" />
           {conversa ? (
-            <Avatar name={nome} color={corDoPar(conversa.peer.avatarColor)} size="lg" />
+            <Avatar name={nome} color={corDoPar(conversa.peer.avatarColor)} {...aparenciaDoPar(conversa.peer)} size="lg" />
           ) : (
             // Contingência (emenda de 2026-09-09): sem a conversa no espelho não há nome
             // nem cor, e inventar um avatar seria inventar alguém.

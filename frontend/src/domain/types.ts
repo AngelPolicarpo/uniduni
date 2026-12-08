@@ -37,6 +37,10 @@ export interface Identity {
   handle: string;
   displayName: string;
   avatarColor: AvatarColor;
+  /** §6.4.2 (emenda de 2026-12-08) — cor livre `#rrggbb`; presente, vale no lugar do token. */
+  avatarRgb?: string;
+  /** Id da foto de perfil; os bytes vêm de `query.avatarImage` (`store/avatarStore`). */
+  avatarImageId?: string;
   /** Chave pública de identidade (§15.6 `key`); só aparece truncada em Configurações (3.1). */
   publicKey: string;
   presence: PresenceStatus;
@@ -91,6 +95,8 @@ export interface Role {
   id: string;
   name: string;
   color: RoleColor;
+  /** §6.4.2 (emenda de 2026-12-08) — cor livre `#rrggbb`; presente, vale no lugar de `color`. */
+  colorRgb?: string;
   /** Hierarquia: maior = mais alto. Fundador é sempre o topo (§10). */
   position: number;
   permissions: Permission[];
@@ -209,6 +215,8 @@ export interface Member {
   displayName: string;
   handle: string;
   avatarColor: AvatarColor;
+  avatarRgb?: string;
+  avatarImageId?: string;
   /** Apelido dentro desta comunidade (§2). */
   nickname?: string;
   roleIds: string[];

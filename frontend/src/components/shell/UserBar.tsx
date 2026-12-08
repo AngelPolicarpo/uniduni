@@ -137,6 +137,8 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
         <Avatar
           name={identity.displayName}
           color={identity.avatarColor}
+          rgb={identity.avatarRgb}
+          imageId={identity.avatarImageId}
           size="md"
           presence={identity.presence}
           presenceRingClass="border-surface-app"

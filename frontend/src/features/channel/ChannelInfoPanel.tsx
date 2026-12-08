@@ -71,6 +71,8 @@ function EntryHeader({ communityId, message }: EntryHeaderProps) {
       <Avatar
         name={member?.displayName ?? "Alguém"}
         color={member?.avatarColor ?? "role-neutral"}
+        rgb={member?.avatarRgb}
+        imageId={member?.avatarImageId}
         size="sm"
       />
       <span className="min-w-0 truncate text-body-emphasis text-text-primary">

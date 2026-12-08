@@ -3,8 +3,8 @@ import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Popover } from "../../components/ui/Popover";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
-import { AVATAR_BG_CLASS, PRESENCE_LABEL } from "../../lib/avatar";
+import { corDoCargoComoFundo, corDoCargoComoTexto } from "../../lib/role";
+import { PRESENCE_LABEL } from "../../lib/avatar";
 import {
   selectMemberRoleIds,
   selectRole,
@@ -111,6 +111,8 @@ export function ProfilePopover({
           <Avatar
             name={member.displayName}
             color={member.avatarColor}
+            rgb={member.avatarRgb}
+            imageId={member.avatarImageId}
             size="lg"
             presence={member.presence}
             presenceRingClass="border-surface-elevated"
@@ -146,14 +148,16 @@ export function ProfilePopover({
                   className={cn(
                     "flex items-center gap-1.5 rounded-full border border-border-default",
                     "bg-surface-primary px-2 py-0.5 text-meta",
-                    ROLE_TEXT_CLASS[role.color],
+                    corDoCargoComoTexto(role).className,
                   )}
+                  style={corDoCargoComoTexto(role).style}
                 >
                   <span
                     className={cn(
                       "size-2 rounded-full",
-                      AVATAR_BG_CLASS[role.color],
+                      corDoCargoComoFundo(role).className,
                     )}
+                    style={corDoCargoComoFundo(role).style}
                     aria-hidden="true"
                   />
                   {role.name}

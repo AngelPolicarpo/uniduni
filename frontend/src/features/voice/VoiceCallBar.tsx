@@ -35,6 +35,8 @@ function ParticipantStack({ communityId, participants }: StackProps) {
             key={participant.identityId}
             name={member?.displayName ?? "Participante"}
             color={member?.avatarColor ?? "role-neutral"}
+            rgb={member?.avatarRgb}
+            imageId={member?.avatarImageId}
             size="sm"
             // Anel de fala ativa também aqui (§9, 2.3.1): mesma cor e mesmo
             // pulse do tile expandido, só escalados.

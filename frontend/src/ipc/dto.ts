@@ -19,6 +19,12 @@ export interface UserRef {
   displayName: string;
   handle: string;
   avatarColor: string;
+  /**
+   * §6.4.2 (emenda de 2026-12-08) — cor livre `0x00RRGGBB`; presente, vale no lugar de
+   * `avatarColor`. E o id da foto, cujos bytes vêm de `query.avatarImage`.
+   */
+  avatarRgb?: number;
+  avatarImageId?: string;
   nickname?: string;
   /** §6.1 L-5 — marcada pelo `fold` desde §57. */
   collision: boolean;
@@ -78,6 +84,8 @@ export interface IdentityDto {
   displayName: string;
   handle: string;
   avatarColor: string;
+  avatarRgb?: number;
+  avatarImageId?: string;
   presence: Presence;
   createdAt: Ms;
 }
@@ -285,6 +293,7 @@ export interface MembersPage {
     roleId: string;
     roleName: string;
     roleColor: string;
+    roleColorRgb?: number;
     rank: Rank;
     members: MemberEntry[];
   }>;
@@ -447,6 +456,8 @@ export interface RoleDto {
   id: string;
   name: string;
   color: string;
+  /** §6.4.2 (emenda de 2026-12-08) — cor livre; presente, vale no lugar de `color`. */
+  colorRgb?: number;
   rank: Rank;
   permissions: string[];
   mentionable: boolean;
@@ -459,7 +470,7 @@ export interface MemberDetail extends UserRef {
   /** §6.1 — ausente significa offline; `offline` nunca é publicado. */
   presence?: Presence;
   roleIds: string[];
-  roles: Array<{ id: string; name: string; color: string; rank: Rank }>;
+  roles: Array<{ id: string; name: string; color: string; colorRgb?: number; rank: Rank }>;
   joinedAt: Ms;
   banned: boolean;
   timeoutUntil?: Ms;
@@ -708,6 +719,8 @@ export interface DmPeerRef {
   displayName: string;
   handle: string;
   avatarColor: number;
+  avatarRgb?: number;
+  avatarImageId?: string;
 }
 
 export interface DmMessageDto {

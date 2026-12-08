@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
+import { normalizarHex } from "../lib/cor";
 
 /**
  * Configurações de conta (§10, 3.1) — dispositivos, notificações e rede.
@@ -190,6 +191,12 @@ interface SettingsState {
    * identidade (§31.2): uma identidade nova nesta máquina não herda os nomes da anterior.
    */
   dmNomeDoContato: Record<string, string>;
+  /**
+   * A cor de destaque da conta (aba Aparência, emenda de 2026-12-08), `#rrggbb`; `null` é o
+   * accent de `tokens.css`. Local: não viaja e não replica. É da conta, não da máquina — cada
+   * conta deste computador pode ter a sua —, e quem a aplica é `lib/tema.ts`.
+   */
+  corDeDestaque: string | null;
 
   /** `null` = ainda não medido nesta sessão — a tela não mostra número que não mediu. */
   natType: NatType | null;
@@ -227,6 +234,8 @@ interface SettingsState {
   setDmMuted: (conversationId: string, muted: boolean) => void;
   /** U-33 — dá (`string`) ou tira (`null`) o nome local de um contato. */
   setDmNomeDoContato: (conversationId: string, nome: string | null) => void;
+  /** `#rrggbb` (qualquer forma que `normalizarHex` aceite) ou `null` para voltar ao padrão. */
+  setCorDeDestaque: (hex: string | null) => void;
   /** §17.2 (emenda de 2026-12-01) — liga/desliga o STUN de terceiro. Travada quando a origem é o ambiente. */
   setStunDeTerceiro: (enabled: boolean) => void;
   runDiagnostic: () => Promise<void>;
@@ -281,6 +290,7 @@ export const useSettingsStore = create<SettingsState>()(
       notificationByCommunity: {},
       dmMutedByConversation: {},
       dmNomeDoContato: {},
+      corDeDestaque: null,
 
       natType: null,
       diagnosticRunning: false,
@@ -386,6 +396,14 @@ export const useSettingsStore = create<SettingsState>()(
           }
           return { dmNomeDoContato: { ...state.dmNomeDoContato, [conversationId]: nome } };
         });
+      },
+
+      setCorDeDestaque: (hex) => {
+        // Sem porta: preferência de quem olha, como o mudo e o nome de contato. Valor que não
+        // é cor não entra — persistido, ele viraria um tema quebrado em todo boot.
+        const cor = hex === null ? null : normalizarHex(hex);
+        if (hex !== null && cor === null) return;
+        set({ corDeDestaque: cor });
       },
 
       setStunDeTerceiro: (enabled) => {

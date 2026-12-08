@@ -5,7 +5,7 @@ import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
 import { Avatar } from "../../components/ui/Avatar";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
+import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore, useFindMember } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { VoiceParticipant } from "../../domain/types";
@@ -270,6 +270,8 @@ export function VoiceTile({
           <Avatar
             name={name}
             color={member?.avatarColor ?? "role-neutral"}
+            rgb={member?.avatarRgb}
+            imageId={member?.avatarImageId}
             size={compact ? "md" : "lg"}
             speaking={participant.speaking}
           />
@@ -302,8 +304,9 @@ export function VoiceTile({
           <span
             className={cn(
               "max-w-full truncate text-body-emphasis",
-              role ? ROLE_TEXT_CLASS[role.color] : "text-text-primary",
+              role ? corDoCargoComoTexto(role).className : "text-text-primary",
             )}
+            style={role ? corDoCargoComoTexto(role).style : undefined}
           >
             {name}
             {isLocal && (

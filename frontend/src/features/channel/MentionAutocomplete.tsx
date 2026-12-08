@@ -2,8 +2,7 @@ import { useEffect, useRef } from "react";
 import { AtSign } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
-import { AVATAR_BG_CLASS } from "../../lib/avatar";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
+import { corDoCargoComoFundo, corDoCargoComoTexto, type CorAplicada } from "../../lib/role";
 import type { MentionCandidate } from "./mentions";
 
 function SectionHeader({ children }: { children: string }) {
@@ -34,6 +33,13 @@ function CandidateRow({
     if (selected) ref.current?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
+  const corDoRotulo: CorAplicada =
+    candidate.kind === "member"
+      ? corDoCargoComoTexto({ color: candidate.roleColor, colorRgb: candidate.roleColorRgb })
+      : candidate.kind === "role"
+        ? corDoCargoComoTexto(candidate)
+        : { className: "text-text-primary" };
+
   return (
     <li
       ref={ref}
@@ -54,6 +60,8 @@ function CandidateRow({
         <Avatar
           name={candidate.label}
           color={candidate.avatarColor}
+          rgb={candidate.avatarRgb}
+          imageId={candidate.avatarImageId}
           size="sm"
           presence={candidate.presence}
           presenceRingClass="border-surface-elevated"
@@ -63,8 +71,9 @@ function CandidateRow({
         <span
           className={cn(
             "size-4 shrink-0 rounded-full",
-            AVATAR_BG_CLASS[candidate.color],
+            corDoCargoComoFundo(candidate).className,
           )}
+          style={corDoCargoComoFundo(candidate).style}
           aria-hidden="true"
         />
       ) : (
@@ -77,14 +86,8 @@ function CandidateRow({
       )}
 
       <span
-        className={cn(
-          "shrink-0 text-body-emphasis",
-          candidate.kind === "member"
-            ? ROLE_TEXT_CLASS[candidate.roleColor]
-            : candidate.kind === "role"
-              ? ROLE_TEXT_CLASS[candidate.color]
-              : "text-text-primary",
-        )}
+        className={cn("shrink-0 text-body-emphasis", corDoRotulo.className)}
+        style={corDoRotulo.style}
       >
         {candidate.label}
       </span>

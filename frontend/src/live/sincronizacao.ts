@@ -17,7 +17,9 @@ import { api, cliente } from "../ipc/api";
 import { assinarCicloDoNucleo, registrarResync, useSessao, type MotivoResync } from "./sessao";
 import { canal as adaptarCanal, categoria, comunidade, identidade, cargo, membroDeEntrada, bolhaDaFila, reacoes, anexo, entradaDeAuditoria, banido, timeout as adaptarTimeout } from "./adaptadores";
 import { codigoDoErro } from "../ipc/frames";
-import { numeroDaCor } from "../ipc/cores";
+import { numeroDaCor, numeroMaisProximo } from "../ipc/cores";
+import { numeroDaCorLivre } from "../lib/cor";
+import { useAvatarStore } from "../store/avatarStore";
 import { estaFalando } from "./vad";
 import { descartarGravacao } from "./gravacao";
 import { assinarSons, notificarNaoLidasDeCanal, obterContainerDeAudio } from "./sons";
@@ -117,12 +119,32 @@ export async function sincronizarIdentidade(): Promise<void> {
  */
 function configurarEscritaDeIdentidade(): void {
   useIdentityStore.getState().configurarEscrita({
-    atualizar: (patch) => {
-      const avatarColor = patch.avatarColor === undefined ? null : numeroDaCor(patch.avatarColor);
-      return api.identityUpdate({
+    atualizar: async (patch) => {
+      // §6.4.2 (emenda de 2026-12-08) — a cor livre leva a curada mais próxima no `u8`: é o
+      // que um binário anterior desenha, e o fio não sabe levar a livre sozinha.
+      // Limpar a livre é mandar a curada sozinha (§6.4.2 regra 2): sem curada no pedido, vai a atual.
+      const curada =
+        patch.avatarColor ?? (patch.avatarRgb === null ? useIdentityStore.getState().identity?.avatarColor : undefined);
+      const avatarColor =
+        typeof patch.avatarRgb === "string"
+          ? numeroMaisProximo(patch.avatarRgb, "avatar")
+          : curada === undefined
+            ? null
+            : numeroDaCor(curada);
+      const r = await api.identityUpdate({
         ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
         ...(avatarColor !== null ? { avatarColor } : {}),
+        ...(typeof patch.avatarRgb === "string" ? { avatarRgb: numeroDaCorLivre(patch.avatarRgb) } : {}),
+        ...(patch.avatarImage !== undefined ? { avatarImage: patch.avatarImage } : {}),
       });
+      // A foto nova tem id que só o núcleo calcula: relê a identidade, e semeia o cache com os
+      // bytes que já estão aqui, para o avatar não pedir de volta o que acabou de mandar.
+      if (typeof patch.avatarImage === "string") {
+        const d = await api.identity().catch(() => null);
+        if (d?.avatarImageId !== undefined) useAvatarStore.getState().guardar(d.avatarImageId, patch.avatarImage);
+        if (d !== null) useIdentityStore.getState().aplicarRemoto(identidade(d));
+      }
+      return r;
     },
     // §5.4 tem cinco estados na tela e §15.4 aceita quatro no fio: `offline` é o que a
     // AUSÊNCIA de publicação produz (TTL de §17.6), não uma escolha publicável — recusá-lo

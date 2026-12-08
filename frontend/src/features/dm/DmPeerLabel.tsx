@@ -1,6 +1,6 @@
 import { Avatar } from "../../components/ui/Avatar";
 import { cn } from "../../lib/cn";
-import { corDoPar, nomeDoContato } from "./dmRegras";
+import { aparenciaDoPar, corDoPar, nomeDoContato } from "./dmRegras";
 import { useNomeLocalDoContato } from "./useNomeDoContato";
 import type { AvatarSize } from "../../components/ui/Avatar";
 import type { DmPeerRef } from "../../ipc/dto";
@@ -38,7 +38,7 @@ export function DmPeerLabel({
   const nome = nomeDoContato(peer, nomeLocal);
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
-      <Avatar name={nome} color={corDoPar(peer.avatarColor)} size={size} />
+      <Avatar name={nome} color={corDoPar(peer.avatarColor)} {...aparenciaDoPar(peer)} size={size} />
       <span className={cn("flex min-w-0", layout === "stacked" ? "flex-col" : "items-baseline gap-1.5")}>
         <span
           className="truncate text-body-emphasis text-text-primary"

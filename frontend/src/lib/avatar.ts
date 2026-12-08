@@ -25,7 +25,8 @@ export const AVATAR_COLORS: AvatarColor[] = [
  * `role-gold` ficaria ilegível).
  */
 export const AVATAR_BG_CLASS: Record<AvatarColor, string> = {
-  accent: "bg-accent-default",
+  // Variável fixa, não o accent do tema: a cor de destaque da conta não repinta os outros.
+  accent: "bg-avatar-accent",
   "role-gold": "bg-role-gold",
   "role-blue": "bg-role-blue",
   "role-green": "bg-role-green",

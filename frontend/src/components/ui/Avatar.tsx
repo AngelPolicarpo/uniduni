@@ -6,6 +6,8 @@ import {
   initialsFrom,
 } from "../../lib/avatar";
 import type { AvatarColor, PresenceStatus } from "../../domain/types";
+import { tintaSobre } from "../../lib/cor";
+import { useAvatarImage } from "../../store/avatarStore";
 
 /**
  * §6 — P (24px) / M (32px) / G (80px, perfil), mais o degrau `xs` de 20px
@@ -40,6 +42,13 @@ export interface AvatarProps {
   /** Usado para gerar as iniciais quando não há emoji. */
   name: string;
   color: AvatarColor;
+  /**
+   * §6.4.2 (emenda de 2026-12-08) — cor livre `#rrggbb`. Presente, pinta o fundo no lugar de
+   * `color`, com a tinta escolhida por contraste.
+   */
+  rgb?: string;
+  /** Id da foto de perfil. Enquanto os bytes não chegam (ou se não chegarem), ficam as iniciais. */
+  imageId?: string;
   size?: AvatarSize;
   /** Ícone de comunidade pode ser um emoji em vez de iniciais (§2). */
   emoji?: string;
@@ -63,6 +72,8 @@ export interface AvatarProps {
 export function Avatar({
   name,
   color,
+  rgb,
+  imageId,
   size = "md",
   emoji,
   presence,
@@ -73,21 +84,27 @@ export function Avatar({
 }: AvatarProps) {
   // Invisível é exibido como offline: dot vazado, sem preenchimento (§5.4).
   const isOfflineDot = presence === "offline" || presence === "invisible";
+  const foto = useAvatarImage(emoji ? undefined : imageId);
+  const forma = shape === "circle" ? "rounded-full" : "rounded-lg";
 
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
       <span
         className={cn(
           "inline-flex select-none items-center justify-center font-semibold",
-          "text-surface-app",
+          rgb === undefined && "text-surface-app",
           SIZE_CLASS[size],
-          AVATAR_BG_CLASS[color],
-          shape === "circle" ? "rounded-full" : "rounded-lg",
+          rgb === undefined && AVATAR_BG_CLASS[color],
+          forma,
+          foto !== null && "overflow-hidden",
         )}
+        style={rgb !== undefined ? { backgroundColor: rgb, color: tintaSobre(rgb) } : undefined}
         aria-hidden="true"
       >
         {emoji ? (
           <span className={EMOJI_SIZE_CLASS[size]}>{emoji}</span>
+        ) : foto !== null ? (
+          <img src={foto} alt="" className={cn("size-full object-cover", forma)} draggable={false} />
         ) : (
           initialsFrom(name)
         )}

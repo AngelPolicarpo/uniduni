@@ -188,6 +188,8 @@ export function SearchResults({
                       <Avatar
                         name={author?.displayName ?? "?"}
                         color={author?.avatarColor ?? "role-neutral"}
+                        rgb={author?.avatarRgb}
+                        imageId={author?.avatarImageId}
                         size="sm"
                       />
                       <span className="text-text-secondary">
@@ -286,6 +288,8 @@ export function SearchResults({
                     <Avatar
                       name={member.displayName}
                       color={member.avatarColor}
+                      rgb={member.avatarRgb}
+                      imageId={member.avatarImageId}
                       size="sm"
                       presence={member.presence}
                       presenceRingClass="border-surface-elevated"

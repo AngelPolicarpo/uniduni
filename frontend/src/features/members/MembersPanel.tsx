@@ -6,7 +6,7 @@ import { Avatar } from "../../components/ui/Avatar";
 import { SlidePanel } from "../../components/ui/SlidePanel";
 import { MemberContextMenu } from "./MemberContextMenu";
 import { ProfilePopover } from "./ProfilePopover";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
+import { corDoCargoComoTexto } from "../../lib/role";
 import { selectRole, useCommunityStore, useMemberLabel } from "../../store/communityStore";
 import { useBans } from "../../store/moderationStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -88,6 +88,8 @@ function MemberRow({
         <Avatar
           name={member.displayName}
           color={member.avatarColor}
+          rgb={member.avatarRgb}
+          imageId={member.avatarImageId}
           size="sm"
           presence={member.presence}
           presenceRingClass="border-surface-sidebar"
@@ -95,8 +97,9 @@ function MemberRow({
         <span
           className={cn(
             "min-w-0 flex-1 truncate text-body",
-            role ? ROLE_TEXT_CLASS[role.color] : "text-text-secondary",
+            role ? corDoCargoComoTexto(role).className : "text-text-secondary",
           )}
+          style={role ? corDoCargoComoTexto(role).style : undefined}
         >
           {label}
         </span>

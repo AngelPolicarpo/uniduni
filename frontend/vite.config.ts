@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -16,5 +17,11 @@ export default defineConfig({
     // `data:` sem um erro visível; e um áudio embutido em base64 no JS não é cacheável
     // como arquivo. Áudio sai sempre como arquivo; o resto mantém o default.
     assetsInlineLimit: (arquivo: string) => (/\.(mp3|ogg|wav)$/.test(arquivo) ? false : undefined),
+  },
+  test: {
+    // O Vitest devolve todo CSS vazio por padrão. `tokens.css` é a exceção: o catálogo de
+    // cores de §6.4.2 tem um espelho em TS (`ipc/cores.ts`) e o teste lê o arquivo `?raw`
+    // para conferir que os dois não divergem.
+    css: { include: [/styles\/tokens\.css/] },
   },
 })

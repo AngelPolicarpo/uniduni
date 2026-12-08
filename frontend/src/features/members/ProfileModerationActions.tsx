@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
-import { AVATAR_BG_CLASS } from "../../lib/avatar";
+import { corDoCargoComoFundo } from "../../lib/role";
 import { api } from "../../ipc/api";
 import {
   selectCanModerate,
@@ -129,8 +129,9 @@ export function ProfileModerationActions({
                           <span
                             className={cn(
                               "size-2 shrink-0 rounded-full",
-                              AVATAR_BG_CLASS[role.color],
+                              corDoCargoComoFundo(role).className,
                             )}
+                            style={corDoCargoComoFundo(role).style}
                             aria-hidden="true"
                           />
                           <span className="min-w-0 flex-1 truncate">

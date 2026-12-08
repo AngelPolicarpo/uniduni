@@ -7,7 +7,16 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { CATALOGO, CORES_DE_CARGO, numeroDaCor, tokenDaCor, varDeCor } from "../../ipc/cores";
+import {
+  CATALOGO,
+  CORES_DE_CARGO,
+  HEX_DO_CATALOGO,
+  numeroDaCor,
+  numeroMaisProximo,
+  tokenDaCor,
+  varDeCor,
+} from "../../ipc/cores";
+import tokens from "../../styles/tokens.css?raw";
 
 describe("catálogo de cores (§6.4.2)", () => {
   it("os oito números são exatamente os da tabela normativa", () => {
@@ -51,6 +60,34 @@ describe("catálogo de cores (§6.4.2)", () => {
   it("`varDeCor` cai num fallback NOMEADO, nunca numa variável inexistente", () => {
     expect(varDeCor(1)).toBe("var(--color-role-blue)");
     expect(varDeCor(99)).toBe("var(--color-role-neutral)");
-    expect(varDeCor(99, "accent")).toBe("var(--color-accent)");
+    // A cor 7 é dado do log: tem variável própria, que a cor de destaque da conta não mexe.
+    expect(varDeCor(99, "accent")).toBe("var(--color-avatar-accent)");
+    expect(varDeCor(7)).toBe("var(--color-avatar-accent)");
+  });
+});
+
+describe("cor curada mais próxima de uma cor livre (§6.4.2, emenda de 2026-12-08)", () => {
+  it("o espelho em TS é o mesmo hex de `tokens.css`", () => {
+    for (const token of CATALOGO) {
+      const variavel = token === "accent" ? "--color-avatar-accent" : `--color-${token}`;
+      const m = new RegExp(`${variavel}:\\s*(#[0-9a-fA-F]{6})`).exec(tokens);
+      expect(m?.[1]?.toLowerCase(), variavel).toBe(HEX_DO_CATALOGO[token]);
+    }
+  });
+
+  it("cada cor do catálogo é a mais próxima de si mesma", () => {
+    for (const [i, token] of CATALOGO.entries()) {
+      expect(numeroMaisProximo(HEX_DO_CATALOGO[token], "avatar")).toBe(i);
+    }
+  });
+
+  it("cargo nunca recebe `accent`, mesmo com a cor livre colada nele", () => {
+    expect(numeroMaisProximo(HEX_DO_CATALOGO.accent, "avatar")).toBe(7);
+    expect(numeroMaisProximo(HEX_DO_CATALOGO.accent, "cargo")).toBeLessThan(7);
+  });
+
+  it("um vermelho livre cai no vermelho, um verde no verde", () => {
+    expect(numeroMaisProximo("#ff0000", "avatar")).toBe(numeroDaCor("role-red"));
+    expect(numeroMaisProximo("#00aa55", "cargo")).toBe(numeroDaCor("role-green"));
   });
 });

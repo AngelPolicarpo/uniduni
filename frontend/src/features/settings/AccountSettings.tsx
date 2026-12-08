@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bell, Headphones, Info, Palette, User, Wifi } from "lucide-react";
-import { SettingsLayout, SettingsSection } from "./SettingsLayout";
+import { SettingsLayout } from "./SettingsLayout";
+import { AccountAppearanceTab } from "./AccountAppearanceTab";
 import { AccountAboutTab } from "./AccountAboutTab";
 import { AccountDevicesTab } from "./AccountDevicesTab";
 import { AccountIdentityTab } from "./AccountIdentityTab";
@@ -45,19 +46,7 @@ export function AccountSettings({ onClose }: AccountSettingsProps) {
       {tab === "account" && <AccountIdentityTab identity={identity} />}
       {tab === "devices" && <AccountDevicesTab />}
 
-      {tab === "appearance" && (
-        <SettingsSection title="Tema">
-          {/* §10, 3.1: informativo, sem toggle que não faz nada. */}
-          <p className="text-body text-text-primary">
-            Tema escuro (único disponível nesta versão)
-          </p>
-          <p className="text-meta text-text-tertiary">
-            A hierarquia visual vem de superfícies por elevação, não de
-            sombra — um tema claro exigiria repensar essa escala inteira.
-          </p>
-        </SettingsSection>
-      )}
-
+      {tab === "appearance" && <AccountAppearanceTab />}
       {tab === "notifications" && <AccountNotificationsTab />}
       {tab === "network" && <AccountNetworkTab />}
       {tab === "about" && <AccountAboutTab />}

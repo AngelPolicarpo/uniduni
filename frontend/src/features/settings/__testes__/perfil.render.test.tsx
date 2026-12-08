@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+/**
+ * Foto de perfil e cor livre do avatar (emenda de 2026-12-08, §6.4.2).
+ *
+ * O que se prende: o `<Avatar>` desenha a foto quando os bytes chegam e as iniciais até lá;
+ * a cor livre pinta o fundo; a aba de identidade manda a curada na hora, a personalizada só
+ * no botão, e a foto sai e é removida pela mesma porta de `identity.update`.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import "../../../testes/dialogoJsdom";
+
+vi.mock("../../../ipc/api", () => ({
+  api: { avatarImage: vi.fn(), identityWipe: vi.fn(), identityExport: vi.fn() },
+  cliente: { subscribe: vi.fn() },
+}));
+
+import { api } from "../../../ipc/api";
+import type { Identity } from "../../../domain/types";
+import { Avatar } from "../../../components/ui/Avatar";
+import { limparCacheDeAvatares } from "../../../store/avatarStore";
+import { useIdentityStore } from "../../../store/identityStore";
+import { AccountIdentityTab } from "../AccountIdentityTab";
+
+const ID_DA_FOTO = "f".repeat(64);
+
+const EU: Identity = {
+  id: "a".repeat(64),
+  displayName: "Ana Clara",
+  handle: "k3f9-2mqa",
+  avatarColor: "role-blue",
+  publicKey: "a".repeat(64),
+  presence: "online",
+  createdAt: new Date(0).toISOString(),
+};
+
+function porta() {
+  const canal = { atualizar: vi.fn(async () => ({})), definirPresenca: vi.fn(async () => ({})) };
+  useIdentityStore.getState().configurarEscrita(canal);
+  return canal;
+}
+
+afterEach(cleanup);
+beforeEach(() => {
+  limparCacheDeAvatares();
+  vi.mocked(api.avatarImage).mockReset();
+  useIdentityStore.setState({ identity: EU });
+});
+
+describe("<Avatar> com foto e cor livre", () => {
+  it("iniciais até os bytes chegarem; depois a foto, pedida uma vez só", async () => {
+    vi.mocked(api.avatarImage).mockResolvedValue({ base64: "UklGRgAAAABXRUJQ" });
+    const { container } = render(
+      <>
+        <Avatar name="Ana Clara" color="role-blue" imageId={ID_DA_FOTO} />
+        <Avatar name="Ana Clara" color="role-blue" imageId={ID_DA_FOTO} />
+      </>,
+    );
+    expect(container.textContent).toContain("AC");
+    await waitFor(() => expect(container.querySelectorAll("img").length).toBe(2));
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/webp;base64,UklGRgAAAABXRUJQ");
+    expect(api.avatarImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("foto que não vem: ficam as iniciais, sem erro", async () => {
+    vi.mocked(api.avatarImage).mockRejectedValue(new Error("E_NOT_FOUND"));
+    const { container } = render(<Avatar name="Bia" color="role-gold" imageId={ID_DA_FOTO} />);
+    await waitFor(() => expect(api.avatarImage).toHaveBeenCalled());
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("B");
+  });
+
+  it("a cor livre pinta o fundo no lugar do token, com tinta legível", () => {
+    const { container } = render(<Avatar name="Ana" color="role-blue" rgb="#ffee00" />);
+    const disco = container.querySelector("[aria-hidden='true']") as HTMLElement;
+    expect(disco.style.backgroundColor).toBe("rgb(255, 238, 0)");
+    expect(disco.className).not.toContain("bg-role-blue");
+    // Amarelo claro pede tinta escura.
+    expect(disco.style.color).toBe("rgb(14, 15, 20)");
+  });
+});
+
+describe("aba de identidade", () => {
+  it("a curada sai no clique; a personalizada só em \"Usar esta cor\"", () => {
+    const canal = porta();
+    render(<AccountIdentityTab identity={EU} />);
+    fireEvent.click(screen.getByRole("button", { name: "Verde" }));
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarColor: "role-green" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cor personalizada" }));
+    fireEvent.change(screen.getByLabelText("Hex"), { target: { value: "#12ab34" } });
+    expect(canal.atualizar).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Usar esta cor" }));
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarRgb: "#12ab34" });
+  });
+
+  it("sem foto oferece escolher; com foto, trocar e remover", () => {
+    const canal = porta();
+    const { rerender } = render(<AccountIdentityTab identity={EU} />);
+    expect(screen.queryByRole("button", { name: "Remover foto" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Escolher foto" }));
+    expect(screen.getByRole("button", { name: "Escolher imagem" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+
+    rerender(<AccountIdentityTab identity={{ ...EU, avatarImageId: ID_DA_FOTO }} />);
+    expect(screen.getByRole("button", { name: "Trocar foto" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remover foto" }));
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarImage: null });
+  });
+});

@@ -16,6 +16,7 @@
  */
 
 import { tokenDaCor } from "../ipc/cores";
+import { hexDaCorLivre } from "../lib/cor";
 import type {
   AttachmentKind,
   Attachment,
@@ -65,6 +66,23 @@ export function corDeAvatar(bruto: unknown): AvatarColor {
 export function corDeCargo(bruto: unknown): RoleColor {
   const token = tokenDaCor(bruto);
   return token === null || token === "accent" ? "role-neutral" : token;
+}
+
+/**
+ * §6.4.2 (emenda de 2026-12-08) — a cor livre e a foto, na forma do domínio. Fora da faixa,
+ * a cor livre some (vale o token), como o `fold` faria.
+ */
+export function aparencia(u: { avatarRgb?: number; avatarImageId?: string }): { avatarRgb?: string; avatarImageId?: string } {
+  const rgb = hexDaCorLivre(u.avatarRgb);
+  return {
+    ...(rgb !== null ? { avatarRgb: rgb } : {}),
+    ...(typeof u.avatarImageId === "string" && /^[0-9a-f]{64}$/.test(u.avatarImageId) ? { avatarImageId: u.avatarImageId } : {}),
+  };
+}
+
+export function corLivreDoCargo(bruto: unknown): { colorRgb?: string } {
+  const rgb = hexDaCorLivre(bruto);
+  return rgb !== null ? { colorRgb: rgb } : {};
 }
 
 export function iso(ms: number | undefined): string {
@@ -119,6 +137,7 @@ export function identidade(d: IdentityDto): Identity {
     handle: d.handle,
     displayName: d.displayName,
     avatarColor: corDeAvatar(d.avatarColor),
+    ...aparencia(d),
     // O mock mostra a chave truncada em Configurações; é a mesma chave pública.
     publicKey: d.key,
     presence: presenca(d.presence),
@@ -133,6 +152,7 @@ export function membroDeRef(communityId: string, u: UserRef, extra?: Partial<Mem
     displayName: u.displayName,
     handle: u.handle,
     avatarColor: corDeAvatar(u.avatarColor),
+    ...aparencia(u),
     ...(u.nickname !== undefined ? { nickname: u.nickname } : {}),
     roleIds: [],
     joinedAt: iso(0),
@@ -161,6 +181,7 @@ export function cargo(r: RoleDto, posicao: number): Role {
     id: r.id,
     name: r.name,
     color: corDeCargo(r.color),
+    ...corLivreDoCargo(r.colorRgb),
     // `rank` é índice fracionário (§6.4.1) e não é comparável a um inteiro. A posição do
     // mock é ordinal, e `query.roles` já vem em `rank DESC`: a ordem do array É a hierarquia.
     position: posicao,

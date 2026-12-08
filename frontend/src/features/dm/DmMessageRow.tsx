@@ -8,7 +8,7 @@ import { formatClock } from "../../lib/format";
 import { EmojiPicker } from "../channel/EmojiPicker";
 import { apagarMensagem, editarMensagem, reagir } from "../../live/dm";
 import { DmAttachmentCard } from "./DmAttachmentCard";
-import { corDoPar, marcasDaMensagem, rotuloDeEntrega } from "./dmRegras";
+import { aparenciaDoPar, corDoPar, marcasDaMensagem, rotuloDeEntrega } from "./dmRegras";
 import type { DmMessageDto } from "../../ipc/dto";
 
 /**
@@ -62,6 +62,7 @@ export function DmMessageRow({
           <Avatar
             name={nomeDe(mensagem.author)}
             color={corDoPar(mensagem.author.avatarColor)}
+            {...aparenciaDoPar(mensagem.author)}
             size="md"
           />
         )}

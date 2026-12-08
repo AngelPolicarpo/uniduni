@@ -35,6 +35,8 @@ import { CommunitySettings } from "../CommunitySettings";
 import { ModerationTab } from "../ModerationTab";
 import { RoleEditor } from "../RoleEditor";
 import { RoleList } from "../RoleList";
+import { api } from "../../../ipc/api";
+import { numeroDaCor, numeroMaisProximo } from "../../../ipc/cores";
 
 const C = "comunidade-1";
 const EU = "aa".repeat(32);
@@ -164,7 +166,9 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     for (const rotulo of ["Enviar mensagens", "Expulsar", "Banir", "Gerenciar cargos"]) {
       expect(caixa(rotulo).disabled).toBe(true);
     }
-    expect(screen.getByRole("button", { name: "role-gold" }).hasAttribute("disabled")).toBe(true);
+    // §6.4.2 (emenda de 2026-12-08) — o seletor nomeia as cores; a personalizada também fica inerte.
+    expect(screen.getByRole("button", { name: "Dourado" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Cor personalizada" }).hasAttribute("disabled")).toBe(true);
     expect(screen.queryByRole("button", { name: "Deletar cargo" })).toBeNull();
   });
 
@@ -216,6 +220,72 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     expect(salvar.hasAttribute("disabled")).toBe(true);
     fireEvent.click(caixa("Expulsar"));
     expect(salvar.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("cor personalizada (§6.4.2, emenda de 2026-12-08): o rascunho leva a livre e Salvar manda a curada mais próxima junto", async () => {
+    semear(ADMIN);
+    const update = vi.spyOn(api, "roleUpdate").mockResolvedValue({ seq: 1 });
+    try {
+      render(
+        <RoleEditor
+          community={comunidade}
+          selected={CARGOS.veterano}
+          membersWithRole={[]}
+          semHost={false}
+          ocupado={false}
+          recusa={null}
+          comRecusa={(acao) => void acao()}
+          mobileEditing
+          section="permissions"
+          onSelectSection={() => {}}
+          onBack={() => {}}
+          onDeleted={() => {}}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Cor personalizada" }));
+      fireEvent.change(screen.getByLabelText("Hex"), { target: { value: "#1b2a3c" } });
+      // Escura como texto: o editor avisa, e as conversas clareiam o nome.
+      expect(screen.getByText(/Pouco contraste com o fundo escuro/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }));
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      const arg = update.mock.calls[0]![0];
+      expect(typeof arg.colorRgb).toBe("number");
+      expect(arg.color).toBe(numeroMaisProximo(`#${arg.colorRgb!.toString(16).padStart(6, "0")}`, "cargo"));
+      expect(arg.name).toBeUndefined();
+    } finally {
+      update.mockRestore();
+    }
+  });
+
+  it("voltar para uma cor do catálogo manda só a curada, que limpa a livre", async () => {
+    semear(ADMIN);
+    const update = vi.spyOn(api, "roleUpdate").mockResolvedValue({ seq: 1 });
+    try {
+      render(
+        <RoleEditor
+          community={comunidade}
+          selected={{ ...CARGOS.veterano, colorRgb: "#336699" }}
+          membersWithRole={[]}
+          semHost={false}
+          ocupado={false}
+          recusa={null}
+          comRecusa={(acao) => void acao()}
+          mobileEditing
+          section="permissions"
+          onSelectSection={() => {}}
+          onBack={() => {}}
+          onDeleted={() => {}}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Verde" }));
+      fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }));
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      const arg = update.mock.calls[0]![0];
+      expect(arg.color).toBe(numeroDaCor("role-green"));
+      expect("colorRgb" in arg).toBe(false);
+    } finally {
+      update.mockRestore();
+    }
   });
 
   it("aba Membros: \"Remover\" não aparece contra o Fundador, o host corrente nem quem está acima", () => {

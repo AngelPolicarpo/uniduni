@@ -29,18 +29,30 @@ export interface CreateIdentityInput {
  * continua desenhando na tela, mas quem a pediu é avisado de que ela não saiu daqui.
  */
 export interface CanalDeIdentidade {
-  /** A cor vai como token do tema; quem a traduz para o `u8` de §6.4.2 é o sincronizador. */
-  atualizar(patch: { displayName?: string; avatarColor?: AvatarColor }): Promise<unknown>;
+  /**
+   * A cor vai como token do tema; quem a traduz para o `u8` de §6.4.2 é o sincronizador. A cor
+   * livre (`#rrggbb`) vai junto, e é ele também quem acha a curada mais próxima que a leva.
+   */
+  atualizar(patch: PatchDeIdentidade): Promise<unknown>;
   definirPresenca(presence: PresenceStatus): Promise<unknown>;
+}
+
+/**
+ * §6.4.2 (emenda de 2026-12-08) — a edição. `avatarRgb: null` limpa a cor livre (a curada
+ * passa a valer); `avatarImage` é o WebP em base64, e `null` remove a foto.
+ */
+export interface PatchDeIdentidade {
+  displayName?: string;
+  avatarColor?: AvatarColor;
+  avatarRgb?: string | null;
+  avatarImage?: string | null;
 }
 
 interface IdentityState {
   identity: Identity | null;
   /** Escrita de presença; otimista na tela, `identity.setPresence` no fio. */
   setPresence: (presence: PresenceStatus) => void;
-  updateIdentity: (
-    patch: Partial<Pick<Identity, "displayName" | "avatarColor">>,
-  ) => void;
+  updateIdentity: (patch: PatchDeIdentidade) => void;
   /** "Sair desta identidade" (§10, 3.1) — não há recuperação. */
   clearIdentity: () => void;
   /** Injeção do transporte pelo sincronizador; `null` volta ao estado sem núcleo. */
@@ -100,17 +112,26 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
         .atualizar({
           ...(displayName !== undefined && displayName !== "" ? { displayName } : {}),
           ...(patch.avatarColor !== undefined ? { avatarColor: patch.avatarColor } : {}),
+          ...(patch.avatarRgb !== undefined ? { avatarRgb: patch.avatarRgb } : {}),
+          ...(patch.avatarImage !== undefined ? { avatarImage: patch.avatarImage } : {}),
         })
         .catch((e: unknown) => reverter(anterior, "salvar a identidade", e));
-      return {
-        identity: {
-          ...anterior,
-          ...patch,
-          ...(displayName
-            ? { displayName, handle: handleFromDisplayName(displayName) }
-            : {}),
-        },
-      };
+      // Otimismo: nome e cor mudam já. A foto não — o id dela é o hash que o núcleo calcula, e
+      // quem o traz de volta é o `query.identity` que o sincronizador relê depois de salvar.
+      const proxima: Identity = { ...anterior };
+      if (displayName) {
+        proxima.displayName = displayName;
+        proxima.handle = handleFromDisplayName(displayName);
+      }
+      if (patch.avatarColor !== undefined) {
+        proxima.avatarColor = patch.avatarColor;
+        // A curada sozinha limpa a cor livre (§6.4.2 regra 2).
+        if (patch.avatarRgb === undefined) delete proxima.avatarRgb;
+      }
+      if (patch.avatarRgb === null) delete proxima.avatarRgb;
+      else if (patch.avatarRgb !== undefined) proxima.avatarRgb = patch.avatarRgb;
+      if (patch.avatarImage === null) delete proxima.avatarImageId;
+      return { identity: proxima };
     }),
 
   clearIdentity: () => set({ identity: null }),

@@ -14,6 +14,7 @@ import {
   TEXTO_ESQUECER_CONVERSA,
   TEXTO_NOVA_CONVERSA,
   TEXTO_POLITICA_RESTRITA,
+  aparenciaDoPar,
   corDoPar,
   lerChaveDeIdentidade,
   lerNomeDoContato,
@@ -316,7 +317,7 @@ export function DmNomeDoContatoModal({
     <Modal open={open} onClose={fechar} title="Renomear contato" size="md">
       <form onSubmit={submeter}>
         <div className="flex items-center gap-3 rounded-md border border-border-default bg-surface-primary p-3">
-          <Avatar name={peer.displayName} color={corDoPar(peer.avatarColor)} size="md" />
+          <Avatar name={peer.displayName} color={corDoPar(peer.avatarColor)} {...aparenciaDoPar(peer)} size="md" />
           <div className="min-w-0">
             <p className="truncate text-body-emphasis text-text-primary">{peer.displayName}</p>
             <p className="truncate text-meta text-text-tertiary">

@@ -17,7 +17,7 @@ import { TypingIndicator } from "./TypingIndicator";
 import { useFindMember } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
 import { avisarQueEstouDigitando } from "../../live/sincronizacao";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
+import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore } from "../../store/communityStore";
 import type { Channel, Message } from "../../domain/types";
 
@@ -53,8 +53,9 @@ function ReplyingTo({
         <span
           className={cn(
             "font-semibold",
-            highest ? ROLE_TEXT_CLASS[highest.color] : "text-text-primary",
+            highest ? corDoCargoComoTexto(highest).className : "text-text-primary",
           )}
+          style={highest ? corDoCargoComoTexto(highest).style : undefined}
         >
           {member?.displayName ?? "membro"}
         </span>

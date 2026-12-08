@@ -9,11 +9,14 @@ import { TextField } from "../../components/ui/TextField";
 import { Toggle } from "../../components/ui/Toggle";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 import { api } from "../../ipc/api";
-import { numeroDaCor } from "../../ipc/cores";
+import { numeroDaCor, numeroMaisProximo } from "../../ipc/cores";
+import { ColorPicker } from "../../components/ui/ColorPicker";
+import { AMOSTRAS_DE_CARGO } from "../../lib/amostrasDeCor";
+import { numeroDaCorLivre, TINTA_ESCURA } from "../../lib/cor";
+import { CONTRASTE_DO_NOME } from "../../lib/role";
 import { dicaSemHost } from "../../live/recusas";
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
-import { AVATAR_BG_CLASS } from "../../lib/avatar";
 import { PERMISSION_GROUPS } from "../../mocks/dataset";
 import {
   selectCanActOnRole,
@@ -43,16 +46,6 @@ const PROIBIDAS_NO_BASE: ReadonlySet<Permission> = new Set<Permission>([
   "create_invite",
 ]);
 
-/** §5.4 — conjunto curado fechado de 7; nunca color-picker livre. */
-const ROLE_COLORS: RoleColor[] = [
-  "role-gold",
-  "role-blue",
-  "role-green",
-  "role-red",
-  "role-purple",
-  "role-pink",
-  "role-neutral",
-];
 
 export interface RoleEditorProps {
   community: Community;
@@ -127,6 +120,8 @@ export function RoleEditor({
     roleId: string;
     name: string;
     color: RoleColor;
+    /** §6.4.2 (emenda de 2026-12-08) — cor livre `#rrggbb`; ausente, vale `color`. */
+    colorRgb?: string;
     mentionable: boolean;
     permissions: Permission[];
   } | null>(null);
@@ -138,6 +133,7 @@ export function RoleEditor({
           roleId: selected.id,
           name: selected.name,
           color: selected.color,
+          colorRgb: selected.colorRgb,
           mentionable: selected.mentionable,
           permissions: selected.permissions,
         };
@@ -167,6 +163,7 @@ export function RoleEditor({
   const sujo =
     draft.name !== selected.name ||
     draft.color !== selected.color ||
+    (draft.colorRgb ?? null) !== (selected.colorRgb ?? null) ||
     draft.mentionable !== selected.mentionable ||
     draft.permissions.length !== selected.permissions.length ||
     draft.permissions.some((perm) => !salvas.has(perm));
@@ -181,7 +178,10 @@ export function RoleEditor({
   }
 
   function salvar() {
-    const cor = numeroDaCor(draft.color);
+    // A cor livre leva a curada mais próxima no `u8` (§6.4.2 regra 1); a curada sozinha a
+    // limpa (regra 2). Qualquer mudança de cor manda `color`, por isso.
+    const corMudou = draft.color !== selected.color || (draft.colorRgb ?? null) !== (selected.colorRgb ?? null);
+    const cor = draft.colorRgb !== undefined ? numeroMaisProximo(draft.colorRgb, "cargo") : numeroDaCor(draft.color);
     const permissionsMudaram =
       draft.permissions.length !== selected.permissions.length ||
       draft.permissions.some((perm) => !salvas.has(perm));
@@ -191,7 +191,8 @@ export function RoleEditor({
           communityId: community.id,
           roleId: draft.roleId,
           ...(draft.name !== selected.name ? { name: draft.name } : {}),
-          ...(draft.color !== selected.color && cor !== null ? { color: cor } : {}),
+          ...(corMudou && cor !== null ? { color: cor } : {}),
+          ...(corMudou && draft.colorRgb !== undefined ? { colorRgb: numeroDaCorLivre(draft.colorRgb) } : {}),
           ...(draft.mentionable !== selected.mentionable ? { mentionable: draft.mentionable } : {}),
           ...(permissionsMudaram ? { permissions: draft.permissions } : {}),
         });
@@ -237,29 +238,33 @@ export function RoleEditor({
       </p>
     )}
 
-    <div>
-      <p className="text-caption text-text-tertiary uppercase">Cor</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {ROLE_COLORS.map((color) => (
-          <button
-            key={color}
-            type="button"
-            aria-label={color}
-            aria-pressed={draft.color === color}
-            disabled={motivoBloqueio !== null}
-            title={motivoBloqueio ?? undefined}
-            onClick={() => setRascunho({ ...draft, color })}
-            className={cn(
-              "size-7 rounded-full transition-transform duration-(--duration-fast)",
-              AVATAR_BG_CLASS[color],
-              draft.color === color &&
-                "ring-2 ring-border-strong ring-offset-2 ring-offset-surface-elevated",
-              motivoBloqueio !== null && "cursor-not-allowed opacity-50",
-            )}
-          />
-        ))}
-      </div>
-    </div>
+    {/*
+      §6.4.2 (emenda de 2026-12-08) — as sete cores de cargo, mais a personalizada. O
+      rascunho muda ao arrastar; só "Salvar" escreve. A personalizada avisa quando fica
+      escura demais como texto, e nas conversas o nome é clareado até ler.
+    */}
+    <ColorPicker
+      label="Cor"
+      amostras={AMOSTRAS_DE_CARGO}
+      value={
+        draft.colorRgb !== undefined
+          ? { tipo: "livre", hex: draft.colorRgb }
+          : { tipo: "curada", id: draft.color }
+      }
+      onChange={(escolha) =>
+        setRascunho(
+          escolha.tipo === "livre"
+            ? { ...draft, colorRgb: escolha.hex }
+            : { ...draft, color: escolha.id as RoleColor, colorRgb: undefined },
+        )
+      }
+      aviso={{
+        fundo: TINTA_ESCURA,
+        minimo: CONTRASTE_DO_NOME,
+        texto: "Pouco contraste com o fundo escuro: nas conversas, o nome de quem tem este cargo aparece clareado para continuar legível.",
+      }}
+      disabled={motivoBloqueio !== null}
+    />
 
     <Toggle
       checked={draft.mentionable}
@@ -464,7 +469,7 @@ function MembroDoCargo({
       }
     >
       <span className="flex items-center gap-2">
-        <Avatar name={member.displayName} color={member.avatarColor} size="sm" />
+        <Avatar name={member.displayName} color={member.avatarColor} rgb={member.avatarRgb} imageId={member.avatarImageId} size="sm" />
         <span className="truncate text-body text-text-primary">
           {member.displayName}
         </span>

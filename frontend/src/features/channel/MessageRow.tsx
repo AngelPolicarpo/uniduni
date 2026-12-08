@@ -18,7 +18,7 @@ import {
   formatFullTimestamp,
   formatMessageTimestamp,
 } from "../../lib/format";
-import { ROLE_TEXT_CLASS } from "../../lib/role";
+import { corDoCargoComoTexto } from "../../lib/role";
 import { selectCommunity, selectHighestRole, useCommunityStore, useFindMember, useHasPermission, useLocalMemberId } from "../../store/communityStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/messageStore";
@@ -56,9 +56,12 @@ function useAuthorLabel(communityId: string, identityId: string) {
       (isLocal ? identity.displayName : "Membro desconhecido"),
     avatarColor:
       member?.avatarColor ?? (isLocal ? identity.avatarColor : "role-neutral"),
+    avatarRgb: member ? member.avatarRgb : isLocal ? identity.avatarRgb : undefined,
+    avatarImageId: member ? member.avatarImageId : isLocal ? identity.avatarImageId : undefined,
     nameClass: highestRole
-      ? ROLE_TEXT_CLASS[highestRole.color]
+      ? corDoCargoComoTexto(highestRole).className
       : "text-text-primary",
+    nameStyle: highestRole ? corDoCargoComoTexto(highestRole).style : undefined,
   };
 }
 
@@ -148,7 +151,7 @@ function ReplyPreview({
         className="shrink-0 text-text-tertiary"
       />
       <span className="shrink-0">respondendo a</span>
-      <span className={cn("shrink-0 font-semibold", author.nameClass)}>
+      <span className={cn("shrink-0 font-semibold", author.nameClass)} style={author.nameStyle}>
         {author.name}
       </span>
       {citacao.apagada ? (
@@ -294,7 +297,13 @@ export function MessageRow({
             }
             className="mt-0.5 rounded-full"
           >
-            <Avatar name={author.name} color={author.avatarColor} size="md" />
+            <Avatar
+              name={author.name}
+              color={author.avatarColor}
+              rgb={author.avatarRgb}
+              imageId={author.avatarImageId}
+              size="md"
+            />
             <span className="sr-only">Ver perfil de {author.name}</span>
           </button>
         ) : (
@@ -328,6 +337,7 @@ export function MessageRow({
                 "text-body-emphasis hover:underline",
                 author.nameClass,
               )}
+              style={author.nameStyle}
             >
               {author.name}
             </button>

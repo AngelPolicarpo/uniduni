@@ -58,6 +58,29 @@ describe("identidade — a edição sai pela IPC-R", () => {
     expect(canal.atualizar).toHaveBeenCalledWith({ avatarColor: "role-green" });
   });
 
+  it("§6.4.2 (emenda de 2026-12-08) — cor livre vai como hex e aparece já; a curada a limpa", () => {
+    const canal = porta();
+    useIdentityStore.getState().updateIdentity({ avatarRgb: "#336699" });
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarRgb: "#336699" });
+    expect(useIdentityStore.getState().identity?.avatarRgb).toBe("#336699");
+    useIdentityStore.getState().updateIdentity({ avatarColor: "role-gold" });
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarColor: "role-gold" });
+    expect(useIdentityStore.getState().identity?.avatarRgb).toBeUndefined();
+    expect(useIdentityStore.getState().identity?.avatarColor).toBe("role-gold");
+  });
+
+  it("a foto vai em base64; remover tira o id da tela na hora", () => {
+    const canal = porta();
+    useIdentityStore.setState({ identity: { ...EU, avatarImageId: "a".repeat(64) } });
+    useIdentityStore.getState().updateIdentity({ avatarImage: "UklGRg==" });
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarImage: "UklGRg==" });
+    // O id novo é o hash que o núcleo calcula: até ele voltar, fica o de antes.
+    expect(useIdentityStore.getState().identity?.avatarImageId).toBe("a".repeat(64));
+    useIdentityStore.getState().updateIdentity({ avatarImage: null });
+    expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarImage: null });
+    expect(useIdentityStore.getState().identity?.avatarImageId).toBeUndefined();
+  });
+
   it("trocar a presença chama `identity.setPresence`", () => {
     const canal = porta();
     useIdentityStore.getState().setPresence("dnd");

@@ -11,7 +11,7 @@
 > **Comparação com v1.** A §25 de `docs/historico/backend.md` (v1) listava 12 deltas. A auditoria de
 > rastreabilidade mostrou que sobravam 21 divergências das classes `CONTRADICTORY` e
 > `MISSING` sem delta correspondente. Este documento tem **30 deltas** e cobre todas. Os
-deltas acrescentados depois, por emenda, seguem numerados (até **U-35**, de 2026-12-08).
+deltas acrescentados depois, por emenda, seguem numerados (até **U-36**, de 2026-12-08).
 >
 > **Regra de completude:** toda limitação declarada em `backend-v2.md` §25.8 (L-1 a L-30)
 > tem uma superfície de UI obrigatória. Um delta que some daqui sem que a limitação
@@ -636,6 +636,19 @@ Não é o apelido de `frontend.md` §8 1.4 (premissa 11: auto-atribuído, viaja 
 | **Texto obrigatório** | Na seção de contas, o da L-30: "Só uma conta fica aberta por vez. As outras ficam offline: as comunidades que elas hospedam ficam sem host, as mensagens diretas para elas não são entregues enquanto estiverem fechadas, e o prazo de sucessão das comunidades delas continua correndo." E: "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são da mesma máquina." Na remoção de uma conta que hospeda: "As N comunidades que esta conta hospeda deixam de existir para todos, a não ser que alguém assuma por sucessão ou que você restaure um backup." |
 | **O que a UI não pode fazer** | Mostrar contagem de não lidas, menção ou notificação de conta que não está aberta — ela está offline e não há dado (§3.6). Sugerir que contas são anônimas entre si ou compartimentos de privacidade. Remover uma conta que não está aberta (§3.6). |
 | **Por quê** | A31: a mesma pessoa pode querer mais de uma identidade — L-8 já aceitava isso —, e a única forma de ter outra era destruir a primeira. |
+
+---
+
+**U-36 — Foto de perfil e cores livres (emenda de 2026-12-08; `backend-v2.md` §6.4.2)**
+
+| | |
+|---|---|
+| **Onde** | §6 (Avatar, seletor de cor); §10, 3.1 (Minha conta e Aparência) e 3.2 (editor de cargo); todo lugar que desenha avatar ou pinta nome por cargo |
+| **Hoje** | O avatar é iniciais sobre uma das 8 cores curadas, trocadas por "Gerar outra cor"; o cargo escolhe uma de 7 cores; o destaque do app é o violeta fixo. "Sem upload de imagem" e "nunca color-picker livre" estavam escritos. |
+| **Muda para** | **Minha conta:** o seletor de cor de §6 ("Cor do avatar": as 8 curadas e a personalizada, que só sai em "Usar esta cor") e "Escolher foto"/"Trocar foto"/"Remover foto". A foto abre um modal: escolher a imagem (PNG, JPEG, WebP ou GIF), arrastar para enquadrar, "Aproximar", e "Salvar" — ela sai como WebP quadrado de até 16 KB. **Editor de cargo:** o mesmo seletor (as 7 curadas e a personalizada), aplicando no rascunho e salvando com o resto. **Aparência:** "Cor de destaque", local. **Avatar:** com foto, a foto em todo lugar onde a pessoa aparece — comunidade e conversa direta —, e as iniciais enquanto ela não chega; com cor livre, o fundo nela e a tinta escolhida por contraste. |
+| **Texto obrigatório** | No modal: "A foto aparece para quem está nas suas comunidades e conversas, mesmo com você offline. Ela é reduzida a 192 px e até 16 KB." No editor de cargo, com a cor personalizada escura: "Pouco contraste com o fundo escuro: nas conversas, o nome de quem tem este cargo aparece clareado para continuar legível." |
+| **O que a UI não pode fazer** | Prometer que a foto some de quem já a viu: ela vai no log e fica no histórico de quem replicou (a mesma natureza de L-7). Recusar cor por contraste — o seletor avisa, e o nome é clareado na tela. Mandar a foto em tempo real enquanto se enquadra: nada sai antes de "Salvar". |
+| **Por quê** | Pedido de produto. A foto vai no log (e não no core de blobs) porque o host nunca recebe bytes de blob (§13.1): pelo core de blobs ela sumiria com o dono offline. A cor livre viaja ao lado da curada mais próxima, que é o que um binário anterior desenha. |
 
 ---
 

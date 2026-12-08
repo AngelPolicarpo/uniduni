@@ -448,10 +448,14 @@ export const api = {
 
   roles: (communityId: string) => req<{ roles: RoleDto[] }>("query.roles", { communityId }),
 
+  /** §15.6 (emenda de 2026-12-08) — os bytes da foto pelo id; `E_NOT_FOUND` quando ninguém a tem. */
+  avatarImage: (imageId: string) => req<{ base64: string }>("query.avatarImage", { imageId }),
+
   roleCreate: (arg: {
     communityId: string;
     name: string;
     color: number;
+    colorRgb?: number;
     permissions: string[];
     mentionable: boolean;
     afterRoleId?: string;
@@ -462,6 +466,8 @@ export const api = {
     roleId: string;
     name?: string;
     color?: number;
+    /** Exige `color`; `color` sem ele limpa a cor livre (§6.4.2). */
+    colorRgb?: number;
     permissions?: string[];
     mentionable?: boolean;
   }) => req<{ seq: number }>("role.update", arg, TIMEOUT_HOST_MS),
@@ -601,7 +607,16 @@ export const api = {
 
   /* ── Identidade: o resto de §15.4 "Identidade e app" ──────────────────────── */
 
-  identityUpdate: (arg: { displayName?: string; avatarColor?: number }) =>
+  /**
+   * §6.4.2 (emenda de 2026-12-08) — `avatarRgb` exige `avatarColor` (a curada mais próxima) e
+   * `null` limpa; `avatarImage` é WebP em base64, e `null` remove.
+   */
+  identityUpdate: (arg: {
+    displayName?: string;
+    avatarColor?: number;
+    avatarRgb?: number | null;
+    avatarImage?: string | null;
+  }) =>
     req<{ queued: Array<{ communityId: string; opId: string }> }>("identity.update", arg),
 
   /** §13.3 r. 5 — responde `{}`: o caminho do arquivo NUNCA cruza o IPC-R. */
