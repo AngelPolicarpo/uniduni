@@ -1,0 +1,138 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>smoke:contas — parte C</title>
+<!--
+  A página do `smoke:contas`, parte C (§3.6). Roda no MAIN REAL do produto (`dist/main/index.js`,
+  apontado para cá por `P2P_RENDERER_URL`), com o preload real e o núcleo real. O roteiro
+  atravessa recargas: cada documento lê o passo no `localStorage` e diz o que viu no console,
+  que o `smoke-contas.mjs` lê pela saída do Chromium. Rodada só pelo smoke.
+-->
+<script>
+  (() => {
+    const log = (m) => console.log(`SMOKE_CONTAS_C:${m}`);
+    const ok = (nome, cond, detalhe) => log(`${nome}=${cond ? 'OK' : `FALHOU${detalhe === undefined ? '' : `:${detalhe}`}`}`);
+    const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    // O listener nasce antes de qualquer outra coisa: a porta chega pelo `postMessage` do preload.
+    const portaChegou = new Promise((resolve) => {
+      window.addEventListener('message', (ev) => {
+        if (ev.data && ev.data.tipo === 'ipc-r-port' && ev.ports[0]) resolve(ev.ports[0]);
+      });
+    });
+
+    async function conectar() {
+      const porta = await portaChegou;
+      let epoch = 0;
+      let proximo = 0;
+      const pendentes = new Map();
+      let aoHello;
+      const hello = new Promise((r) => (aoHello = r));
+      porta.onmessage = (ev) => {
+        const f = ev.data;
+        if (f.t === 'hello') {
+          epoch = f.epoch;
+          aoHello();
+        } else if (f.t === 'res') {
+          const r = pendentes.get(f.id);
+          if (r !== undefined) {
+            pendentes.delete(f.id);
+            r({ ok: f.ok, data: f.data, code: f.err && f.err.code });
+          }
+        }
+      };
+      await hello;
+      return (cmd, arg = {}) =>
+        new Promise((resolve) => {
+          const id = ++proximo;
+          pendentes.set(id, resolve);
+          porta.postMessage({ t: 'req', epoch, id, cmd, arg });
+          setTimeout(() => {
+            if (pendentes.delete(id)) resolve({ ok: false, code: 'SMOKE_TIMEOUT' });
+          }, 20_000);
+        });
+    }
+
+    async function criar(pedir, nome) {
+      let r = await pedir('identity.create', { displayName: nome, avatarColor: 1 });
+      if (!r.ok && r.code === 'E_KEYSTORE_INSECURE') {
+        await pedir('identity.acceptInsecureKeystore');
+        r = await pedir('identity.create', { displayName: nome, avatarColor: 1 });
+      }
+      return r;
+    }
+
+    /** O main ainda pode não ter processado o `ready`/`account.identity` do núcleo novo. */
+    async function insistir(fn, enquanto) {
+      for (let i = 0; i < 50; i++) {
+        const r = await fn();
+        if (r.ok || !enquanto.includes(r.code)) return r;
+        await dormir(200);
+      }
+      return { ok: false, code: 'SMOKE_DESISTIU' };
+    }
+
+    async function roteiro() {
+      const passo = Number(localStorage.getItem('passo') || '1');
+      const conta = window.electron.contaAtiva;
+      log(`DOC passo=${passo} conta=${conta}`);
+      const pedir = await conectar();
+      const chave = (await pedir('query.identity')).data?.key;
+      const contas = window.electron.contas;
+
+      if (passo === 1) {
+        ok('P1_ABRE_PADRAO', conta === 'padrao', conta);
+        const c = await criar(pedir, 'Ana');
+        const k = (await pedir('query.identity')).data?.key;
+        ok('P1_CRIOU_A', c.ok && typeof k === 'string', c.code);
+        localStorage.setItem('chaveA', k);
+        localStorage.setItem('passo', '2');
+        const r = await insistir(() => contas.adicionar(), ['E_VALIDATION', 'E_BUSY']);
+        ok('P1_ADICIONOU', r.ok, r.code);
+        if (r.ok) localStorage.setItem('contaNova', r.id);
+      } else if (passo === 2) {
+        const nova = localStorage.getItem('contaNova');
+        ok('P2_DOCUMENTO_NA_CONTA_NOVA', conta === nova && conta !== 'padrao', conta);
+        // Se a porta do núcleo antigo tivesse chegado aqui, a identidade seria a da Ana.
+        ok('P2_PORTA_DO_NUCLEO_NOVO', chave === undefined, String(chave).slice(0, 8));
+        const lista = await contas.listar();
+        ok('P2_LISTA', lista.ativa === nova && lista.contas.length === 2, JSON.stringify(lista));
+        const segunda = await insistir(() => contas.adicionar(), ['E_BUSY']);
+        ok('P2_SEGUNDA_VAZIA_RECUSADA', !segunda.ok && segunda.code === 'E_VALIDATION', JSON.stringify(segunda));
+        localStorage.setItem('passo', '3');
+        const r = await insistir(() => contas.descartarNova('padrao'), ['E_VALIDATION', 'E_BUSY']);
+        ok('P2_DESCARTOU', r.ok, r.code);
+      } else if (passo === 3) {
+        ok('P3_VOLTOU_A_ANA', conta === 'padrao' && chave === localStorage.getItem('chaveA'), `${conta} ${String(chave).slice(0, 8)}`);
+        const lista = await contas.listar();
+        ok('P3_DESCARTADA_SAIU_DO_REGISTRO', lista.contas.length === 1, JSON.stringify(lista));
+        localStorage.setItem('passo', '4');
+        const r = await insistir(() => contas.adicionar(), ['E_VALIDATION', 'E_BUSY']);
+        ok('P3_ADICIONOU', r.ok, r.code);
+        if (r.ok) localStorage.setItem('contaNova', r.id);
+      } else if (passo === 4) {
+        ok('P4_DOCUMENTO_NA_CONTA_NOVA', conta === localStorage.getItem('contaNova'), conta);
+        const c = await criar(pedir, 'Bia');
+        const k = (await pedir('query.identity')).data?.key;
+        ok('P4_CRIOU_BIA', c.ok && typeof k === 'string' && k !== localStorage.getItem('chaveA'), c.code);
+        localStorage.setItem('chaveB', k);
+        localStorage.setItem('passo', '5');
+        const r = await insistir(() => contas.trocar('padrao'), ['E_BUSY']);
+        ok('P4_TROCOU', r.ok, r.code);
+      } else if (passo === 5) {
+        ok('P5_DE_VOLTA_A_ANA', conta === 'padrao' && chave === localStorage.getItem('chaveA'), `${conta} ${String(chave).slice(0, 8)}`);
+        const lista = await contas.listar();
+        const bia = lista.contas.find((c) => c.id !== 'padrao');
+        ok(
+          'P5_REGISTRO_COM_AS_DUAS',
+          lista.contas.length === 2 && bia !== undefined && bia.resumo !== null && bia.resumo.publicKey === localStorage.getItem('chaveB'),
+          JSON.stringify(lista),
+        );
+        localStorage.setItem('passo', '6');
+        log('FIM');
+        await window.electron.confirmExit();
+      }
+    }
+
+    roteiro().catch((err) => log(`EXCECAO=FALHOU:${err && err.message}`));
+  })();
+</script>

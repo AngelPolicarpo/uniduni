@@ -26,7 +26,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { ARG_RAIZ_FORA_DO_PADRAO } from '../main/ambienteDoNucleo';
+import { ARG_RAIZ_FORA_DO_PADRAO, contaDosArgumentos } from '../main/ambienteDoNucleo';
+import { diretorioDaConta } from '../main/contas';
 
 // ─── Formas locais (espelhos estruturais das portas do core) ─────────────────────────
 
@@ -227,10 +228,15 @@ function redeForaDoPadrao(bootstrap: unknown): string[] {
 // ─── O boot de verdade (§3.3) ─────────────────────────────────────────────────────────
 
 async function boot(): Promise<void> {
-  const core = await loadCore();
   const userData = process.env.P2P_DATA_DIR ?? path.join(process.cwd(), '.p2p-data');
-  const dataDir = path.join(userData, 'p2p');
+  // §3.6 (emenda de 2026-12-08) — a conta vem por `--conta=<id>` e o caminho sai da MESMA
+  // função que o main usa para apagá-la. `id` fora da regra lança `E_VALIDATION`, que vira
+  // `blocked` em `bootQuandoPronto`: nunca uma conta escolhida por fallback.
+  const conta = contaDosArgumentos(process.argv);
+  const dataDir = diretorioDaConta(userData, conta);
+  const core = await loadCore();
   fs.mkdirSync(dataDir, { recursive: true });
+  log(`conta ${conta}`);
 
   // §10.8 etapa 2 — flock real em `<dataDir>/LOCK`; segunda instância recusa aqui.
   const ProcessLockCtor = core.ProcessLock as new (dir: string) => { acquire(): void; release(): void };
@@ -520,6 +526,20 @@ async function boot(): Promise<void> {
     buildChannel: config.p2pBuildChannel,
     config,
     redeForaDoPadrao: redeForaDoPadrao(bootstrapDaRede),
+    // §3.6/§5.5 (emenda de 2026-12-08) — as chaves das OUTRAS contas vêm do registro, que é do
+    // main. Resposta sem a lista é falha: o import recusa com `E_INTERNAL` em vez de importar
+    // sem conferir duplicata.
+    identidadesDeOutrasContas: async (): Promise<readonly string[]> => {
+      const r = await perguntarAoMain<{ publicKeys?: unknown } | null>('accounts.otherIdentities');
+      if (r === null || !Array.isArray(r.publicKeys) || !r.publicKeys.every((k) => typeof k === 'string')) {
+        throw Object.assign(new Error('lista de contas indisponível'), { code: 'E_INTERNAL' });
+      }
+      return r.publicKeys as string[];
+    },
+    // §15.7 `account.identity` — o resumo vai ao main a cada mudança; `null` é o wipe concluído.
+    aoMudarIdentidade: (resumo: unknown) => {
+      process.parentPort?.postMessage({ e: 'account.identity', resumo });
+    },
   })) as typeof runtime;
 
   // Rede: anexa agora se já há identidade; senão, observa a chegada dela (identity.create
@@ -552,7 +572,30 @@ async function boot(): Promise<void> {
     await transporteRede?.stop().catch(() => {});
   };
 
-  process.parentPort?.postMessage({ e: 'ready', phase: (runtime as { phase: string }).phase, epoch });
+  /*
+   * §15.7 `account.identity` no `ready` — o resumo desta conta, para o registro de §3.6, e se
+   * ela está **vazia de verdade**: nenhum material de identidade no `manifest.db` nem no
+   * formato antigo. "Vazia" não é "não carregou": uma identidade que existe e não abriu
+   * (keystore que mudou, por exemplo) também deixa `record` nulo, e o main só descarta uma
+   * conta que este campo diz vazia — apagar uma identidade por engano não tem volta.
+   */
+  const rec = (manager as unknown as {
+    record: { publicKeyHex: string; handle: string; displayName: string; avatarColor: number } | null;
+  }).record;
+  const identidade =
+    rec === null
+      ? null
+      : { publicKey: rec.publicKeyHex, handle: rec.handle, displayName: rec.displayName, avatarColor: rec.avatarColor };
+  const contaVazia =
+    manifest.getSecret('identity_seed') === null && !fs.existsSync(path.join(dataDir, 'identity.enc'));
+  process.parentPort?.postMessage({
+    e: 'ready',
+    phase: (runtime as { phase: string }).phase,
+    epoch,
+    conta,
+    identidade,
+    contaVazia,
+  });
 }
 
 function bootQuandoPronto(): void {

@@ -12,8 +12,29 @@
  */
 export const ARG_RAIZ_FORA_DO_PADRAO = '--raiz-de-dados-fora-do-padrao';
 
-export function argumentosDoNucleo(raizMovida: boolean): string[] {
-  return raizMovida ? [ARG_RAIZ_FORA_DO_PADRAO] : [];
+/**
+ * §3.6 (emenda de 2026-12-08) — a conta que o núcleo abre, `--conta=<id>`. Não é superfície
+ * de configuração e **não acende U-21**: trocar de conta não é mover a raiz de dados, que
+ * continua em `P2P_DATA_DIR`. Sem o argumento o núcleo abre `padrao`, que é o que mantém os
+ * harnesses que sobem só o núcleo funcionando sem mudança.
+ */
+export const ARG_CONTA = '--conta';
+
+export function argumentosDoNucleo(raizMovida: boolean, conta?: string): string[] {
+  return [...(raizMovida ? [ARG_RAIZ_FORA_DO_PADRAO] : []), ...(conta !== undefined ? [`${ARG_CONTA}=${conta}`] : [])];
+}
+
+/**
+ * O `id` que veio em `--conta`, ou `padrao` sem o argumento. Valor que não passa na regra de
+ * §3.6 volta como está, para que o núcleo o RECUSE (`blocked`, `E_VALIDATION`) em vez de cair
+ * numa conta por fallback; dois `--conta` também são recusa.
+ */
+export function contaDosArgumentos(argv: readonly string[]): string {
+  const prefixo = `${ARG_CONTA}=`;
+  const achados = argv.filter((a) => a === ARG_CONTA || a.startsWith(prefixo));
+  if (achados.length === 0) return 'padrao';
+  if (achados.length > 1) return '';
+  return achados[0]!.slice(prefixo.length);
 }
 
 /**

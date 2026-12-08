@@ -26,7 +26,8 @@
     "smoke:relay": "node scripts/smoke-voz.mjs --relay",
     "smoke:tela": "node scripts/smoke-tela.mjs",
     "smoke:portal": "node scripts/smoke-portal.mjs",
-    "smoke:cofre": "node scripts/smoke-cofre.mjs"
+    "smoke:cofre": "node scripts/smoke-cofre.mjs",
+    "smoke:contas": "node scripts/smoke-contas.mjs"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

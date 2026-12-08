@@ -17,6 +17,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 import type { UpdateStatus } from '../main/atualizacao';
+import type { ResumoDaConta } from '../main/contas';
 
 type DeepLink = { route: string; code?: string; ref?: string; key?: string };
 
@@ -56,6 +57,34 @@ export interface CaptureSupport {
 let epoch = 1;
 
 /**
+ * §3.6 (emenda de 2026-12-08) — a conta deste documento, perguntada UMA vez, ao carregar, e
+ * síncrona: a chave da persistência local do renderer depende dela antes do primeiro render.
+ * A pergunta é também a declaração que o main confere antes de entregar a porta IPC-R
+ * (`podeEntregarPorta`). O `epoch` vem junto porque um documento recarregado nasce sem ele.
+ */
+function lerSessaoDaConta(): { conta: string; epoch: number } | null {
+  // **Só pergunta a quem disse que responde.** Um `sendSync` sem ouvinte do outro lado não
+  // volta nunca no Electron 43 — o documento trava antes do primeiro quadro (medido: o
+  // `smoke:fechamento`, cujo main de mentira não conhece o canal, parou inteiro). O main do
+  // produto põe a marca em `additionalArguments` ao criar a janela; quem não a põe deixa o
+  // documento sem conta declarada, e sem porta IPC-R se for o main do produto.
+  if (!process.argv.includes('--uniduni-contas-sync')) return null;
+  try {
+    const r = ipcRenderer.sendSync('contas:ativa-sync') as { conta?: unknown; epoch?: unknown } | null | undefined;
+    if (r != null && typeof r.conta === 'string' && typeof r.epoch === 'number') return { conta: r.conta, epoch: r.epoch };
+  } catch {}
+  return null;
+}
+const sessaoDaConta = lerSessaoDaConta();
+if (sessaoDaConta !== null) epoch = sessaoDaConta.epoch;
+
+type RespostaDeConta = { ok: true; id?: string } | { ok: false; code: string };
+type ListaDeContas = {
+  ativa: string;
+  contas: Array<{ id: string; resumo: ResumoDaConta | null; ultimoUsoEm: number; ativa: boolean }>;
+};
+
+/**
  * Canal → (listener do renderer → embrulho realmente inscrito no `ipcRenderer`).
  * É o que torna `off` capaz de remover o que `on` inscreveu; ver o comentário em `on`.
  */
@@ -85,6 +114,14 @@ ipcRenderer.on('deeplink', (_e, data: DeepLink) => {
 
 contextBridge.exposeInMainWorld('electron', {
   getEpoch: () => epoch,
+  contaAtiva: sessaoDaConta?.conta ?? null,
+  contas: {
+    listar: async (): Promise<ListaDeContas> => (await ipcRenderer.invoke('contas:listar')) as ListaDeContas,
+    trocar: async (id: string): Promise<RespostaDeConta> => (await ipcRenderer.invoke('contas:trocar', id)) as RespostaDeConta,
+    adicionar: async (): Promise<RespostaDeConta> => (await ipcRenderer.invoke('contas:adicionar')) as RespostaDeConta,
+    descartarNova: async (voltarPara?: string): Promise<RespostaDeConta> =>
+      (await ipcRenderer.invoke('contas:descartarNova', voltarPara)) as RespostaDeConta,
+  },
   /** Drena e limpa a fila de deep links recebidos na abertura a frio. */
   consumirDeepLinksPendentes: (): DeepLink[] => {
     const pendentes = [...deepLinksPendentes];
@@ -203,6 +240,14 @@ declare global {
   interface Window {
     electron: {
       getEpoch(): number;
+      /** §3.6 — a conta deste documento; `null` fora do app (harness sem main). */
+      contaAtiva: string | null;
+      contas: {
+        listar(): Promise<ListaDeContas>;
+        trocar(id: string): Promise<RespostaDeConta>;
+        adicionar(): Promise<RespostaDeConta>;
+        descartarNova(voltarPara?: string): Promise<RespostaDeConta>;
+      };
       confirmExit(): Promise<void>;
       cancelExit(): Promise<void>;
       setVoiceActive(active: boolean): Promise<void>;

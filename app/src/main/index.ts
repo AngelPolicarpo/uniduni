@@ -37,6 +37,26 @@ import { parseDeepLink, type DeepLink } from './deeplink';
 import { permissaoConcedida } from './permissoes';
 import { inicializarAtualizacao, definirJanelaAtualizacao } from './atualizacao';
 import { ambienteDoNucleo, argumentosDoNucleo } from './ambienteDoNucleo';
+import { CAIXA_POR_COMANDO } from './caixas';
+import {
+  aplicarResumo,
+  apagarDiretorioDaConta,
+  buscarConta,
+  concluirRemocao,
+  contasParaORenderer,
+  decidirAoSairNucleo,
+  gravarRegistro,
+  lerRegistro,
+  nomeDaConta,
+  novaConta,
+  outraContaParaAbrir,
+  outrasIdentidades,
+  podeEntregarPorta,
+  registroInicial,
+  removerConta,
+  tornarAtiva,
+  type RegistroDeContas,
+} from './contas';
 
 // §10.8 etapa 1 — instância única; deep link com app aberto via second-instance
 /**
@@ -173,6 +193,69 @@ let nucleoBloqueado = false;
 /** O respawn de §15.2 em voo. Guardado para não nascer núcleo no meio de um quit. */
 let reinicioAgendado: ReturnType<typeof setTimeout> | null = null;
 
+// --- §3.6 Contas numa instalação (emenda de 2026-12-08) ------------------------------
+/** O registro de contas. Lido no `whenReady`, antes do primeiro núcleo. */
+let registro: RegistroDeContas = registroInicial(Date.now());
+/** A conta do núcleo vivo ou do que está subindo; `null` sem núcleo. */
+let contaDoNucleo: string | null = null;
+/** A conta que o documento do renderer declarou ao carregar (`contas:ativa-sync`). */
+let contaDoDocumento: string | null = null;
+/** O núcleo vivo disse, no `ready`, que a conta não tem material de identidade nenhum. */
+let contaDoNucleoVazia = false;
+/** O núcleo vivo avisou `account.identity` com `null`: o wipe da conta concluiu (§18.6). */
+let wipeConcluido = false;
+/** "Voltar" da 0.1 — a conta vazia do núcleo vivo sai do registro quando ele sair. */
+let descartarAoSair = false;
+/** Troca pedida, e o núcleo da conta nova ainda não disse `ready` nem `blocked`. */
+let trocaEmCurso = false;
+/** A resposta da caixa "Abrir outra conta" quando o núcleo desta recusou abrir (§3.6). */
+let decisaoDoBloqueio: Promise<string | null> | null = null;
+
+/** Atualização que não pode abortar nada (resumo, uso): memória sempre, disco se der. */
+function atualizarRegistro(novo: RegistroDeContas): void {
+  if (JSON.stringify(novo) === JSON.stringify(registro)) return;
+  registro = novo;
+  try {
+    gravarRegistro(app.getPath('userData'), novo);
+  } catch (err) {
+    console.error('[main] não foi possível gravar o registro de contas', err);
+  }
+}
+
+/**
+ * §3.6 regra 1 — o que muda a conta ativa grava ANTES de qualquer efeito: falhou, a operação
+ * não acontece (uma troca que não gravou não encerra o núcleo).
+ */
+function gravarOuAbortar(novo: RegistroDeContas): boolean {
+  try {
+    gravarRegistro(app.getPath('userData'), novo);
+  } catch (err) {
+    console.error('[main] registro de contas não gravou — operação abortada', err);
+    return false;
+  }
+  registro = novo;
+  return true;
+}
+
+function carregarRegistro(): void {
+  const userData = app.getPath('userData');
+  const { registro: lido, reconstruido } = lerRegistro(userData, Date.now());
+  let r = lido;
+  // §18.6/§3.6 — diretório que não saiu na remoção (arquivo preso) sai agora, antes do núcleo.
+  for (const id of lido.removerPendente) {
+    if (apagarDiretorioDaConta(userData, id)) r = concluirRemocao(r, id);
+  }
+  registro = r;
+  if (reconstruido || r !== lido) {
+    try {
+      gravarRegistro(userData, r);
+    } catch (err) {
+      console.error('[main] não foi possível gravar o registro de contas', err);
+    }
+  }
+  console.log(`[main] contas: ${registro.contas.length}, ativa ${registro.ativa}${reconstruido ? ' (registro reconstruído)' : ''}`);
+}
+
 // Prompt de confirmação nativa para comandos main-confirmed (§15.3)
 /**
  * §15.3 — o token nasce NO núcleo (`AuthTokenStore`, consumo síncrono no roteador); este
@@ -196,71 +279,6 @@ function pedirTokenAoNucleo(cmd: string, escopoBruto: unknown): Promise<{ ok: bo
   });
 }
 
-/**
- * §15.3 emendado — a tabela fechada do que a caixa nativa diz, por comando.
- *
- * Vive aqui, e não no renderer, pela razão que a emenda dá: se o texto viesse de quem pede,
- * um renderer comprometido escolheria a frase que o usuário aceitaria. A cópia é declarada
- * no processo main porque `l3/ipcMain` do núcleo é ESM carregado só dentro do
- * `utilityProcess`; a fonte normativa das duas é a mesma tabela de §15.3, e o núcleo é quem
- * de fato recusa (`comandoConfirmado`) o nome que não estiver nela.
- */
-const CAIXA_POR_COMANDO: Readonly<Record<string, { titulo: string; detalhe: string; botao: string; escopo: string | null }>> = {
-  'identity.wipe': {
-    titulo: 'Apagar esta instalação?',
-    detalhe: 'Identidade, comunidades e mensagens locais são removidas desta máquina. Não há desfazer.',
-    botao: 'Apagar tudo',
-    escopo: null,
-  },
-  'identity.export': {
-    titulo: 'Exportar a identidade?',
-    detalhe: 'Grava um backup cifrado pela frase secreta que você digitou. Quem tiver o arquivo e a frase tem a sua identidade.',
-    botao: 'Exportar',
-    escopo: null,
-  },
-  'identity.import': {
-    titulo: 'Restaurar identidade de um backup?',
-    detalhe: 'Substitui o estado local desta instalação pelo backup escolhido.',
-    botao: 'Restaurar',
-    escopo: null,
-  },
-  'community.end': {
-    titulo: 'Encerrar a comunidade?',
-    detalhe: 'Quem está conectado cai, e a comunidade deixa de existir para todos os membros.',
-    botao: 'Encerrar',
-    escopo: 'communityId',
-  },
-  'community.forget': {
-    titulo: 'Esquecer esta comunidade?',
-    detalhe: 'A réplica local é apagada desta máquina. A comunidade continua existindo para os outros.',
-    botao: 'Esquecer',
-    escopo: 'communityId',
-  },
-  'community.assumeHost': {
-    titulo: 'Assumir a hospedagem?',
-    detalhe: 'Cria a continuação da comunidade sob esta máquina; os membros precisam reentrar.',
-    botao: 'Assumir',
-    escopo: 'communityId',
-  },
-  'core.reproject': {
-    titulo: 'Reprojetar o estado?',
-    detalhe: 'O núcleo congela enquanto reabre o estado a partir do log. Nada é perdido.',
-    botao: 'Reprojetar',
-    escopo: 'communityId',
-  },
-  'blob.reveal': {
-    titulo: 'Abrir este arquivo compactado?',
-    detalhe: 'O arquivo será aberto pelo aplicativo que o sistema associar a ele.',
-    botao: 'Abrir',
-    escopo: 'blobId',
-  },
-  'dm.forget': {
-    titulo: 'Esquecer esta conversa?',
-    detalhe: 'As mensagens locais desta conversa são apagadas desta máquina.',
-    botao: 'Esquecer',
-    escopo: 'conversationId',
-  },
-};
 
 /**
  * §13.6 — as extensões que `shell.openPath` pode entregar ao handler do SO.
@@ -317,9 +335,15 @@ function podeAbrirExternamente(url: string): boolean {
 // --- Criação do utilityProcess com dois canais (§3.1) -----------------------------
 function spawnUtility(): void {
   const utilityPath = path.join(__dirname, '../utility/index.js');
+  // §3.6 — o núcleo abre a conta ativa, e só ela. As marcas de remoção são deste núcleo.
+  const conta = registro.ativa;
+  contaDoNucleo = conta;
+  contaDoNucleoVazia = false;
+  wipeConcluido = false;
+  descartarAoSair = false;
   // O ambiente e os argumentos moram em `ambienteDoNucleo.ts`, sem `electron`, para que o
   // `smoke:rede` componha o filho exatamente assim.
-  const child = utilityProcess.fork(utilityPath, argumentosDoNucleo(app.commandLine.hasSwitch('user-data-dir')), {
+  const child = utilityProcess.fork(utilityPath, argumentosDoNucleo(app.commandLine.hasSwitch('user-data-dir'), conta), {
     serviceName: 'comunidade-nucleo',
     env: ambienteDoNucleo(process.env, app.getPath('userData'), app.isPackaged),
   });
@@ -327,9 +351,21 @@ function spawnUtility(): void {
 
   // Sinais de ciclo do núcleo (§3.3): ready/blocked/drained/crashed.
   child.on('message', (msg: unknown) => {
-    const m = msg as { e?: string; phase?: string; code?: string; message?: string };
+    const m = msg as {
+      e?: string; phase?: string; code?: string; message?: string;
+      identidade?: unknown; contaVazia?: unknown; resumo?: unknown;
+    };
     if (m.e === 'ready') {
-      console.log(`núcleo pronto na fase ${m.phase}, epoch ${epoch}`);
+      console.log(`núcleo pronto na fase ${m.phase}, epoch ${epoch}, conta ${conta}`);
+      trocaEmCurso = false;
+      // §15.7 `account.identity` no `ready`. Identidade que existe e não abriu chega nula com
+      // `contaVazia: false` — o resumo que o registro já tinha fica.
+      contaDoNucleoVazia = m.contaVazia === true;
+      if (m.identidade !== undefined && m.identidade !== null) {
+        atualizarRegistro(aplicarResumo(registro, conta, m.identidade));
+      } else if (contaDoNucleoVazia) {
+        atualizarRegistro(aplicarResumo(registro, conta, null));
+      }
       mainWindow?.webContents.send('core-ready', { phase: m.phase, epoch });
     } else if (m.e === 'blocked') {
       /*
@@ -343,7 +379,20 @@ function spawnUtility(): void {
        * Quatro caixas para um problema que a primeira já descreveu inteiro.
        */
       nucleoBloqueado = true;
-      dialog.showErrorBox('Núcleo bloqueado', `O núcleo não pôde iniciar (${m.code}). ${m.message ?? ''}`);
+      trocaEmCurso = false;
+      // §3.6 "Conta que não abre" — a recusa é terminal PARA ESTA CONTA; havendo outra com
+      // identidade, a caixa oferece abri-la. A resposta é lida no `exit` que vem logo depois.
+      decisaoDoBloqueio = oferecerOutraConta(conta, 'Núcleo bloqueado', `O núcleo não pôde iniciar (${m.code}). ${m.message ?? ''}`);
+    } else if (m.e === 'account.identity') {
+      // §15.7 — o resumo depois de create/import/update; `null` é o wipe concluído.
+      if (m.resumo === null) {
+        wipeConcluido = true;
+        atualizarRegistro(aplicarResumo(registro, conta, null));
+      } else {
+        contaDoNucleoVazia = false;
+        atualizarRegistro(aplicarResumo(registro, conta, m.resumo));
+      }
+      if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('contas-mudaram');
     } else if (m.e === 'crashed') {
       console.error('núcleo crashou:', m.message);
     } else if (m.e === 'drained') {
@@ -381,6 +430,9 @@ function spawnUtility(): void {
           ipcM!.port1.postMessage({ id: msg.id, ok: false, code: 'E_INTERNAL' });
         }
       }
+    } else if (msg.q === 'accounts.otherIdentities' && msg.id !== undefined) {
+      // §3.6/§5.5 — as chaves das OUTRAS contas, para a recusa de `E_IDENTITY_IN_OTHER_ACCOUNT`.
+      ipcM!.port1.postMessage({ id: msg.id, ok: true, data: { publicKeys: outrasIdentidades(registro, conta) } });
     } else if (msg.q === 'file.read' && msg.id !== undefined) {
       // §5.5 import — o main lê o arquivo escolhido e manda os BYTES pela IPC-M.
       const win = mainWindow ?? BrowserWindow.getFocusedWindow();
@@ -499,16 +551,41 @@ function spawnUtility(): void {
     try { ipcRForUtility?.port1.close(); } catch {}
     ipcRForUtility = null;
 
+    // §3.6 — wipe concluído, ou conta vazia descartada: a conta sai do registro e do disco
+    // agora, com o processo fora e o LOCK solto. A decisão é pura e testada em `contas.ts`.
+    const { removerConta: aRemover } = decidirAoSairNucleo({
+      codigo: code,
+      conta,
+      wipeConcluido,
+      descartarVazia: descartarAoSair,
+      identidadeNula: contaDoNucleoVazia,
+    });
+    contaDoNucleo = null;
+    wipeConcluido = false;
+    descartarAoSair = false;
+    contaDoNucleoVazia = false;
+    if (aRemover !== null) removerContaDoDisco(aRemover);
+
     // Saída esperada: quit em curso (draining) — não é crash.
     if (encerrando) {
       app.quit();
       return;
     }
     // §3.3 — o núcleo recusou abrir por condição definitiva (lock ocupado, schema à frente).
-    // Reiniciar só repetiria a recusa e a caixa de erro; o app não tem o que fazer sem núcleo.
+    // Reiniciar só repetiria a recusa e a caixa de erro. §3.6 — se a pessoa escolheu abrir
+    // outra conta, é ela que sobe; senão o app não tem o que fazer sem núcleo.
     if (nucleoBloqueado) {
-      encerrando = true;
-      app.quit();
+      const decisao = decisaoDoBloqueio ?? Promise.resolve(null);
+      decisaoDoBloqueio = null;
+      void decisao.then((outra) => {
+        if (outra === null || encerrando) {
+          encerrando = true;
+          app.quit();
+          return;
+        }
+        nucleoBloqueado = false;
+        abrirOutraConta(outra);
+      });
       return;
     }
     const limpo = code === 0;
@@ -522,8 +599,17 @@ function spawnUtility(): void {
       utilityRestarts++;
       if (utilityRestarts > MAX_RESTARTS) {
         console.error('utilityProcess falhou 3 vezes em 60s — não reinicia mais');
-        dialog.showErrorBox('Erro irrecuperável', 'O núcleo falhou repetidamente. O aplicativo será encerrado.');
-        app.quit();
+        trocaEmCurso = false;
+        // §3.6 — o esgotamento dos reinícios é terminal para a conta, não para a instalação.
+        void oferecerOutraConta(conta, 'Erro irrecuperável', 'O núcleo falhou repetidamente.').then((outra) => {
+          if (outra === null || encerrando) {
+            app.quit();
+            return;
+          }
+          utilityRestarts = 0;
+          restartWindowStart = Date.now();
+          abrirOutraConta(outra);
+        });
         return;
       }
     }
@@ -589,6 +675,13 @@ function entregarPortaAoRenderer(): void {
   // Porta transferida é neuterada: um segundo postMessage com ela lança. Cada canal é
   // entregue uma única vez; canal novo (respawn) zera a marca ao nascer.
   if (portaREntregue) return;
+  // §3.6 passo 4 — só ao documento da conta deste núcleo. Na troca, o documento recarregado
+  // declara a conta nova enquanto o núcleo antigo ainda drena: a porta dele fica retida, e a
+  // do núcleo novo é entregue quando ele nascer.
+  if (!podeEntregarPorta(contaDoNucleo, contaDoDocumento)) {
+    console.log(`[main] porta IPC-R retida: núcleo da conta ${contaDoNucleo ?? '—'}, documento da conta ${contaDoDocumento ?? '—'}`);
+    return;
+  }
   const wc = mainWindow.webContents;  if (wc.isLoading()) {
     // O Electron emite `did-finish-load` ANTES de encerrar o estado interno de carga —
     // neste ponto isLoading() ainda é true (verificado no smoke de §59), e devolver cedo
@@ -611,6 +704,105 @@ function entregarPortaAoRenderer(): void {
   wc.postMessage('ipc-r-port', null, [
     ipcRForUtility.port2 as unknown as Electron.MessagePortMain,
   ]);
+}
+
+/** O documento é sempre recarregado quando a conta muda (§3.6 passo 5). */
+function recarregarDocumento(): void {
+  if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
+}
+
+/**
+ * O que pertence ao documento e à sessão da conta que sai: a trava de energia da chamada, o
+ * guarda de saída de U-06 e a declaração de captura. Nada disso pode atravessar a troca.
+ */
+function soltarEstadoDaSessao(): void {
+  if (voicePowerSaveBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(voicePowerSaveBlockerId)) powerSaveBlocker.stop(voicePowerSaveBlockerId);
+    voicePowerSaveBlockerId = null;
+  }
+  if (prazoDeSaida !== null) clearTimeout(prazoDeSaida);
+  prazoDeSaida = null;
+  pedidoDeSaidaEnviado = false;
+  sessaoDeCapturaDeclarada = null;
+}
+
+/**
+ * §3.6 "Trocar de conta", passos 3–5: a conta ativa já foi gravada por quem chamou. O núcleo
+ * atual drena e sai limpo (o caminho de §15.2 que já existe para documento novo); o próximo
+ * nasce na conta gravada, com `epoch+1`; o documento recarrega e declara a conta nova, e é
+ * só a ele que a porta do núcleo novo vai.
+ */
+function iniciarTroca(): void {
+  trocaEmCurso = true;
+  soltarEstadoDaSessao();
+  contaDoDocumento = null;
+  if (utility !== null) renovarCanalParaRendererNovo();
+  else if (reinicioAgendado === null && !nucleoBloqueado && !encerrando) spawnUtility();
+  // A resposta do `invoke` sai primeiro (o handler retorna antes); a recarga vem no giro
+  // seguinte, para o documento que pediu não perder a resposta no meio do descarregamento.
+  setImmediate(recarregarDocumento);
+}
+
+/** A troca pedida pela UI. Os códigos são os de §20.2. */
+function trocarPara(id: unknown): { ok: true } | { ok: false; code: string } {
+  if (encerrando || trocaEmCurso) return { ok: false, code: 'E_BUSY' };
+  if (typeof id !== 'string' || buscarConta(registro, id) === undefined) return { ok: false, code: 'E_NOT_FOUND' };
+  if (id === registro.ativa) return { ok: false, code: 'E_VALIDATION' };
+  if (!gravarOuAbortar(tornarAtiva(registro, id, Date.now()))) return { ok: false, code: 'E_INTERNAL' };
+  console.log(`[main] trocando para a conta ${id}`);
+  iniciarTroca();
+  return { ok: true };
+}
+
+/** Depois de a conta atual recusar abrir, a pessoa escolheu outra na caixa do main. */
+function abrirOutraConta(id: string): void {
+  atualizarRegistro(tornarAtiva(registro, id, Date.now()));
+  console.log(`[main] abrindo outra conta (${id}) depois da recusa`);
+  epoch++;
+  trocaEmCurso = true;
+  contaDoDocumento = null;
+  spawnUtility();
+  recarregarDocumento();
+}
+
+/**
+ * §3.6 "Conta que não abre" — havendo outra conta com identidade, oferece abri-la; sem
+ * outra, a caixa de antes, e o app encerra. Resolve com o `id` escolhido ou `null`.
+ */
+async function oferecerOutraConta(conta: string, titulo: string, texto: string): Promise<string | null> {
+  const outra = outraContaParaAbrir(registro, conta);
+  if (outra === null) {
+    dialog.showErrorBox(titulo, `${texto} O aplicativo será encerrado.`);
+    return null;
+  }
+  const opcoes = {
+    type: 'error' as const,
+    message: titulo,
+    detail: `${texto}\n\nConta: ${nomeDaConta(buscarConta(registro, conta))}`,
+    buttons: ['Fechar o aplicativo', `Abrir ${nomeDaConta(outra)}`],
+    defaultId: 1,
+    cancelId: 0,
+  };
+  const win = mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : null;
+  const { response } = win !== null ? await dialog.showMessageBox(win, opcoes) : await dialog.showMessageBox(opcoes);
+  return response === 1 ? outra.id : null;
+}
+
+/**
+ * §3.6 "Remover uma conta" — com o núcleo dela fora: tira a linha, apaga o diretório (ou o
+ * deixa em `removerPendente`, se algo o prende) e, se era a ativa, recarrega o documento,
+ * que declara a próxima conta. O núcleo seguinte nasce pelo caminho normal da saída limpa.
+ */
+function removerContaDoDisco(id: string): void {
+  const eraAtiva = registro.ativa === id;
+  const apagou = apagarDiretorioDaConta(app.getPath('userData'), id);
+  atualizarRegistro(removerConta(registro, id, Date.now(), { pendente: !apagou }));
+  console.log(`[main] conta ${id} removida${apagou ? '' : ' (diretório preso — fica para o próximo boot)'}; ativa agora ${registro.ativa}`);
+  if (eraAtiva && !encerrando) {
+    contaDoDocumento = null;
+    recarregarDocumento();
+  }
+  if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('contas-mudaram');
 }
 
 /**
@@ -644,6 +836,9 @@ function createWindow(): void {
       contextIsolation: true,
       sandbox: true,
       backgroundThrottling: false,
+      // §3.6 — diz ao preload que este main responde `contas:ativa-sync` (ver o preload: um
+      // `sendSync` sem ouvinte trava o documento para sempre).
+      additionalArguments: ['--uniduni-contas-sync'],
     },
   });
   definirJanelaAtualizacao(mainWindow);
@@ -846,6 +1041,9 @@ app.whenReady().then(() => {
   // `utilityProcess`: por isso a decisão vem aqui, antes de `spawnUtility()`. Quando
   // relança, nada mais deste boot acontece.
   if (resolverBackendDeSenha()) return;
+
+  // §3.6 — o registro de contas vem antes do primeiro núcleo: é ele que diz qual conta abrir.
+  carregarRegistro();
 
   const link = process.argv.find((a) => a.startsWith('comunidadep2p://'));
   if (link) handleDeepLinkRaw(link);
@@ -1114,18 +1312,77 @@ ipcMain.handle('requestAuthToken', async (_e, cmd: unknown, arg: unknown) => {
   // Só um alvo que seja texto vai para a caixa: o `blobId` de `blob.reveal` é um registro de
   // deslocamentos (§13.2) e não diz nada a quem lê. Ele continua ligando o token.
   const alvoLegivel = typeof escopoBruto === 'string' && escopoBruto.length > 0 ? escopoBruto : null;
+  // §15.3/§3.6 (emenda de 2026-12-08) — o wipe nomeia a conta, lida do REGISTRO: o nome nunca
+  // vem de quem pede a caixa.
+  const detalhe =
+    cmd === 'identity.wipe'
+      ? `${caixa.detalhe}\n\nConta: ${nomeDaConta(buscarConta(registro, contaDoNucleo ?? registro.ativa))}`
+      : caixa.detalhe;
   const { response } = await dialog.showMessageBox(win, {
     type: 'warning',
     buttons: ['Cancelar', caixa.botao],
     defaultId: 0,
     cancelId: 0,
     message: caixa.titulo,
-    detail: alvoLegivel === null ? caixa.detalhe : `${caixa.detalhe}\n\nAlvo: ${alvoLegivel}`,
+    detail: alvoLegivel === null ? detalhe : `${detalhe}\n\nAlvo: ${alvoLegivel}`,
   });
   if (response !== 1) return { ok: false, code: 'E_CANCELLED' };
   // O token nasce NO núcleo e é consumido lá uma única vez (§15.3).
   if (utility === null || ipcM === null) return { ok: false, code: 'E_NO_PORT' };
   return await pedirTokenAoNucleo(cmd as string, escopoBruto);
+});
+
+// --- §3.6 Contas: renderer ↔ main ----------------------------------------------------
+/**
+ * A conta deste documento, **síncrona**: a chave do `persist` do renderer depende dela antes
+ * do primeiro render. Quem pergunta é o preload, ao carregar; a resposta é também a
+ * declaração que `podeEntregarPorta` confere. Vai junto o `epoch` vigente, porque o preload
+ * de um documento recarregado nasce sem ele.
+ */
+ipcMain.on('contas:ativa-sync', (e) => {
+  if (mainWindow === null || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) {
+    e.returnValue = null;
+    return;
+  }
+  contaDoDocumento = registro.ativa;
+  e.returnValue = { conta: registro.ativa, epoch };
+});
+
+ipcMain.handle('contas:listar', () => contasParaORenderer(registro));
+
+ipcMain.handle('contas:trocar', (_e, id: unknown) => trocarPara(id));
+
+/** §3.6 "Adicionar uma conta" — no máximo uma sem identidade; a de agora precisa ter uma. */
+ipcMain.handle('contas:adicionar', () => {
+  if (encerrando || trocaEmCurso) return { ok: false, code: 'E_BUSY' };
+  if (contaDoNucleoVazia || buscarConta(registro, registro.ativa)?.resumo == null) {
+    return { ok: false, code: 'E_VALIDATION' };
+  }
+  const r = novaConta(registro, Date.now());
+  if (!r.ok) return r;
+  if (!gravarOuAbortar(r.registro)) return { ok: false, code: 'E_INTERNAL' };
+  console.log(`[main] conta nova ${r.id}`);
+  iniciarTroca();
+  return { ok: true, id: r.id };
+});
+
+/**
+ * §3.6 — "Voltar para <conta>" da 0.1: a conta aberta, vazia, é descartada (linha e
+ * diretório) quando o núcleo dela sair. Só vale para a conta que o núcleo DISSE vazia.
+ */
+ipcMain.handle('contas:descartarNova', (_e, voltarPara: unknown) => {
+  if (encerrando || trocaEmCurso) return { ok: false, code: 'E_BUSY' };
+  if (!contaDoNucleoVazia || contaDoNucleo !== registro.ativa) return { ok: false, code: 'E_VALIDATION' };
+  const destino =
+    typeof voltarPara === 'string' && voltarPara !== registro.ativa && buscarConta(registro, voltarPara) !== undefined
+      ? voltarPara
+      : outraContaParaAbrir(registro, registro.ativa)?.id;
+  if (destino === undefined) return { ok: false, code: 'E_NOT_FOUND' };
+  if (!gravarOuAbortar(tornarAtiva(registro, destino, Date.now()))) return { ok: false, code: 'E_INTERNAL' };
+  descartarAoSair = true;
+  console.log(`[main] descartando a conta vazia ${contaDoNucleo}; voltando para ${destino}`);
+  iniciarTroca();
+  return { ok: true };
 });
 
 // --- Controles de janela para titlebar customizada ----------------------------------
