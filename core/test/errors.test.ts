@@ -87,7 +87,7 @@ function specCatalog(): Map<string, { class: string; http: number; retry: string
 describe('catálogo (§20.2) — paridade com o normativo', () => {
   const spec = specCatalog();
 
-  it('tem os 94 códigos que a spec declara', () => {
+  it('tem os 95 códigos que a spec declara', () => {
     // 87 até 2026-08-22; `E_BLOB_NOT_STAGED` entrou com a barreira de §13.7 no roteador,
     // e `E_SESSION_FULL`/`E_VOICE_FULL`/`E_CAMERA_LIMIT` saíram com os tetos de §90.
     // `E_QUEUE_CLOSED` entrou com a fila de karaokê (§16.4, emenda de 2026-08-28).
@@ -96,8 +96,9 @@ describe('catálogo (§20.2) — paridade com o normativo', () => {
     // 2026-09-05 em §3.2 L-2 (mudança de modo do cofre) e §10.8 (sem `flock` não há lock).
     // `E_CHANNEL_FULL` entrou com o limite por canal escolhido por quem administra (B38).
     // `E_COMMUNITY_FORKED` entrou com o fork do log de §18.9 (emenda de 2026-12-02, B70).
-    assert.equal(spec.size, 94, 'a tabela de §20.2 deixou de ter 94 linhas');
-    assert.equal(ERROR_CODES.length, 94);
+    // `E_IDENTITY_IN_OTHER_ACCOUNT` entrou com as contas de §3.6 (emenda de 2026-12-08, B83).
+    assert.equal(spec.size, 95, 'a tabela de §20.2 deixou de ter 95 linhas');
+    assert.equal(ERROR_CODES.length, 95);
   });
 
   it('não tem código a mais nem a menos que §20.2', () => {

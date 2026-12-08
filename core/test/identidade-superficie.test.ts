@@ -21,7 +21,7 @@ import { Swarm } from '../src/l0/swarm/index.ts';
 import { IdentityManager } from '../src/l0/identity/index.ts';
 import { FallbackKeystoreOracle, acceptInsecure } from '../src/l0/keystore/index.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
-import type { CoreRuntime } from '../src/composition/boot.ts';
+import type { BootDeps, CoreRuntime, ResumoDaIdentidade } from '../src/composition/boot.ts';
 import { bootCore } from '../src/composition/boot.ts';
 import { CHAVE_MODO_KEYSTORE, composeKeystore, conciliarModoKeystore } from '../src/composition/identity.ts';
 import { tempDir } from './helpers/composition.ts';
@@ -89,7 +89,13 @@ async function esperar(cond: () => boolean, msg: string, timeoutMs = 10_000): Pr
  */
 async function rigHost(
   rotulo: string,
-  opts: { readonly semIdentidade?: boolean } = {},
+  opts: {
+    readonly semIdentidade?: boolean;
+    /** Sem o aceite de L-2 gravado: o portão de `E_KEYSTORE_INSECURE` fica de pé. */
+    readonly semAceite?: boolean;
+    /** Dependências a mais do boot (§3.6: a lista das outras contas, o aviso ao main). */
+    readonly extras?: Partial<BootDeps>;
+  } = {},
 ): Promise<{
   runtime: CoreRuntime;
   manager: IdentityManager;
@@ -106,7 +112,7 @@ async function rigHost(
   const view = openViewDb(path.join(dir, 'view.db'));
   const manager = new IdentityManager(dir, new FallbackKeystoreOracle(), manifest);
   if (!opts.semIdentidade) await manager.create('Dona Raiz', 3);
-  acceptInsecure(dir, 'rig');
+  if (!opts.semAceite) acceptInsecure(dir, 'rig');
   const [coreSide, rendererSide] = MemoryIpcPort.createPair();
   const bundles: Buffer[] = [];
   const saiu = { valor: false };
@@ -135,6 +141,7 @@ async function rigHost(
     exit: () => {
       saiu.valor = true;
     },
+    ...opts.extras,
   });
   const vivo = setInterval(() => {}, 5);
   const io = cabo(rendererSide);
@@ -531,3 +538,166 @@ describe('§3.2 L-2 emendado — conciliação de modo do cofre entre boots', ()
 function dadosPublicKey(manager: IdentityManager): string {
   return manager.publicKeyHex as string;
 }
+
+describe('§3.6/§5.5 contas — o import confere as outras contas e os portões de keystore (emenda de 2026-12-08)', () => {
+  /** O backup de uma conta A, pelo caminho real de `identity.export`. */
+  async function backupDeA(): Promise<{ bundle: Buffer; chave: string }> {
+    const a = await rigHost('contas-a');
+    try {
+      const exp = await a.io.request('identity.export', { passphrase: 'frase da conta a' });
+      assert.ok(exp.ok, JSON.stringify(exp));
+      const bundle = a.bundles[a.bundles.length - 1] as Buffer;
+      return { bundle: Buffer.from(bundle), chave: a.manager.record!.publicKeyHex };
+    } finally {
+      await a.fechar();
+    }
+  }
+
+  it('a identidade de outra conta é recusada depois de decifrar e antes de gravar qualquer coisa', async () => {
+    const { bundle, chave } = await backupDeA();
+    const avisos: Array<ResumoDaIdentidade | null> = [];
+    const b = await rigHost('contas-b-recusa', {
+      semIdentidade: true,
+      extras: {
+        readFile: async () => bundle,
+        identidadesDeOutrasContas: async () => ['0'.repeat(64), chave.toUpperCase()],
+        aoMudarIdentidade: (r) => avisos.push(r),
+      },
+    });
+    try {
+      const recusa = await b.io.request('identity.import', { passphrase: 'frase da conta a' });
+      assert.equal(recusa.code, 'E_IDENTITY_IN_OTHER_ACCOUNT');
+      assert.equal(b.manager.isLoaded, false);
+      assert.equal(b.manager.getKeyPair(), null);
+      assert.equal(b.manifest.hasSecret('identity_seed'), false, 'a semente não pode ter sido gravada');
+      assert.equal(b.manifest.metaGet('identity_public_key'), null);
+      assert.equal(fs.existsSync(path.join(b.dir, 'identity.meta.json')), false);
+      assert.equal(b.runtime.phase, 'awaiting-identity');
+      assert.deepEqual(avisos, [], 'recusa não avisa o main de identidade nenhuma');
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  it('mutação: sem a chave de A na lista, o mesmo import passa e o main recebe o resumo', async () => {
+    const { bundle, chave } = await backupDeA();
+    const avisos: Array<ResumoDaIdentidade | null> = [];
+    const b = await rigHost('contas-b-passa', {
+      semIdentidade: true,
+      extras: {
+        readFile: async () => bundle,
+        identidadesDeOutrasContas: async () => [],
+        aoMudarIdentidade: (r) => avisos.push(r),
+      },
+    });
+    try {
+      const ok = await b.io.request('identity.import', { passphrase: 'frase da conta a' });
+      assert.ok(ok.ok, JSON.stringify(ok));
+      assert.equal((ok.data as { publicKey: string }).publicKey, chave);
+      assert.equal(avisos.length, 1);
+      assert.equal(avisos[0]?.publicKey, chave);
+      assert.equal(avisos[0]?.displayName, 'Dona Raiz');
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  it('lista das outras contas indisponível: E_INTERNAL, e o diálogo do arquivo nem abre', async () => {
+    let leituras = 0;
+    const b = await rigHost('contas-b-sem-lista', {
+      semIdentidade: true,
+      extras: {
+        readFile: async () => {
+          leituras++;
+          return null;
+        },
+        identidadesDeOutrasContas: async () => {
+          throw new Error('main mudo');
+        },
+      },
+    });
+    try {
+      const r = await b.io.request('identity.import', { passphrase: 'qualquer' });
+      assert.equal(r.code, 'E_INTERNAL');
+      assert.equal(leituras, 0);
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  it('import em insecure-fallback sem aceite: E_KEYSTORE_INSECURE antes de pedir o arquivo', async () => {
+    let leituras = 0;
+    const b = await rigHost('contas-b-sem-aceite', {
+      semIdentidade: true,
+      semAceite: true,
+      extras: {
+        readFile: async () => {
+          leituras++;
+          return null;
+        },
+      },
+    });
+    try {
+      const r = await b.io.request('identity.import', { passphrase: 'qualquer' });
+      assert.equal(r.code, 'E_KEYSTORE_INSECURE');
+      assert.equal(leituras, 0, 'o portão vem antes do diálogo');
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  it('import com identidade já carregada: E_IDENTITY_EXISTS antes do diálogo', async () => {
+    let leituras = 0;
+    const b = await rigHost('contas-b-existe', {
+      extras: {
+        readFile: async () => {
+          leituras++;
+          return null;
+        },
+      },
+    });
+    try {
+      const r = await b.io.request('identity.import', { passphrase: 'qualquer' });
+      assert.equal(r.code, 'E_IDENTITY_EXISTS');
+      assert.equal(leituras, 0);
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  it('o main fica sabendo: resumo no create e no update, null no wipe — antes de o processo sair', async () => {
+    const avisos: Array<ResumoDaIdentidade | null> = [];
+    const r = await rigHost('contas-avisos', {
+      semIdentidade: true,
+      extras: {
+        aoMudarIdentidade: (resumo) => avisos.push(resumo),
+      },
+    });
+    try {
+      const criada = await r.io.request('identity.create', { displayName: 'Bia', avatarColor: 4 });
+      assert.ok(criada.ok, JSON.stringify(criada));
+      assert.equal(avisos.length, 1);
+      assert.deepEqual(avisos[0], {
+        publicKey: (criada.data as { publicKey: string }).publicKey,
+        handle: (criada.data as { handle: string }).handle,
+        displayName: 'Bia',
+        avatarColor: 4,
+      });
+
+      const trocada = await r.io.request('identity.update', { displayName: 'Beatriz' });
+      assert.ok(trocada.ok, JSON.stringify(trocada));
+      assert.equal(avisos.length, 2);
+      assert.equal(avisos[1]?.displayName, 'Beatriz');
+
+      const wipe = await r.io.request('identity.wipe', {});
+      assert.ok(wipe.ok, JSON.stringify(wipe));
+      assert.equal(avisos.length, 3);
+      assert.equal(avisos[2], null);
+      assert.equal(r.saiu.valor, false, 'o aviso sai antes do exit agendado');
+      await esperar(() => r.saiu.valor, 'o processo não saiu depois do wipe');
+      r.limpo.valor = true;
+    } finally {
+      await r.fechar();
+    }
+  });
+});

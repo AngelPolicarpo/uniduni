@@ -185,6 +185,13 @@ export type IdentityServiceDeps = {
   saveFile?(a: { suggestedName: string; data: Buffer }): Promise<{ ok: true } | { ok: false; code: string }>;
   /** §5.5 import — o main lê o arquivo escolhido; ausente → `E_CANCELLED`. */
   readFile?(): Promise<Buffer | null>;
+  /**
+   * §3.6/§5.5, emenda de 2026-12-08 — as chaves públicas (hex) das OUTRAS contas desta
+   * instalação, pelo registro do main (§15.7 `accounts.otherIdentities`). Ausente → não há
+   * conferência (harness sem shell, conta única). Presente e falhando → o import recusa
+   * com `E_INTERNAL`: a lista indisponível nunca libera.
+   */
+  identidadesDeOutrasContas?(): Promise<readonly string[]>;
 };
 
 export type IdentityCreateResult =
@@ -341,14 +348,36 @@ export class IdentityService {
 
   /**
    * §5.5 — decifra, recria a identidade e devolve as comunidades do backup para quem
-   * reabre os cores. Só em instalação sem identidade.
+   * reabre os cores. Só em conta sem identidade (§3.6).
+   *
+   * **Emenda de 2026-12-08 — os portões de `create` valem aqui.** O import pulava
+   * `E_KEYSTORE_UNAVAILABLE` e `E_KEYSTORE_INSECURE`: restaurar em `insecure-fallback`
+   * dispensava o aceite de L-2 que criar exige, e a identidade restaurada é a mesma chave
+   * privada. Os portões vêm antes do diálogo do arquivo — perguntar pelo backup para
+   * recusar depois seria uma caixa a mais para nada. Depois deles, a lista das outras contas,
+   * também antes do diálogo: se ela não vem, não há o que conferir e o import não segue.
    */
   async import(passphrase: unknown): Promise<
     | { ok: true; publicKey: string; handle: string; communities: number; rows: ExportCommunityWire[] }
     | { ok: false; code: string; field?: string }
   > {
+    // B21 — o tipo é recusado na fronteira antes de qualquer estado: a ordem é a de `create`
+    // depois do E_VALIDATION, e nenhuma recusa daqui abre diálogo.
     if (typeof passphrase !== 'string' || passphrase.length === 0) {
       return { ok: false, code: 'E_VALIDATION', field: 'passphrase' };
+    }
+    if (this.#deps.manager.isLoaded) return { ok: false, code: 'E_IDENTITY_EXISTS' };
+    if (!(await this.#deps.keystore.available())) return { ok: false, code: 'E_KEYSTORE_UNAVAILABLE' };
+    if (this.#deps.keystore.kind() === 'insecure-fallback' && !this.hasAcceptedInsecure()) {
+      return { ok: false, code: 'E_KEYSTORE_INSECURE' };
+    }
+    let outras: ReadonlySet<string> | null = null;
+    if (this.#deps.identidadesDeOutrasContas !== undefined) {
+      try {
+        outras = new Set((await this.#deps.identidadesDeOutrasContas()).map((k) => k.toLowerCase()));
+      } catch {
+        return { ok: false, code: 'E_INTERNAL' };
+      }
     }
     const readFile = this.#deps.readFile;
     if (readFile === undefined) return { ok: false, code: 'E_CANCELLED' };
@@ -367,6 +396,7 @@ export class IdentityService {
         bundle,
         passphrase,
         this.#deps.dataKey(),
+        outras === null ? undefined : { recusarChave: (chave) => outras.has(chave) },
       );
       const rows = communities.map((c) => ({
         communityId: c.communityId,

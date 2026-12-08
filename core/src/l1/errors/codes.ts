@@ -119,6 +119,7 @@ export const ERROR_CATALOG = {
   E_ID_COLLISION:                 { class: 'bug', http: 500, retry: 'no', message: "deterministic id collision" },
   E_SUCCESSION_DENIED:            { class: 'authorization', http: 403, retry: 'no', message: "host assumption is not authorized (R-18)" },
   E_IDENTITY_EXISTS:              { class: 'conflict', http: 409, retry: 'no', message: "an identity already exists" },
+  E_IDENTITY_IN_OTHER_ACCOUNT:    { class: 'conflict', http: 409, retry: 'no', message: "this identity already belongs to another account of this installation" },
   E_BAD_PASSPHRASE:               { class: 'client', http: 401, retry: 'no', message: "wrong import passphrase" },
   E_CANCELLED:                    { class: 'client', http: 499, retry: 'no', message: "the user cancelled the OS dialog" },
   E_BLOB_NOT_STAGED:              { class: 'rule', http: 409, retry: 'no', message: "attachment sent before blob.stage finished (§13.7)" },

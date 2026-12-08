@@ -108,6 +108,22 @@ function keyFromPassphrase(passphrase: string, salt: Buffer): Buffer {
   return key;
 }
 
+/**
+ * A chave pública (hex) que uma semente de identidade produz, sem guardar nada: a secreta
+ * nasce num buffer próprio e é zerada antes de sair. É o que a recusa de §5.5 (emenda de
+ * 2026-12-08) compara com as outras contas antes de gravar a identidade.
+ */
+export function chavePublicaDaSemente(seed: Buffer): string {
+  const pk = Buffer.alloc(sodium.crypto_sign_PUBLICKEYBYTES);
+  const sk = Buffer.alloc(sodium.crypto_sign_SECRETKEYBYTES);
+  try {
+    sodium.crypto_sign_seed_keypair(pk, sk, seed);
+    return pk.toString('hex');
+  } finally {
+    sodium.sodium_memzero(sk);
+  }
+}
+
 // --- Tipos ---
 
 export type IdentityRecord = {
@@ -599,6 +615,14 @@ export class IdentityManager {
     bundle: Buffer,
     passphrase: string,
     dataKeyOverride?: Buffer,
+    opcoes?: {
+      /**
+       * §5.5, emenda de 2026-12-08 — a chave pública do backup já é a de outra conta desta
+       * instalação. Consultado DEPOIS de decifrar e ANTES de gravar qualquer coisa: a recusa
+       * não deixa semente, meta nem arquivo de identidade.
+       */
+      recusarChave?(publicKeyHex: string): boolean;
+    },
   ): Promise<{
     record: IdentityRecord;
     communities: ReadonlyArray<{ communityId: string; coreKey: Buffer; blobsKey: Buffer; communitySeed?: Buffer }>;
@@ -610,6 +634,18 @@ export class IdentityManager {
       );
     }
     const decoded = this.#decodeBundle(bundle, passphrase);
+    if (opcoes?.recusarChave !== undefined) {
+      const chave = chavePublicaDaSemente(decoded.identitySeed);
+      if (opcoes.recusarChave(chave)) {
+        sodium.sodium_memzero(decoded.identitySeed);
+        for (const c of decoded.communities) {
+          if (c.communitySeed !== undefined) sodium.sodium_memzero(c.communitySeed);
+        }
+        throw Object.assign(new Error('Esta identidade já é a de outra conta desta instalação'), {
+          code: 'E_IDENTITY_IN_OTHER_ACCOUNT',
+        });
+      }
+    }
     try {
       const record = await this.create(
         decoded.displayName ?? 'Membro',

@@ -86,9 +86,11 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
   {
     cmd: 'identity.wipe',
     escopo: null,
-    titulo: 'Apagar esta instalação?',
-    detalhe: 'Identidade, comunidades e mensagens locais são removidas desta máquina. Não há desfazer.',
-    botao: 'Apagar tudo',
+    // §15.3/§3.6 (emenda de 2026-12-08) — o wipe é da conta; o main acrescenta "Conta: …".
+    titulo: 'Remover esta conta deste computador?',
+    detalhe:
+      'A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não há desfazer.',
+    botao: 'Remover conta',
   },
   {
     cmd: 'identity.export',
@@ -100,8 +102,8 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
   {
     cmd: 'identity.import',
     escopo: null,
-    titulo: 'Restaurar identidade de um backup?',
-    detalhe: 'Substitui o estado local desta instalação pelo backup escolhido.',
+    titulo: 'Restaurar uma identidade de um backup?',
+    detalhe: 'A identidade do arquivo escolhido passa a ser a desta conta.',
     botao: 'Restaurar',
   },
   {

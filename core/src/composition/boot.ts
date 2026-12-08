@@ -205,6 +205,17 @@ import {
 /** Identidade local de §5.5 — `null` no estado `awaiting-identity` de §3.3. */
 export type BootIdentity = { readonly publicKey: Buffer; readonly secretKey: Buffer };
 
+/**
+ * §15.7 `account.identity` (emenda de 2026-12-08) — o perfil local da identidade desta conta,
+ * sem segredo, que o main guarda no registro de §3.6 para listar as contas sem abrir banco.
+ */
+export type ResumoDaIdentidade = {
+  readonly publicKey: string;
+  readonly handle: string;
+  readonly displayName: string;
+  readonly avatarColor: number;
+};
+
 /** Linha de `manifest.communities` (§10.2) recortada no que o boot lê. */
 /**
  * §18.9 (emenda de 2026-12-02, B70) — o teto do religamento numa cópia mantida: mais que
@@ -278,6 +289,17 @@ export type BootDeps = {
   saveFile?(a: { readonly suggestedName: string; readonly data: Buffer }): Promise<{ ok: true } | { ok: false; code: string }>;
   /** §5.5 import — o main lê o arquivo escolhido pelo diálogo nativo. */
   readFile?(): Promise<Buffer | null>;
+  /**
+   * §3.6/§5.5 (emenda de 2026-12-08) — as chaves públicas das OUTRAS contas da instalação,
+   * pelo registro do main (§15.7 `accounts.otherIdentities`). Ausente: sem conferência.
+   */
+  identidadesDeOutrasContas?(): Promise<readonly string[]>;
+  /**
+   * §15.7 `account.identity` (emenda de 2026-12-08) — avisa o main de que a identidade desta
+   * conta mudou: o resumo depois de `create`, `import` e `update`; `null` depois de um wipe
+   * bem-sucedido, antes de o processo sair.
+   */
+  aoMudarIdentidade?(resumo: ResumoDaIdentidade | null): void;
   /** §18.6 — depois do wipe o núcleo reinicia: quem sai é o processo (injetável em teste). */
   exit?(): void;
   /**
@@ -2574,8 +2596,30 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
           now,
           ...(deps.saveFile !== undefined ? { saveFile: deps.saveFile } : {}),
           ...(deps.readFile !== undefined ? { readFile: deps.readFile } : {}),
+          ...(deps.identidadesDeOutrasContas !== undefined
+            ? { identidadesDeOutrasContas: deps.identidadesDeOutrasContas }
+            : {}),
         })
       : null;
+
+  /**
+   * §15.7 `account.identity` — o resumo vai ao main a cada mudança do perfil local. Falha do
+   * aviso não desfaz a mudança: o registro do main é atalho reconstruível (§3.6), e o próximo
+   * `ready` leva o resumo de novo.
+   */
+  function avisarIdentidade(): void {
+    if (deps.aoMudarIdentidade === undefined || servicoIdentidade === null) return;
+    const rec = servicoIdentidade.manager.record;
+    if (rec === null) return;
+    try {
+      deps.aoMudarIdentidade({
+        publicKey: rec.publicKeyHex,
+        handle: rec.handle,
+        displayName: rec.displayName,
+        avatarColor: rec.avatarColor,
+      });
+    } catch {}
+  }
 
   /**
    * §3.3 — a identidade chegou num núcleo que esperava por ela: awaiting-identity → ready,
@@ -3018,6 +3062,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       ...(deps.lock !== undefined ? { releaseLock: deps.lock.release } : {}),
     });
     if (!r.ok) return r;
+    // §18.6 emendado (2026-12-08) — o main fica sabendo que a conta foi apagada ANTES de o
+    // processo sair: é o que o faz remover a conta em vez de reabri-la vazia.
+    try {
+      deps.aoMudarIdentidade?.(null);
+    } catch {}
     setTimeout(() => (deps.exit ?? (() => process.exit(0)))(), 25);
     return { ok: true };
   };
@@ -3236,7 +3285,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
             },
             create: async (a) => {
               const r = await servicoIdentidade.create(a.displayName, a.avatarColor);
-              if (r.ok) await identidadePronta();
+              if (r.ok) {
+                await identidadePronta();
+                avisarIdentidade();
+              }
               return r;
             },
             update: async (a) => {
@@ -3255,6 +3307,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
                 typeof a.displayName === 'string' ? a.displayName : undefined,
                 typeof a.avatarColor === 'number' ? a.avatarColor : undefined,
               );
+              avisarIdentidade();
               // §15.4 — **A**, uma op POR comunidade participada. Falha síncrona em qualquer
               // delas recusa a chamada inteira; o que entrou antes continua na fila (a op é
               // idempotente no fold — reenviar não duplica efeito).
@@ -3330,6 +3383,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
                 }
               }
               await identidadePronta();
+              avisarIdentidade();
               return { ok: true as const, publicKey: r.publicKey, handle: r.handle, communities: r.communities };
             },
             wipe: wipeAgora,
