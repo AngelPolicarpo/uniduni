@@ -1,888 +1,570 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" class="sem-js">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Unidune — comunidades P2P de voz, vídeo e tela</title>
-<meta name="description" content="Unidune é um aplicativo de desktop para conversar por texto, voz, câmera e tela em comunidades P2P. Cada comunidade é hospedada pela máquina de quem a criou.">
+<script>document.documentElement.classList.remove("sem-js")</script>
+<title>Uniduni: comunidades com chat, voz, câmera e tela, sem servidor</title>
+<meta name="description" content="Uniduni é um app de computador para comunidades com chat, voz, câmera e tela, direto entre as pessoas. Sem servidor de empresa, sem mensalidade e sem cadastro. Grátis e de código aberto, para Windows e Linux.">
+<link rel="canonical" href="https://angelpolicarpo.github.io/uniduni/">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0f14">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e0f14'/%3E%3Cg stroke='%237b6ef6' stroke-width='1.6' fill='none' stroke-linecap='round'%3E%3Cpath d='M4 24c3.6-7.4 7.4-11 12-11s8.4 3.6 12 11'/%3E%3Cpath d='M9 17.5 16 12l7 5.5M9 17.5h14'/%3E%3C/g%3E%3Cg fill='%23e8b84b'%3E%3Ccircle cx='16' cy='12' r='2.4'/%3E%3C/g%3E%3Cg fill='%237b6ef6'%3E%3Ccircle cx='9' cy='17.5' r='2'/%3E%3Ccircle cx='23' cy='17.5' r='2'/%3E%3C/g%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:site_name" content="Uniduni">
+<meta property="og:url" content="https://angelpolicarpo.github.io/uniduni/">
+<meta property="og:title" content="Uni, duni, tê: a comunidade roda entre vocês.">
+<meta property="og:description" content="Chat, voz, câmera e tela direto entre os computadores de vocês. Sem servidor de empresa, sem mensalidade e sem cadastro. Grátis, para Windows e Linux.">
+<meta property="og:image" content="https://angelpolicarpo.github.io/uniduni/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uma roda de pessoas, cada uma de uma cor, ligadas por fios, em volta da frase: Uni, duni, tê, a comunidade roda entre vocês.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230e0f14'/%3E%3Ccircle cx='16' cy='5.6' r='2.6' fill='%23e8b84b'/%3E%3Ccircle cx='24.1' cy='9.5' r='2.6' fill='%234fa3d1'/%3E%3Ccircle cx='26.1' cy='18.3' r='2.6' fill='%234cc38a'/%3E%3Ccircle cx='11.5' cy='25.4' r='2.6' fill='%23e5636b'/%3E%3Ccircle cx='5.9' cy='18.3' r='2.6' fill='%23a98cf0'/%3E%3Ccircle cx='7.9' cy='9.5' r='2.6' fill='%23e572b0'/%3E%3Ccircle cx='20.5' cy='25.4' r='3.3' fill='%237b6ef6'/%3E%3Ccircle cx='20.5' cy='25.4' r='5.6' fill='none' stroke='%23f2f3f5' stroke-width='1.3'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/fraunces-suave.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/fraunces-suave-italico.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 
 <style>
 /* ══════════════════════════════════════════════════════════════════════
-   Unidune — landing page
-   A paleta, a tipografia, os raios e as durações são os tokens do
-   produto (frontend/src/styles/tokens.css). Nada de externo: sem CDN,
-   sem fonte remota, sem biblioteca.
+   Uniduni: página de apresentação
+
+   A ideia é a roda do uni-duni-tê: gente em círculo, cada pessoa com um
+   nome e uma cor (é a conta do app), todo mundo ligado direto a todo
+   mundo. O fundo, o violeta da ação e as cores das pessoas são os tokens
+   do produto (frontend/src/styles/tokens.css). As fontes vêm junto, de
+   fonts/ (licença OFL): nenhuma requisição sai daqui para desenhar a página.
+
+   Só uma coisa se mexe sozinha: a contagem no topo. O resto se mexe
+   quando a pessoa pede (o simulador, a queda do host, as perguntas).
    ══════════════════════════════════════════════════════════════════════ */
 
+@font-face{
+  font-family:"Fraunces";
+  src:url("fonts/fraunces-suave.woff2") format("woff2");
+  font-weight:400 700; font-style:normal; font-display:swap;
+}
+@font-face{
+  font-family:"Fraunces";
+  src:url("fonts/fraunces-suave-italico.woff2") format("woff2");
+  font-weight:500; font-style:italic; font-display:swap;
+}
+@font-face{
+  font-family:"Hanken Grotesk";
+  src:url("fonts/hanken-grotesk.woff2") format("woff2");
+  font-weight:400 700; font-style:normal; font-display:swap;
+}
+
 :root{
-  /* superfícies e elevação */
-  --bg:        #0e0f14;
-  --bg-1:      #15171e;
-  --bg-2:      #1a1c24;
-  --bg-3:      #22242e;
-  --line-1:    rgba(255,255,255,.06);
-  --line-2:    rgba(255,255,255,.10);
-  --line-3:    rgba(255,255,255,.16);
-  --shadow:    0 8px 24px rgba(0,0,0,.4);
-  --shadow-lg: 0 24px 64px rgba(0,0,0,.55);
+  /* a noite e o chão: as superfícies do app */
+  --noite:#0e0f14;
+  --chao:#15171e;
+  --chao-2:#1a1c24;
+  --chao-3:#22242e;
+  --fio:rgba(255,255,255,.07);
+  --fio-2:rgba(255,255,255,.12);
+  --fio-3:rgba(255,255,255,.2);
 
-  /* texto */
-  --tx:  #f2f3f5;
-  --tx2: #a7acb8;
-  --tx3: #8e94a2;
-  --tx4: #828896;
+  /* texto: o terciário é mais claro que o do app para passar AA no fundo */
+  --giz:#f2f3f5;
+  --nevoa:#a7acb8;
+  --poeira:#8e94a2;
 
-  /* accent */
-  --ac:    #7b6ef6;
-  --ac-h:  #8f84f8;
-  --ac-a:  #6659e0;
-  --ac-bg: rgba(123,110,246,.16);
+  /* a ação. Branco sobre #7b6ef6 dá 3,9:1; o botão usa um violeta um
+     tom abaixo, que dá 4,7:1 com texto de 16px */
+  --acento:#7b6ef6;
+  --botao:#6d60ea;
+  --botao-h:#5f52de;
+  --botao-a:#5447d0;
+  --acento-claro:#8f84f8;
 
-  /* semântica de estado e cargo */
-  --ok:      #3bd16f;
-  --warn:    #f5b942;
-  --danger:  #ed5b5b;
-  --info:    #4fa3d1;
-  --gold:    #e8b84b;
-  --green:   #4cc38a;
-  --purple:  #a98cf0;
-  --pink:    #e572b0;
-  --neutral: #9aa0ac;
+  /* a roda: as cores que cada pessoa escolhe no app */
+  --ouro:#e8b84b;
+  --azul:#4fa3d1;
+  --verde:#4cc38a;
+  --vermelho:#e5636b;
+  --lilas:#a98cf0;
+  --rosa:#e572b0;
 
-  --sans: Inter, "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  /* desfechos do simulador */
+  --ok:#3bd16f;
+  --nao:#ed5b5b;
+  --aviso:#f5b942;
 
-  --r-sm: 4px;
-  --r-md: 8px;
-  --r-lg: 12px;
-  --r-xl: 18px;
+  --serifa:"Fraunces", "Iowan Old Style", Georgia, serif;
+  --sans:"Hanken Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono:ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
 
-  --d-fast: 100ms;
-  --d-base: 180ms;
-  --d-slow: 320ms;
-  --ease-out: cubic-bezier(.22,.8,.3,1);
-
-  --pad: clamp(20px, 5vw, 40px);
-  --max: 1200px;
+  --max:1160px;
+  --pad:clamp(20px,5vw,48px);
+  --curva:cubic-bezier(.22,.8,.3,1);
 }
 
 *,*::before,*::after{ box-sizing:border-box; }
-
-html{ scroll-behavior:smooth; }
+html{ scroll-behavior:smooth; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
 @media (prefers-reduced-motion: reduce){ html{ scroll-behavior:auto; } }
 
 body{
-  margin:0;
-  background:var(--bg);
-  color:var(--tx);
-  font-family:var(--sans);
-  font-size:16px;
-  line-height:1.6;
-  -webkit-font-smoothing:antialiased;
+  margin:0; background:var(--noite); color:var(--giz);
+  font:400 17px/1.6 var(--sans);
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
   text-rendering:optimizeLegibility;
-  overflow-x:hidden;
 }
-
-h1,h2,h3,h4{ margin:0; line-height:1.15; letter-spacing:-.02em; font-weight:700; }
-p{ margin:0; }
-ul,ol{ margin:0; padding:0; list-style:none; }
+h1,h2,h3{
+  margin:0; font-family:var(--serifa); font-weight:600;
+  line-height:1.06; letter-spacing:-.012em; text-wrap:balance;
+}
+p,ul,ol,dl,dd,figure{ margin:0; }
+ul,ol{ padding:0; list-style:none; }
+p{ text-wrap:pretty; }
 a{ color:inherit; }
-img,svg,canvas{ display:block; max-width:100%; }
+svg,canvas{ display:block; }
 button{ font:inherit; color:inherit; }
+strong,b{ font-weight:600; color:var(--giz); }
+code{ font-family:var(--mono); font-size:.86em; color:var(--giz); background:var(--chao-3); padding:2px 6px; border-radius:5px; overflow-wrap:anywhere; }
 
-:focus-visible{
-  outline:2px solid var(--ac-h);
-  outline-offset:3px;
-  border-radius:var(--r-sm);
+:focus-visible{ outline:2px solid var(--acento-claro); outline-offset:3px; border-radius:6px; }
+::selection{ background:rgba(123,110,246,.38); color:#fff; }
+
+.pular{
+  position:absolute; left:12px; top:-80px; z-index:300;
+  background:var(--botao); color:#fff; font-weight:600; text-decoration:none;
+  padding:10px 16px; border-radius:10px;
 }
+.pular:focus{ top:12px; }
 
-.skip{
-  position:absolute; left:12px; top:-64px; z-index:200;
-  background:var(--ac); color:#fff; font-weight:600;
-  padding:10px 16px; border-radius:var(--r-md);
-  transition:top var(--d-base) var(--ease-out);
-}
-.skip:focus{ top:12px; }
-
-.wrap{ width:100%; max-width:var(--max); margin-inline:auto; padding-inline:var(--pad); }
-
-/* a barra é sticky com 60px: sem isto todo link do menu larga o alvo atrás dela */
-section[id], .faq details[id]{ scroll-margin-top:76px; }
-
-/* ─── tipografia utilitária ─────────────────────────────────────────── */
-.eyebrow{
-  font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase;
-  color:var(--tx3); font-family:var(--mono);
-}
-.lead{ color:var(--tx2); font-size:clamp(16px,1.6vw,18px); line-height:1.7; }
-.mono{ font-family:var(--mono); font-size:.92em; }
+.miolo{ width:100%; max-width:var(--max); margin-inline:auto; padding-inline:var(--pad); }
+section[id], details[id]{ scroll-margin-top:84px; }
 
 .lnk{
-  color:var(--ac-h); text-decoration:none;
-  border-bottom:1px solid rgba(143,132,248,.45);
-  transition:color var(--d-fast) var(--ease-out), border-color var(--d-fast) var(--ease-out);
+  color:var(--acento-claro); text-decoration:underline;
+  text-decoration-thickness:1px; text-underline-offset:3px;
+  text-decoration-color:rgba(143,132,248,.5);
 }
-.lnk:hover{ color:var(--tx); border-bottom-color:var(--tx); }
-strong{ color:var(--tx); font-weight:600; }
+.lnk:hover{ color:var(--giz); text-decoration-color:currentColor; }
 
-/* ─── navegação ─────────────────────────────────────────────────────── */
+/* ─── botões ───────────────────────────────────────────────────────── */
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:10px;
+  min-height:50px; padding:0 24px; border-radius:12px;
+  font:600 16px/1.2 var(--sans); text-decoration:none; text-align:center;
+  border:1px solid transparent; cursor:pointer;
+  transition:background-color .15s var(--curva), border-color .15s var(--curva), color .15s var(--curva);
+}
+.btn--primaria{ background:var(--botao); color:#fff; }
+.btn--primaria:hover{ background:var(--botao-h); }
+.btn--primaria:active{ background:var(--botao-a); }
+.btn--linha{ border-color:var(--fio-3); color:var(--giz); background:transparent; }
+.btn--linha:hover{ background:var(--chao-2); border-color:rgba(255,255,255,.28); }
+.btn--pq{ min-height:42px; padding:0 18px; font-size:15px; border-radius:10px; }
+.btn:disabled{ opacity:.5; cursor:default; }
+
+/* ─── a marca: a roda pequena ──────────────────────────────────────── */
+.marca{
+  display:inline-flex; align-items:center; gap:10px; text-decoration:none;
+  font:600 21px/1 var(--serifa); letter-spacing:-.01em; color:var(--giz);
+}
+.marca svg{ width:30px; height:30px; flex:none; }
+
+/* ─── navegação ────────────────────────────────────────────────────── */
 .nav{
   position:sticky; top:0; z-index:100;
-  background:rgba(14,15,20,.72);
-  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
-  border-bottom:1px solid transparent;
-  transition:border-color var(--d-base) var(--ease-out), background var(--d-base) var(--ease-out);
+  background:rgba(14,15,20,.82);
+  -webkit-backdrop-filter:saturate(140%) blur(14px); backdrop-filter:saturate(140%) blur(14px);
+  border-bottom:1px solid transparent; transition:border-color .2s var(--curva);
 }
-.nav[data-stuck="true"]{ border-bottom-color:var(--line-1); background:rgba(14,15,20,.88); }
-.nav__in{ display:flex; align-items:center; gap:16px; height:60px; }
-.brand{ display:flex; align-items:center; gap:10px; text-decoration:none; font-weight:700; letter-spacing:-.02em; font-size:17px; margin-right:auto; }
-.brand svg{ width:26px; height:26px; flex:none; }
-.brand span{ color:var(--tx); }
-.nav__links{ display:flex; align-items:center; gap:4px; }
+.nav[data-solta="true"]{ border-bottom-color:var(--fio); }
+.nav__in{ display:flex; align-items:center; gap:6px; height:64px; }
+.nav .marca{ margin-right:auto; }
+.nav__links{ display:flex; gap:2px; }
 .nav__links a{
-  text-decoration:none; color:var(--tx2); font-size:14px; font-weight:500;
-  padding:8px 12px; border-radius:var(--r-md);
-  transition:color var(--d-fast) var(--ease-out), background var(--d-fast) var(--ease-out);
+  padding:8px 12px; border-radius:8px; text-decoration:none;
+  color:var(--nevoa); font-size:15.5px; font-weight:500;
+  transition:color .15s var(--curva), background-color .15s var(--curva);
 }
-.nav__links a:hover{ color:var(--tx); background:var(--bg-2); }
+.nav__links a:hover{ color:var(--giz); background:var(--chao); }
+.nav__baixar{ margin-left:10px; }
 .nav__menu{ display:none; position:relative; }
 .nav__menu > summary{
   list-style:none; cursor:pointer; display:grid; place-items:center;
-  width:38px; height:38px; border-radius:var(--r-md);
-  border:1px solid var(--line-2); background:var(--bg-1); color:var(--tx2);
-  transition:background var(--d-fast) var(--ease-out), color var(--d-fast) var(--ease-out);
+  width:42px; height:42px; border-radius:10px; color:var(--nevoa);
+  border:1px solid var(--fio-2);
 }
 .nav__menu > summary::-webkit-details-marker{ display:none; }
-.nav__menu > summary:hover{ background:var(--bg-2); color:var(--tx); }
-.nav__menu > summary svg{ width:17px; height:17px; }
-.nav__menu[open] > summary{ background:var(--bg-3); color:var(--tx); }
+.nav__menu > summary:hover, .nav__menu[open] > summary{ color:var(--giz); background:var(--chao-2); }
+.nav__menu > summary svg{ width:18px; height:18px; }
 .nav__pop{
-  position:absolute; right:0; top:calc(100% + 10px); z-index:120;
-  min-width:210px; padding:6px;
-  background:var(--bg-2); border:1px solid var(--line-3);
-  border-radius:var(--r-lg); box-shadow:var(--shadow-lg);
-  display:grid; gap:2px;
+  position:absolute; right:0; top:calc(100% + 10px); min-width:220px; padding:6px;
+  display:grid; gap:2px; background:var(--chao-2); border:1px solid var(--fio-2);
+  border-radius:14px; box-shadow:0 24px 64px rgba(0,0,0,.55);
 }
-.nav__pop a{
-  display:block; padding:10px 12px; border-radius:var(--r-md);
-  text-decoration:none; color:var(--tx2); font-size:14.5px; font-weight:500;
-}
-.nav__pop a:hover{ background:var(--bg-3); color:var(--tx); }
+.nav__pop a{ display:block; padding:11px 14px; border-radius:9px; text-decoration:none; color:var(--nevoa); font-weight:500; }
+.nav__pop a:hover{ background:var(--chao-3); color:var(--giz); }
 @media (max-width:860px){
   .nav__links{ display:none; }
   .nav__menu{ display:block; }
-  .nav__in{ gap:10px; }
-}
-@media (max-width:400px){
-  .nav__in .btn{ padding:8px 12px; }
-  .brand{ font-size:16px; }
+  .nav__baixar{ margin-left:0; margin-right:6px; }
 }
 
-/* ─── botões ────────────────────────────────────────────────────────── */
-.btn{
-  display:inline-flex; align-items:center; justify-content:center; gap:9px;
-  padding:12px 22px; border-radius:var(--r-md);
-  font-size:15px; font-weight:600; text-decoration:none;
-  border:1px solid transparent; cursor:pointer;
-  transition:background var(--d-fast) var(--ease-out), border-color var(--d-fast) var(--ease-out),
-             color var(--d-fast) var(--ease-out), transform var(--d-fast) var(--ease-out);
-}
-.btn svg{ width:16px; height:16px; flex:none; }
-.btn--primary{ background:var(--ac); color:#fff; }
-.btn--primary:hover{ background:var(--ac-h); }
-.btn--primary:active{ background:var(--ac-a); transform:translateY(1px); }
-.btn--ghost{ background:transparent; color:var(--tx); border-color:var(--line-3); }
-.btn--ghost:hover{ background:var(--bg-2); border-color:var(--line-3); }
-.btn--ghost:active{ transform:translateY(1px); }
-.btn--sm{ padding:8px 15px; font-size:14px; }
-.btn[aria-disabled="true"]{
-  background:var(--bg-2); color:var(--tx3); border-color:var(--line-2);
-  cursor:not-allowed; pointer-events:none;
-}
-@media (prefers-reduced-motion: reduce){ .btn:active{ transform:none; } }
-
-/* ─── selos de estado ───────────────────────────────────────────────── */
-.badge{
-  display:inline-flex; align-items:center; gap:6px; flex:none;
-  font-family:var(--mono); font-size:11px; font-weight:500; letter-spacing:.03em;
-  padding:3px 9px 3px 7px; border-radius:999px;
-  border:1px solid var(--line-2); color:var(--tx2); background:var(--bg-2);
-  white-space:nowrap;
-}
-.badge::before{
-  content:""; width:6px; height:6px; border-radius:50%;
-  background:currentColor; flex:none;
-}
-/* o glifo textual acompanha a cor: a informação nunca é só cor */
-.badge--ok      { color:var(--ok);     border-color:rgba(59,209,111,.28);  background:rgba(59,209,111,.08); }
-.badge--partial { color:var(--warn);   border-color:rgba(245,185,66,.28);  background:rgba(245,185,66,.08); }
-.badge--dev     { color:var(--info);   border-color:rgba(79,163,209,.28);  background:rgba(79,163,209,.08); }
-.badge--planned { color:var(--neutral);border-color:var(--line-2);         background:var(--bg-2); }
-.badge--partial::before{ border-radius:1px; }
-.badge--dev::before{ border-radius:1px; transform:rotate(45deg); }
-.badge--planned::before{ background:transparent; box-shadow:inset 0 0 0 1.5px currentColor; }
-
-/* ─── seções ────────────────────────────────────────────────────────── */
-section{ position:relative; }
-.sec{ padding-block:clamp(72px,10vw,128px); }
-.sec--tight{ padding-block:clamp(56px,7vw,88px); }
-.sec-head{ margin-bottom:clamp(36px,5vw,56px); }
-.sec-head .eyebrow{ display:block; margin-bottom:14px; }
-.sec-head h2{ font-size:clamp(28px,4.2vw,44px); margin-bottom:16px; max-width:17ch; }
-.sec-head p{ color:var(--tx2); font-size:clamp(15px,1.5vw,17px); line-height:1.7; max-width:62ch; }
-.rule{ height:1px; background:linear-gradient(90deg,transparent,var(--line-1) 18%,var(--line-1) 82%,transparent); border:0; margin:0; }
-
-/* ─── junção: a conexão mora na fronteira, não dentro da seção ───────────
-   A "espinha" anterior era filha de uma <section> e corria por dentro dela,
-   cruzando o conteúdo. A ligação entre duas seções acontece na fronteira
-   delas — e a fronteira é o único espaço da página que está sempre vazio,
-   em qualquer largura, porque é padding de seção.
-   A régua horizontal é o limite, o nó é a junção, e o pacote desce por ela
-   de uma seção para a outra: um link horizontal e um vertical cruzando num
-   nó aceso, que é a mesma figura que os dois canvas desenham. */
-.joint{ position:relative; --reach:54px; }
-.joint .rule{ position:relative; z-index:1; }
-.joint::before{
-  content:""; position:absolute; left:50%; width:1px; pointer-events:none;
-  top:calc(var(--reach) * -1); bottom:calc(var(--reach) * -1);
-  transform:translateX(-.5px);
-  background:linear-gradient(180deg,transparent,var(--line-1) 26%,var(--line-1) 74%,transparent);
-}
-.joint__node{
-  position:absolute; left:50%; top:50%; z-index:2;
-  width:6px; height:6px; margin:-3px 0 0 -3px; border-radius:50%;
-  background:var(--ac);
-  /* o anel opaco abre um vão na haste, para o nó pousar sobre ela */
-  box-shadow:0 0 0 4px var(--bg), 0 0 0 5px var(--line-2), 0 0 14px 2px rgba(123,110,246,.30);
-  animation:joint-hit 6s ease-out infinite; animation-delay:var(--d,0s);
-}
-.joint__pkt{
-  position:absolute; left:50%; top:50%; z-index:3;
-  width:5px; height:5px; margin:-2.5px 0 0 -2.5px; border-radius:50%;
-  background:var(--ac-h); box-shadow:0 0 12px 2px rgba(123,110,246,.55);
+/* ─── topo: a roda ─────────────────────────────────────────────────── */
+.hero{ position:relative; isolation:isolate; overflow:hidden; }
+.hero__roda{
+  position:relative; width:min(100%,560px); aspect-ratio:8/7; margin:6px auto 4px;
   pointer-events:none;
-  animation:joint-run 6s cubic-bezier(.45,0,.55,1) infinite; animation-delay:var(--d,0s);
 }
-/* só transform e opacity: nada que force layout a cada frame */
-@keyframes joint-run{
-  0%,   5%  { transform:translateY(calc(var(--reach) * -1)) scale(.4); opacity:0 }
-  17%       { transform:translateY(calc(var(--reach) * -.62)) scale(1); opacity:1 }
-  44%       { transform:translateY(calc(var(--reach) * -.16)) scale(1); opacity:1 }
-  50%       { transform:translateY(0) scale(.5); opacity:.9 }
-  56%       { transform:translateY(calc(var(--reach) * .16)) scale(1); opacity:1 }
-  83%       { transform:translateY(calc(var(--reach) * .62)) scale(1); opacity:1 }
-  95%, 100% { transform:translateY(var(--reach)) scale(.4); opacity:0 }
+.hero__roda canvas{ position:absolute; inset:0; width:100%; height:100%; }
+.hero__txt{
+  position:relative; z-index:1; max-width:48rem; margin-inline:auto;
+  padding:0 var(--pad) 72px; text-align:center;
 }
-/* o nó acende quando o pacote passa por ele */
-@keyframes joint-hit{
-  0%, 42%, 66%, 100%{ box-shadow:0 0 0 4px var(--bg), 0 0 0 5px var(--line-2), 0 0 14px 2px rgba(123,110,246,.30) }
-  50%              { box-shadow:0 0 0 4px var(--bg), 0 0 0 5px var(--line-3), 0 0 22px 4px rgba(123,110,246,.75) }
+.hero h1{ font-size:clamp(38px,10.4vw,54px); line-height:1.02; letter-spacing:-.02em; }
+.rima{
+  display:block; margin-bottom:.16em;
+  font-style:italic; font-weight:500; font-size:.52em; letter-spacing:0; color:var(--nevoa);
 }
-@media (max-width:700px){ .joint{ --reach:34px; } }
+.rima span{ transition:color .3s var(--curva); }
+.frase{ display:block; }
+.hero__sub{
+  max-width:34rem; margin:22px auto 0;
+  color:var(--nevoa); font-size:clamp(17px,1.45vw,19.5px); line-height:1.55;
+}
+.hero__acoes{ display:flex; flex-wrap:wrap; justify-content:center; gap:12px; margin-top:30px; }
+.hero__nota{ margin-top:16px; font-size:15px; color:var(--poeira); }
+.hero__nota a{ color:var(--nevoa); text-underline-offset:3px; }
+.hero__nota a:hover{ color:var(--giz); }
+.dica{
+  max-width:34rem; margin:18px auto 0; padding:14px 18px; text-align:left;
+  border-radius:12px; background:var(--chao-2); border:1px solid var(--fio-2);
+  color:var(--nevoa); font-size:15px; line-height:1.55;
+}
+.dica[hidden]{ display:none; }
 
-/* ─── HERO ──────────────────────────────────────────────────────────── */
-.hero{
-  position:relative; isolation:isolate; overflow:hidden;
-  padding-top:clamp(48px,7vw,88px); padding-bottom:clamp(56px,8vw,104px);
-}
-.hero__bg{
-  position:absolute; inset:0; z-index:-2; pointer-events:none;
-  background:
-    radial-gradient(900px 620px at 78% 18%, rgba(123,110,246,.20), transparent 62%),
-    radial-gradient(760px 520px at 12% 78%, rgba(79,163,209,.11), transparent 66%),
-    radial-gradient(560px 380px at 50% -6%, rgba(232,184,75,.06), transparent 70%);
-}
-.hero__grid{
-  position:absolute; inset:0; z-index:-2; pointer-events:none; opacity:.5;
-  background-image:linear-gradient(var(--line-1) 1px, transparent 1px),
-                   linear-gradient(90deg, var(--line-1) 1px, transparent 1px);
-  background-size:64px 64px;
-  -webkit-mask-image:radial-gradient(circle at 50% 34%, #000 12%, transparent 72%);
-          mask-image:radial-gradient(circle at 50% 34%, #000 12%, transparent 72%);
-}
-.hero__in{ display:grid; grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr); gap:clamp(28px,4vw,56px); align-items:center; }
-.hero__copy{ position:relative; z-index:2; max-width:40rem; }
-.hero h1{
-  font-size:clamp(34px,5.4vw,60px); line-height:1.05; letter-spacing:-.032em;
-  margin:18px 0 20px;
-}
-.hero h1 em{
-  font-style:normal;
-  background:linear-gradient(96deg,var(--ac-h),var(--purple) 46%,var(--info));
-  -webkit-background-clip:text; background-clip:text; color:transparent;
-  /* em elemento inline o padding vertical estica a caixa do gradiente
-     sem mexer na altura da linha */
-  padding-block:.16em;
-}
-.hero__sub{ color:var(--tx2); font-size:clamp(16px,1.9vw,19px); line-height:1.65; max-width:34rem; }
-.hero__cta{ display:flex; flex-wrap:wrap; gap:12px; margin-top:32px; }
-.hero__chips{ display:flex; flex-wrap:wrap; gap:8px; margin-top:34px; padding-top:26px; border-top:1px solid var(--line-1); }
-.chip{
-  font-family:var(--mono); font-size:11.5px; color:var(--tx3);
-  border:1px solid var(--line-1); background:var(--bg-1);
-  padding:6px 11px; border-radius:999px; white-space:nowrap;
-}
-/* abaixo disso o chip mais longo não cabe numa linha, e `nowrap` o fazia ser
-   cortado pelo `overflow-x` do body em vez de quebrar */
-@media (max-width:390px){ .chip{ white-space:normal; } }
-.chip b{ color:var(--tx2); font-weight:500; }
-.status-pill{
-  display:inline-flex; align-items:center; gap:9px;
-  font-family:var(--mono); font-size:11.5px; letter-spacing:.04em;
-  color:var(--warn); background:rgba(245,185,66,.09);
-  border:1px solid rgba(245,185,66,.26); border-radius:999px; padding:5px 13px 5px 10px;
-}
-.status-pill .dot{ width:7px; height:7px; border-radius:50%; background:var(--warn); flex:none; animation:pulse 1.8s ease-in-out infinite; }
-@keyframes pulse{ 0%,100%{ opacity:1 } 50%{ opacity:.42 } }
-
-.hero__viz{ position:relative; min-height:min(66vh,560px); }
-.hero__viz canvas{ width:100%; height:100%; position:absolute; inset:0; }
-.viz-note{
-  position:absolute; left:0; bottom:0; z-index:2;
-  font-family:var(--mono); font-size:11.5px; color:var(--tx3); letter-spacing:.03em;
-  max-width:30ch; line-height:1.5;
+/* Com tela larga e alta, a roda envolve o texto: a frase fica no meio
+   das pessoas, que é o que ela diz. Abaixo disso a roda vem antes. */
+@media (min-width:960px) and (min-height:600px){
+  .hero{ display:grid; place-items:center; min-height:calc(100vh - 64px); min-height:calc(100svh - 64px); padding-block:44px; }
+  .hero__roda{ position:absolute; inset:0; width:auto; margin:0; aspect-ratio:auto; }
+  .hero__txt{ padding-bottom:0; }
+  .hero h1{ font-size:clamp(52px, min(5.3vw, 9.4vh), 86px); }
 }
 
-@media (max-width:960px){
-  .hero__in{ grid-template-columns:minmax(0,1fr); }
-  .hero__viz{
-    order:-1; min-height:min(44vh,340px);
-    display:flex; flex-direction:column; justify-content:flex-end;
-  }
-  .hero__copy{ max-width:none; }
-  .viz-note{ position:static; margin-top:auto; max-width:none; }
+/* ─── seções ───────────────────────────────────────────────────────── */
+.secao{ padding-block:clamp(80px,9vw,128px); }
+.secao + .secao{ border-top:1px solid var(--fio); }
+.cabeca{ display:grid; gap:18px; margin-bottom:clamp(40px,5vw,64px); }
+.cabeca h2{ font-size:clamp(34px,4.4vw,56px); max-width:17ch; }
+.cabeca p{ max-width:56ch; color:var(--nevoa); font-size:clamp(17px,1.35vw,19px); }
+@media (min-width:1000px){
+  .cabeca--lado{ grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); align-items:end; gap:64px; }
 }
 
-/* ─── grelhas e cartões ─────────────────────────────────────────────── */
-.grid{ display:grid; gap:16px; }
-.grid > *, .concept > *, .net > *{ min-width:0; }
-.grid--3{ grid-template-columns:repeat(3,minmax(0,1fr)); }
-.grid--2{ grid-template-columns:repeat(2,minmax(0,1fr)); }
-@media (max-width:1000px){ .grid--3{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:680px){ .grid--3,.grid--2{ grid-template-columns:minmax(0,1fr); } }
-
-.card{
-  position:relative; background:var(--bg-1); border:1px solid var(--line-1);
-  border-radius:var(--r-lg); padding:22px 22px 24px;
-  transition:border-color var(--d-base) var(--ease-out), background var(--d-base) var(--ease-out),
-             transform var(--d-base) var(--ease-out);
+/* ─── o que você paga: tabela de troca ─────────────────────────────── */
+.troca{ width:100%; border-collapse:collapse; }
+.troca th, .troca td{ text-align:left; vertical-align:top; padding:24px 0; border-bottom:1px solid var(--fio); }
+.troca th + th, .troca th + td, .troca td + td{ padding-left:clamp(20px,3vw,48px); }
+.troca thead th{ padding-block:0 14px; border-bottom-color:var(--fio-2); font:600 14px/1.4 var(--sans); color:var(--poeira); }
+.troca__quer{ width:26%; font:600 clamp(19px,1.6vw,22px)/1.25 var(--serifa); color:var(--giz); letter-spacing:-.005em; }
+.troca__hoje{ width:30%; color:var(--poeira); }
+.troca__uni{ color:var(--nevoa); }
+.troca__uni strong{ display:block; margin-bottom:2px; }
+.troca__rot{ display:none; }
+.fecho{
+  margin-top:clamp(36px,4vw,52px); max-width:30ch;
+  font:600 clamp(23px,2.3vw,30px)/1.25 var(--serifa); color:var(--giz); letter-spacing:-.01em;
 }
-.card:hover{ border-color:var(--line-3); background:var(--bg-2); transform:translateY(-2px); }
-@media (prefers-reduced-motion: reduce){ .card:hover{ transform:none; } }
-.card__top{ display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:14px; }
-.card__ico{
-  width:38px; height:38px; border-radius:10px; flex:none;
-  display:grid; place-items:center;
-  background:var(--ac-bg); border:1px solid rgba(123,110,246,.24); color:var(--ac-h);
-}
-.card__ico svg{ width:19px; height:19px; }
-.card h3{ font-size:16px; margin-bottom:8px; letter-spacing:-.01em; }
-.card p{ color:var(--tx2); font-size:14px; line-height:1.62; }
-.card p + p{ margin-top:9px; }
-.card small{ display:block; margin-top:12px; color:var(--tx3); font-size:12px; font-family:var(--mono); line-height:1.5; }
-
-/* ─── conceito ──────────────────────────────────────────────────────── */
-.concept{ display:grid; grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr); gap:clamp(28px,4vw,56px); align-items:start; }
-@media (max-width:980px){ .concept{ grid-template-columns:minmax(0,1fr); } }
-.steps{ display:grid; gap:2px; }
-.step{
-  position:relative; padding:20px 22px 20px 56px;
-  background:var(--bg-1); border:1px solid var(--line-1);
-}
-.step:first-child{ border-radius:var(--r-lg) var(--r-lg) 0 0; }
-.step:last-child{ border-radius:0 0 var(--r-lg) var(--r-lg); }
-.step__n{
-  position:absolute; left:20px; top:21px;
-  width:24px; height:24px; border-radius:50%; display:grid; place-items:center;
-  font-family:var(--mono); font-size:11px; font-weight:600;
-  background:var(--ac-bg); color:var(--ac-h); border:1px solid rgba(123,110,246,.3);
-}
-.step h3{ font-size:15.5px; margin-bottom:7px; }
-.step p{ color:var(--tx2); font-size:14px; line-height:1.62; }
-/* ─── simulador: painel de telemetria da afirmação central ───────────────
-   A operação sai de uma origem e viaja por três trilhas até três nós, que
-   acendem ao julgar. É o mesmo vocabulário dos dois canvas da página — nó,
-   link, pacote —, e é o que faz causa e efeito serem VISTOS em vez de lidos.
-   Todo o estado vive num `data-caso` na raiz; o JS troca um atributo. */
-.sim{
-  margin:0; position:relative; overflow:hidden;
-  /* as medidas internas respondem à largura DESTE painel, não à da janela:
-     ele mora numa coluna de grelha e chega a ter 415px numa janela de 1000px */
-  container-type:inline-size; container-name:sim;
-  border:1px solid var(--line-2); border-radius:var(--r-lg);
-  background:
-    radial-gradient(520px 260px at 76% -10%, rgba(123,110,246,.10), transparent 70%),
-    var(--bg-1);
-  padding:clamp(20px,2.6vw,28px);
-}
-.sim__head{ padding:0; margin-bottom:16px; }
-.sim__head h3{ font-size:clamp(17px,1.9vw,20px); margin-top:10px; letter-spacing:-.015em; }
-
-/* ── escolha do cenário: cartões indexados, não pílulas de configuração ── */
-.sim__ctrl{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
-.sim__b{
-  display:flex; align-items:center; gap:9px; text-align:left; cursor:pointer;
-  padding:11px 12px; border-radius:var(--r-md);
-  background:var(--bg); border:1px solid var(--line-2); color:var(--tx2);
-  font-size:12.5px; font-weight:600; line-height:1.25; white-space:nowrap;
-  transition:border-color var(--d-fast) var(--ease-out), background var(--d-fast) var(--ease-out),
-             color var(--d-fast) var(--ease-out);
-}
-.sim__b::before{
-  content:attr(data-i); flex:none;
-  font-family:var(--mono); font-size:10px; font-weight:500; letter-spacing:.08em;
-  color:var(--tx4); transition:color var(--d-fast) var(--ease-out);
-}
-.sim__b:hover{ border-color:var(--line-3); color:var(--tx); }
-.sim__b[aria-pressed="true"]{
-  background:var(--ac-bg); border-color:rgba(123,110,246,.55); color:var(--tx);
-  box-shadow:0 0 22px -6px rgba(123,110,246,.6);
-}
-.sim__b[aria-pressed="true"]::before{ color:var(--ac-h); }
-
-/* ── a rede: origem à esquerda, três trilhas, três nós ─────────────────── */
-.sim__net{
-  display:grid; grid-template-columns:auto minmax(0,1fr);
-  gap:clamp(16px,4cqi,30px); align-items:center;
-  margin-top:24px; padding-block:4px;
-}
-/* A origem é um NÓ, como os das faixas e os dos canvas — por isso círculo,
-   e não caixa. Ela pulsa e solta um anel ANTES dos pacotes partirem: é o que
-   liga o clique ao efeito, em vez de os pontos só aparecerem nas trilhas. */
-.sim__src{
-  position:relative; flex:none; display:grid; place-items:center;
-  width:64px; height:64px; border-radius:50%; color:var(--ac-h);
-  background:
-    radial-gradient(circle at 50% 44%, rgba(123,110,246,.32), rgba(123,110,246,.07) 60%, transparent 72%),
-    var(--bg-2);
-  box-shadow:
-    inset 0 0 0 1px rgba(123,110,246,.45),
-    0 0 34px -12px rgba(123,110,246,.95);
-  animation:sim-emit 620ms var(--ease-out) both;
-}
-/* os arcos pesam para a direita: o recuo devolve o centro óptico */
-.sim__src svg{ width:28px; height:28px; transform:translateX(-2px); }
-.sim__src::after{
-  content:""; position:absolute; inset:0; border-radius:50%;
-  border:1px solid var(--ac); pointer-events:none;
-  animation:sim-ping 620ms var(--ease-out) both;
-}
-@keyframes sim-emit{
-  0%  { transform:scale(1) }
-  24% { transform:scale(1.07) }
-  100%{ transform:scale(1) }
-}
-@keyframes sim-ping{
-  0%  { transform:scale(.84); opacity:.85 }
-  100%{ transform:scale(1.8); opacity:0 }
-}
-
-.sim__lanes{
-  display:grid; align-items:center;
-  grid-template-columns:minmax(18px,1fr) 9px auto auto;
-  gap:13px 10px;
-}
-/* `display:contents` faz os filhos da faixa virarem itens da mesma grelha,
-   então as quatro colunas são compartilhadas pelas três — e os nós alinham */
-.sim__lane{ display:contents; }
-/* a trilha */
-.sim__track{ position:relative; height:1px; background:var(--line-2); border-radius:1px; }
-.sim__pkt{
-  position:absolute; top:50%; left:0; width:6px; height:6px;
-  margin:-3px 0 0 -3px; border-radius:50%;
-  background:var(--ac-h); box-shadow:0 0 12px 2px rgba(123,110,246,.7);
-  animation:sim-fly 620ms var(--ease-out) both; animation-delay:calc(var(--sd,0ms) + 110ms);
-}
-@keyframes sim-fly{
-  0%  { left:0;    opacity:0; transform:scale(.4) }
-  16% { opacity:1; transform:scale(1) }
-  84% { opacity:1; transform:scale(1) }
-  100%{ left:100%; opacity:0; transform:scale(.4) }
-}
-/* o nó que julga */
-.sim__node{
-  width:9px; height:9px; border-radius:50%; background:var(--line-3);
-  animation:sim-hit 620ms var(--ease-out) both; animation-delay:calc(var(--sd,0ms) + 110ms);
-}
-@keyframes sim-hit{
-  0%,72%{ background:var(--line-3); transform:scale(1);   filter:none }
-  86%   { background:currentColor;  transform:scale(2);   filter:drop-shadow(0 0 7px currentColor) }
-  100%  { background:currentColor;  transform:scale(1);   filter:drop-shadow(0 0 5px currentColor) }
-}
-.sim__who{
-  font-family:var(--mono); font-size:10.5px; letter-spacing:.05em; color:var(--tx3);
-  text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-}
-.sim__out{
-  font-family:var(--mono); font-size:11.5px; font-weight:500; letter-spacing:.03em;
-  padding:3px 10px; border-radius:999px; white-space:nowrap;
-  border:1px solid currentColor;
-  animation:sim-in 340ms var(--ease-out) both; animation-delay:calc(var(--sd,0ms) + 490ms);
-}
-@keyframes sim-in{ from{ opacity:0; transform:translateX(-6px) } to{ opacity:1; transform:none } }
-
-/* a cor nunca é o único sinal: o rótulo diz o desfecho por escrito */
-.sim__lane[data-r="ok"]  { color:var(--ok) }
-.sim__lane[data-r="no"]  { color:var(--danger) }
-.sim__lane[data-r="warn"]{ color:var(--warn) }
-.sim__lane[data-r="ok"]   .sim__out{ background:rgba(59,209,111,.08) }
-.sim__lane[data-r="no"]   .sim__out{ background:rgba(237,91,91,.08) }
-.sim__lane[data-r="warn"] .sim__out{ background:rgba(245,185,66,.08) }
-.sim__lane[data-r="no"] .sim__track{ background:rgba(237,91,91,.28) }
-/* o buraco na sequência, desenhado: a trilha das outras cópias fica partida */
-.sim__lane[data-r="warn"] .sim__track{
-  background:linear-gradient(90deg, rgba(245,185,66,.4) 0 44%, transparent 44% 60%, rgba(245,185,66,.4) 60%);
-}
-
-.sim__verdict{
-  margin-top:18px; padding-left:14px; border-left:2px solid var(--ac);
-  font-size:14.5px; line-height:1.6; color:var(--tx2); min-height:3.2em;
-}
-.sim__verdict b{ color:var(--tx); }
-
-/* Apertado: os cenários empilham e a trilha encolhe. */
-@container sim (max-width:540px){
-  .sim__ctrl{ grid-template-columns:1fr; }
-  .sim__lanes{ grid-template-columns:minmax(16px,.55fr) 9px minmax(0,1fr) auto; gap:12px 9px; }
-  .sim__src{ width:56px; height:56px; }
-  .sim__src svg{ width:25px; height:25px; }
-}
-/* Muito estreito: a trilha vira traço decorativo e sai. A origem encolhe mas
-   FICA ao lado das faixas — sozinha numa linha ela virava um ícone órfão, e a
-   leitura "uma fonte, três réplicas" é o que este painel existe para mostrar. */
-@container sim (max-width:400px){
-  .sim__net{ gap:14px; }
-  .sim__src{ width:44px; height:44px; }
-  .sim__src svg{ width:20px; height:20px; transform:translateX(-1px); }
-  .sim__lanes{ grid-template-columns:9px minmax(0,1fr) auto; gap:14px 9px; }
-  .sim__track{ display:none; }
-  .sim__who{ font-size:10px; letter-spacing:.04em; }
-  .sim__out{ font-size:11px; padding:3px 8px; }
-}
-/* No limite: o nome da máquina quebra em duas linhas em vez de virar
-   reticências. Truncar aqui esconderia justamente o que a faixa identifica. */
-@container sim (max-width:350px){
-  .sim__net{ gap:11px; }
-  .sim__src{ width:40px; height:40px; }
-  .sim__src svg{ width:18px; height:18px; }
-  .sim__who{ white-space:normal; line-height:1.35; }
-  .sim__lanes{ gap:12px 8px; }
-}
-
-@media (prefers-reduced-motion: reduce){
-  .sim__pkt{ display:none; }
-  .sim__src{ animation:none; }
-  .sim__src::after{ display:none; }
-  .sim__node,.sim__out{ animation:none; }
-  .sim__lane[data-r] .sim__node{ background:currentColor; }
-}
-
-/* ─── arquitetura ───────────────────────────────────────────────────── */
-.pillars{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; background:var(--line-1); border:1px solid var(--line-1); border-radius:var(--r-lg); overflow:hidden; }
-@media (max-width:820px){ .pillars{ grid-template-columns:minmax(0,1fr); } }
-.pillar{ background:var(--bg-1); padding:clamp(24px,3vw,36px); transition:background var(--d-base) var(--ease-out); }
-.pillar:hover{ background:var(--bg-2); }
-.pillar__k{ font-family:var(--mono); font-size:11px; color:var(--ac-h); letter-spacing:.1em; text-transform:uppercase; }
-.pillar h3{ font-size:clamp(19px,2.2vw,23px); margin:12px 0 12px; letter-spacing:-.02em; }
-.pillar p{ color:var(--tx2); font-size:14.5px; line-height:1.68; }
-.pillar p + p{ margin-top:11px; }
-.pillar__foot{ margin-top:18px; padding-top:14px; border-top:1px solid var(--line-1); font-family:var(--mono); font-size:12px; color:var(--tx3); }
-
-/* ─── visualização de comunidade ────────────────────────────────────── */
-.net{ display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr); gap:clamp(24px,3.4vw,44px); align-items:center; }
-@media (max-width:940px){ .net{ grid-template-columns:minmax(0,1fr); } }
-.net__stage{
-  position:relative; background:var(--bg-1); border:1px solid var(--line-1);
-  border-radius:var(--r-lg); overflow:hidden;
-  aspect-ratio:16/10;
-}
-@media (max-width:600px){ .net__stage{ aspect-ratio:5/4; } }
-.net__stage canvas{ position:absolute; inset:0; width:100%; height:100%; }
-.net__cap{
-  position:absolute; left:0; right:0; bottom:0; z-index:2;
-  padding:12px 16px; font-family:var(--mono); font-size:12px; color:var(--tx2);
-  background:linear-gradient(180deg,transparent,rgba(14,15,20,.9) 55%);
-  display:flex; align-items:center; gap:9px; min-height:44px;
-}
-.net__cap .dot{ width:6px; height:6px; border-radius:50%; background:var(--ac); flex:none; }
-.legend{ display:grid; gap:10px; margin-top:22px; }
-.legend li{ display:flex; align-items:flex-start; gap:11px; font-size:14px; color:var(--tx2); line-height:1.55; }
-.legend .k{ width:12px; height:12px; border-radius:50%; flex:none; margin-top:5px; }
-.legend .k--host{ background:var(--gold); box-shadow:0 0 0 3px rgba(232,184,75,.16); }
-.legend .k--peer{ background:var(--ac); }
-.legend .k--op{ background:var(--green); }
-.legend .k--off{ background:transparent; box-shadow:inset 0 0 0 1.5px var(--tx4); }
-
-/* ─── limitações ────────────────────────────────────────────────────── */
-.limits{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; background:var(--line-1); border:1px solid var(--line-1); border-radius:var(--r-lg); overflow:hidden; }
-@media (max-width:960px){ .limits{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:640px){ .limits{ grid-template-columns:minmax(0,1fr); } }
-.limit{ background:var(--bg-1); padding:24px 22px; }
-.limit__id{ font-family:var(--mono); font-size:11px; color:var(--danger); letter-spacing:.08em; }
-.limit h3{ font-size:15px; margin:10px 0 8px; }
-.limit p{ color:var(--tx2); font-size:13.5px; line-height:1.62; }
-
-/* ─── estado do projeto ─────────────────────────────────────────────── */
-.phases{ border:1px solid var(--line-1); border-radius:var(--r-lg); overflow:hidden; background:var(--bg-1); }
-.phase{
-  display:grid; grid-template-columns:64px minmax(0,1fr) auto; gap:16px; align-items:center;
-  padding:15px 20px; border-bottom:1px solid var(--line-1);
-  transition:background var(--d-fast) var(--ease-out);
-}
-.phase:last-child{ border-bottom:0; }
-.phase:hover{ background:var(--bg-2); }
-.phase__n{ font-family:var(--mono); font-size:12px; color:var(--tx4); letter-spacing:.04em; white-space:nowrap; }
-.phase__b h3{ font-size:14.5px; font-weight:600; margin-bottom:3px; }
-.phase__b p{ color:var(--tx3); font-size:13px; line-height:1.5; }
-@media (max-width:640px){
-  .phase{ grid-template-columns:56px minmax(0,1fr); row-gap:10px; }
-  .phase .badge{ grid-column:2; justify-self:start; }
-}
-.blockers{ margin-top:22px; }
-.blockers li{
-  display:flex; gap:13px; align-items:flex-start;
-  padding:14px 18px; border:1px solid var(--line-1); border-radius:var(--r-md);
-  background:var(--bg-1); font-size:14px; color:var(--tx2); line-height:1.6;
-}
-.blockers li + li{ margin-top:8px; }
-.blockers .tag{ font-family:var(--mono); font-size:11px; color:var(--warn); flex:none; margin-top:3px; letter-spacing:.06em; }
-
-/* ─── plataformas ───────────────────────────────────────────────────── */
-.plat{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
-@media (max-width:680px){ .plat{ grid-template-columns:minmax(0,1fr); } }
-.plat__card{ display:flex; gap:16px; align-items:flex-start; padding:24px; background:var(--bg-1); border:1px solid var(--line-1); border-radius:var(--r-lg); }
-.plat__card svg{ width:26px; height:26px; flex:none; color:var(--tx2); margin-top:2px; }
-.plat__card h3{ font-size:15.5px; margin-bottom:5px; }
-.plat__card p{ font-size:13.5px; color:var(--tx2); }
-.plat__card .mono{ color:var(--tx3); display:block; margin-top:7px; }
-.plat__out{
-  margin-top:16px; padding:16px 20px; border-radius:var(--r-md);
-  border:1px dashed var(--line-2); background:transparent;
-  font-size:13.5px; color:var(--tx3); line-height:1.6;
-}
-.plat__out b{ color:var(--tx2); }
-
-/* ─── download ──────────────────────────────────────────────────────── */
-.dl{
-  position:relative; overflow:hidden;
-  border:1px solid var(--line-2); border-radius:var(--r-xl);
-  background:
-    radial-gradient(680px 380px at 22% 0%, rgba(123,110,246,.16), transparent 66%),
-    var(--bg-1);
-  padding:clamp(30px,4.6vw,60px);
-}
-.dl h2{ font-size:clamp(26px,3.4vw,38px); margin-bottom:14px; max-width:22ch; }
-.dl > p{ color:var(--tx2); max-width:56ch; font-size:15.5px; line-height:1.68; }
-.dl__row{ display:flex; flex-wrap:wrap; gap:12px; margin-top:30px; }
-.dl__ph{
-  margin-top:20px; font-family:var(--mono); font-size:12px; color:var(--tx4);
-  display:flex; gap:9px; align-items:flex-start; line-height:1.6; max-width:62ch;
-}
-.dl__ph svg{ width:14px; height:14px; flex:none; margin-top:3px; }
-
-/* ─── documentos / fonte ────────────────────────────────────────────── */
-.docs{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
-@media (max-width:960px){ .docs{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:600px){ .docs{ grid-template-columns:minmax(0,1fr); } }
-.doc{ padding:18px 20px; background:var(--bg-1); border:1px solid var(--line-1); border-radius:var(--r-md); }
-.doc h3{ font-family:var(--mono); font-size:13px; font-weight:500; color:var(--tx); margin-bottom:6px; word-break:break-word; }
-.doc p{ font-size:13px; color:var(--tx3); line-height:1.55; }
-
-/* ─── rodapé ────────────────────────────────────────────────────────── */
-.foot{ border-top:1px solid var(--line-1); background:var(--bg-1); padding-block:44px 36px; margin-top:clamp(60px,8vw,96px); }
-.foot__in{ display:flex; flex-wrap:wrap; gap:32px; justify-content:space-between; align-items:flex-start; }
-.foot__brand{ max-width:32ch; }
-.foot__brand p{ color:var(--tx3); font-size:13.5px; line-height:1.6; margin-top:12px; }
-.foot__cols{ display:flex; flex-wrap:wrap; gap:48px; }
-.foot__col h4{ font-size:11px; font-family:var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--tx4); margin-bottom:12px; font-weight:600; }
-.foot__col li + li{ margin-top:8px; }
-.foot__col a, .foot__col span{ font-size:14px; color:var(--tx2); text-decoration:none; transition:color var(--d-fast) var(--ease-out); }
-.foot__col a:hover{ color:var(--tx); }
-.foot__col span{ color:var(--tx4); }
-.foot__bar{ margin-top:36px; padding-top:22px; border-top:1px solid var(--line-1); display:flex; flex-wrap:wrap; gap:12px 24px; justify-content:space-between; }
-.foot__bar p{ font-size:12.5px; color:var(--tx4); font-family:var(--mono); }
-
-/* ─── revelação no scroll ───────────────────────────────────────────── */
-.rv{ opacity:0; transform:translateY(18px); transition:opacity 640ms var(--ease-out), transform 640ms var(--ease-out); transition-delay:var(--dl,0ms); }
-.rv.in{ opacity:1; transform:none; }
-
-@media (prefers-reduced-motion: reduce){
-  .rv{ opacity:1; transform:none; transition:none; }
-  .joint__pkt{ display:none; }
-  .joint__node,.status-pill .dot{ animation:none; }
-  *,*::before,*::after{ animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important; }
-}
-
-/* ══════════════════════════════════════════════════════════════════════
-   Componentes de conversão
-   ══════════════════════════════════════════════════════════════════════ */
-
-/* ─── o inimigo comum: tabela de contraste ──────────────────────────── */
-.vs{ border:1px solid var(--line-1); border-radius:var(--r-lg); overflow:hidden; background:var(--bg-1); }
-.vs__row{
-  display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1fr);
-  border-bottom:1px solid var(--line-1);
-}
-.vs__row:last-child{ border-bottom:0; }
-.vs__row--head{ background:var(--bg-2); }
-.vs__row--head > *{ padding-block:14px; }
-.vs__c{ padding:18px 20px; display:flex; align-items:flex-start; gap:10px; font-size:14.5px; line-height:1.5; }
-.vs__c + .vs__c{ border-left:1px solid var(--line-1); }
-.vs__want{ color:var(--tx); font-weight:600; align-items:center; }
-.vs__them{ color:var(--tx3); }
-.vs__them b{ color:var(--danger); font-weight:600; }
-.vs__us{ color:var(--tx2); background:rgba(123,110,246,.05); }
-.vs__us b{ color:var(--ac-h); font-weight:600; }
-.vs__lbl{ font-family:var(--mono); font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--tx4); }
-.vs__lbl--us{ color:var(--ac-h); }
-.vs__ico{ width:15px; height:15px; flex:none; margin-top:3px; }
-.vs__ico--x{ color:var(--danger); }
-.vs__ico--v{ color:var(--ok); }
 @media (max-width:820px){
-  .vs__row{ grid-template-columns:1fr; }
-  .vs__c + .vs__c{ border-left:0; border-top:1px solid var(--line-1); }
-  .vs__row--head{ display:none; }
-  .vs__them::before{ content:"Hoje"; }
-  .vs__us::before{ content:"Unidune"; }
-  .vs__them::before,.vs__us::before{
-    font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase;
-    color:var(--tx4); flex:none; width:62px;
-  }
-  .vs__us::before{ color:var(--ac-h); }
+  .troca, .troca tbody, .troca tr, .troca th, .troca td{ display:block; }
+  .troca thead{ display:none; }
+  .troca tr{ padding:22px 0; border-bottom:1px solid var(--fio); }
+  .troca th, .troca td{ width:auto; padding:0; border:0; }
+  .troca th + td, .troca td + td{ padding-left:0; margin-top:10px; }
+  .troca__rot{ display:block; font:600 13.5px/1.4 var(--sans); color:var(--poeira); margin-bottom:2px; }
 }
 
-/* ─── blocos de "ouro": um superpoder por faixa ─────────────────────── */
-.golds{ border-top:1px solid var(--line-1); }
-.gold{
-  display:grid; grid-template-columns:minmax(0,.58fr) minmax(0,1.42fr);
-  gap:clamp(20px,3.4vw,56px); align-items:start;
-  padding-block:clamp(38px,5vw,62px); border-bottom:1px solid var(--line-1);
+/* ─── como funciona ────────────────────────────────────────────────── */
+.como{ display:grid; gap:clamp(40px,5vw,72px); align-items:start; }
+@media (min-width:1000px){
+  .como{ grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr); }
+  .como .sim{ position:sticky; top:96px; }
 }
-@media (max-width:860px){ .gold{ grid-template-columns:1fr; gap:22px; } }
-.gold__k{ display:block; }
-.gold__num{
-  display:block;
-  font-size:clamp(56px,9vw,112px); font-weight:700; letter-spacing:-.05em;
-  background:linear-gradient(140deg,var(--ac-h),var(--purple) 52%,var(--info));
-  -webkit-background-clip:text; background-clip:text; color:transparent;
-  /* Com `color:transparent`, o que o glifo ultrapassa da caixa do elemento
-     não é pintado — some. O `line-height` apertado cortava o topo do número.
-     A caixa cresce pelo padding; a margem negativa devolve o aperto óptico. */
-  line-height:1;
-  padding-block:.12em; margin-block:-.12em;
+.como h2{ font-size:clamp(34px,4.4vw,56px); max-width:15ch; }
+.como__intro{ margin-top:18px; max-width:52ch; color:var(--nevoa); font-size:clamp(17px,1.35vw,19px); }
+.regras{ margin-top:clamp(28px,3vw,40px); border-top:1px solid var(--fio-2); }
+.regras li{ padding:20px 0; border-bottom:1px solid var(--fio); }
+.regras h3{ font-size:21px; line-height:1.25; letter-spacing:-.005em; }
+.regras p{ margin-top:6px; color:var(--nevoa); font-size:16px; }
+
+/* simulador: a mesma ação chega a três cópias, e cada uma julga */
+.sim{
+  container-type:inline-size; container-name:sim;
+  padding:clamp(22px,2.6vw,32px); border-radius:20px;
+  background:var(--chao); border:1px solid var(--fio-2);
 }
-.gold__unit{
-  display:block; margin-top:14px;
-  font-size:clamp(16px,1.8vw,20px); font-weight:600; color:var(--tx2); letter-spacing:-.01em;
+.sim h3{ font-size:clamp(23px,2.2vw,28px); }
+.sim__pede{ margin-top:8px; color:var(--nevoa); font-size:15.5px; }
+.sim__casos{ display:grid; gap:6px; margin-top:18px; }
+.sim__b{
+  display:flex; align-items:center; gap:12px; width:100%;
+  min-height:48px; padding:10px 16px; border-radius:11px; cursor:pointer;
+  background:var(--noite); border:1px solid var(--fio-2); color:var(--nevoa);
+  font:600 15px/1.3 var(--sans); text-align:left;
+  transition:border-color .15s var(--curva), background-color .15s var(--curva), color .15s var(--curva);
 }
-.gold__tag{
-  display:block; margin-top:16px; font-family:var(--mono); font-size:11px;
-  letter-spacing:.1em; text-transform:uppercase; color:var(--tx4);
+/* é uma escolha entre três: o marcador redondo diz isso antes do texto */
+.sim__b::before{
+  content:""; flex:none; width:16px; height:16px; border-radius:50%;
+  border:1.5px solid var(--fio-3); transition:border-color .15s var(--curva);
 }
-.gold h3{ font-size:clamp(21px,2.6vw,29px); margin-bottom:14px; letter-spacing:-.022em; }
-.gold p{ color:var(--tx2); font-size:15.5px; line-height:1.68; }
-.gold p + p{ margin-top:12px; }
-.gold__kill{
-  display:inline-flex; align-items:center; gap:8px; margin-top:16px;
-  font-family:var(--mono); font-size:12px; color:var(--ok);
-  background:rgba(59,209,111,.07); border:1px solid rgba(59,209,111,.24);
-  border-radius:999px; padding:6px 13px;
+.sim__b:hover{ border-color:var(--fio-3); color:var(--giz); }
+.sim__b[aria-pressed="true"]{ background:rgba(123,110,246,.14); border-color:rgba(143,132,248,.65); color:var(--giz); }
+.sim__b[aria-pressed="true"]::before{ border-color:var(--acento-claro); background:radial-gradient(circle, var(--acento-claro) 0 3.5px, transparent 4px); }
+@container sim (min-width:640px){ .sim__casos{ grid-template-columns:repeat(3,minmax(0,1fr)); } }
+
+.sim__rede{ display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:clamp(14px,4cqi,28px); margin-top:26px; }
+/* a origem é uma pessoa da roda: quem hospeda, de ouro */
+.sim__src{
+  position:relative; width:58px; height:58px; border-radius:50%; flex:none;
+  background:radial-gradient(circle at 50% 45%, rgba(232,184,75,.4), rgba(232,184,75,.08) 62%, transparent 74%), var(--chao-2);
+  box-shadow:inset 0 0 0 1.5px rgba(232,184,75,.65);
+  animation:sim-emite 620ms var(--curva) both;
+}
+.sim__src::before{
+  content:""; position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px;
+  border-radius:50%; background:var(--ouro);
+}
+.sim__src::after{
+  content:""; position:absolute; inset:0; border-radius:50%; border:1px solid var(--ouro);
+  animation:sim-anel 620ms var(--curva) both; pointer-events:none;
+}
+@keyframes sim-emite{ 0%{transform:scale(1)} 24%{transform:scale(1.07)} 100%{transform:scale(1)} }
+@keyframes sim-anel{ 0%{transform:scale(.85);opacity:.85} 100%{transform:scale(1.8);opacity:0} }
+
+.sim__faixas{ display:grid; grid-template-columns:minmax(20px,1fr) 10px max-content max-content; align-items:center; gap:14px 11px; }
+.sim__faixa{ display:contents; }
+.sim__trilha{ position:relative; height:1px; background:var(--fio-3); }
+.sim__pac{
+  position:absolute; top:50%; left:0; width:7px; height:7px; margin:-3.5px 0 0 -3.5px; border-radius:50%;
+  background:var(--ouro); box-shadow:0 0 10px 2px rgba(232,184,75,.6);
+  animation:sim-voa 620ms var(--curva) both; animation-delay:calc(var(--sd,0ms) + 110ms);
+}
+@keyframes sim-voa{ 0%{left:0;opacity:0;transform:scale(.4)} 16%{opacity:1;transform:scale(1)} 84%{opacity:1;transform:scale(1)} 100%{left:100%;opacity:0;transform:scale(.4)} }
+.sim__no{
+  width:10px; height:10px; border-radius:50%; background:var(--fio-3);
+  animation:sim-julga 620ms var(--curva) both; animation-delay:calc(var(--sd,0ms) + 110ms);
+}
+@keyframes sim-julga{
+  0%,72%{ background:var(--fio-3); transform:scale(1); }
+  86%{ background:currentColor; transform:scale(1.9); }
+  100%{ background:currentColor; transform:scale(1); }
+}
+.sim__quem{ font-size:15px; color:var(--nevoa); }
+.sim__res{
+  justify-self:end; padding:3px 11px; border-radius:999px; border:1px solid currentColor;
+  font:600 13.5px/1.4 var(--sans); white-space:nowrap;
+  animation:sim-entra 340ms var(--curva) both; animation-delay:calc(var(--sd,0ms) + 490ms);
+}
+@keyframes sim-entra{ from{opacity:0;transform:translateX(-6px)} to{opacity:1;transform:none} }
+/* a cor nunca é o único sinal: o desfecho vem escrito */
+.sim__faixa[data-r="ok"]{ color:var(--ok); }
+.sim__faixa[data-r="nao"]{ color:var(--nao); }
+.sim__faixa[data-r="aviso"]{ color:var(--aviso); }
+.sim__faixa[data-r="nao"] .sim__trilha{ background:rgba(237,91,91,.35); }
+/* o que não chegou, desenhado: a trilha fica partida */
+.sim__faixa[data-r="aviso"] .sim__trilha{ background:linear-gradient(90deg, rgba(245,185,66,.5) 0 42%, transparent 42% 62%, rgba(245,185,66,.5) 62%); }
+.sim__veredito{
+  margin-top:24px; padding-top:18px; border-top:1px solid var(--fio);
+  color:var(--nevoa); font-size:16px; min-height:5.2em;
+}
+.sim__veredito b{ color:var(--giz); }
+@container sim (max-width:520px){
+  .sim__src{ width:48px; height:48px; }
+}
+/* estreito: some a origem e as trilhas; fica a lista de quem decide o quê */
+@container sim (max-width:380px){
+  .sim__src, .sim__trilha{ display:none; }
+  .sim__rede{ grid-template-columns:minmax(0,1fr); }
+  .sim__faixas{ grid-template-columns:10px minmax(0,1fr) auto; }
+}
+@media (prefers-reduced-motion: reduce){
+  .sim__pac{ display:none; }
+  .sim__src, .sim__src::after, .sim__no, .sim__res{ animation:none; }
+  .sim__src::after{ display:none; }
+  .sim__faixa[data-r] .sim__no{ background:currentColor; }
 }
 
-/* ─── grelha compacta do "e ainda vem com" ──────────────────────────── */
-.mini{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--line-1); border:1px solid var(--line-1); border-radius:var(--r-lg); overflow:hidden; }
-@media (max-width:900px){ .mini{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:560px){ .mini{ grid-template-columns:1fr; } }
-.mini__i{ background:var(--bg-1); padding:20px; transition:background var(--d-fast) var(--ease-out); }
-.mini__i:hover{ background:var(--bg-2); }
-.mini__i h3{ font-size:14.5px; margin-bottom:6px; display:flex; align-items:center; gap:8px; }
-.mini__i h3 svg{ width:14px; height:14px; color:var(--ok); flex:none; }
-.mini__i p{ font-size:13px; color:var(--tx2); line-height:1.55; }
+/* ─── ninguém desliga ──────────────────────────────────────────────── */
+.rede{ display:grid; gap:clamp(32px,4vw,56px); align-items:start; }
+@media (min-width:1000px){ .rede{ grid-template-columns:minmax(0,1.35fr) minmax(0,.65fr); } }
+.rede__palco{ border-radius:20px; background:var(--chao); border:1px solid var(--fio-2); overflow:hidden; }
+.rede__tela{ position:relative; aspect-ratio:16/10; }
+@media (max-width:620px){ .rede__tela{ aspect-ratio:1/1; } }
+.rede__tela canvas{ position:absolute; inset:0; width:100%; height:100%; }
+.rede__rodape{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px 20px;
+  padding:16px clamp(16px,2vw,22px); border-top:1px solid var(--fio);
+}
+.rede__legenda{ flex:1 1 280px; color:var(--nevoa); font-size:15.5px; line-height:1.5; min-height:4.5em; display:flex; align-items:center; }
+.rede__texto h3{ font-size:clamp(23px,2.2vw,28px); }
+.rede__texto p{ margin-top:14px; color:var(--nevoa); }
+.chave{ display:grid; gap:10px; margin-top:24px; padding-top:20px; border-top:1px solid var(--fio); font-size:15px; color:var(--nevoa); }
+.chave li{ display:flex; align-items:center; gap:12px; }
+.chave i{ width:14px; height:14px; border-radius:50%; flex:none; }
+.chave .k-host{ background:var(--ouro); box-shadow:0 0 0 3px var(--chao), 0 0 0 4.5px var(--ouro); margin-inline:4px; width:10px; height:10px; }
+.chave .k-gente{ background:conic-gradient(var(--azul) 0 25%, var(--verde) 0 50%, var(--rosa) 0 75%, var(--lilas) 0); }
+.chave .k-fora{ border:1.5px dashed var(--poeira); }
 
-/* ─── FAQ / porão técnico ───────────────────────────────────────────── */
-.faq{ border:1px solid var(--line-1); border-radius:var(--r-lg); overflow:hidden; background:var(--bg-1); }
-.faq details{ border-bottom:1px solid var(--line-1); }
-.faq details:last-child{ border-bottom:0; }
+/* ─── tudo que vem junto ───────────────────────────────────────────── */
+.lista{ display:grid; border-top:1px solid var(--fio-2); }
+.lista > div{ padding:22px 0; border-bottom:1px solid var(--fio); }
+.lista dt{ font:600 19px/1.3 var(--serifa); color:var(--giz); }
+.lista dd{ margin-top:6px; color:var(--nevoa); font-size:16px; max-width:52ch; }
+@media (min-width:760px){
+  .lista{ grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:clamp(32px,5vw,72px); }
+}
+.gratis{
+  display:grid; gap:10px; margin-top:clamp(40px,5vw,60px);
+  padding:clamp(24px,3vw,34px); border-radius:20px; background:var(--chao); border:1px solid var(--fio-2);
+}
+@media (min-width:900px){ .gratis{ grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); align-items:center; gap:48px; } }
+.gratis h3{ font-size:clamp(24px,2.4vw,32px); }
+.gratis p{ color:var(--nevoa); }
+
+/* ─── onde o projeto está ──────────────────────────────────────────── */
+.estado{ display:grid; gap:clamp(36px,4vw,64px); }
+@media (min-width:1000px){ .estado{ grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); } }
+.estado h2{ font-size:clamp(34px,4.4vw,56px); max-width:13ch; }
+.estado__intro{ margin-top:18px; color:var(--nevoa); font-size:clamp(17px,1.35vw,19px); max-width:46ch; }
+/* a linha do tempo é sequência de verdade: datas, em ordem */
+.tempo{ position:relative; padding-left:28px; }
+.tempo::before{ content:""; position:absolute; left:5px; top:10px; bottom:10px; width:1px; background:var(--fio-3); }
+.tempo li{ position:relative; padding-bottom:26px; }
+.tempo li:last-child{ padding-bottom:0; }
+.tempo li::before{
+  content:""; position:absolute; left:-28px; top:7px; width:11px; height:11px; border-radius:50%;
+  background:var(--noite); box-shadow:inset 0 0 0 2px var(--fio-3);
+}
+.tempo li:last-child::before{ background:var(--acento); box-shadow:0 0 0 4px rgba(123,110,246,.25); }
+.tempo time{ display:block; font-size:14.5px; color:var(--poeira); }
+.tempo b{ font:600 20px/1.3 var(--serifa); }
+.tempo p{ margin-top:4px; color:var(--nevoa); font-size:16px; max-width:52ch; }
+.falta{ margin-top:clamp(52px,6vw,80px); }
+.falta h3{ font-size:clamp(23px,2.2vw,28px); }
+.falta ul{ margin-top:18px; max-width:78ch; border-top:1px solid var(--fio-2); }
+.falta li{ padding:18px 0; border-bottom:1px solid var(--fio); color:var(--nevoa); }
+
+/* ─── baixar ───────────────────────────────────────────────────────── */
+.baixar h2{ font-size:clamp(38px,5vw,64px); }
+.baixar__intro{ margin-top:16px; color:var(--nevoa); font-size:clamp(17px,1.4vw,19.5px); max-width:52ch; }
+.sistemas{ display:grid; gap:16px; margin-top:clamp(32px,4vw,48px); }
+@media (min-width:860px){ .sistemas{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.sistema{
+  position:relative; display:flex; flex-direction:column; gap:14px;
+  padding:clamp(24px,2.8vw,34px); border-radius:20px;
+  background:var(--chao); border:1px solid var(--fio-2);
+}
+.sistema--seu{ border-color:rgba(143,132,248,.6); box-shadow:0 0 0 1px rgba(143,132,248,.25), 0 24px 60px -30px rgba(123,110,246,.6); }
+.sistema__seu{ display:none; position:absolute; top:clamp(24px,2.8vw,34px); right:clamp(24px,2.8vw,34px); font-size:14px; font-weight:600; color:var(--acento-claro); }
+.sistema--seu .sistema__seu{ display:block; }
+.sistema h3{ font-size:clamp(28px,2.6vw,34px); }
+.sistema__req{ margin-top:-6px; color:var(--poeira); font-size:15.5px; }
+.sistema__acoes{ display:flex; flex-wrap:wrap; gap:10px; margin-top:6px; }
+.sistema__tam{ color:var(--poeira); font-size:15px; }
+.sistema__nota{ margin-top:auto; padding-top:16px; border-top:1px solid var(--fio); color:var(--nevoa); font-size:15.5px; line-height:1.55; }
+.comando{
+  display:flex; align-items:center; gap:8px; margin-top:12px; padding:6px 6px 6px 12px;
+  border-radius:10px; background:var(--noite); border:1px solid var(--fio-2);
+}
+.comando code{
+  flex:1 1 auto; min-width:0; padding:4px 0; background:none; font-size:13.5px;
+  white-space:nowrap; overflow-x:auto; overflow-wrap:normal; scrollbar-width:thin;
+}
+.comando button{
+  flex:none; min-height:34px; padding:0 12px; border-radius:8px; cursor:pointer;
+  border:1px solid var(--fio-2); background:var(--chao-2); color:var(--giz); font:600 14px/1 var(--sans);
+}
+.comando button:hover{ background:var(--chao-3); }
+.baixar__mais{ margin-top:24px; color:var(--nevoa); max-width:70ch; }
+.baixar__mais + .baixar__mais{ margin-top:8px; color:var(--poeira); font-size:15.5px; }
+
+/* ─── perguntas ────────────────────────────────────────────────────── */
+.faq{ display:grid; gap:clamp(32px,4vw,56px); align-items:start; }
+@media (min-width:1000px){
+  .faq{ grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr); }
+  .faq__cabeca{ position:sticky; top:104px; }
+}
+.faq h2{ font-size:clamp(34px,4.4vw,56px); max-width:10ch; }
+.faq__cabeca p{ margin-top:16px; color:var(--nevoa); font-size:clamp(17px,1.35vw,19px); max-width:34ch; }
+.faq__lista{ border-top:1px solid var(--fio-2); }
+.faq details{ border-bottom:1px solid var(--fio); }
 .faq summary{
-  list-style:none; cursor:pointer; padding:18px 22px;
-  display:flex; align-items:center; gap:14px;
-  font-size:15px; font-weight:600; color:var(--tx);
-  transition:background var(--d-fast) var(--ease-out);
+  list-style:none; cursor:pointer; display:flex; align-items:center; gap:18px;
+  padding:20px 0; font:600 18px/1.4 var(--sans); color:var(--giz);
 }
 .faq summary::-webkit-details-marker{ display:none; }
-.faq summary:hover{ background:var(--bg-2); }
+.faq summary:hover{ color:#fff; }
 .faq summary::after{
-  content:""; margin-left:auto; flex:none; width:9px; height:9px;
-  border-right:1.6px solid var(--tx3); border-bottom:1.6px solid var(--tx3);
-  transform:rotate(45deg) translate(-2px,-2px);
-  transition:transform var(--d-base) var(--ease-out);
+  content:""; flex:none; margin-left:auto; width:9px; height:9px;
+  border-right:1.75px solid var(--poeira); border-bottom:1.75px solid var(--poeira);
+  transform:translateY(-3px) rotate(45deg); transition:transform .2s var(--curva);
 }
-.faq details[open] summary::after{ transform:rotate(225deg) translate(-2px,-2px); }
-.faq__q{ font-family:var(--mono); font-size:11px; color:var(--ac-h); flex:none; letter-spacing:.06em; }
-.faq__a{ padding:0 22px 22px 58px; color:var(--tx2); font-size:14.5px; line-height:1.7; }
-.faq__a p + p{ margin-top:11px; }
-.faq__a code{ font-family:var(--mono); font-size:.9em; color:var(--tx); background:var(--bg-3); padding:1px 6px; border-radius:var(--r-sm); }
-.faq__a b{ color:var(--tx); }
-@media (max-width:560px){ .faq__a{ padding-left:22px; } }
+.faq details[open] summary::after{ transform:translateY(2px) rotate(225deg); }
+.faq__resp{ padding:0 0 22px; color:var(--nevoa); max-width:66ch; }
+.faq__resp p + p{ margin-top:12px; }
 
-/* ─── faixa de prova / âncora emocional ─────────────────────────────── */
-.proof{
-  display:flex; flex-wrap:wrap; gap:12px 40px; align-items:center; justify-content:center;
-  padding:22px clamp(20px,4vw,40px); text-align:center;
-  border:1px solid var(--line-1); border-radius:var(--r-lg); background:var(--bg-1);
-}
-.proof span{ font-family:var(--mono); font-size:12.5px; color:var(--tx3); }
-.proof b{ color:var(--tx); font-weight:600; }
+/* ─── rodapé ───────────────────────────────────────────────────────── */
+.rodape{ border-top:1px solid var(--fio); background:var(--chao); }
+.rodape__in{ display:flex; flex-wrap:wrap; align-items:center; gap:20px 40px; padding-block:40px; }
+.rodape__frase{ color:var(--nevoa); margin-right:auto; }
+.rodape__links{ display:flex; flex-wrap:wrap; gap:6px 22px; }
+.rodape__links a{ color:var(--nevoa); text-decoration:none; font-weight:500; }
+.rodape__links a:hover{ color:var(--giz); text-decoration:underline; text-underline-offset:3px; }
+.rodape__fim{ flex-basis:100%; padding-top:20px; border-top:1px solid var(--fio); color:var(--poeira); font-size:14.5px; }
 
-.kicker{
-  font-size:clamp(19px,2.4vw,26px); line-height:1.4; color:var(--tx);
-  font-weight:600; letter-spacing:-.02em; max-width:26ch;
+/* sem JavaScript: some o que só funciona com ele; o texto e os links continuam */
+.sem-js .hero__roda, .sem-js .rede__tela, .sem-js #rede-botao, .sem-js .sim__casos, .sem-js [data-copiar]{ display:none; }
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{ animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important; }
 }
-.kicker em{ font-style:normal; color:var(--ac-h); }
 </style>
 </head>
 <body>
-<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
 
-<!-- ═══ NAVEGAÇÃO ═══════════════════════════════════════════════════ -->
 <header class="nav" id="nav">
-  <div class="wrap nav__in">
-    <a class="brand" href="#topo" aria-label="Unidune — início">
+  <div class="miolo nav__in">
+    <a class="marca" href="#topo" aria-label="Uniduni, início">
       <svg viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M3 24.5C6.6 16.4 10.9 12 16 12s9.4 4.4 13 12.5" fill="none" stroke="#7b6ef6" stroke-width="1.7" stroke-linecap="round" opacity=".45"/>
-        <path d="M9 17.6 16 12l7 5.6M9 17.6h14" fill="none" stroke="#7b6ef6" stroke-width="1.6" stroke-linecap="round"/>
-        <circle cx="9" cy="17.6" r="2.2" fill="#7b6ef6"/>
-        <circle cx="23" cy="17.6" r="2.2" fill="#7b6ef6"/>
-        <circle cx="16" cy="12" r="2.6" fill="#e8b84b"/>
+        <circle cx="16" cy="5.6" r="2.6" fill="#e8b84b"/>
+        <circle cx="24.1" cy="9.5" r="2.6" fill="#4fa3d1"/>
+        <circle cx="26.1" cy="18.3" r="2.6" fill="#4cc38a"/>
+        <circle cx="11.5" cy="25.4" r="2.6" fill="#e5636b"/>
+        <circle cx="5.9" cy="18.3" r="2.6" fill="#a98cf0"/>
+        <circle cx="7.9" cy="9.5" r="2.6" fill="#e572b0"/>
+        <circle cx="20.5" cy="25.4" r="3.3" fill="#7b6ef6"/>
+        <circle cx="20.5" cy="25.4" r="5.6" fill="none" stroke="#f2f3f5" stroke-width="1.3"/>
       </svg>
-      <span>Unidune</span>
+      <span>Uniduni</span>
     </a>
-
     <nav class="nav__links" aria-label="Seções">
-      <a href="#preco">O que você paga</a>
-      <a href="#ouro">Superpoderes</a>
+      <a href="#preco">Por que trocar</a>
       <a href="#como">Como funciona</a>
-      <a href="#estado">Estado</a>
+      <a href="#estado">Onde estamos</a>
+      <a href="#faq">Perguntas</a>
     </nav>
-
-    <a class="btn btn--ghost btn--sm" href="#baixar">Quero o meu</a>
-
+    <a class="btn btn--primaria btn--pq nav__baixar" href="#baixar">Baixar</a>
     <details class="nav__menu" id="navmenu">
-      <summary aria-label="Abrir menu de seções">
+      <summary aria-label="Abrir o menu de seções">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/></svg>
       </summary>
-      <nav class="nav__pop" aria-label="Seções (compacto)">
-        <a href="#preco">O que você paga hoje</a>
-        <a href="#ouro">Os superpoderes</a>
+      <nav class="nav__pop" aria-label="Seções (menu)">
+        <a href="#preco">Por que trocar</a>
         <a href="#como">Como funciona</a>
-        <a href="#rede">A rede viva</a>
-        <a href="#mais">Tudo que vem junto</a>
-        <a href="#estado">Estado do projeto</a>
-        <a href="#baixar">Instalação</a>
-        <a href="#faq">Perguntas técnicas</a>
+        <a href="#rede">Ninguém desliga</a>
+        <a href="#mais">O que vem junto</a>
+        <a href="#estado">Onde estamos</a>
+        <a href="#baixar">Baixar</a>
+        <a href="#faq">Perguntas</a>
       </nav>
     </details>
   </div>
@@ -890,592 +572,422 @@ section{ position:relative; }
 
 <main id="conteudo">
 
-<!-- ═══ HERO ════════════════════════════════════════════════════════ -->
+<!-- ═══ TOPO ═══════════════════════════════════════════════════════ -->
 <section class="hero" id="topo">
-  <div class="hero__bg" aria-hidden="true"></div>
-  <div class="hero__grid" aria-hidden="true"></div>
+  <div class="hero__roda">
+    <canvas id="c-roda" role="img"
+      aria-label="Uma roda de nove pessoas, cada uma com um nome e uma cor, ligadas diretamente umas às outras por fios. A contagem do uni-duni-tê passa de pessoa em pessoa e termina em você."></canvas>
+  </div>
+  <div class="hero__txt">
+    <h1>
+      <span class="rima"><span data-s="0">U</span><span data-s="1">ni</span>, <span data-s="2">du</span><span data-s="3">ni</span>, <span data-s="4">tê</span>,</span>
+      <span class="frase">a comunidade roda entre vocês.</span>
+    </h1>
+    <p class="hero__sub">
+      Chat, voz, câmera e tela direto entre os computadores de vocês. Sem servidor
+      de empresa no meio: sem mensalidade, sem cadastro e sem ninguém para desligar.
+    </p>
+    <div class="hero__acoes">
+      <a class="btn btn--primaria" id="cta-baixar" href="#baixar">Baixar o Uniduni</a>
+      <a class="btn btn--linha" href="#como">Como funciona</a>
+    </div>
+    <p class="hero__nota" id="hero-nota">Grátis e de código aberto, para Windows e Linux.</p>
+    <p class="dica" id="hero-dica" role="status" hidden></p>
+  </div>
+</section>
 
-  <div class="wrap hero__in">
-    <div class="hero__copy">
-      <span class="status-pill"><span class="dot" aria-hidden="true"></span>Construído em aberto · você está chegando cedo</span>
-
-      <h1>Sua comunidade, <em>sem dono e sem limites</em>.</h1>
-
-      <p class="hero__sub">
-        Voz, câmera, tela e chat que rodam <strong>direto entre você e as pessoas</strong> —
-        sem servidor de empresa nenhuma no meio, sem mensalidade e sem
-        “faça upgrade para continuar”.
+<!-- ═══ O QUE VOCÊ PAGA ════════════════════════════════════════════ -->
+<section class="secao" id="preco">
+  <div class="miolo">
+    <div class="cabeca cabeca--lado">
+      <h2>Você paga todo mês para ter menos.</h2>
+      <p>
+        Assinatura para mandar um arquivo maior. Assinatura para a tela não virar um
+        borrão no meio da partida. Servidor fora do ar no dia em que todo mundo estava
+        online. No Uniduni nada disso existe, porque não existe servidor para cobrar.
       </p>
+    </div>
 
-      <div class="hero__cta">
-        <a class="btn btn--primary" href="#ouro">
-          Quero a minha comunidade livre
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
-        </a>
-        <a class="btn btn--ghost" href="#estado">Ver o que já funciona</a>
-      </div>
+    <table class="troca">
+      <thead>
+        <tr><th scope="col">O que você quer</th><th scope="col">Hoje</th><th scope="col">No Uniduni</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row" class="troca__quer">Mostrar a sua tela</th>
+          <td class="troca__hoje"><span class="troca__rot">Hoje</span>A qualidade boa fica no plano pago.</td>
+          <td class="troca__uni"><span class="troca__rot">No Uniduni</span><strong>Na resolução original, sem plano pago.</strong>Quem apresenta escolhe resolução, quadros por segundo e qualidade, e a imagem só perde nitidez para quem estiver com a conexão ruim. Várias pessoas podem mostrar a tela ao mesmo tempo, com som.</td>
+        </tr>
+        <tr>
+          <th scope="row" class="troca__quer">Mandar um arquivo</th>
+          <td class="troca__hoje"><span class="troca__rot">Hoje</span>Teto de megabytes, ou assine para subir um pouco mais.</td>
+          <td class="troca__uni"><span class="troca__rot">No Uniduni</span><strong>Sem teto e sem cota.</strong>O limite é o seu disco. O arquivo fica com você e vai direto para quem clicar em baixar, conferido na chegada.</td>
+        </tr>
+        <tr>
+          <th scope="row" class="troca__quer">Juntar todo mundo na chamada</th>
+          <td class="troca__hoje"><span class="troca__rot">Hoje</span>Teto de gente, de câmera e de plateia.</td>
+          <td class="troca__uni"><span class="troca__rot">No Uniduni</span><strong>Nenhum teto no protocolo.</strong>Voz e câmera vão direto de cada pessoa para cada pessoa. Quem administra pode pôr um limite num canal, se quiser; o resto é o que os computadores aguentam.</td>
+        </tr>
+        <tr>
+          <th scope="row" class="troca__quer">Criar uma conta</th>
+          <td class="troca__hoje"><span class="troca__rot">Hoje</span>E-mail, telefone, senha e código de verificação.</td>
+          <td class="troca__uni"><span class="troca__rot">No Uniduni</span><strong>Um nome e uma cor.</strong>A sua identidade é um par de chaves criado no seu computador, que só sai dele se você mandar. A cópia de segurança fica protegida por uma frase secreta.</td>
+        </tr>
+        <tr>
+          <th scope="row" class="troca__quer">Continuar existindo</th>
+          <td class="troca__hoje"><span class="troca__rot">Hoje</span>A plataforma muda as regras quando quer, e pode tirar tudo do ar.</td>
+          <td class="troca__uni"><span class="troca__rot">No Uniduni</span><strong>A comunidade roda no computador de quem a criou.</strong>Não há empresa para mudar os termos nem conta para suspender.</td>
+        </tr>
+      </tbody>
+    </table>
 
-      <ul class="hero__chips">
-        <li class="chip"><b>Tela</b> · na qualidade que a sua máquina der</li>
-        <li class="chip"><b>Arquivos</b> · o limite é o seu disco</li>
-        <li class="chip"><b>Conta</b> · um nome e uma cor</li>
+    <p class="fecho">Toda mensalidade que você paga hoje destrava algo que o seu computador já sabia fazer.</p>
+  </div>
+</section>
+
+<!-- ═══ COMO FUNCIONA ══════════════════════════════════════════════ -->
+<section class="secao" id="como">
+  <div class="miolo como">
+    <div>
+      <h2>Quem aponta não escolhe sozinho.</h2>
+      <p class="como__intro">
+        No uni-duni-tê, uma pessoa aponta e a roda inteira conta junto. Se ela errar a
+        conta de propósito, todo mundo percebe. O Uniduni funciona do mesmo jeito, e sem
+        servidor nenhum.
+      </p>
+      <ul class="regras">
+        <li>
+          <h3>Cada ação é assinada por quem fez.</h3>
+          <p>Mensagem, canal, cargo, banimento: tudo sai do seu computador com a sua assinatura. Ninguém escreve em seu nome, nem quem hospeda.</p>
+        </li>
+        <li>
+          <h3>Quem hospeda só decide a ordem.</h3>
+          <p>O computador de quem hospeda a comunidade organiza a fila. O que cada ação significa é decidido por uma regra idêntica em todos os computadores, inclusive no dele.</p>
+        </li>
+        <li>
+          <h3>Trapaça não pega.</h3>
+          <p>Se quem hospeda tentar se dar um poder que não tem, a ação é recusada em todas as cópias, inclusive na dele.</p>
+        </li>
+        <li>
+          <h3>E sumir com algo deixa rastro.</h3>
+          <p>Quem hospeda pode deixar uma ação fora da fila. Mas quem a enviou percebe: o app de cada pessoa guarda o que ela mandou e mostra quando algo confirmado não apareceu.</p>
+        </li>
       </ul>
     </div>
 
-    <div class="hero__viz">
-      <canvas id="c-mesh" role="img"
-        aria-label="Visualização de uma rede P2P: cada nó é uma pessoa e cada linha é uma conexão direta entre duas máquinas, sem servidor no meio."></canvas>
-      <p class="viz-note">Cada nó é uma pessoa. Cada linha, uma conexão direta.</p>
-    </div>
+    <figure class="sim" aria-labelledby="sim-titulo">
+      <h3 id="sim-titulo">E se quem hospeda trapacear?</h3>
+      <p class="sim__pede" id="sim-pede">Escolha o que ele tenta fazer e veja o que o computador de cada um decide.</p>
+      <div class="sim__casos" role="group" aria-labelledby="sim-pede">
+        <button type="button" class="sim__b" data-caso="ok" aria-pressed="true">Mandar uma mensagem</button>
+        <button type="button" class="sim__b" data-caso="fraude" aria-pressed="false">Virar admin sozinho</button>
+        <button type="button" class="sim__b" data-caso="omite" aria-pressed="false">Sumir com uma mensagem</button>
+      </div>
+      <div class="sim__rede">
+        <span class="sim__src" aria-hidden="true"></span>
+        <ul class="sim__faixas">
+          <li class="sim__faixa" data-r="ok">
+            <span class="sim__trilha" aria-hidden="true"><i class="sim__pac"></i></span>
+            <span class="sim__no" aria-hidden="true"></span>
+            <span class="sim__quem">Ele mesmo</span>
+            <span class="sim__res">aplicada</span>
+          </li>
+          <li class="sim__faixa" data-r="ok">
+            <span class="sim__trilha" aria-hidden="true"><i class="sim__pac"></i></span>
+            <span class="sim__no" aria-hidden="true"></span>
+            <span class="sim__quem">Você</span>
+            <span class="sim__res">aplicada</span>
+          </li>
+          <li class="sim__faixa" data-r="ok">
+            <span class="sim__trilha" aria-hidden="true"><i class="sim__pac"></i></span>
+            <span class="sim__no" aria-hidden="true"></span>
+            <span class="sim__quem">Os outros</span>
+            <span class="sim__res">aplicada</span>
+          </li>
+        </ul>
+      </div>
+      <p class="sim__veredito" id="sim-veredito" aria-live="polite">
+        Ação legítima: a mesma regra roda em cada computador e chega ao mesmo resultado.
+      </p>
+    </figure>
   </div>
 </section>
 
-<div class="joint" style="--d:-0.0s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
-
-<!-- ═══ O INIMIGO COMUM ═════════════════════════════════════════════ -->
-<section class="sec" id="preco">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">O que você já está pagando</span>
-      <h2>Você paga todo mês para ter <em style="font-style:normal;color:var(--danger)">menos</em>.</h2>
+<!-- ═══ NINGUÉM DESLIGA ════════════════════════════════════════════ -->
+<section class="secao" id="rede">
+  <div class="miolo">
+    <div class="cabeca cabeca--lado">
+      <h2>Ninguém desliga a sua comunidade.</h2>
       <p>
-        Assinatura para mandar um arquivo maior. Assinatura para a sua tela não virar um
-        borrão no meio da partida. O servidor fora do ar no dia em que todo mundo estava
-        online. As regras mudando sem aviso. <strong>Você está pagando pela permissão.</strong>
+        Não há data center para cair nem conta para ser suspensa. E se o computador de
+        quem hospeda sair do ar de vez, a comunidade tem para onde ir.
       </p>
     </div>
 
-    <div class="vs rv">
-      <div class="vs__row vs__row--head" aria-hidden="true">
-        <div class="vs__c vs__lbl">O que você quer</div>
-        <div class="vs__c vs__lbl">Nas plataformas de hoje</div>
-        <div class="vs__c vs__lbl vs__lbl--us">No Unidune</div>
-      </div>
-
-      <div class="vs__row">
-        <div class="vs__c vs__want">Transmitir a sua tela em alta qualidade</div>
-        <div class="vs__c vs__them"><svg class="vs__ico vs__ico--x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>A qualidade boa mora <b>atrás do plano pago</b></span></div>
-        <div class="vs__c vs__us"><svg class="vs__ico vs__ico--v" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg><span><b>A que a sua máquina aguentar.</b> Resolução e FPS são seus</span></div>
-      </div>
-
-      <div class="vs__row">
-        <div class="vs__c vs__want">Mandar um arquivo grande</div>
-        <div class="vs__c vs__them"><svg class="vs__ico vs__ico--x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Teto de <b>megabytes</b> — ou assine para subir um pouco mais</span></div>
-        <div class="vs__c vs__us"><svg class="vs__ico vs__ico--v" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg><span><b>Sem teto e sem cota.</b> O limite é o seu disco</span></div>
-      </div>
-
-      <div class="vs__row">
-        <div class="vs__c vs__want">Juntar todo mundo na mesma chamada</div>
-        <div class="vs__c vs__them"><svg class="vs__ico vs__ico--x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Teto de gente, teto de câmera, <b>teto de plateia</b></span></div>
-        <div class="vs__c vs__us"><svg class="vs__ico vs__ico--v" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg><span><b>Nenhum teto no protocolo.</b> O limite é o seu PC</span></div>
-      </div>
-
-      <div class="vs__row">
-        <div class="vs__c vs__want">Criar a sua conta</div>
-        <div class="vs__c vs__them"><svg class="vs__ico vs__ico--x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>E-mail, telefone, senha e <b>verificação</b></span></div>
-        <div class="vs__c vs__us"><svg class="vs__ico vs__ico--v" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg><span><b>Um nome e uma cor.</b> Nada é enviado para lugar nenhum</span></div>
-      </div>
-
-      <div class="vs__row">
-        <div class="vs__c vs__want">Ser dono do que você construiu</div>
-        <div class="vs__c vs__them"><svg class="vs__ico vs__ico--x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Você é hóspede. <b>A plataforma é dona</b></span></div>
-        <div class="vs__c vs__us"><svg class="vs__ico vs__ico--v" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg><span>Ela <b>roda no seu computador</b>. Só você desliga</span></div>
-      </div>
-
-      <div class="vs__row">
-        <div class="vs__c vs__want">Dormir sem medo de mudarem as regras</div>
-        <div class="vs__c vs__them"><svg class="vs__ico vs__ico--x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Os termos mudam <b>quando eles quiserem</b></span></div>
-        <div class="vs__c vs__us"><svg class="vs__ico vs__ico--v" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg><span>Não há termos para mudar. <b>Não há empresa</b></span></div>
-      </div>
-    </div>
-
-    <p class="kicker rv" style="margin-top:32px;">
-      Toda mensalidade que você paga hoje existe para destravar algo que
-      <em>o seu computador já sabia fazer</em>.
-    </p>
-  </div>
-</section>
-
-<div class="joint" style="--d:-0.75s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
-
-<!-- ═══ O OURO — OS SUPERPODERES ════════════════════════════════════ -->
-<section class="sec" id="ouro">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">O que você ganha na troca</span>
-      <h2>Quatro coisas que ninguém consegue te vender.</h2>
-      <p>
-        Nenhuma é recurso extra: todas são consequência de a comunidade rodar na sua
-        máquina. Não dá para cobrar pelo que já é seu.
-      </p>
-    </div>
-
-    <div class="golds">
-
-      <article class="gold rv">
-        <div>
-          <div class="gold__k">
-            <span class="gold__num">0</span>
-            <span class="gold__unit">paywall de qualidade</span>
-          </div>
-          <span class="gold__tag">Compartilhamento de tela</span>
+    <div class="rede">
+      <figure class="rede__palco">
+        <div class="rede__tela">
+          <canvas id="c-rede" role="img"
+            aria-label="Três comunidades, cada uma com quem hospeda no centro e os participantes em volta. As ações sobem para quem hospeda e voltam aplicadas para todos. O botão abaixo desliga quem hospeda a maior delas para mostrar a sucessão."></canvas>
         </div>
-        <div>
-          <h3>Transmita na qualidade que a sua máquina aguenta.</h3>
-          <p>
-            Resolução e taxa de quadros são ajustadas no seu computador, sem passar por
-            servidor nenhum. E quantas pessoas podem assistir? <strong>Todas</strong> — com
-            várias transmitindo ao mesmo tempo no mesmo canal, som da tela junto.
-          </p>
-          <span class="gold__kill">e a qualidade é ajustável por espectador</span>
-        </div>
-      </article>
-
-      <article class="gold rv">
-        <div>
-          <div class="gold__k">
-            <span class="gold__num">9 PB</span>
-          </div>
-          <span class="gold__unit">o único teto que sobrou</span>
-          <span class="gold__tag">Anexos</span>
-        </div>
-        <div>
-          <h3>Mande o arquivo. Não o link do arquivo.</h3>
-          <p>
-            O vídeo bruto. A pasta inteira do projeto. O save de 40 GB. <strong>Sem teto de
-            tamanho e sem cota por pessoa</strong> — chega de comprimir, dividir em partes
-            ou subir num drive de terceiro.
-          </p>
-          <p>
-            E ninguém enche o disco de ninguém: o arquivo <strong>não é empurrado</strong>.
-            Fica com você e viaja direto para quem <em>clicar em baixar</em>, com o hash
-            conferido na chegada.
-          </p>
-          <span class="gold__kill">nenhuma cota. O aviso que sobrou é “sem espaço em disco”</span>
-        </div>
-      </article>
-
-      <article class="gold rv">
-        <div>
-          <div class="gold__k">
-            <span class="gold__num">0</span>
-            <span class="gold__unit">teto de participantes</span>
-          </div>
-          <span class="gold__tag">Voz, câmera e a chamada inteira</span>
-        </div>
-        <div>
-          <h3>Chame todo mundo. O limite é o seu hardware, não a sua fatura.</h3>
-          <p>
-            Voz e câmera em malha, direto de cada pessoa para cada pessoa. Os tetos de
-            participante, de câmera e de plateia saíram do protocolo porque nenhum media a
-            máquina de ninguém.
-          </p>
-          <p>
-            Com o que costuma ser extra: <strong>modo fila</strong> para revezar quem fala,
-            <strong>Modo Música</strong> para o áudio do sistema e <strong>gravação
-            local</strong> que nunca sobe.
-          </p>
-          <span class="gold__kill">9&nbsp;ms medidos em uso real entre duas operadoras</span>
-        </div>
-      </article>
-
-      <article class="gold rv">
-        <div>
-          <div class="gold__k">
-            <span class="gold__num">2</span>
-            <span class="gold__unit">campos para existir aqui</span>
-          </div>
-          <span class="gold__tag">Identidade</span>
-        </div>
-        <div>
-          <h3>Uma conta que não pede nada de você.</h3>
-          <p>
-            Um nome e uma cor. Sem e-mail, sem telefone, sem senha, sem verificação. A sua
-            identidade é um par de chaves criado <strong>dentro da sua máquina</strong>.
-          </p>
-          <p>
-            Não existe cadastro seu para vazar porque não existe banco de dados com você
-            dentro. O backup é seu, numa frase secreta que só você conhece.
-          </p>
-          <span class="gold__kill">nada sobre você sai do seu computador</span>
-        </div>
-      </article>
-
-    </div>
-  </div>
-</section>
-
-<div class="joint" style="--d:-1.5s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
-
-<!-- ═══ COMO FUNCIONA — a prova ═════════════════════════════════════ -->
-<section class="sec" id="como">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">A parte que você precisa acreditar</span>
-      <h2>Sem servidor, quem impede a trapaça?</h2>
-      <p>
-        É a pergunta certa, e a resposta cabe em quatro frases.
-      </p>
-    </div>
-
-    <div class="concept">
-      <div class="steps rv">
-        <article class="step">
-          <span class="step__n" aria-hidden="true">1</span>
-          <h3>Tudo que acontece é assinado por quem fez</h3>
-          <p>Mensagem, canal, cargo, banimento: cada ação sai da sua máquina assinada. Ninguém escreve em seu nome — nem quem hospeda.</p>
-        </article>
-        <article class="step">
-          <span class="step__n" aria-hidden="true">2</span>
-          <h3>Quem hospeda organiza a fila. Só isso.</h3>
-          <p>Ele decide a <em>ordem</em> das coisas. O que cada ação <em>significa</em> é decidido por uma regra idêntica em todos os computadores — inclusive no dele.</p>
-        </article>
-        <article class="step">
-          <span class="step__n" aria-hidden="true">3</span>
-          <h3>Se ele tentar trapacear, a trapaça não pega</h3>
-          <p>Um host que tente se dar um poder que não tem é recusado em todas as cópias, na dele também. Não é boa conduta: é o formato do sistema.</p>
-        </article>
-        <article class="step">
-          <span class="step__n" aria-hidden="true">4</span>
-          <h3>E nada consegue quebrar a sua comunidade</h3>
-          <p>Não existe mensagem, arquivo ou ataque capaz de travar tudo. O pior caso é a ação não fazer efeito nenhum, e a comunidade seguir de pé.</p>
-        </article>
-      </div>
-
-      <div class="rv" style="--dl:80ms">
-      <figure class="sim">
-        <figcaption class="sim__head">
-          <span class="eyebrow">Teste você mesmo</span>
-          <h3>E se quem hospeda tentar trapacear?</h3>
+        <figcaption class="rede__rodape">
+          <p class="rede__legenda" id="rede-legenda" aria-live="polite">Cada comunidade mora no computador de quem a criou. O que alguém faz passa por ele e volta aplicado para todos.</p>
+          <button type="button" class="btn btn--linha btn--pq" id="rede-botao" aria-controls="c-rede rede-legenda">Desligar quem hospeda</button>
         </figcaption>
-
-        <div class="sim__ctrl" role="group" aria-label="Escolha o que o host tenta fazer">
-          <button type="button" class="sim__b" data-caso="ok" data-i="01" aria-pressed="true">Mandar mensagem</button>
-          <button type="button" class="sim__b" data-caso="fraude" data-i="02" aria-pressed="false">Virar admin</button>
-          <button type="button" class="sim__b" data-caso="omite" data-i="03" aria-pressed="false">Apagar o passado</button>
-        </div>
-
-        <div class="sim__net">
-          <span class="sim__src" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="7.5" cy="12" r="3.3" fill="currentColor"/>
-              <path d="M13.2 7.6a6.2 6.2 0 0 1 0 8.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M17.3 4.4a11.4 11.4 0 0 1 0 15.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity=".5"/>
-            </svg>
-          </span>
-          <ol class="sim__lanes">
-            <li class="sim__lane" data-r="ok">
-              <span class="sim__track" aria-hidden="true"><i class="sim__pkt"></i></span>
-              <span class="sim__node" aria-hidden="true"></span>
-              <span class="sim__who">máquina do host</span>
-              <span class="sim__out">aplicado</span>
-            </li>
-            <li class="sim__lane" data-r="ok">
-              <span class="sim__track" aria-hidden="true"><i class="sim__pkt"></i></span>
-              <span class="sim__node" aria-hidden="true"></span>
-              <span class="sim__who">o seu PC</span>
-              <span class="sim__out">aplicado</span>
-            </li>
-            <li class="sim__lane" data-r="ok">
-              <span class="sim__track" aria-hidden="true"><i class="sim__pkt"></i></span>
-              <span class="sim__node" aria-hidden="true"></span>
-              <span class="sim__who">o PC de cada um</span>
-              <span class="sim__out">aplicado</span>
-            </li>
-          </ol>
-        </div>
-
-        <p class="sim__verdict" id="sim-verdict" aria-live="polite">
-          Ação legítima: a mesma regra roda nas três cópias e chega ao mesmo resultado.
-        </p>
       </figure>
-      </div>
-    </div>
-  </div>
-</section>
 
-<div class="joint" style="--d:-2.25s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
-
-<!-- ═══ REDE VIVA ═══════════════════════════════════════════════════ -->
-<section class="sec" id="rede">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">O que ninguém pode tirar de você</span>
-      <h2>Ninguém pode desligar a sua comunidade. Nem se quiser.</h2>
-      <p>
-        Não há data center para derrubar, conta para suspender nem botão numa sala de
-        reunião. E se a sua máquina sair do ar, a comunidade tem para onde ir.
-      </p>
-    </div>
-
-    <div class="net">
-      <div class="net__stage rv">
-        <canvas id="c-net" role="img"
-          aria-label="Visualização de três comunidades. Em cada uma, um computador hospeda e os demais se ligam a ele; as ações sobem e voltam aplicadas a todos. Periodicamente um host sai do ar e um sucessor assume, e os demais voltam um a um."></canvas>
-        <p class="net__cap" id="net-cap" aria-hidden="true"><span class="dot"></span><span id="net-cap-t">cada comunidade vive num computador de verdade — o de quem a criou</span></p>
-      </div>
-
-      <div class="rv" style="--dl:80ms">
-        <h3 style="font-size:19px;margin-bottom:12px;">Você escolheu um sucessor. Está resolvido.</h3>
-        <p style="color:var(--tx2);font-size:14.5px;line-height:1.68;">
-          Você indica até cinco pessoas de confiança e deixa, na própria comunidade, uma
-          cópia cifrada da chave que só elas abrem. Se a sua máquina ficar fora do ar por
-          muito tempo, a primeira da fila assume.
+      <div class="rede__texto">
+        <h3>Quem assume já está escolhido.</h3>
+        <p>
+          Quem cria a comunidade indica até cinco sucessores, em ordem, e deixa nela, para
+          cada um, uma cópia cifrada da chave que só ele consegue abrir. Se quem hospeda
+          passar um mês sem dar sinal, o primeiro da fila pode assumir.
         </p>
-        <p style="color:var(--tx2);font-size:14.5px;line-height:1.68;margin-top:12px;">
-          Estrutura, cargos e banimentos vão junto. Histórico e lista de membros, não —
-          todo mundo volta por convite. É o preço de não ter um servidor guardando tudo.
+        <p>
+          Estrutura, cargos e banimentos vão junto. O histórico de mensagens e a lista de
+          membros, não: cada pessoa volta por convite. É o preço de não ter um servidor
+          guardando tudo.
         </p>
-
-        <ul class="legend">
-          <li><span class="k k--host" aria-hidden="true"></span><span><strong>Host</strong> — ordena os registros e serve as chamadas.</span></li>
-          <li><span class="k k--peer" aria-hidden="true"></span><span><strong>Participante</strong> — guarda a comunidade inteira e confere tudo por conta própria.</span></li>
-          <li><span class="k k--op" aria-hidden="true"></span><span><strong>Ação aplicada</strong> — voltando já ordenada para todas as cópias.</span></li>
-          <li><span class="k k--off" aria-hidden="true"></span><span><strong>Fora do ar</strong> — tudo continua legível; só a escrita espera.</span></li>
+        <ul class="chave">
+          <li><i class="k-host" aria-hidden="true"></i>Quem hospeda</li>
+          <li><i class="k-gente" aria-hidden="true"></i>Participantes, cada um com a sua cor</li>
+          <li><i class="k-fora" aria-hidden="true"></i>Fora do ar ou esperando convite</li>
         </ul>
       </div>
     </div>
   </div>
 </section>
 
-<div class="joint" style="--d:-3.0s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
+<!-- ═══ TUDO QUE VEM JUNTO ═════════════════════════════════════════ -->
+<section class="secao" id="mais">
+  <div class="miolo">
+    <div class="cabeca cabeca--lado">
+      <h2>Tudo o que você já espera.</h2>
+      <p>O pacote inteiro, funcionando, sem um nível “pro” escondido por cima.</p>
+    </div>
 
-<!-- ═══ E AINDA VEM COM ═════════════════════════════════════════════ -->
-<section class="sec" id="mais">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">Sem pegadinha</span>
-      <h2>Tudo que você já espera. Nada cobrado à parte.</h2>
+    <dl class="lista">
+      <div><dt>Mensagens de verdade</dt><dd>Editar, apagar, fixar, responder, abrir thread, reagir e mencionar pessoas ou cargos.</dd></div>
+      <div><dt>Busca no seu computador</dt><dd>Sobre tudo o que já chegou até você. Não consulta a rede nem o índice de ninguém.</dd></div>
+      <div><dt>Cargos e permissões</dt><dd>Dezessete permissões, hierarquia e proteção contra quem tenta se promover sozinho.</dd></div>
+      <div><dt>Moderação com histórico</dt><dd>Expulsar, banir e silenciar por um tempo, com o registro de quem fez o quê e quando.</dd></div>
+      <div><dt>Convites sob controle</dt><dd>Com prazo e limite de usos. Banir alguém cancela na hora todos os convites que essa pessoa criou.</dd></div>
+      <div><dt>Conversa direta</dt><dd>Entre duas pessoas, sem ninguém hospedando no meio. Cifrada de ponta a ponta, com anexos, voz, câmera e tela.</dd></div>
+      <div><dt>Modo Música e fila de karaokê</dt><dd>Toque o som do computador na chamada, misturado com a sua voz. No modo fila, cada pessoa espera a vez de cantar, com tempo marcado.</dd></div>
+      <div><dt>Gravação local</dt><dd>Grave a chamada no seu disco. Nada sobe para lugar nenhum.</dd></div>
+    </dl>
+
+    <div class="gratis">
+      <h3>Sem mensalidade, sem anúncio e sem coleta de dados.</h3>
       <p>
-        É o pacote inteiro, funcionando, sem um nível “pro” escondido em cima.
+        Não é generosidade: sem servidor, não há o que cobrar nem onde guardar os seus
+        dados. Até a busca por atualizações só lê um arquivo público no GitHub, e o app
+        não manda nada sobre você.
       </p>
-    </div>
-
-    <div class="mini rv">
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Mensagens de verdade</h3><p>Editar, apagar, fixar, responder, abrir thread, reagir com emoji e mencionar gente ou cargo.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Busca instantânea</h3><p>Roda no seu computador, sobre o que você já tem. Não consulta a rede nem o índice de ninguém.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Cargos e permissões</h3><p>17 permissões, hierarquia e proteção contra quem tenta se promover sozinho.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Moderação com histórico</h3><p>Expulsar, banir e silenciar por tempo — com um registro do que foi feito, por quem e quando.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Convites no seu controle</h3><p>Com validade e número de usos. Banir alguém apaga na hora todos os convites que essa pessoa criou.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Conversa direta sem dono</h3><p>Entre duas pessoas não existe host nenhum, nem sequer o seu. Cifrada ponta a ponta, com anexo, voz, câmera e tela.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Modo Música e modo fila</h3><p>Transmita o som do sistema sem virar ruído, e revezem o microfone sem gritaria. O karaokê já vem resolvido.</p></div>
-      <div class="mini__i"><h3><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 5"/></svg>Gravação local</h3><p>Grave a chamada no seu disco. Não sobe, não avisa servidor nenhum, não vira dado de treinamento.</p></div>
-    </div>
-
-    <div class="proof rv" style="margin-top:16px;">
-      <span><b>Sem mensalidade</b></span>
-      <span><b>Sem anúncio</b></span>
-      <span><b>Sem coleta de dados</b></span>
-      <span>e nenhum dos três por generosidade — <a class="lnk" href="#faq-preco">veja por quê</a></span>
     </div>
   </div>
 </section>
 
-<div class="joint" style="--d:-3.75s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
-
-<!-- ═══ ESTADO DO PROJETO ═══════════════════════════════════════════ -->
-<section class="sec" id="estado">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">Você está chegando cedo</span>
-      <h2>Sem fumaça: é exatamente aqui que estamos.</h2>
-      <p>
-        Todas as onze fases de pé, <strong>empacotado para Windows e Linux e usado por
-        outras pessoas</strong>. Falta <strong>uma</strong> coisa para o download abrir, e
-        ela está embaixo da tabela.
-      </p>
+<!-- ═══ ONDE ESTAMOS ═══════════════════════════════════════════════ -->
+<section class="secao" id="estado">
+  <div class="miolo">
+    <div class="estado">
+      <div>
+        <h2>A versão 1 está completa.</h2>
+        <p class="estado__intro">
+          Tudo o que esta página descreve já está no app, usado por outras pessoas no
+          Windows e no Linux. O código e a especificação inteira estão abertos, com cada
+          decisão, cada limitação e cada defeito encontrado no caminho.
+        </p>
+      </div>
+      <ol class="tempo" aria-label="Versões publicadas">
+        <li>
+          <time datetime="2026-09-10">10 de setembro de 2026</time>
+          <b>1.0</b>
+          <p>A primeira versão pública: comunidades com texto, voz, câmera e tela, convites, cargos, moderação e conversa direta.</p>
+        </li>
+        <li>
+          <time datetime="2026-09-24">24 de setembro de 2026</time>
+          <b>1.1</b>
+          <p>Chamadas mais fáceis de usar: ver quem está chamando, escolher quem fica grande, assistir a uma tela em tela cheia e ler o canal de texto sem sair da voz.</p>
+        </li>
+        <li>
+          <time datetime="2026-12-08">8 de dezembro de 2026</time>
+          <b>1.2</b>
+          <p>Chamadas que conectam onde antes não conectavam, limite de pessoas no canal de voz e a conexão entre as pessoas revista de ponta a ponta.</p>
+        </li>
+      </ol>
     </div>
 
-    <div class="phases rv">
-      <div class="phase"><span class="phase__n">Fase 0</span><div class="phase__b"><h3>O aplicativo abre e não trava</h3><p>Empacotado, com instância única e cofre do sistema</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 1</span><div class="phase__b"><h3>Sua identidade e o backup dela</h3><p>Criar quem você é, exportar e restaurar com frase secreta</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 2</span><div class="phase__b"><h3>A regra que ninguém consegue burlar</h3><p>A interpretação idêntica em toda cópia, com teste de determinismo</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 3</span><div class="phase__b"><h3>Nada se perde se cair a luz</h3><p>Fila local, garantia de gravação e reconciliação depois de uma queda</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 4</span><div class="phase__b"><h3>Todo mundo em sincronia</h3><p>Replicação autorizada, estado da conexão, presença e “digitando”</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 5</span><div class="phase__b"><h3>Convidar gente</h3><p>Prévia do convite antes de entrar e resgate à prova de corrida</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 6</span><div class="phase__b"><h3>Busca e arquivos grandes</h3><p>Índice local e os anexos sem teto, com verificação por hash na chegada</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 7</span><div class="phase__b"><h3>Voz e câmera</h3><p>Malha direta entre as pessoas, com autorização por sessão</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 8</span><div class="phase__b"><h3>Compartilhamento de tela</h3><p>Sem teto de plateia, com qualidade por espectador</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 9</span><div class="phase__b"><h3>Voluntários que ajudam a conectar</h3><p>Consentimento, prova de posse e cota prontos; falta o endereço no protocolo</p></div><span class="badge badge--dev">em desenvolvimento</span></div>
-      <div class="phase"><span class="phase__n">Fase 10</span><div class="phase__b"><h3>Sucessão: a comunidade sobrevive</h3><p>Chave em custódia, detecção de ausência e migração</p></div><span class="badge badge--ok">pronto</span></div>
-      <div class="phase"><span class="phase__n">Fase 11</span><div class="phase__b"><h3>Conversa direta, sem host nenhum</h3><p>Cifrada entre os dois, com anexo, voz, câmera e tela</p></div><span class="badge badge--ok">pronto</span></div>
+    <div class="falta">
+      <h3>O que ainda falta resolver</h3>
+      <ul>
+        <li><strong>O instalador de Windows não tem assinatura de código.</strong> Na primeira vez, o SmartScreen avisa que o programa é desconhecido. Comprar um certificado de assinatura é uma decisão que ainda não foi tomada; até lá, o aviso é esperado.</li>
+        <li><strong>Um computador que hospeda há horas já parou de aceitar conexões.</strong> Num teste, depois de pouco mais de três horas, as conexões voltaram só ao reiniciar o app. A causa ainda está em observação.</li>
+        <li><strong>Rede ruim ainda não foi medida.</strong> A voz já foi usada entre provedores diferentes, mas o app nunca foi testado de propósito numa rede degradada nem atrás do CGNAT de uma operadora.</li>
+      </ul>
     </div>
+  </div>
+</section>
 
-    <ul class="blockers rv">
-      <li><span class="tag">1</span><span><strong>O executável de Windows ainda não é assinado.</strong> Sem o certificado de código, o SmartScreen te receberia com um aviso de programa suspeito na primeira execução. Comprar e custodiar esse certificado é a única coisa entre você e o instalador.</span></li>
-    </ul>
-
-    <p class="kicker rv" style="margin-top:30px;">
-      Um item. <em>E ele é burocracia, não engenharia.</em>
+<!-- ═══ BAIXAR ═════════════════════════════════════════════════════ -->
+<section class="secao" id="baixar">
+  <div class="miolo baixar">
+    <h2>Baixe o Uniduni.</h2>
+    <p class="baixar__intro">
+      Grátis, sem cadastro e de código aberto, sob a licença MIT. Versão
+      <span data-versao>1.2.0</span>, de <span data-data>8 de dezembro de 2026</span>.
     </p>
-  </div>
-</section>
 
-<div class="joint" style="--d:-4.5s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
+    <div class="sistemas">
+      <article class="sistema" data-so="win">
+        <h3>Windows</h3>
+        <span class="sistema__seu">O seu sistema</span>
+        <p class="sistema__req">Windows 10 ou 11, de 64 bits</p>
+        <div class="sistema__acoes">
+          <a class="btn btn--primaria" data-arquivo="win" href="https://github.com/AngelPolicarpo/uniduni/releases/download/v1.2.0/Uniduni-1.2.0-windows-x64-instalador.exe">Baixar o instalador</a>
+          <a class="btn btn--linha" data-arquivo="portatil" href="https://github.com/AngelPolicarpo/uniduni/releases/download/v1.2.0/Uniduni-1.2.0-windows-x64-portable.exe">Versão portátil</a>
+        </div>
+        <p class="sistema__tam">Instalador com <span data-tamanho="win">114 MB</span>. A versão portátil, com <span data-tamanho="portatil">114 MB</span>, roda sem instalar nada.</p>
+        <p class="sistema__nota">
+          Na primeira vez, o Windows mostra “O Windows protegeu o computador”, porque o
+          instalador ainda não tem assinatura de código. Clique em <b>Mais informações</b>
+          e depois em <b>Executar assim mesmo</b>.
+        </p>
+      </article>
 
-<!-- ═══ PLATAFORMAS ═════════════════════════════════════════════════ -->
-<section class="sec sec--tight" id="plataformas">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">Onde vai rodar</span>
-      <h2>Windows e Linux. Só prometemos onde a gente já provou.</h2>
-      <p>Cada sistema exige recompilar tudo e testar. Alvo sem prova não é alvo suportado — é promessa.</p>
+      <article class="sistema" data-so="linux">
+        <h3>Linux</h3>
+        <span class="sistema__seu">O seu sistema</span>
+        <p class="sistema__req">64 bits, com glibc 2.31 ou mais recente</p>
+        <div class="sistema__acoes">
+          <a class="btn btn--primaria" data-arquivo="linux" href="https://github.com/AngelPolicarpo/uniduni/releases/download/v1.2.0/Uniduni-1.2.0-linux-x86_64.AppImage">Baixar o AppImage</a>
+        </div>
+        <p class="sistema__tam">AppImage com <span data-tamanho="linux">144 MB</span>, que roda na maioria das distribuições.</p>
+        <div class="sistema__nota">
+          <p>Depois de baixar, marque o arquivo como executável, nas propriedades dele ou com o comando abaixo, e abra.</p>
+          <div class="comando">
+            <code data-comando>chmod +x Uniduni-1.2.0-linux-x86_64.AppImage</code>
+            <button type="button" data-copiar hidden>Copiar</button>
+          </div>
+        </div>
+      </article>
     </div>
 
-    <div class="plat rv">
-      <div class="plat__card">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.4l7.3-1v7.1H3V5.4Zm0 13.2l7.3 1v-7H3v6ZM11.4 4.2L21 3v8.5h-9.6V4.2Zm0 15.6L21 21v-8.4h-9.6v7.2Z"/></svg>
-        <div>
-          <h3>Windows x64</h3>
-          <p>Suportado. Já rodando com usuários reais.</p>
-          <span class="mono">falta só a assinatura do instalador</span>
-        </div>
-      </div>
-      <div class="plat__card">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c2.3 0 3.9 1.8 3.9 4.2 0 1.6.3 2.3 1.1 3.5 1 1.5 2.4 3 2.4 5.1 0 2-1.3 3.5-2.8 4.4-1.3.8-3 1.3-4.6 1.3s-3.3-.5-4.6-1.3c-1.5-.9-2.8-2.4-2.8-4.4 0-2.1 1.4-3.6 2.4-5.1.8-1.2 1.1-1.9 1.1-3.5C8.1 3.8 9.7 2 12 2Z" opacity=".92"/><ellipse cx="10.4" cy="7" rx=".95" ry="1.25" fill="#15171e"/><ellipse cx="13.6" cy="7" rx=".95" ry="1.25" fill="#15171e"/><path d="M12 9.4c.9 0 1.6.45 1.6.95 0 .5-.7.95-1.6.95s-1.6-.45-1.6-.95c0-.5.7-.95 1.6-.95Z" fill="#e8b84b"/></svg>
-        <div>
-          <h3>Linux x64</h3>
-          <p>Suportado, com glibc 2.31 ou mais recente.</p>
-          <span class="mono">AppImage gerado; nada de engenharia no caminho</span>
-        </div>
-      </div>
-    </div>
-
-    <p class="plat__out rv">
-      <b>Ainda fora, e dizemos por quê:</b> macOS, distribuições com musl (Alpine) e alvos
-      ARM. Nenhum deles foi compilado e testado — anunciar suporte sem isso seria vender
-      uma coisa que você não conseguiria abrir.
+    <p class="baixar__mais">
+      O instalador e o AppImage avisam quando sai versão nova, e você escolhe quando
+      baixar. As <a class="lnk" href="https://github.com/AngelPolicarpo/uniduni/releases">versões anteriores e as notas de cada uma</a>
+      ficam no GitHub, junto com o <a class="lnk" href="https://github.com/AngelPolicarpo/uniduni">código-fonte</a>.
     </p>
+    <p class="baixar__mais">Ainda não há versão para macOS, para processadores ARM nem para Linux com musl.</p>
   </div>
 </section>
 
-<!-- ═══ CTA / INSTALAÇÃO ════════════════════════════════════════════ -->
-<section class="sec" id="baixar">
-  <div class="wrap">
-    <div class="dl rv">
-      <span class="eyebrow">A sua vez</span>
-      <h2 style="margin-top:14px;">Falta um certificado. Só isso.</h2>
-      <p>
-        O aplicativo existe, está empacotado nos dois sistemas e <strong>já foi usado por
-        outras pessoas</strong> — não é protótipo nem demonstração. O que falta é o
-        certificado de assinatura de código: ele se compra, não se programa.
-      </p>
-      <p style="margin-top:14px;">
-        <strong>Enquanto isso, o código e a especificação inteira estão abertos</strong> —
-        cada decisão, cada limitação e cada erro que cometemos no caminho.
-      </p>
-
-      <div class="dl__row">
-        <span class="btn btn--primary" aria-disabled="true">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13h10"/></svg>
-          Windows · aguardando assinatura
-        </span>
-        <span class="btn btn--primary" aria-disabled="true">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13h10"/></svg>
-          Linux · aguardando publicação
-        </span>
-        <a class="btn btn--ghost" href="#estado">Ver o que falta</a>
-      </div>
-
-      <p class="dl__ph">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 5v3.6M8 10.8v.1"/></svg>
-        <span>Os dois botões acima estão desativados de propósito: ainda não existe um
-        arquivo para você baixar, e não inventamos endereço nenhum aqui.</span>
-      </p>
-    </div>
-  </div>
-</section>
-
-<div class="joint" style="--d:-5.25s"><hr class="rule"><span class="joint__node" aria-hidden="true"></span><span class="joint__pkt" aria-hidden="true"></span></div>
-
-<!-- ═══ FAQ / PORÃO TÉCNICO ═════════════════════════════════════════ -->
-<section class="sec" id="faq">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <span class="eyebrow">Para quem quer fuçar</span>
-      <h2>As perguntas difíceis, sem enfeite.</h2>
-      <p>A parte técnica e as limitações reais moram aqui.</p>
+<!-- ═══ PERGUNTAS ══════════════════════════════════════════════════ -->
+<section class="secao" id="faq">
+  <div class="miolo faq">
+    <div class="faq__cabeca">
+      <h2>Perguntas difíceis.</h2>
+      <p>As limitações reais estão aqui, sem enfeite.</p>
     </div>
 
-    <div class="faq rv">
-      <details>
-        <summary><span class="faq__q">01</span>É criptografado? Alguém consegue ler as minhas conversas?</summary>
-        <div class="faq__a">
-          <p><b>Conversa direta:</b> cifrada com uma chave que só os dois lados derivam. Não há host para ver.</p>
-          <p><b>Voz, câmera e tela:</b> ponta a ponta, DTLS-SRTP. Um intermediário encaminha pacotes que não consegue abrir.</p>
-          <p><b>Mensagens de comunidade:</b> cifradas em trânsito, <b>em claro no disco</b> de quem participa. Qualquer programa com o seu usuário lê. Cifrar em repouso ficou fora desta primeira versão — é limitação declarada, não descuido.</p>
+    <div class="faq__lista">
+      <details id="faq-cripto">
+        <summary>É criptografado? Alguém consegue ler as minhas conversas?</summary>
+        <div class="faq__resp">
+          <p><b>Conversa direta:</b> cifrada com uma chave que só as duas pessoas derivam. Não há quem hospede para ver.</p>
+          <p><b>Voz, câmera e tela:</b> cifradas de ponta a ponta. Quando a chamada precisa passar por um intermediário, ele só encaminha pacotes que não consegue abrir.</p>
+          <p><b>Mensagens de comunidade:</b> cifradas no caminho, mas guardadas <b>sem cifra no disco</b> de quem participa. Qualquer programa rodando com o seu usuário consegue ler. Cifrar o que fica guardado ficou fora desta versão; é uma limitação declarada, não um descuido.</p>
+          <p>No Linux sem um chaveiro do sistema, nem as chaves ficam protegidas. O app avisa e pede o seu aceite antes de seguir assim.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">02</span>Qual é o tamanho máximo de arquivo, de verdade?</summary>
-        <div class="faq__a">
-          <p>Não há cota nem limite de produto. O único número é <code>2^53−1</code> bytes (~9 PB) — teto da aritmética, não política. Você esbarra no disco muito antes.</p>
-          <p>O arquivo sai em fatias, sem carregar inteiro na memória: o que cabe no HD e não na RAM funciona. Faltando espaço, o app diz isso. E o espaço só volta se você apagar as próprias mensagens.</p>
+      <details id="faq-ip">
+        <summary>Quem conversa comigo vê o meu IP?</summary>
+        <div class="faq__resp">
+          <p>Sim. Conexão direta quer dizer que os computadores se falam sem intermediário, e por isso quem se conecta a você vê o seu endereço. Quem já participa de uma comunidade sua também consegue saber quando você está online.</p>
+          <p>O modo invisível esconde você da interface, não da rede. É o preço de não ter um servidor no meio.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">03</span>Se a máquina de quem hospeda desligar, eu perco tudo?</summary>
-        <div class="faq__a">
-          <p>Não. Cada participante guarda a comunidade inteira, então tudo continua legível offline. O que para é a <b>escrita</b>. Se o host sumir de vez, a sucessão assume — <a class="lnk" href="#rede">o que ela leva e o que deixa</a> está na seção sobre a rede.</p>
+      <details id="faq-arquivo">
+        <summary>Qual é o tamanho máximo de arquivo, de verdade?</summary>
+        <div class="faq__resp">
+          <p>Não há cota nem limite de produto. O único número é <code>2^53−1</code> bytes, uns 9 petabytes, que é o limite da aritmética, não uma regra. Você esbarra no disco muito antes.</p>
+          <p>Quem baixa recebe direto de você, ou de quem já baixou, e confere o arquivo na chegada. O espaço que os seus anexos ocupam só volta quando você apaga as mensagens em que eles estão.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">04</span>Preciso entender de tecnologia para usar?</summary>
-        <div class="faq__a">
-          <p>Não. Instala, escolhe nome e cor, cria ou entra numa comunidade. A tela é a que você já conhece.</p>
-          <p>Nada de porta, IP, servidor, chave ou terminal: achar as pessoas, atravessar o roteador e negociar a chamada acontece sozinho.</p>
+      <details id="faq-host">
+        <summary>Se o computador de quem hospeda desligar, eu perco tudo?</summary>
+        <div class="faq__resp">
+          <p>Não. Cada participante guarda o histórico inteiro da comunidade, então as mensagens continuam legíveis sem conexão. O que para é a escrita, e uma chamada em andamento espera e volta sozinha quando quem hospeda volta.</p>
+          <p>Se quem hospeda sumir de vez, entra a sucessão: <a class="lnk" href="#rede">o que vai junto e o que fica</a> está na seção sobre isso. Já na conversa direta não há ninguém guardando nada no meio: a mensagem espera vocês dois estarem online para chegar.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">05</span>Como as pessoas me encontram sem um servidor central?</summary>
-        <div class="faq__a">
-          <p>Por uma <b>DHT</b> — tabela de endereços distribuída entre os próprios participantes, sem dono.</p>
-          <p>A consequência: <b>não existe diretório de pessoas</b>. Sem busca por nome, sem lista global. Para falar com alguém pela primeira vez você precisa da chave pública dela, obtida por fora.</p>
+      <details id="faq-uso">
+        <summary>Preciso entender de tecnologia para usar?</summary>
+        <div class="faq__resp">
+          <p>Não. Você instala, escolhe um nome e uma cor, e cria uma comunidade ou entra numa por convite. A tela é a que você já conhece: comunidades, canais e chamadas.</p>
+          <p>Não precisa abrir porta no roteador nem configurar IP. Achar as pessoas, atravessar o roteador e montar a chamada acontece sozinho.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">06</span>Que tecnologia tem embaixo disso?</summary>
-        <div class="faq__a">
-          <p><code>Electron</code> em três partes isoladas: janela, processo de rede P2P e interface — que nunca toca disco nem rede.</p>
-          <p><code>Ed25519</code> para identidade, <code>BLAKE2b-256</code> para hash, <code>XChaCha20-Poly1305</code> em repouso, <code>Argon2id</code> na frase secreta, transporte sobre <code>Noise</code>, um <code>Hypercore</code> por comunidade e dois <code>SQLite</code> — um autoritativo, um descartável.</p>
-          <p>Mídia é <code>WebRTC</code> puro: voz e câmera em malha, tela em estrela. STUN e TURN são servidos pelo próprio computador que hospeda, que já é participante — não um terceiro.</p>
+      <details id="faq-achar">
+        <summary>Como as pessoas me encontram sem um servidor central?</summary>
+        <div class="faq__resp">
+          <p>Por uma <b>DHT</b>, uma tabela de endereços espalhada entre os próprios computadores da rede, sem dono. Para entrar numa comunidade, basta um convite.</p>
+          <p>A consequência: não existe diretório de pessoas, nem busca por nome. Para falar com alguém pela primeira vez numa conversa direta, você precisa da chave pública dela, que ela copia nas configurações do app e manda para você.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">07</span>E se a minha internet for ruim ou eu estiver em CGNAT?</summary>
-        <div class="faq__a">
-          <p>É a limitação mais concreta que temos. Host atrás de CGNAT sem porta alcançável não serve as chamadas; quem está em NAT simétrico pode não fechar conexão direta mesmo com o host acessível.</p>
-          <p>O app <b>nomeia a causa</b> em vez de dizer só “falhou”. Temos uso real entre provedores diferentes; não temos a medida em rede degradada de propósito. Por isso continua declarada.</p>
+      <details id="faq-rede">
+        <summary>E se a minha internet for ruim, ou eu estiver atrás de CGNAT?</summary>
+        <div class="faq__resp">
+          <p>Quando a conexão direta não dá certo, a chamada passa pelo computador de quem hospeda, pela conexão que você já tem com ele, sem porta aberta e sem servidor de terceiro. Na conversa direta, cada lado faz esse papel para o outro.</p>
+          <p>Para descobrir o próprio endereço público, o app pergunta primeiro a quem hospeda. Se não der, recorre a um servidor STUN público, que fica sabendo o seu IP; dá para desligar isso nas configurações de rede.</p>
+          <p>A voz já foi usada entre provedores diferentes. O que ainda não medimos: uma rede ruim de propósito e o CGNAT de uma operadora.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">08</span>Banir alguém resolve mesmo?</summary>
-        <div class="faq__a">
+      <details id="faq-ban">
+        <summary>Banir alguém resolve mesmo?</summary>
+        <div class="faq__resp">
           <p>Dali para a frente, sim: a pessoa para de receber, cai das chamadas e perde todos os convites que criou.</p>
-          <p>O que o ban não faz é recolher o que ela já baixou — impossível quando o dado está no disco de alguém. E identidade aqui é livre, então quem foi banido pode voltar com outra. Não fingimos o contrário.</p>
+          <p>O que o banimento não faz é recolher o que ela já baixou, porque isso está no disco dela. E criar uma identidade é de graça, então quem foi banido pode voltar com outra, se alguém convidar. Não fingimos o contrário.</p>
+        </div>
+      </details>
+
+      <details id="faq-dois">
+        <summary>Posso usar a mesma identidade em dois computadores?</summary>
+        <div class="faq__resp">
+          <p>Não ao mesmo tempo. A cópia de segurança serve para trocar de computador: você restaura no novo e segue de onde estava.</p>
+          <p>Usar os dois juntos não é suportado. Hospedar a mesma comunidade nos dois cria duas versões dela; desde a 1.2, o app percebe isso e deixa a comunidade só para leitura até você escolher em qual computador ela continua.</p>
+        </div>
+      </details>
+
+      <details id="faq-tecnologia">
+        <summary>Que tecnologia tem embaixo disso?</summary>
+        <div class="faq__resp">
+          <p><code>Electron</code> com três processos separados: a janela, o núcleo P2P, que guarda e replica tudo, e a interface, isolada numa sandbox.</p>
+          <p><code>Ed25519</code> para identidade, <code>BLAKE2b</code> para os hashes, <code>XChaCha20-Poly1305</code> para as chaves guardadas, <code>Argon2id</code> na frase secreta, transporte sobre <code>Noise</code>, um <code>Hypercore</code> por comunidade e dois bancos <code>SQLite</code>, um que vale e um que pode ser refeito.</p>
+          <p>A mídia é <code>WebRTC</code>: voz e câmera em malha, de cada pessoa para cada pessoa, e tela em estrela, de quem apresenta para quem assiste.</p>
         </div>
       </details>
 
       <details id="faq-preco">
-        <summary><span class="faq__q">09</span>É de graça mesmo? Onde está a pegadinha?</summary>
-        <div class="faq__a">
-          <p>Não somos generosos: <b>a arquitetura não deixa lugar</b> para plano pago, anúncio nem coleta. Não existe servidor para cobrar por, vender espaço em, ou receber os seus dados.</p>
-          <p>A pegadinha é a espera: <a class="lnk" href="#estado">ainda não há instalador publicado</a>.</p>
+        <summary>É de graça mesmo? Onde está a pegadinha?</summary>
+        <div class="faq__resp">
+          <p>Sim. O que falta é o modelo de negócio de sempre: sem servidor, não há plano pago para vender, anúncio para exibir nem dados para coletar.</p>
+          <p>A pegadinha está nas limitações acima, e elas estão todas escritas.</p>
         </div>
       </details>
 
-      <details>
-        <summary><span class="faq__q">10</span>Onde está o código?</summary>
-        <div class="faq__a">
-          <p>O repositório carrega a especificação normativa inteira ao lado do código: modelo de domínio, contratos, erros, segurança, 29 decisões de arquitetura com as alternativas descartadas, o plano de validação e o histórico de cada fatia — com os defeitos encontrados.</p>
-          <p>Link público e licença ainda não declarados. Até que sejam, esta página não afirma sob quais termos o código pode ser usado.</p>
+      <details id="faq-codigo">
+        <summary>Onde está o código?</summary>
+        <div class="faq__resp">
+          <p>No <a class="lnk" href="https://github.com/AngelPolicarpo/uniduni">GitHub</a>, sob a licença MIT. O repositório traz a especificação inteira ao lado do código: cada decisão de arquitetura com as alternativas descartadas, o plano de validação, o histórico de cada etapa com os defeitos encontrados e a lista fechada do que o Uniduni não faz.</p>
         </div>
       </details>
     </div>
@@ -1484,830 +996,796 @@ section{ position:relative; }
 
 </main>
 
-<!-- ═══ RODAPÉ ══════════════════════════════════════════════════════ -->
-<footer class="foot">
-  <div class="wrap">
-    <div class="foot__in">
-      <div class="foot__brand">
-        <a class="brand" href="#topo">
-          <svg viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M3 24.5C6.6 16.4 10.9 12 16 12s9.4 4.4 13 12.5" fill="none" stroke="#7b6ef6" stroke-width="1.7" stroke-linecap="round" opacity=".45"/>
-            <path d="M9 17.6 16 12l7 5.6M9 17.6h14" fill="none" stroke="#7b6ef6" stroke-width="1.6" stroke-linecap="round"/>
-            <circle cx="9" cy="17.6" r="2.2" fill="#7b6ef6"/><circle cx="23" cy="17.6" r="2.2" fill="#7b6ef6"/>
-            <circle cx="16" cy="12" r="2.6" fill="#e8b84b"/>
-          </svg>
-          <span>Unidune</span>
-        </a>
-        <p>
-          A sua comunidade roda na sua máquina. Sem servidor central, sem mensalidade e
-          sem ninguém no meio decidindo o que você pode.
-        </p>
-      </div>
-
-      <div class="foot__cols">
-        <div class="foot__col">
-          <h4>Por que trocar</h4>
-          <ul>
-            <li><a href="#preco">O que você paga hoje</a></li>
-            <li><a href="#ouro">Os superpoderes</a></li>
-            <li><a href="#mais">Tudo que vem junto</a></li>
-            <li><a href="#rede">Ninguém desliga</a></li>
-          </ul>
-        </div>
-        <div class="foot__col">
-          <h4>Antes de confiar</h4>
-          <ul>
-            <li><a href="#como">Como funciona</a></li>
-            <li><a href="#estado">Estado real do projeto</a></li>
-            <li><a href="#plataformas">Plataformas</a></li>
-            <li><a href="#faq">Perguntas difíceis</a></li>
-          </ul>
-        </div>
-        <div class="foot__col">
-          <h4>Código</h4>
-          <ul>
-            <li><span>Repositório — link não publicado</span></li>
-            <li><span>Licença — não declarada</span></li>
-          </ul>
-        </div>
-      </div>
-    </div>
-
-    <div class="foot__bar">
-      <p>© 2026 Unidune · anteriormente Comunidade P2P</p>
-      <p>Windows x64 · Linux x64 (glibc ≥ 2.31)</p>
-    </div>
+<footer class="rodape">
+  <div class="miolo rodape__in">
+    <a class="marca" href="#topo" aria-label="Uniduni, voltar ao início">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="5.6" r="2.6" fill="#e8b84b"/>
+        <circle cx="24.1" cy="9.5" r="2.6" fill="#4fa3d1"/>
+        <circle cx="26.1" cy="18.3" r="2.6" fill="#4cc38a"/>
+        <circle cx="11.5" cy="25.4" r="2.6" fill="#e5636b"/>
+        <circle cx="5.9" cy="18.3" r="2.6" fill="#a98cf0"/>
+        <circle cx="7.9" cy="9.5" r="2.6" fill="#e572b0"/>
+        <circle cx="20.5" cy="25.4" r="3.3" fill="#7b6ef6"/>
+        <circle cx="20.5" cy="25.4" r="5.6" fill="none" stroke="#f2f3f5" stroke-width="1.3"/>
+      </svg>
+      <span>Uniduni</span>
+    </a>
+    <p class="rodape__frase">A comunidade roda entre vocês.</p>
+    <ul class="rodape__links">
+      <li><a href="#baixar">Baixar</a></li>
+      <li><a href="https://github.com/AngelPolicarpo/uniduni">Código-fonte</a></li>
+      <li><a href="https://github.com/AngelPolicarpo/uniduni/releases">Versões</a></li>
+      <li><a href="https://github.com/AngelPolicarpo/uniduni/blob/HEAD/LICENSE">Licença MIT</a></li>
+    </ul>
+    <p class="rodape__fim">Gratuito e de código aberto, para Windows e Linux de 64 bits.</p>
   </div>
 </footer>
-
-<style>
-</style>
 
 <script>
 (function(){
   "use strict";
 
-  var reduceQ = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  var reduce  = !!(reduceQ && reduceQ.matches);
-  var loops   = [];   /* laços de animação registrados, para pausar/retomar */
+  var reduzQ = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  var reduz  = !!(reduzQ && reduzQ.matches);
+  var lacos  = [];
 
   /* ═══ utilidades ═══════════════════════════════════════════════════ */
 
-  function dpr(){ return Math.min(window.devicePixelRatio || 1, 1.75); }
+  function dpr(){ return Math.min(window.devicePixelRatio || 1, 2); }
 
-  /** Redimensiona o canvas para o tamanho real do elemento. */
-  function fit(cv, ctx){
-    var r = cv.getBoundingClientRect();
-    var d = dpr();
-    var w = Math.max(1, Math.round(r.width));
-    var h = Math.max(1, Math.round(r.height));
-    if (cv.width !== Math.round(w*d) || cv.height !== Math.round(h*d)){
-      cv.width  = Math.round(w*d);
-      cv.height = Math.round(h*d);
+  /** Ajusta o canvas ao tamanho real do elemento e devolve a medida em px CSS. */
+  function ajustar(cv, ctx){
+    var r = cv.getBoundingClientRect(), d = dpr();
+    var w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+    if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)){
+      cv.width = Math.round(w * d); cv.height = Math.round(h * d);
     }
     ctx.setTransform(d, 0, 0, d, 0, 0);
     return { w: w, h: h };
   }
 
-  /** Halo pré-renderizado: evita shadowBlur, que é caro por frame. */
-  function halo(rgb){
-    var S = 64, s = document.createElement("canvas");
-    s.width = s.height = S;
-    var c = s.getContext("2d");
-    var g = c.createRadialGradient(S/2, S/2, 0, S/2, S/2, S/2);
-    g.addColorStop(0,    "rgba(" + rgb + ",0.80)");
-    g.addColorStop(0.20, "rgba(" + rgb + ",0.34)");
-    g.addColorStop(0.52, "rgba(" + rgb + ",0.09)");
-    g.addColorStop(1,    "rgba(" + rgb + ",0)");
-    c.fillStyle = g; c.fillRect(0, 0, S, S);
-    return s;
+  function rgba(hex, a){
+    var n = parseInt(hex.slice(1), 16);
+    return "rgba(" + (n >> 16 & 255) + "," + (n >> 8 & 255) + "," + (n & 255) + "," + a.toFixed(3) + ")";
   }
 
-  var RGB = {
-    ac:   "123,110,246",
-    gold: "232,184,75",
-    blue: "79,163,209",
-    green:"76,195,138"
-  };
-  var HALO = {};
-  for (var k in RGB){ if (RGB.hasOwnProperty(k)) HALO[k] = halo(RGB[k]); }
+  /** Halo pré-renderizado: evita shadowBlur, que custa caro por quadro. */
+  var halos = {};
+  function halo(hex){
+    if (halos[hex]) return halos[hex];
+    var S = 64, c = document.createElement("canvas"); c.width = c.height = S;
+    var x = c.getContext("2d"), g = x.createRadialGradient(S/2, S/2, 0, S/2, S/2, S/2);
+    g.addColorStop(0, rgba(hex, .85)); g.addColorStop(.25, rgba(hex, .32));
+    g.addColorStop(.6, rgba(hex, .07)); g.addColorStop(1, rgba(hex, 0));
+    x.fillStyle = g; x.fillRect(0, 0, S, S);
+    return (halos[hex] = c);
+  }
 
   /**
-   * Registra um laço. Ele só roda quando o canvas está na viewport e a aba
-   * está visível — e, com redução de movimento, desenha um quadro só.
+   * Laço de animação que só roda com o canvas visível e a aba aberta.
+   * `passo` recebe o tempo decorrido em ms; `parado` desenha um quadro só.
    */
-  function loop(el, step, still){
-    var visible = false, running = false, last = 0;
-
-    function frame(now){
-      if (!running) return;
-      var dt = last ? Math.min((now - last) / 16.6667, 3) : 1;
-      last = now;
-      step(dt);
-      requestAnimationFrame(frame);
+  function laco(el, passo, parado){
+    var visivel = false, rodando = false, antes = 0;
+    function quadro(agora){
+      if (!rodando) return;
+      var dt = antes ? Math.min(agora - antes, 50) : 16.7;
+      antes = agora;
+      passo(dt);
+      requestAnimationFrame(quadro);
     }
-    function start(){
-      if (running || reduce) return;
-      running = true; last = 0; requestAnimationFrame(frame);
-    }
-    function stop(){ running = false; }
-
-    var io = new IntersectionObserver(function(es){
-      visible = es[0].isIntersecting;
-      if (visible && !document.hidden) start(); else stop();
-    }, { rootMargin: "120px" });
-    io.observe(el);
-
+    function liga(){ if (rodando || reduz) return; rodando = true; antes = 0; requestAnimationFrame(quadro); }
+    function desliga(){ rodando = false; }
+    if ("IntersectionObserver" in window){
+      new IntersectionObserver(function(es){
+        visivel = es[0].isIntersecting;
+        if (visivel && !document.hidden) liga(); else desliga();
+      }, { rootMargin: "80px" }).observe(el);
+    } else { visivel = true; }
     document.addEventListener("visibilitychange", function(){
-      if (document.hidden) stop(); else if (visible) start();
+      if (document.hidden) desliga(); else if (visivel) liga();
     });
-
     var api = {
-      redraw: function(){ still(); },
-      refresh: function(){
-        if (reduce){ stop(); still(); }
-        else if (visible && !document.hidden) start();
-      }
+      atualiza: function(){ if (reduz){ desliga(); parado(); } else if (visivel && !document.hidden) liga(); },
+      redesenha: function(){ parado(); },
+      acorda: function(){ if (visivel && !document.hidden) liga(); }
     };
-    loops.push(api);
-    if (reduce) still(); else if (visible) start();
+    lacos.push(api);
+    if (reduz) parado(); else if (visivel) liga();
     return api;
   }
 
-  /* ═══ HERO — malha P2P em pseudo-3D ════════════════════════════════ */
+  /* As cores de pessoa do app (role colors). */
+  var OURO = "#e8b84b", AZUL = "#4fa3d1", VERDE = "#4cc38a", VERMELHO = "#e5636b",
+      LILAS = "#a98cf0", ROSA = "#e572b0", ACENTO = "#7b6ef6", GIZ = "#f2f3f5";
+
+  /* ═══ TOPO — a roda e a contagem ═══════════════════════════════════ */
 
   (function(){
-    var cv = document.getElementById("c-mesh");
+    var cv = document.getElementById("c-roda");
     if (!cv || !cv.getContext) return;
-    var ctx = cv.getContext("2d");
+    var ctx  = cv.getContext("2d");
+    var caixa = cv.parentElement;
+    var texto = document.querySelector(".hero__txt");
+    var silH1 = Array.prototype.slice.call(document.querySelectorAll(".rima [data-s]"));
 
-    var W = 0, H = 0, K = 1;
-    var FOV = 560, RAD = 210;
-    var nodes = [], links = [], pkts = [];
-    var yaw = 0, pitch = -0.10, tYaw = 0, tPitch = -0.10, baseYaw = 0;
-    var mX = 0, mY = 0;                 /* ponteiro normalizado −1..1 */
-    var pX = -99999, pY = -99999;       /* ponteiro em px do canvas   */
-    var tick = 0, respawn = 0, rewire = 0;
-    var order = [];
+    var GENTE = [
+      ["Ana", OURO], ["Bia", AZUL], ["Caio", VERDE], ["Davi", VERMELHO], ["Edu", LILAS],
+      ["Fê", ROSA], ["Gabi", OURO], ["Iara", AZUL], ["você", ACENTO]
+    ];
+    var N = GENTE.length, EU = N - 1;
+    var SIL = "u ni du ni tê sa la mê min guê um sor ve te co lo rê o es co lhi do foi vo cê".split(" ");
+    var PASSO = 360;                       /* ms por sílaba */
+    var INICIO = ((EU - (SIL.length - 1)) % N + N) % N; /* começa onde a conta termina em você */
 
-    function budget(){
-      var w = window.innerWidth;
-      var n = w < 620 ? 26 : (w < 1024 ? 40 : 62);
-      if ((navigator.hardwareConcurrency || 4) <= 4) n = Math.round(n * 0.72);
-      return n;
-    }
+    var W = 0, H = 0, sobre = false, R = 7, cx = 0, cy = 0, rx = 0, ry = 0, clareira = null, rotulo = 14;
+    var pos = [];
+    for (var i = 0; i < N; i++) pos.push({ x: 0, y: 0, c: 0, s: 0 });
 
-    function place(){
-      var u  = Math.random() * 2 - 1;
-      var th = Math.random() * Math.PI * 2;
-      var r  = RAD * (0.42 + 0.58 * Math.cbrt(Math.random()));
-      var s  = Math.sqrt(1 - u * u);
-      return { x: r * s * Math.cos(th), y: r * u * 0.66, z: r * s * Math.sin(th) };
-    }
+    var fase = "antes", relogio = 0, k = -1, pulso = 0;
+    var brilho = [], pacotes = [], proximo = 900, sujo = true;
+    for (var b = 0; b < N; b++) brilho.push(0);
 
-    function makeNode(fadeIn){
-      var p = place();
-      return {
-        x: p.x, y: p.y, z: p.z,
-        vx: (Math.random() - 0.5) * 0.10,
-        vy: (Math.random() - 0.5) * 0.06,
-        vz: (Math.random() - 0.5) * 0.10,
-        hub: Math.random() < 0.09,
-        ph: Math.random() * Math.PI * 2,
-        a: fadeIn ? 0 : 1, tgt: 1, flash: 0,
-        sx: 0, sy: 0, sr: 1, sz: 0, dn: 0.5
-      };
-    }
-
-    function build(){
-      var n = budget();
-      nodes = [];
-      for (var i = 0; i < n; i++) nodes.push(makeNode(false));
-      order = [];
-      for (var j = 0; j < n; j++) order.push(j);
-      wire();
-      pkts = [];
-    }
-
-    /* Ligações por vizinhança: cada nó se liga aos 2 mais próximos (3 se for
-       hub). É o que faz a malha parecer orgânica em vez de um grafo completo. */
-    function wire(){
-      links = [];
-      var n = nodes.length, seen = {};
-      for (var i = 0; i < n; i++){
-        var a = nodes[i];
-        var b0 = -1, b1 = -1, b2 = -1, d0 = 1e12, d1 = 1e12, d2 = 1e12;
-        for (var j = 0; j < n; j++){
-          if (j === i) continue;
-          var b = nodes[j];
-          var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-          var dd = dx*dx + dy*dy + dz*dz;
-          if (dd < d0){ d2 = d1; b2 = b1; d1 = d0; b1 = b0; d0 = dd; b0 = j; }
-          else if (dd < d1){ d2 = d1; b2 = b1; d1 = dd; b1 = j; }
-          else if (dd < d2){ d2 = dd; b2 = j; }
+    function medir(){
+      var m = ajustar(cv, ctx);
+      W = m.w; H = m.h;
+      sobre = getComputedStyle(caixa).position === "absolute";
+      if (sobre && texto){
+        var rc = cv.getBoundingClientRect(), largura = 0, topo = 1e9, base = -1e9;
+        var filhos = texto.children;
+        for (var j = 0; j < filhos.length; j++){
+          if (filhos[j].hidden) continue;
+          var r = filhos[j].getBoundingClientRect();
+          if (!r.width) continue;
+          largura = Math.max(largura, r.width);
+          topo = Math.min(topo, r.top); base = Math.max(base, r.bottom);
         }
-        var cand = a.hub ? [b0, b1, b2] : [b0, b1];
-        for (var c = 0; c < cand.length; c++){
-          var t = cand[c];
-          if (t < 0) continue;
-          var key = i < t ? i + ":" + t : t + ":" + i;
-          if (seen[key]) continue;
-          seen[key] = 1;
-          links.push({ a: i, b: t });
+        var alto = base - topo;
+        cx = W / 2; cy = (topo + base) / 2 - rc.top;
+        rx = Math.min(W / 2 - 70, Math.max(largura / 2 + 150, W * 0.37));
+        ry = Math.min(Math.min(cy, H - cy) - 34, Math.max(alto / 2 + 74, H * 0.4));
+        clareira = { x: cx, y: cy, rx: largura / 2 + 70, ry: alto / 2 + 46 };
+        R = 7; rotulo = 15;
+      } else {
+        /* empilhado: a roda acima do texto, com espaço para os nomes do lado de
+           fora e, embaixo, para o nome "você" e o anel do final */
+        ctx.font = "600 13px 'Hanken Grotesk', system-ui, sans-serif";
+        var maior = 0;
+        for (var q = 0; q < N; q++) maior = Math.max(maior, ctx.measureText(GENTE[q][0]).width);
+        var lado = 6 + 13 + maior + 8, cima = 34, baixo = 60;
+        var raio = Math.max(60, Math.min(W / 2 - lado, (H - cima - baixo) / 2));
+        cx = W / 2; cy = cima + (H - cima - baixo) / 2;
+        rx = ry = raio;
+        clareira = null; R = 6; rotulo = 13;
+      }
+      for (var p = 0; p < N; p++){
+        var a = Math.PI / 2 + (p - EU) * 2 * Math.PI / N;
+        pos[p].c = Math.cos(a); pos[p].s = Math.sin(a);
+        pos[p].x = cx + rx * pos[p].c; pos[p].y = cy + ry * pos[p].s;
+      }
+      sujo = true;
+    }
+
+    function apontado(){
+      if (fase === "conta" && k >= 0) return (INICIO + k) % N;
+      if (fase === "final") return EU;
+      return -1;
+    }
+
+    function pintaRima(){
+      if (k < 0 || k >= silH1.length) return;
+      silH1[k].style.color = GENTE[apontado()][1];
+    }
+    function limpaRima(){ for (var j = 0; j < silH1.length; j++) silH1[j].style.color = ""; }
+
+    function solta(a, bb, cor, dur, atraso){
+      pacotes.push({ a: a, b: bb, t: -(atraso || 0) / dur, dur: dur, cor: cor });
+    }
+
+    function passo(dt){
+      relogio += dt;
+      if (fase === "antes"){
+        if (relogio > 650){ fase = "conta"; relogio = 0; k = 0; pintaRima(); sujo = true; }
+      } else if (fase === "conta"){
+        sujo = true;                         /* a sílaba acende e apaga a cada passo */
+        var nk = Math.floor(relogio / PASSO);
+        if (nk !== k){
+          if (nk >= SIL.length){
+            fase = "final"; relogio = 0; pulso = 0;
+            /* o escolhido foi você: a sua mensagem vai direto para cada pessoa */
+            for (var j = 0; j < N - 1; j++) solta(EU, j, ACENTO, 900, j * 45);
+          } else { k = nk; pintaRima(); }
+          sujo = true;
         }
-      }
-    }
-
-    function project(){
-      var cy = Math.cos(yaw), sy = Math.sin(yaw);
-      var cx = Math.cos(pitch), sx = Math.sin(pitch);
-      for (var i = 0; i < nodes.length; i++){
-        var n = nodes[i];
-        var x1 =  n.x * cy - n.z * sy;
-        var z1 =  n.x * sy + n.z * cy;
-        var y2 =  n.y * cx - z1 * sx;
-        var z2 =  n.y * sx + z1 * cx;
-        var s  = FOV / (FOV + z2);
-        var dn = (s - 0.727) / 0.873;
-        if (dn < 0) dn = 0; else if (dn > 1) dn = 1;
-        n.sx = W / 2 + x1 * s * K;
-        n.sy = H / 2 + y2 * s * K;
-        n.sz = z2;
-        n.dn = dn;
-        n.sr = (1.25 + 2.6 * dn) * (n.hub ? 1.6 : 1) * Math.min(K, 1.4);
-      }
-    }
-
-    function step(dt){
-      tick += dt;
-
-      /* deriva lenta dos nós, dentro do volume */
-      for (var i = 0; i < nodes.length; i++){
-        var n = nodes[i];
-        n.x += n.vx * dt; n.y += n.vy * dt; n.z += n.vz * dt;
-        var d = Math.sqrt(n.x*n.x + (n.y/0.66)*(n.y/0.66) + n.z*n.z);
-        if (d > RAD){ n.vx = -n.vx; n.vy = -n.vy; n.vz = -n.vz; }
-        n.a += (n.tgt - n.a) * 0.045 * dt;
-        n.flash *= Math.pow(0.93, dt);
-        n.ph += 0.035 * dt;
-      }
-
-      rewire -= dt;
-      if (rewire <= 0){ rewire = 46; wire(); }
-
-      /* entrada e saída de pares */
-      respawn -= dt;
-      if (respawn <= 0){
-        respawn = 130 + Math.random() * 130;
-        var idx = (Math.random() * nodes.length) | 0;
-        var old = nodes[idx];
-        if (old && old.tgt === 1 && !old.hub){ old.tgt = 0; old.dying = true; }
-        for (var q = 0; q < nodes.length; q++){
-          var m = nodes[q];
-          if (m.dying && m.a < 0.05){
-            var fresh = makeNode(true);
-            fresh.hub = m.hub;
-            nodes[q] = fresh;
-          }
+      } else if (fase === "final"){
+        pulso = Math.min(1, relogio / 1400); sujo = true;
+        if (relogio > 3000){ fase = "calma"; relogio = 0; limpaRima(); }
+      } else {
+        /* calma: de vez em quando alguém fala com alguém, direto */
+        proximo -= dt;
+        if (proximo <= 0){
+          proximo = 1500 + Math.random() * 1700;
+          var de = (Math.random() * N) | 0, para = (Math.random() * (N - 1)) | 0;
+          if (para >= de) para++;
+          solta(de, para, GENTE[de][1], 1500, 0);
         }
       }
-
-      /* pacotes percorrendo as conexões */
-      if (links.length && pkts.length < nodes.length * 0.55 && Math.random() < 0.13 * dt){
-        var li = (Math.random() * links.length) | 0;
-        pkts.push({
-          l: li, t: 0,
-          sp: (0.010 + Math.random() * 0.011),
-          rev: Math.random() < 0.5,
-          c: Math.random() < 0.18 ? "gold" : (Math.random() < 0.3 ? "blue" : "ac")
-        });
+      for (var p = pacotes.length - 1; p >= 0; p--){
+        var pk = pacotes[p];
+        pk.t += dt / pk.dur;
+        if (pk.t >= 1){ brilho[pk.b] = 1; pacotes.splice(p, 1); }
       }
-      for (var p = pkts.length - 1; p >= 0; p--){
-        var pk = pkts[p];
-        pk.t += pk.sp * dt;
-        if (pk.t >= 1){
-          var lk = links[pk.l];
-          if (lk){
-            var dest = nodes[pk.rev ? lk.a : lk.b];
-            if (dest) dest.flash = 1;
-          }
-          pkts.splice(p, 1);
-        }
+      for (var q = 0; q < N; q++){
+        if (brilho[q] > 0.01){ brilho[q] *= Math.pow(0.92, dt / 16.7); sujo = true; } else brilho[q] = 0;
       }
-
-      /* parallax do cursor, sempre suavizado */
-      baseYaw += 0.0016 * dt;
-      tYaw = baseYaw + mX * 0.30;
-      tPitch = -0.10 + mY * 0.20;
-      yaw   += (tYaw - yaw) * 0.055 * dt;
-      pitch += (tPitch - pitch) * 0.055 * dt;
-
-      draw();
+      if (pacotes.length) sujo = true;
+      if (sujo) desenhar();
     }
 
-    function draw(){
-      project();
+    function desenhar(){
+      sujo = false;
       ctx.clearRect(0, 0, W, H);
-      order.sort(function(a, b){ return nodes[b].sz - nodes[a].sz; });
+      var ap = apontado(), i, j, A, B;
 
-      /* conexões */
-      for (var i = 0; i < links.length; i++){
-        var A = nodes[links[i].a], B = nodes[links[i].b];
-        if (!A || !B) continue;
-        var av = A.a * B.a;
-        if (av < 0.02) continue;
-        var dep = (A.dn + B.dn) / 2;
-
-        /* reação à proximidade do cursor */
-        var near = 0;
-        if (pX > -9999){
-          var mxp = (A.sx + B.sx) / 2 - pX, myp = (A.sy + B.sy) / 2 - pY;
-          var dd = Math.sqrt(mxp*mxp + myp*myp);
-          if (dd < 150) near = 1 - dd / 150;
-        }
-        var al = (0.07 + dep * 0.22 + near * 0.32) * av;
-        ctx.strokeStyle = "rgba(123,110,246," + al.toFixed(3) + ")";
-        ctx.lineWidth = 0.7 + dep * 0.8;
-        ctx.beginPath();
-        ctx.moveTo(A.sx, A.sy);
-        ctx.lineTo(B.sx, B.sy);
-        ctx.stroke();
+      /* fios: cada pessoa ligada direto a cada pessoa */
+      ctx.lineWidth = sobre ? 1.1 : 1;
+      for (i = 0; i < N; i++) for (j = i + 1; j < N; j++){
+        A = pos[i]; B = pos[j];
+        var al = sobre ? 0.15 : 0.18;
+        if (i === ap || j === ap) al = sobre ? 0.5 : 0.55;
+        if (fase === "final" && (i === EU || j === EU)) al = Math.max(al, 0.22 + 0.4 * (1 - pulso));
+        var g = ctx.createLinearGradient(A.x, A.y, B.x, B.y);
+        g.addColorStop(0, rgba(GENTE[i][1], al)); g.addColorStop(1, rgba(GENTE[j][1], al));
+        ctx.strokeStyle = g;
+        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
       }
 
-      /* pacotes */
+      /* mensagens viajando pelos fios */
       ctx.globalCompositeOperation = "lighter";
-      for (var q = 0; q < pkts.length; q++){
-        var pk = pkts[q], lk = links[pk.l];
-        if (!lk) continue;
-        var a = nodes[pk.rev ? lk.b : lk.a], b = nodes[pk.rev ? lk.a : lk.b];
-        if (!a || !b) continue;
-        var t = pk.t;
-        var x = a.sx + (b.sx - a.sx) * t;
-        var y = a.sy + (b.sy - a.sy) * t;
-        var dep2 = a.dn * (1 - t) + b.dn * t;
-        var r = (1.6 + dep2 * 1.9) * Math.min(K, 1.35);
-        var fade = Math.sin(Math.PI * t);
-        ctx.globalAlpha = 0.55 * fade;
-        ctx.drawImage(HALO[pk.c], x - r * 5, y - r * 5, r * 10, r * 10);
-        ctx.globalAlpha = 0.95 * fade;
-        ctx.fillStyle = "rgb(" + RGB[pk.c] + ")";
-        ctx.beginPath(); ctx.arc(x, y, r * 0.5, 0, 6.2832); ctx.fill();
-      }
-
-      /* halos */
-      for (var o = 0; o < order.length; o++){
-        var n = nodes[order[o]];
-        if (!n || n.a < 0.02) continue;
-        var pulse = 0.5 + 0.5 * Math.sin(n.ph);
-        var g = (n.hub ? 0.32 : 0.14) + n.flash * 0.45 + pulse * 0.05;
-        ctx.globalAlpha = g * n.a * (0.35 + n.dn * 0.65);
-        var rr = n.sr * (n.hub ? 9 : 6.5);
-        ctx.drawImage(n.hub ? HALO.gold : HALO.ac, n.sx - rr, n.sy - rr, rr * 2, rr * 2);
-      }
-
-      /* núcleos */
-      ctx.globalCompositeOperation = "source-over";
-      for (var o2 = 0; o2 < order.length; o2++){
-        var m = nodes[order[o2]];
-        if (!m || m.a < 0.02) continue;
-        var near2 = 0;
-        if (pX > -9999){
-          var ddx = m.sx - pX, ddy = m.sy - pY;
-          var d2 = Math.sqrt(ddx*ddx + ddy*ddy);
-          if (d2 < 130) near2 = 1 - d2 / 130;
-        }
-        var alpha = (0.32 + m.dn * 0.66) * m.a;
-        alpha = Math.min(1, alpha + near2 * 0.3 + m.flash * 0.35);
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = m.hub ? "#e8b84b" : "#8f84f8";
-        ctx.beginPath();
-        ctx.arc(m.sx, m.sy, m.sr * (1 + near2 * 0.35 + m.flash * 0.3), 0, 6.2832);
-        ctx.fill();
-
-        if (m.hub){
-          ctx.globalAlpha = alpha * 0.45;
-          ctx.strokeStyle = "#e8b84b";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(m.sx, m.sy, m.sr * 2.6, 0, 6.2832);
-          ctx.stroke();
-        }
+      for (var p = 0; p < pacotes.length; p++){
+        var pk = pacotes[p];
+        if (pk.t < 0) continue;
+        A = pos[pk.a]; B = pos[pk.b];
+        var x = A.x + (B.x - A.x) * pk.t, y = A.y + (B.y - A.y) * pk.t;
+        var f = Math.sin(Math.PI * pk.t), rr = sobre ? 18 : 13;
+        ctx.globalAlpha = 0.7 * f;
+        ctx.drawImage(halo(pk.cor), x - rr, y - rr, rr * 2, rr * 2);
+        ctx.globalAlpha = f;
+        ctx.fillStyle = pk.cor;
+        ctx.beginPath(); ctx.arc(x, y, sobre ? 3.2 : 2.6, 0, 6.2832); ctx.fill();
       }
       ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+
+      /* a clareira: os fios somem atrás do texto, para ele respirar */
+      if (clareira){
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.translate(clareira.x, clareira.y);
+        ctx.scale(1, clareira.ry / clareira.rx);
+        var gc = ctx.createRadialGradient(0, 0, 0, 0, 0, clareira.rx);
+        gc.addColorStop(0, "rgba(0,0,0,1)"); gc.addColorStop(0.74, "rgba(0,0,0,.96)"); gc.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = gc;
+        ctx.beginPath(); ctx.arc(0, 0, clareira.rx, 0, 6.2832); ctx.fill();
+        ctx.restore();
+      }
+
+      /* as pessoas */
+      for (i = 0; i < N; i++){
+        A = pos[i];
+        var cor = GENTE[i][1], foco = (i === ap) ? 1 : 0, br = brilho[i];
+        var h = R * (3.2 + 2.2 * foco + 2 * br);
+        ctx.globalAlpha = 0.35 + 0.45 * foco + 0.4 * br;
+        ctx.drawImage(halo(cor), A.x - h, A.y - h, h * 2, h * 2);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = cor;
+        ctx.beginPath(); ctx.arc(A.x, A.y, R * (1 + 0.28 * foco + 0.25 * br), 0, 6.2832); ctx.fill();
+      }
+
+      /* o ponteiro: um anel em volta de quem está sendo contado */
+      if (ap >= 0){
+        A = pos[ap];
+        ctx.strokeStyle = GIZ; ctx.lineWidth = 1.6; ctx.globalAlpha = 0.95;
+        ctx.beginPath(); ctx.arc(A.x, A.y, R + 8, 0, 6.2832); ctx.stroke();
+        if (fase === "final"){
+          ctx.globalAlpha = 0.7 * (1 - pulso);
+          ctx.beginPath(); ctx.arc(A.x, A.y, R + 8 + (sobre ? 46 : 26) * pulso, 0, 6.2832); ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        /* a sílaba, do lado de dentro da roda */
+        if (fase === "conta" && k >= 0){
+          var t = (relogio - k * PASSO) / PASSO;
+          ctx.globalAlpha = Math.min(1, t * 5) * (t > 0.8 ? (1 - t) * 5 : 1);
+          ctx.font = "italic 500 " + (sobre ? 23 : 18) + "px Fraunces, Georgia, serif";
+          ctx.fillStyle = GENTE[ap][1];
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          var dentro = R + (sobre ? 32 : 24), sx = A.x - A.c * dentro, sy = A.y - A.s * dentro;
+          /* contorno da cor da noite: a sílaba fica legível por cima dos fios */
+          ctx.lineJoin = "round"; ctx.lineWidth = 5; ctx.strokeStyle = "rgba(14,15,20,.92)";
+          ctx.strokeText(SIL[k], sx, sy);
+          ctx.fillText(SIL[k], sx, sy);
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      /* os nomes, do lado de fora */
+      ctx.font = "600 " + rotulo + "px 'Hanken Grotesk', system-ui, sans-serif";
+      for (i = 0; i < N; i++){
+        A = pos[i];
+        var fora = R + 13;
+        ctx.textAlign = A.c > 0.35 ? "left" : (A.c < -0.35 ? "right" : "center");
+        ctx.textBaseline = A.s > 0.35 ? "top" : (A.s < -0.35 ? "bottom" : "middle");
+        ctx.fillStyle = i === EU ? GIZ : GENTE[i][1];
+        ctx.lineJoin = "round"; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(14,15,20,.9)";
+        ctx.strokeText(GENTE[i][0], A.x + A.c * fora, A.y + A.s * fora);
+        ctx.fillText(GENTE[i][0], A.x + A.c * fora, A.y + A.s * fora);
+      }
     }
 
-    function resize(){
-      var s = fit(cv, ctx);
-      W = s.w; H = s.h;
-      K = Math.max(0.5, Math.min(W * 1.06, H * 1.3) / 520);
+    function parado(){
+      /* sem movimento: a conta já terminou em você */
+      medir(); fase = "final"; pulso = 1; pacotes.length = 0; limpaRima(); desenhar();
     }
 
-    function still(){ resize(); project(); draw(); }
-
-    resize();
-    build();
-    loop(cv, step, function(){ resize(); draw(); });
-
+    medir();
+    var api = laco(cv, passo, parado);
+    if (document.fonts && document.fonts.ready){
+      document.fonts.ready.then(function(){ medir(); if (reduz) parado(); else desenhar(); });
+    }
+    /* a roda se ajusta ao texto: fontes que chegam, a dica do download, a janela */
     var raf = 0;
-    window.addEventListener("resize", function(){
+    function remedir(){
       if (raf) return;
-      raf = requestAnimationFrame(function(){
-        raf = 0;
-        var before = nodes.length;
-        resize();
-        if (budget() !== before){ build(); }
-        if (reduce) draw();
-      });
-    });
-
-    /* Só ponteiro fino move a perspectiva: no toque, o dedo é o scroll. */
-    if (window.matchMedia && window.matchMedia("(pointer: fine)").matches){
-      window.addEventListener("pointermove", function(e){
-        if (reduce) return;
-        mX = (e.clientX / window.innerWidth) * 2 - 1;
-        mY = (e.clientY / window.innerHeight) * 2 - 1;
-        var r = cv.getBoundingClientRect();
-        pX = e.clientX - r.left;
-        pY = e.clientY - r.top;
-        if (pX < -60 || pY < -60 || pX > r.width + 60 || pY > r.height + 60){ pX = -99999; }
-      }, { passive: true });
-      window.addEventListener("pointerleave", function(){ pX = -99999; mX = 0; mY = 0; }, { passive: true });
+      raf = requestAnimationFrame(function(){ raf = 0; medir(); if (reduz) parado(); else desenhar(); });
     }
+    window.addEventListener("resize", remedir);
+    if (texto && "ResizeObserver" in window) new ResizeObserver(remedir).observe(texto);
   })();
 
-  /* ═══ REDE — comunidades, ordem e sucessão de host ═════════════════ */
+  /* ═══ REDE — comunidades, a fila e a sucessão ══════════════════════ */
 
   (function(){
-    var cv = document.getElementById("c-net");
+    var cv = document.getElementById("c-rede");
     if (!cv || !cv.getContext) return;
     var ctx = cv.getContext("2d");
-    var capEl = document.getElementById("net-cap-t");
+    var botao = document.getElementById("rede-botao");
+    var legenda = document.getElementById("rede-legenda");
 
-    var W = 0, H = 0, S = 1;
-    var groups = [];
-    var story = 0;          /* relógio da narrativa, em frames de 60 fps */
-    var CAP = -1;
+    var FALAS = {
+      ocioso: "Cada comunidade mora no computador de quem a criou. O que alguém faz passa por ele e volta aplicado para todos.",
+      caiu:   "Quem hospeda saiu do ar. Todo mundo continua lendo o histórico; só a escrita espera.",
+      assume: "Depois de um mês sem sinal, o primeiro sucessor assume e recria a comunidade no computador dele.",
+      voltam: "Os outros voltam por convite. Cargos, estrutura e banimentos foram junto; o histórico, não.",
+      fim:    "A comunidade segue de pé, agora no computador de quem assumiu."
+    };
+    var CORES = [AZUL, VERDE, VERMELHO, LILAS, ROSA, AZUL, VERDE, ROSA];
 
-    /* A narrativa é a sequência real da sucessão: o host sai, um sucessor
-       assume com a chave que estava em custódia, e os demais reentram por
-       convite — porque a lista de membros não migra. */
-    var SCRIPT = [
-      { at:    0, txt: "cada comunidade vive num computador de verdade — o de quem a criou" },
-      { at:  380, txt: "o que você faz sobe, entra na ordem e volta aplicado para todo mundo" },
-      { at:  820, txt: "o host saiu do ar — nada se perde, e a comunidade espera por ele" },
-      { at: 1010, txt: "um sucessor assume, com a chave que já estava guardada" },
-      { at: 1140, txt: "os demais voltam por convite — e a comunidade continua de pé" }
-    ];
-    var LOOP_END = 1520;
+    var W = 0, H = 0, S = 1, grupos = [], hist = -1, etapa = "ocioso";
 
-    function layout(){
-      var wide = W > 620;
-      var L = wide
-        ? [ { x:0.245, y:0.33, r:0.250, n:6 },
-            { x:0.755, y:0.28, r:0.205, n:5 },
-            { x:0.520, y:0.75, r:0.225, n:6 } ]
-        : [ { x:0.320, y:0.31, r:0.300, n:5 },
-            { x:0.690, y:0.73, r:0.265, n:5 } ];
-
+    function montar(){
+      var largo = W >= 520;
+      var L = largo
+        ? [ { x: .30, y: .50, r: .36, n: 7, d: 1 }, { x: .78, y: .28, r: .16, n: 5 }, { x: .78, y: .73, r: .16, n: 5 } ]
+        : [ { x: .50, y: .40, r: .34, n: 6, d: 1 }, { x: .21, y: .85, r: .11, n: 4 }, { x: .79, y: .85, r: .11, n: 4 } ];
       var base = Math.min(W, H);
-      groups = L.map(function(g, gi){
+      grupos = L.map(function(g, gi){
         var ms = [];
         for (var i = 0; i < g.n; i++){
-          ms.push({
-            ang: (i / g.n) * 6.2832 + gi * 0.7,
-            conn: 1, pull: 0, flash: 0
-          });
+          ms.push({ ang: -Math.PI / 2 + (i / g.n) * Math.PI * 2 + gi * 0.6, cor: CORES[(i + gi * 3) % CORES.length], conn: 1, puxa: 0, brilho: 0 });
         }
-        return {
-          cx: g.x * W, cy: g.y * H, r: g.r * base,
-          spin: 0.0020 + gi * 0.0006,
-          rot: gi * 1.3,
-          members: ms,
-          host: { alive: 1, flash: 0 },
-          pkts: [],
-          fire: 40 + gi * 30,
-          hero: gi === 0     /* só a primeira comunidade encena a sucessão */
-        };
+        return { cx: g.x * W, cy: g.y * H, r: g.r * base, d: !!g.d, ms: ms, host: { vivo: 1, brilho: 0, sucessor: false }, pk: [], fogo: 700 + gi * 650 };
       });
     }
 
-    function mpos(g, m){
-      var a = g.rot + m.ang;
-      var ox = g.cx + Math.cos(a) * g.r;
-      var oy = g.cy + Math.sin(a) * g.r * 0.42;
-      var x  = ox + (g.cx - ox) * m.pull;
-      var y  = oy + (g.cy - oy) * m.pull;
-      var depth = 0.5 + 0.5 * Math.sin(a);      /* 0 = fundo, 1 = frente */
-      return { x: x, y: y, d: depth };
+    function posM(g, m){
+      var x = g.cx + Math.cos(m.ang) * g.r, y = g.cy + Math.sin(m.ang) * g.r;
+      return { x: x + (g.cx - x) * m.puxa, y: y + (g.cy - y) * m.puxa };
     }
 
-    function caption(){
-      var idx = 0;
-      for (var i = 0; i < SCRIPT.length; i++){ if (story >= SCRIPT[i].at) idx = i; }
-      if (idx !== CAP){ CAP = idx; if (capEl) capEl.textContent = SCRIPT[idx].txt; }
+    function fala(nova){
+      if (etapa === nova) return;
+      etapa = nova;
+      if (legenda) legenda.textContent = FALAS[nova];
     }
 
-    function step(dt){
-      story += dt;
-      if (story > LOOP_END){
-        story = 0;
-        for (var r = 0; r < groups.length; r++){
-          var gr = groups[r];
-          gr.host.alive = 1;
-          for (var q = 0; q < gr.members.length; q++){
-            gr.members[q].conn = 1; gr.members[q].pull = 0;
-          }
+    function aproxima(atual, alvo, taxa, dt){
+      if (reduz) return alvo;
+      return atual + (alvo - atual) * (1 - Math.pow(1 - taxa, dt / 16.7));
+    }
+
+    function historia(dt){
+      var g = grupos[0];
+      if (hist < 0 || !g) return;
+      hist += dt;
+      var i;
+      if (hist < 2600){
+        fala("caiu");
+        g.host.vivo = aproxima(g.host.vivo, 0, 0.06, dt);
+        for (i = 0; i < g.ms.length; i++) g.ms[i].conn = aproxima(g.ms[i].conn, 0.25, 0.05, dt);
+      } else if (hist < 4800){
+        fala("assume");
+        var s = g.ms[0];
+        s.conn = aproxima(s.conn, 1, 0.08, dt);
+        s.puxa = aproxima(s.puxa, 1, 0.05, dt);
+        if (s.puxa > 0.97){ g.host.sucessor = true; g.host.vivo = aproxima(g.host.vivo, 1, 0.08, dt); }
+      } else if (hist < 9000){
+        fala("voltam");
+        g.host.sucessor = true; g.host.vivo = aproxima(g.host.vivo, 1, 0.08, dt); g.ms[0].puxa = 1;
+        var volta = Math.floor((hist - 4800) / 650) + 1;
+        for (i = 1; i < g.ms.length; i++){
+          var antes = g.ms[i].conn;
+          g.ms[i].conn = aproxima(g.ms[i].conn, i <= volta ? 1 : 0.25, 0.08, dt);
+          if (antes < 0.6 && g.ms[i].conn >= 0.6) g.ms[i].brilho = 1;
         }
+      } else {
+        fala("fim");
+        hist = -1;
+        if (botao){ botao.textContent = "Ver de novo"; botao.disabled = false; }
       }
-      caption();
+    }
 
-      for (var i = 0; i < groups.length; i++){
-        var g = groups[i];
-        g.rot += g.spin * dt;
-        g.host.flash *= Math.pow(0.93, dt);
-
-        /* encenação da sucessão, só na comunidade em destaque */
-        if (g.hero){
-          if (story >= 820 && story < 1010){
-            g.host.alive += (0 - g.host.alive) * 0.055 * dt;
-          } else if (story >= 1010 && story < 1140){
-            g.members[0].pull += (1 - g.members[0].pull) * 0.045 * dt;
-            if (g.members[0].pull > 0.9) g.host.alive += (1 - g.host.alive) * 0.06 * dt;
-          } else if (story >= 1140){
-            g.host.alive += (1 - g.host.alive) * 0.06 * dt;
-            g.members[0].pull += (1 - g.members[0].pull) * 0.06 * dt;
-            /* reentradas escalonadas: uma a cada ~110 frames */
-            var back = Math.floor((story - 1140) / 90) + 1;
-            for (var b = 1; b < g.members.length; b++){
-              g.members[b].conn += ((b <= back ? 1 : 0) - g.members[b].conn) * 0.07 * dt;
-            }
-          }
-          if (story >= 820 && story < 1140){
-            for (var c = 1; c < g.members.length; c++){
-              g.members[c].conn += (0 - g.members[c].conn) * 0.05 * dt;
-            }
+    function passo(dt){
+      historia(dt);
+      for (var gi = 0; gi < grupos.length; gi++){
+        var g = grupos[gi];
+        g.host.brilho *= Math.pow(0.93, dt / 16.7);
+        var escreve = g.host.vivo > 0.7 && !(g.d && hist >= 0);
+        g.fogo -= dt;
+        if (g.fogo <= 0){
+          g.fogo = 1300 + Math.random() * 1500;
+          if (escreve){
+            var de = (Math.random() * g.ms.length) | 0;
+            if (g.host.sucessor && de === 0) de = 1;
+            if (g.ms[de] && g.ms[de].conn > 0.6) g.pk.push({ m: de, t: 0, v: 1 / 700, sobe: true, cor: g.ms[de].cor });
           }
         }
-
-        /* operações: sobem ao host, voltam aplicadas a todos */
-        var writable = g.host.alive > 0.6;
-        g.fire -= dt;
-        if (g.fire <= 0){
-          g.fire = 46 + Math.random() * 44;
-          if (writable){
-            var from = 1 + ((Math.random() * (g.members.length - 1)) | 0);
-            if (g.members[from] && g.members[from].conn > 0.6){
-              g.pkts.push({ m: from, t: 0, sp: 0.020 + Math.random() * 0.008, up: true });
-            }
-          }
-        }
-        for (var p = g.pkts.length - 1; p >= 0; p--){
-          var pk = g.pkts[p];
-          pk.t += pk.sp * dt;
+        for (var p = g.pk.length - 1; p >= 0; p--){
+          var pk = g.pk[p];
+          pk.t += dt * pk.v;
           if (pk.t >= 1){
-            if (pk.up){
-              g.host.flash = 1;
-              for (var d = 0; d < g.members.length; d++){
-                if (g.members[d].conn > 0.4){
-                  g.pkts.push({ m: d, t: -d * 0.06, sp: 0.017, up: false });
-                }
+            if (pk.sobe){
+              g.host.brilho = 1;
+              for (var d = 0; d < g.ms.length; d++){
+                if (g.host.sucessor && d === 0) continue;
+                if (g.ms[d].conn > 0.5) g.pk.push({ m: d, t: -d * 0.07, v: 1 / 620, sobe: false, cor: GIZ });
               }
-            } else {
-              var tgt = g.members[pk.m];
-              if (tgt) tgt.flash = 1;
-            }
-            g.pkts.splice(p, 1);
+            } else if (g.ms[pk.m]) g.ms[pk.m].brilho = 1;
+            g.pk.splice(p, 1);
           }
         }
-        for (var f = 0; f < g.members.length; f++){ g.members[f].flash *= Math.pow(0.93, dt); }
+        for (var f = 0; f < g.ms.length; f++) g.ms[f].brilho *= Math.pow(0.93, dt / 16.7);
       }
-
-      draw();
+      desenhar();
     }
 
-    function draw(){
+    function desenhar(){
       ctx.clearRect(0, 0, W, H);
+      for (var gi = 0; gi < grupos.length; gi++){
+        var g = grupos[gi], pts = [], i, j;
+        for (i = 0; i < g.ms.length; i++) pts.push(posM(g, g.ms[i]));
+        var vivo = g.host.vivo, k = Math.min(S, 1.5) * (g.d ? 1 : 0.8);
 
-      for (var i = 0; i < groups.length; i++){
-        var g = groups[i];
-        var pts = [];
-        for (var m = 0; m < g.members.length; m++) pts.push(mpos(g, g.members[m]));
-
-        /* halo do território da comunidade */
-        var gr = ctx.createRadialGradient(g.cx, g.cy, 0, g.cx, g.cy, g.r * 1.7);
-        gr.addColorStop(0, "rgba(123,110,246," + (0.055 * (0.35 + g.host.alive * 0.65)).toFixed(3) + ")");
-        gr.addColorStop(1, "rgba(123,110,246,0)");
-        ctx.fillStyle = gr;
-        ctx.beginPath(); ctx.arc(g.cx, g.cy, g.r * 1.7, 0, 6.2832); ctx.fill();
-
-        /* cordas entre participantes: a malha de voz, direta entre pares */
+        /* a malha de voz, entre os participantes */
         ctx.lineWidth = 1;
-        for (var a = 0; a < g.members.length; a++){
-          var b = (a + 2) % g.members.length;
-          if (b === a) continue;
-          var cA = g.members[a].conn, cB = g.members[b].conn;
-          var al = 0.065 * cA * cB;
-          if (al < 0.004) continue;
-          ctx.strokeStyle = "rgba(167,172,184," + al.toFixed(3) + ")";
-          ctx.beginPath(); ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); ctx.stroke();
+        for (i = 0; i < g.ms.length; i++) for (j = i + 1; j < g.ms.length; j++){
+          if (g.host.sucessor && (i === 0 || j === 0)) continue;
+          var a = 0.07 * g.ms[i].conn * g.ms[j].conn;
+          if (a < 0.01) continue;
+          ctx.strokeStyle = "rgba(167,172,184," + a.toFixed(3) + ")";
+          ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke();
+        }
+        /* o caminho até quem hospeda: por ele sobe a ação e desce a ordem */
+        for (i = 0; i < g.ms.length; i++){
+          if (g.host.sucessor && i === 0) continue;
+          var cn = g.ms[i].conn * vivo;
+          if (cn < 0.05) continue;
+          ctx.strokeStyle = rgba(g.ms[i].cor, 0.12 + 0.3 * cn);
+          ctx.lineWidth = 1.2 * k;
+          ctx.beginPath(); ctx.moveTo(g.cx, g.cy); ctx.lineTo(pts[i].x, pts[i].y); ctx.stroke();
         }
 
-        /* arestas até o host: por elas sobe a operação e desce a ordem */
-        for (var e = 0; e < g.members.length; e++){
-          var cn = g.members[e].conn * g.host.alive;
-          if (cn < 0.02) continue;
-          ctx.strokeStyle = "rgba(123,110,246," + (0.12 + 0.26 * pts[e].d * cn).toFixed(3) + ")";
-          ctx.lineWidth = (0.8 + pts[e].d * 0.9) * Math.min(S, 1.6);
-          ctx.beginPath(); ctx.moveTo(g.cx, g.cy); ctx.lineTo(pts[e].x, pts[e].y); ctx.stroke();
-        }
-
-        /* pacotes */
+        /* ações em trânsito */
         ctx.globalCompositeOperation = "lighter";
-        for (var p = 0; p < g.pkts.length; p++){
-          var pk = g.pkts[p];
-          if (pk.t < 0) continue;
-          var mp = pts[pk.m];
-          if (!mp) continue;
-          var t = pk.t > 1 ? 1 : pk.t;
-          var x = pk.up ? mp.x + (g.cx - mp.x) * t : g.cx + (mp.x - g.cx) * t;
-          var y = pk.up ? mp.y + (g.cy - mp.y) * t : g.cy + (mp.y - g.cy) * t;
-          var col = pk.up ? "ac" : "green";
-          var rr = 9 * Math.min(S, 1.6);
-          ctx.globalAlpha = 0.5;
-          ctx.drawImage(HALO[col], x - rr, y - rr, rr * 2, rr * 2);
+        for (var p = 0; p < g.pk.length; p++){
+          var pk = g.pk[p];
+          if (pk.t < 0 || !pts[pk.m]) continue;
+          var t = Math.min(pk.t, 1), m = pts[pk.m];
+          var x = pk.sobe ? m.x + (g.cx - m.x) * t : g.cx + (m.x - g.cx) * t;
+          var y = pk.sobe ? m.y + (g.cy - m.y) * t : g.cy + (m.y - g.cy) * t;
+          var rr = 9 * k;
+          ctx.globalAlpha = 0.6;
+          ctx.drawImage(halo(pk.cor), x - rr, y - rr, rr * 2, rr * 2);
           ctx.globalAlpha = 1;
-          ctx.fillStyle = pk.up ? "#8f84f8" : "#4cc38a";
-          ctx.beginPath(); ctx.arc(x, y, 2.6 * Math.min(S, 1.6), 0, 6.2832); ctx.fill();
+          ctx.fillStyle = pk.cor;
+          ctx.beginPath(); ctx.arc(x, y, 2.4 * k, 0, 6.2832); ctx.fill();
         }
-
-        /* participantes */
-        var hr = 12 * Math.min(S, 1.6) * (1 + g.host.flash * 0.2);
-        ctx.globalAlpha = 0.32 + g.host.flash * 0.4;
-        ctx.drawImage(HALO.gold, g.cx - hr * 2.6, g.cy - hr * 2.6, hr * 5.2, hr * 5.2);
         ctx.globalCompositeOperation = "source-over";
 
-        for (var n = 0; n < g.members.length; n++){
-          var q = pts[n], mm = g.members[n];
-          var rad = (3.0 + q.d * 2.6) * Math.min(S, 1.6);
-          ctx.globalAlpha = (0.30 + q.d * 0.55) * Math.max(0.22, mm.conn) ;
-          ctx.fillStyle = mm.conn > 0.5 ? "#8f84f8" : "#4b505c";
-          ctx.beginPath(); ctx.arc(q.x, q.y, rad * (1 + mm.flash * 0.35), 0, 6.2832); ctx.fill();
-          if (mm.flash > 0.05){
-            ctx.globalAlpha = mm.flash * 0.5;
-            ctx.strokeStyle = "#4cc38a"; ctx.lineWidth = 1.2;
-            ctx.beginPath(); ctx.arc(q.x, q.y, rad * (2 + mm.flash), 0, 6.2832); ctx.stroke();
+        /* participantes: cheios quando conectados, vazados quando esperam */
+        for (i = 0; i < g.ms.length; i++){
+          if (g.host.sucessor && i === 0) continue;
+          var q = pts[i], mm = g.ms[i], rad = 5.2 * k * (1 + mm.brilho * 0.3);
+          if (mm.conn > 0.55){
+            ctx.globalAlpha = 0.35 + 0.4 * mm.brilho;
+            ctx.drawImage(halo(mm.cor), q.x - rad * 3.2, q.y - rad * 3.2, rad * 6.4, rad * 6.4);
+            ctx.globalAlpha = 0.45 + 0.55 * mm.conn;
+            ctx.fillStyle = mm.cor;
+            ctx.beginPath(); ctx.arc(q.x, q.y, rad, 0, 6.2832); ctx.fill();
+          } else {
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = mm.cor; ctx.lineWidth = 1.4;
+            ctx.setLineDash([2.5, 2.5]);
+            ctx.beginPath(); ctx.arc(q.x, q.y, rad, 0, 6.2832); ctx.stroke();
+            ctx.setLineDash([]);
           }
+          ctx.globalAlpha = 1;
         }
 
-        /* host, no centro */
-        var alive = g.host.alive;
-        var R0 = 6.4 * Math.min(S, 1.6);
-        ctx.globalAlpha = 0.25 + 0.55 * alive;
-        ctx.fillStyle = alive > 0.35 ? "#e8b84b" : "#3a3e49";
-        ctx.beginPath(); ctx.arc(g.cx, g.cy, R0 * (1 + g.host.flash * 0.25), 0, 6.2832); ctx.fill();
-        ctx.globalAlpha = 0.18 + 0.5 * alive;
-        ctx.strokeStyle = alive > 0.35 ? "#e8b84b" : "#4b505c";
-        ctx.lineWidth = 1.1;
-        ctx.beginPath(); ctx.arc(g.cx, g.cy, R0 * 2.3 + g.host.flash * 4, 0, 6.2832); ctx.stroke();
-        if (alive < 0.35){
-          ctx.globalAlpha = 0.5;
+        /* quem hospeda, no centro: ouro com anel; fora do ar, vazado */
+        var R0 = 7 * k * (1 + g.host.brilho * 0.22);
+        var corH = g.host.sucessor ? g.ms[0].cor : OURO;
+        if (vivo > 0.4){
+          ctx.globalAlpha = 0.45 + 0.4 * g.host.brilho;
+          ctx.drawImage(halo(OURO), g.cx - R0 * 4, g.cy - R0 * 4, R0 * 8, R0 * 8);
+          ctx.globalAlpha = 0.4 + 0.6 * vivo;
+          ctx.fillStyle = corH;
+          ctx.beginPath(); ctx.arc(g.cx, g.cy, R0, 0, 6.2832); ctx.fill();
+          ctx.strokeStyle = OURO; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(g.cx, g.cy, R0 + 6 * k, 0, 6.2832); ctx.stroke();
+        } else {
+          ctx.globalAlpha = 0.9;
+          ctx.strokeStyle = "#8e94a2"; ctx.lineWidth = 1.4;
           ctx.setLineDash([3, 4]);
-          ctx.beginPath(); ctx.arc(g.cx, g.cy, R0 * 3.4, 0, 6.2832); ctx.stroke();
+          ctx.beginPath(); ctx.arc(g.cx, g.cy, R0 + 6 * k, 0, 6.2832); ctx.stroke();
           ctx.setLineDash([]);
         }
         ctx.globalAlpha = 1;
       }
     }
 
-    function resize(){
-      var s = fit(cv, ctx);
-      W = s.w; H = s.h;
-      S = Math.max(0.85, Math.min(W / 560, 1.6));
-      layout();
+    function medir(){
+      var m = ajustar(cv, ctx);
+      W = m.w; H = m.h; S = Math.max(0.85, Math.min(W / 560, 1.5));
+      var guarda = grupos.length ? { hist: hist, etapa: etapa } : null;
+      montar();
+      if (guarda && guarda.hist >= 0){ hist = 0; } /* recomeça a história na medida nova */
     }
 
-    resize();
-    loop(cv, step, function(){ resize(); caption(); draw(); });
+    function parado(){ medir(); desenhar(); }
+
+    medir();
+    var api = laco(cv, passo, parado);
+
+    if (botao){
+      botao.addEventListener("click", function(){
+        montar();
+        hist = 0; etapa = "";
+        botao.textContent = "Desligar quem hospeda";
+        botao.disabled = true;
+        if (reduz){
+          /* sem movimento: vai direto ao fim, com a fala do fim */
+          var g = grupos[0];
+          g.host.sucessor = true; g.host.vivo = 1; g.ms[0].puxa = 1;
+          hist = -1; fala("fim"); desenhar();
+          botao.textContent = "Ver de novo"; botao.disabled = false;
+        } else {
+          api.acorda();
+        }
+      });
+    }
 
     var raf2 = 0;
     window.addEventListener("resize", function(){
       if (raf2) return;
-      raf2 = requestAnimationFrame(function(){ raf2 = 0; resize(); if (reduce) draw(); });
+      raf2 = requestAnimationFrame(function(){ raf2 = 0; medir(); desenhar(); });
     });
   })();
 
-  /* ═══ revelação no scroll ══════════════════════════════════════════ */
+  /* ═══ simulador: a fraude e as três cópias ═════════════════════════ */
 
   (function(){
-    var els = document.querySelectorAll(".rv");
-    if (!els.length) return;
-    if (reduce || !("IntersectionObserver" in window)){
-      for (var i = 0; i < els.length; i++) els[i].classList.add("in");
-      return;
-    }
-    var io = new IntersectionObserver(function(entries){
-      for (var j = 0; j < entries.length; j++){
-        if (entries[j].isIntersecting){
-          entries[j].target.classList.add("in");
-          io.unobserve(entries[j].target);
-        }
+    var casos = document.querySelector(".sim__casos");
+    var src = document.querySelector(".sim__src");
+    var faixas = document.querySelectorAll(".sim__faixa");
+    var veredito = document.getElementById("sim-veredito");
+    if (!casos || !faixas.length || !veredito) return;
+
+    var CASOS = {
+      ok: {
+        r: [["ok", "aplicada"], ["ok", "aplicada"], ["ok", "aplicada"]],
+        v: "Ação legítima: a mesma regra roda em cada computador e chega ao mesmo resultado."
+      },
+      fraude: {
+        r: [["nao", "recusada"], ["nao", "recusada"], ["nao", "recusada"]],
+        v: "<b>Recusada em todos, inclusive no dele.</b> A regra é a mesma em todo lugar e não abre exceção para quem hospeda."
+      },
+      omite: {
+        r: [["aviso", "deixou de fora"], ["ok", "percebe a falta"], ["aviso", "não ficam sabendo"]],
+        v: "<b>Essa ele consegue:</b> quem organiza a fila pode deixar uma ação de fora, e os outros nem ficam sabendo. Mas você fica. O seu computador guarda o que você enviou e mostra, nas configurações de rede, quantas ações quem hospeda confirmou e nunca pôs no histórico."
       }
-    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
-    for (var k = 0; k < els.length; k++) io.observe(els[k]);
+    };
+
+    function aplica(nome){
+      var c = CASOS[nome];
+      if (!c) return;
+      for (var i = 0; i < faixas.length && i < c.r.length; i++){
+        var f = faixas[i];
+        f.setAttribute("data-r", c.r[i][0]);
+        var res = f.querySelector(".sim__res");
+        if (res) res.textContent = c.r[i][1];
+        f.style.setProperty("--sd", (i * 130) + "ms");   /* as cópias não respondem em uníssono */
+        var an = f.querySelectorAll(".sim__pac, .sim__no, .sim__res");
+        for (var j = 0; j < an.length; j++){ an[j].style.animation = "none"; void an[j].offsetWidth; an[j].style.animation = ""; }
+      }
+      if (src){ src.style.animation = "none"; void src.offsetWidth; src.style.animation = ""; }
+      veredito.innerHTML = c.v;
+    }
+
+    casos.addEventListener("click", function(e){
+      var b = e.target.closest("button[data-caso]");
+      if (!b) return;
+      var todos = casos.querySelectorAll("button[data-caso]");
+      for (var i = 0; i < todos.length; i++) todos[i].setAttribute("aria-pressed", String(todos[i] === b));
+      aplica(b.getAttribute("data-caso"));
+    });
+  })();
+
+  /* ═══ baixar: o sistema de quem visita e a versão mais nova ════════ */
+
+  (function(){
+    var REPO = "AngelPolicarpo/uniduni";
+    var rel = {
+      tag: "v1.2.0", data: "2026-12-08T08:10:46Z",
+      arquivos: {
+        win:      { nome: "Uniduni-1.2.0-windows-x64-instalador.exe", tam: 120019217 },
+        portatil: { nome: "Uniduni-1.2.0-windows-x64-portable.exe",   tam: 119789300 },
+        linux:    { nome: "Uniduni-1.2.0-linux-x86_64.AppImage",     tam: 151108835 }
+      }
+    };
+    var PADRAO = { win: /windows-x64-instalador\.exe$/i, portatil: /windows-x64-portable\.exe$/i, linux: /linux-x86_64\.AppImage$/i };
+
+    function url(k){ var a = rel.arquivos[k]; return a.url || ("https://github.com/" + REPO + "/releases/download/" + rel.tag + "/" + a.nome); }
+    function mb(b){ return Math.round(b / 1048576) + " MB"; }
+    function dataBR(iso){
+      try { return new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date(iso)); }
+      catch (e){ return ""; }
+    }
+    function cada(sel, fn){ var l = document.querySelectorAll(sel); for (var i = 0; i < l.length; i++) fn(l[i]); }
+
+    var ua = navigator.userAgent || "";
+    var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+    var so = "outro";
+    if (/Android|iPhone|iPad|iPod/i.test(ua) || (/Mac/i.test(plat) && navigator.maxTouchPoints > 1)) so = "movel";
+    else if (/Win/i.test(plat) || /Windows/i.test(ua)) so = "win";
+    else if (/Mac/i.test(plat) || /Macintosh/i.test(ua)) so = "mac";
+    else if (/CrOS/i.test(ua)) so = "outro";
+    else if (/Linux/i.test(plat) || /Linux/i.test(ua)) so = "linux";
+
+    var cta = document.getElementById("cta-baixar");
+    var nota = document.getElementById("hero-nota");
+    var dica = document.getElementById("hero-dica");
+
+    function aplicar(){
+      var v = rel.tag.replace(/^v/, "");
+      for (var k in rel.arquivos){
+        if (!rel.arquivos.hasOwnProperty(k)) continue;
+        (function(k){
+          cada('[data-arquivo="' + k + '"]', function(a){ a.href = url(k); });
+          cada('[data-tamanho="' + k + '"]', function(s){ s.textContent = mb(rel.arquivos[k].tam); });
+        })(k);
+      }
+      cada("[data-versao]", function(s){ s.textContent = v; });
+      var d = dataBR(rel.data);
+      if (d) cada("[data-data]", function(s){ s.textContent = d; });
+      cada("[data-comando]", function(c){ c.textContent = "chmod +x " + rel.arquivos.linux.nome; });
+
+      if (!cta || !nota) return;
+      if (so === "win" || so === "linux"){
+        cta.textContent = so === "win" ? "Baixar para Windows" : "Baixar para Linux";
+        cta.href = url(so);
+        cta.setAttribute("data-arquivo", so);
+        nota.innerHTML = "Versão " + v + ", grátis e de código aberto. " +
+          '<a href="#baixar">' + (so === "win" ? "Linux e versão portátil" : "Windows e outras opções") + "</a>";
+      } else if (so === "mac"){
+        cta.textContent = "Ver as opções de download"; cta.href = "#baixar";
+        nota.textContent = "Ainda não há versão para macOS: o Uniduni roda no Windows e no Linux.";
+      } else if (so === "movel"){
+        cta.textContent = "Ver as opções de download"; cta.href = "#baixar";
+        nota.textContent = "O Uniduni é um app de computador, para Windows e Linux.";
+      }
+      var seu = document.querySelector('.sistema[data-so="' + so + '"]');
+      if (seu) seu.classList.add("sistema--seu");
+    }
+
+    /* Avisa o que vem depois do clique, onde a pessoa está olhando. */
+    if (cta && dica){
+      cta.addEventListener("click", function(){
+        var k = cta.getAttribute("data-arquivo");
+        if (k === "win"){
+          dica.textContent = "O download vai começar. Na primeira vez, o Windows mostra “O Windows protegeu o computador”, porque o instalador ainda não tem assinatura de código: clique em Mais informações e depois em Executar assim mesmo.";
+          dica.hidden = false;
+        } else if (k === "linux"){
+          dica.textContent = "O download vai começar. Depois, marque o arquivo como executável, nas propriedades dele ou com chmod +x, e abra.";
+          dica.hidden = false;
+        }
+      });
+    }
+
+    aplicar();
+
+    /* Copiar o comando: só aparece onde a área de transferência existe. */
+    cada("[data-copiar]", function(b){
+      var code = b.parentNode.querySelector("code");
+      if (!code || !navigator.clipboard || !window.isSecureContext) return;
+      b.hidden = false;
+      var volta = 0;
+      b.addEventListener("click", function(){
+        navigator.clipboard.writeText(code.textContent).then(function(){
+          b.textContent = "Copiado";
+        }, function(){
+          var sel = window.getSelection(), faixa = document.createRange();
+          faixa.selectNodeContents(code); sel.removeAllRanges(); sel.addRange(faixa);
+          b.textContent = "Use Ctrl+C";
+        });
+        clearTimeout(volta);
+        volta = setTimeout(function(){ b.textContent = "Copiar"; }, 2400);
+      });
+    });
+
+    /* A versão mais nova vem do GitHub; sem resposta, fica a de cima. */
+    function usar(dados){
+      if (!dados || !dados.tag_name || !dados.assets) return;
+      var achou = {};
+      for (var i = 0; i < dados.assets.length; i++){
+        var a = dados.assets[i];
+        for (var k in PADRAO){ if (PADRAO.hasOwnProperty(k) && PADRAO[k].test(a.name)) achou[k] = { nome: a.name, tam: a.size, url: a.browser_download_url }; }
+      }
+      if (!achou.win || !achou.portatil || !achou.linux) return;
+      rel = { tag: dados.tag_name, data: dados.published_at || rel.data, arquivos: achou };
+      aplicar();
+    }
+    try {
+      var guardado = sessionStorage.getItem("uniduni-release");
+      if (guardado){ usar(JSON.parse(guardado)); return; }
+    } catch (e){}
+    if (!window.fetch) return;
+    fetch("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        if (!d) return;
+        var leve = { tag_name: d.tag_name, published_at: d.published_at, assets: (d.assets || []).map(function(a){ return { name: a.name, size: a.size, browser_download_url: a.browser_download_url }; }) };
+        try { sessionStorage.setItem("uniduni-release", JSON.stringify(leve)); } catch (e){}
+        usar(leve);
+      })
+      .catch(function(){});
   })();
 
   /* ═══ barra fixa: borda só depois de sair do topo ══════════════════ */
 
   (function(){
     var nav = document.getElementById("nav");
-    if (!nav) return;
-    var sentinel = document.createElement("div");
-    sentinel.setAttribute("aria-hidden", "true");
-    sentinel.style.cssText = "position:absolute;top:0;left:0;width:1px;height:1px;";
-    document.body.insertBefore(sentinel, document.body.firstChild);
-    if (!("IntersectionObserver" in window)) return;
-    new IntersectionObserver(function(e){
-      nav.setAttribute("data-stuck", e[0].isIntersecting ? "false" : "true");
-    }).observe(sentinel);
+    if (!nav || !("IntersectionObserver" in window)) return;
+    var marco = document.createElement("div");
+    marco.setAttribute("aria-hidden", "true");
+    marco.style.cssText = "position:absolute;top:0;left:0;width:1px;height:1px;";
+    document.body.insertBefore(marco, document.body.firstChild);
+    new IntersectionObserver(function(e){ nav.setAttribute("data-solta", e[0].isIntersecting ? "false" : "true"); }).observe(marco);
   })();
 
-  /* ═══ simulador: acionar a fraude e ver as três cópias responderem ═ */
-
-  (function(){
-    var ctrl  = document.querySelector(".sim__ctrl");
-    var src   = document.querySelector(".sim__src");
-    var lanes = document.querySelectorAll(".sim__lane");
-    var vered = document.getElementById("sim-verdict");
-    if (!ctrl || !lanes.length || !vered) return;
-
-    var CASOS = {
-      ok: {
-        r: [["ok","aplicado"], ["ok","aplicado"], ["ok","aplicado"]],
-        v: "Ação legítima: a mesma regra roda nas três cópias e chega ao mesmo resultado."
-      },
-      fraude: {
-        r: [["no","recusado"], ["no","recusado"], ["no","recusado"]],
-        v: "Recusada nas três — <b>inclusive na máquina dele</b>. A mesma função roda em todo lugar, e não abre exceção para quem hospeda."
-      },
-      omite: {
-        r: [["warn","omitido"], ["warn","divergência"], ["warn","divergência"]],
-        v: "<b>Esta ele consegue</b>, e é a única. Mas as outras cópias veem o buraco na sequência — e o aplicativo é obrigado a te mostrar essa divergência."
-      }
-    };
-
-    function aplicar(nome){
-      var c = CASOS[nome];
-      if (!c) return;
-      for (var i = 0; i < lanes.length && i < c.r.length; i++){
-        var l = lanes[i];
-        l.setAttribute("data-r", c.r[i][0]);
-        var out = l.querySelector(".sim__out");
-        if (out) out.textContent = c.r[i][1];
-        /* escalonado: a réplica não responde em uníssono */
-        l.style.setProperty("--sd", (i * 130) + "ms");
-        /* reinicia as animações da faixa */
-        var anim = l.querySelectorAll(".sim__pkt, .sim__node, .sim__out");
-        for (var j = 0; j < anim.length; j++){
-          anim[j].style.animation = "none";
-          void anim[j].offsetWidth;
-          anim[j].style.animation = "";
-        }
-      }
-      if (src){
-        src.style.animation = "none";
-        void src.offsetWidth;
-        src.style.animation = "";
-      }
-      vered.innerHTML = c.v;
-    }
-
-    ctrl.addEventListener("click", function(e){
-      var b = e.target.closest("button[data-caso]");
-      if (!b) return;
-      var irmaos = ctrl.querySelectorAll("button[data-caso]");
-      for (var i = 0; i < irmaos.length; i++) irmaos[i].setAttribute("aria-pressed", String(irmaos[i] === b));
-      aplicar(b.getAttribute("data-caso"));
-    });
-  })();
-
-  /* ═══ link para uma pergunta: abre a sanfona ao chegar nela ═══════ */
+  /* ═══ link para uma pergunta: abre a resposta ao chegar nela ═══════ */
 
   (function(){
     function abrir(hash){
       if (!hash || hash.length < 2) return;
       var alvo;
-      try { alvo = document.querySelector(hash); } catch (e) { return; }
+      try { alvo = document.querySelector(hash); } catch (e){ return; }
       if (alvo && alvo.tagName === "DETAILS" && !alvo.open){
         alvo.open = true;
-        /* o navegador rolou até o resumo fechado; reposiciona com o corpo aberto */
-        alvo.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+        alvo.scrollIntoView({ block: "start", behavior: reduz ? "auto" : "smooth" });
       }
     }
     window.addEventListener("hashchange", function(){ abrir(location.hash); });
-    document.addEventListener("click", function(e){
-      var a = e.target.closest('a[href^="#"]');
-      if (a) setTimeout(function(){ abrir(a.getAttribute("href")); }, 0);
-    });
     if (location.hash) abrir(location.hash);
   })();
 
@@ -2317,38 +1795,23 @@ section{ position:relative; }
     var d = document.getElementById("navmenu");
     if (!d) return;
     var pop = d.querySelector(".nav__pop");
-    if (pop){
-      pop.addEventListener("click", function(e){
-        if (e.target.tagName === "A") d.removeAttribute("open");
-      });
-    }
-    document.addEventListener("click", function(e){
-      if (d.hasAttribute("open") && !d.contains(e.target)) d.removeAttribute("open");
-    });
+    if (pop) pop.addEventListener("click", function(e){ if (e.target.closest("a")) d.removeAttribute("open"); });
+    document.addEventListener("click", function(e){ if (d.hasAttribute("open") && !d.contains(e.target)) d.removeAttribute("open"); });
     document.addEventListener("keydown", function(e){
       if (e.key === "Escape" && d.hasAttribute("open")){
         d.removeAttribute("open");
-        var sm = d.querySelector("summary");
-        if (sm) sm.focus();
+        var s = d.querySelector("summary"); if (s) s.focus();
       }
     });
   })();
 
-  /* ═══ a preferência pode mudar durante a sessão ════════════════════ */
+  /* ═══ a preferência de movimento pode mudar durante a visita ═══════ */
 
-  if (reduceQ){
-    var onChange = function(){
-      reduce = reduceQ.matches;
-      for (var i = 0; i < loops.length; i++) loops[i].refresh();
-      if (reduce){
-        var els = document.querySelectorAll(".rv");
-        for (var j = 0; j < els.length; j++) els[j].classList.add("in");
-      }
-    };
-    if (reduceQ.addEventListener) reduceQ.addEventListener("change", onChange);
-    else if (reduceQ.addListener) reduceQ.addListener(onChange);
+  if (reduzQ){
+    var muda = function(){ reduz = reduzQ.matches; for (var i = 0; i < lacos.length; i++) lacos[i].atualiza(); };
+    if (reduzQ.addEventListener) reduzQ.addEventListener("change", muda);
+    else if (reduzQ.addListener) reduzQ.addListener(muda);
   }
-
 })();
 </script>
 </body>
