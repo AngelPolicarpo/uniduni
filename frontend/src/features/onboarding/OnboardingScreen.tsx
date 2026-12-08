@@ -15,6 +15,7 @@ import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useToastStore } from "../../store/toastStore";
 import { avisoDeRestauracao } from "./avisoDeRestauracao";
+import { VoltarParaOutraConta } from "../contas/VoltarParaOutraConta";
 import {
   TEXTO_BACKUP_DOIS_COMPUTADORES,
   TEXTO_BACKUP_SEM_RECUPERACAO,
@@ -419,6 +420,7 @@ export function OnboardingScreen() {
         )}
 
         {/* U-35 — numa conta adicionada, a porta de volta para a conta anterior. */}
+        <VoltarParaOutraConta desabilitado={phase !== "editing" || restaurando} />
       </div>
     </main>
   );

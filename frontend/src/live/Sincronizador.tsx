@@ -20,6 +20,7 @@ import {
   sincronizarMensagens,
 } from "./sincronizacao";
 import { useCommunityStore } from "../store/communityStore";
+import { contaAberta, useContasDoComputador } from "../features/contas/contasDoComputador";
 import { Button } from "../components/ui/Button";
 import { StatusBanner } from "../components/ui/StatusBanner";
 
@@ -61,6 +62,14 @@ function BotaoDeReconectar() {
 export function Sincronizador({ children }: { children: ReactNode }) {
   const estado = useSessao((s) => s.estado);
   const motivo = useSessao((s) => s.motivo);
+  // U-35 — com mais de uma conta no computador, a tela de conexão diz QUAL está abrindo: é
+  // a tela que aparece logo depois de uma troca, e "Conectando ao núcleo" não diz de quem.
+  const contas = useContasDoComputador((s) => s.lista);
+  const carregarContas = useContasDoComputador((s) => s.carregar);
+  useEffect(() => {
+    void carregarContas();
+  }, [carregarContas]);
+  const abrindo = contas !== null && contas.length > 1 ? contaAberta(contas)?.resumo?.displayName : undefined;
   const communityId = useCommunityStore((s) => s.activeCommunityId);
   const channelId = useCommunityStore((s) =>
     s.activeCommunityId ? (s.activeChannelByCommunity[s.activeCommunityId] ?? null) : null,
@@ -101,7 +110,11 @@ export function Sincronizador({ children }: { children: ReactNode }) {
     return <Aviso titulo="O núcleo não respondeu" texto={motivo ?? ""} acao={<BotaoDeReconectar />} />;
   }
   if (estado === "inicial" || estado === "conectando") {
-    return <Aviso titulo="Conectando ao núcleo" texto="Um instante." />;
+    return abrindo !== undefined ? (
+      <Aviso titulo={`Abrindo a conta de ${abrindo}…`} texto="Um instante." />
+    ) : (
+      <Aviso titulo="Conectando ao núcleo" texto="Um instante." />
+    );
   }
   // §15.2 4e — no instante em que o núcleo cai, mostra o estado conn-reconnecting full-width
   // no topo da árvore de componentes, mantendo os dados locais em leitura (§1, princípio 2; §6).

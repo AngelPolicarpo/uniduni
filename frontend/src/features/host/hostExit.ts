@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { api } from "../../ipc/api";
 import { pontePresente } from "../../ipc/bridge";
-import { useJoinedCommunities } from "../../store/communityStore";
+import { selectJoinedCommunities, useCommunityStore, useJoinedCommunities } from "../../store/communityStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { Community } from "../../domain/types";
@@ -239,4 +239,31 @@ export function useBeforeUnloadWarning(enabled: boolean): void {
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
   }, [enabled]);
+}
+
+/** Quanto se espera pela leitura fresca antes de decidir sem ela (o main dá 10 s). */
+export const PRAZO_DA_LEITURA_MS = 2_500;
+
+/**
+ * O impacto de fechar ESTA conta agora — a mesma medida para fechar o app (U-06) e para
+ * trocar de conta (U-35, §3.6 passo 1): para quem hospeda, trocar é sair.
+ */
+export async function medirImpactoAgora(
+  ler: () => Promise<Parameters<typeof montarImpacto>[0]["doNucleo"]>,
+): Promise<{ impacto: HostedImpact[]; medido: boolean }> {
+  // O `ler` do store não rejeita: devolve `null` quando a leitura falha. O prazo cobre
+  // o outro caso — a resposta que simplesmente não vem.
+  const prazo = new Promise<null>((r) => setTimeout(() => r(null), PRAZO_DA_LEITURA_MS));
+  const doNucleo = await Promise.race([ler(), prazo]);
+  const voz = useVoiceStore.getState();
+  return {
+    impacto: montarImpacto({
+      communities: selectJoinedCommunities(useCommunityStore.getState()),
+      doNucleo,
+      euId: useIdentityStore.getState().identity?.id,
+      voiceCommunityId: voz.communityId,
+      outrosNaChamada: voz.participants.filter((p) => p.identityId !== voz.localId).length,
+    }),
+    medido: doNucleo !== null,
+  };
 }

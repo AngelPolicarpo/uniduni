@@ -20,6 +20,8 @@ import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarMembros } from "../../live/sincronizacao";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useVoiceStore } from "../../store/voiceStore";
+import { useUiStore } from "../../store/uiStore";
+import { ponteDeContas } from "../contas/contasDoComputador";
 import { useState } from "react";
 import type { Role } from "../../domain/types";
 
@@ -70,6 +72,7 @@ export function ProfilePopover({
   );
 
   const isSelf = useVoiceStore((state) => state.localId === identityId);
+  const openAccountSettings = useUiStore((state) => state.openAccountSettings);
   const alternarFixado = useVoiceStore((state) => state.alternarFixado);
   const fixado = useVoiceStore((state) => state.fixadoId === identityId);
   const localMemberId = useLocalMemberId(communityId);
@@ -197,6 +200,27 @@ export function ProfilePopover({
               }}
             >
               {fixado ? "Desafixar" : "Fixar como principal"}
+            </Button>
+          </div>
+        )}
+
+        {/*
+          U-35 — "Trocar de conta" leva à seção "Contas neste computador" (3.1). É uma entrada,
+          e não um ícone novo na barra de usuário: trocar fecha a conta aberta, e quem decide
+          isso o faz vendo a lista e o que cada troca custa.
+        */}
+        {isOwnProfile && ponteDeContas() !== null && (
+          <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              onClick={() => {
+                openAccountSettings();
+                onClose();
+              }}
+            >
+              Trocar de conta
             </Button>
           </div>
         )}

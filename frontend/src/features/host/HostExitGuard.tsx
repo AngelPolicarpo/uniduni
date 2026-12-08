@@ -4,13 +4,7 @@ import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { cancelarSaida, confirmarSaida, ouvirPedidoDeSaida } from "../../ipc/bridge";
-import { selectJoinedCommunities, useCommunityStore } from "../../store/communityStore";
-import { useIdentityStore } from "../../store/identityStore";
-import { useVoiceStore } from "../../store/voiceStore";
-import { montarImpacto, useImpactoDoNucleo, type HostedImpact } from "./hostExit";
-
-/** Quanto se espera pela leitura fresca antes de decidir sem ela (o main dá 10 s). */
-const PRAZO_DA_LEITURA_MS = 2_500;
+import { medirImpactoAgora, useImpactoDoNucleo, type HostedImpact } from "./hostExit";
 
 /**
  * U-06 — quem atende o pedido de saída do main, e mora **na raiz**, fora do
@@ -36,23 +30,7 @@ export function HostExitListener() {
   /** A medição não voltou a tempo: o diálogo diz isso em vez de afirmar zero. */
   const [semMedicao, setSemMedicao] = useState(false);
 
-  const medir = useCallback(async (): Promise<{ impacto: HostedImpact[]; medido: boolean }> => {
-    // O `ler` do store não rejeita: devolve `null` quando a leitura falha. O prazo cobre
-    // o outro caso — a resposta que simplesmente não vem.
-    const prazo = new Promise<null>((r) => setTimeout(() => r(null), PRAZO_DA_LEITURA_MS));
-    const doNucleo = await Promise.race([ler(), prazo]);
-    const voz = useVoiceStore.getState();
-    return {
-      impacto: montarImpacto({
-        communities: selectJoinedCommunities(useCommunityStore.getState()),
-        doNucleo,
-        euId: useIdentityStore.getState().identity?.id,
-        voiceCommunityId: voz.communityId,
-        outrosNaChamada: voz.participants.filter((p) => p.identityId !== voz.localId).length,
-      }),
-      medido: doNucleo !== null,
-    };
-  }, [ler]);
+  const medir = useCallback(() => medirImpactoAgora(ler), [ler]);
 
   useEffect(
     () =>
@@ -103,6 +81,11 @@ export interface HostExitDialogProps {
    * fechar); presente quando o main segurou o fechamento e espera resposta (U-06).
    */
   onConfirm?: () => void;
+  /**
+   * U-35 (emenda de 2026-12-08) — o verbo. Trocar de conta fecha a conta aberta do mesmo
+   * jeito que fechar o app (§3.6 passo 1), e o modal é o mesmo; só o que ele diz muda.
+   */
+  acao?: "fechar" | "trocar";
 }
 
 /**
@@ -117,7 +100,8 @@ export interface HostExitDialogProps {
  * produto, alcançável pelo afinador de §19.1 e pronta para a versão
  * empacotada (premissa 1), que consegue cumpri-la de verdade.
  */
-export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm }: HostExitDialogProps) {
+export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm, acao = "fechar" }: HostExitDialogProps) {
+  const sujeito = acao === "trocar" ? "Trocar de conta" : "Fechar o app";
   const totalOnline = impact.reduce((sum, item) => sum + item.online, 0);
   const totalEmChamada = impact.reduce((sum, item) => sum + item.inCall, 0);
   const totalPendente = impact.reduce((sum, item) => sum + (item.pendingReplication ?? 0), 0);
@@ -133,14 +117,16 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm 
   */
   const titulo =
     totalOnline > 0
-      ? `Fechar o app desconecta ${totalOnline} ${totalOnline === 1 ? "pessoa" : "pessoas"}`
+      ? `${sujeito} desconecta ${totalOnline} ${totalOnline === 1 ? "pessoa" : "pessoas"}`
       : totalEmChamada > 0
-        ? `Fechar o app encerra ${totalEmChamada === 1 ? "a chamada de voz" : "as chamadas de voz"}`
+        ? `${sujeito} encerra ${totalEmChamada === 1 ? "a chamada de voz" : "as chamadas de voz"}`
         : totalPendente > 0
           ? `${totalPendente} ${totalPendente === 1 ? "operação ainda não foi" : "operações ainda não foram"} para outro dispositivo`
           // §18.7: sem a leitura do núcleo não há como dizer que nada ficou para trás. O
           // título passa a ser a pergunta que de fato está sendo feita.
-          : "Fechar o app agora?";
+          : acao === "trocar"
+            ? "Trocar de conta agora?"
+            : "Fechar o app agora?";
 
   return (
     <Modal open onClose={onClose} title={titulo} size="lg">
@@ -245,11 +231,12 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm 
             {(semMedicao || algoNaoMedido) && (
               <p>
                 O núcleo não respondeu quanto ainda falta replicar, então não dá para
-                afirmar que nada se perde ao fechar agora.
+                afirmar que nada se perde ao {acao === "trocar" ? "trocar de conta" : "fechar"} agora.
               </p>
             )}
             <p>
-              Enquanto seu dispositivo estiver fechado, ninguém envia novas mensagens{" "}
+              {acao === "trocar" ? "Enquanto esta conta estiver fechada," : "Enquanto seu dispositivo estiver fechado,"}{" "}
+              ninguém envia novas mensagens{" "}
               {impact.length === 1 ? "nesta comunidade" : "nestas comunidades"} — só leem o
               que já sincronizaram.
             </p>
@@ -277,7 +264,7 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm 
               main, que é quem segura a janela.
             */}
             <Button variant="danger" onClick={onConfirm ?? onClose}>
-              Fechar mesmo assim
+              {acao === "trocar" ? "Trocar mesmo assim" : "Fechar mesmo assim"}
             </Button>
           </div>
         </div>

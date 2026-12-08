@@ -1,0 +1,161 @@
+import { useEffect, useState } from "react";
+import { Plus } from "lucide-react";
+import { Avatar } from "../../components/ui/Avatar";
+import { Button } from "../../components/ui/Button";
+import { SettingsRow, SettingsSection } from "../settings/SettingsLayout";
+import { HostExitDialog } from "../host/HostExitGuard";
+import { medirImpactoAgora, useImpactoDoNucleo, type HostedImpact } from "../host/hostExit";
+import { corDeAvatar } from "../../live/adaptadores";
+import { useSettingsStore } from "../../store/settingsStore";
+import { useToastStore } from "../../store/toastStore";
+import { esquecerHerancaDaContaNova, guardarHerancaDaContaNova } from "../../store/persistenciaPorConta";
+import type { RespostaDeConta } from "../../ipc/bridge";
+import {
+  TEXTO_MESMO_ENDERECO,
+  TEXTO_UMA_CONTA_ABERTA,
+  nomeDaConta,
+  ponteDeContas,
+  useContasDoComputador,
+} from "./contasDoComputador";
+
+/** O que a pessoa pediu e ainda espera pelo impacto (ou pela confirmação dele). */
+type Pedido = { tipo: "trocar"; id: string } | { tipo: "adicionar" };
+
+/** As recusas do main (§3.6), ditas como a pessoa as entende. */
+function motivoDaTroca(code: string, pedido: Pedido): string {
+  if (code === "E_BUSY") return "Uma troca de conta já está em andamento.";
+  if (code === "E_VALIDATION" && pedido.tipo === "adicionar") {
+    return "Termine de criar a conta nova, ou volte dela, antes de adicionar outra.";
+  }
+  if (code === "E_NOT_FOUND") return "Essa conta não está mais neste computador.";
+  return "Não foi possível trocar de conta agora.";
+}
+
+/**
+ * U-35 (emenda de 2026-12-08) — "Contas neste computador", no topo de 3.1 → Minha conta.
+ *
+ * Trocar e adicionar fecham a conta aberta (§3.6): antes, o impacto de §18.7 é medido como no
+ * fechamento do app (U-06), e o modal aparece quando a conta hospeda alguma comunidade com
+ * gente ou com o que replicar. Confirmada a troca, quem age é o main: ele drena o núcleo,
+ * abre a outra conta e recarrega este documento — nada daqui sobrevive à troca.
+ *
+ * Nada de não lidas nem de notificação das contas fechadas: estão offline, e não há dado.
+ */
+export function ContasNesteComputador() {
+  const lista = useContasDoComputador((s) => s.lista);
+  const carregar = useContasDoComputador((s) => s.carregar);
+  const ler = useImpactoDoNucleo((s) => s.ler);
+  const showToast = useToastStore((s) => s.showToast);
+  const [impacto, setImpacto] = useState<{ pedido: Pedido; itens: HostedImpact[]; semMedicao: boolean } | null>(null);
+  const [emCurso, setEmCurso] = useState(false);
+
+  useEffect(() => {
+    void carregar();
+  }, [carregar]);
+
+  const ponte = ponteDeContas();
+  if (ponte === null || lista === null) return null;
+
+  async function executar(pedido: Pedido): Promise<void> {
+    const contas = ponteDeContas();
+    if (contas === null) return;
+    let r: RespostaDeConta;
+    try {
+      if (pedido.tipo === "adicionar") {
+        // U-35 — a conta nova herda a escolha do STUN de terceiro desta.
+        guardarHerancaDaContaNova({ stunDeTerceiro: useSettingsStore.getState().stunDeTerceiro?.enabled ?? true });
+        r = await contas.adicionar();
+      } else {
+        esquecerHerancaDaContaNova();
+        r = await contas.trocar(pedido.id);
+      }
+    } catch {
+      r = { ok: false, code: "E_INTERNAL" };
+    }
+    // Com `ok`, o main já está recarregando o documento: não há o que fazer aqui.
+    if (!r.ok) {
+      setEmCurso(false);
+      if (pedido.tipo === "adicionar") esquecerHerancaDaContaNova();
+      showToast(motivoDaTroca(r.code, pedido));
+    }
+  }
+
+  async function pedir(pedido: Pedido): Promise<void> {
+    if (emCurso) return;
+    setEmCurso(true);
+    const { impacto: itens, medido } = await medirImpactoAgora(ler);
+    // Ninguém cai e nada fica para trás, medido: não há o que perguntar.
+    if (itens.length === 0 && medido) {
+      await executar(pedido);
+      return;
+    }
+    setImpacto({ pedido, itens, semMedicao: !medido });
+  }
+
+  return (
+    <SettingsSection title="Contas neste computador">
+      <ul className="flex flex-col gap-2" aria-label="Contas neste computador">
+        {lista.map((c) => (
+          <li key={c.id}>
+            <SettingsRow
+              action={
+                c.ativa ? (
+                  <span className="text-meta text-text-tertiary">Aberta</span>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={emCurso}
+                    onClick={() => void pedir({ tipo: "trocar", id: c.id })}
+                    aria-label={`Trocar para ${nomeDaConta(c)}`}
+                  >
+                    Trocar
+                  </Button>
+                )
+              }
+            >
+              <div className="flex items-center gap-3">
+                <Avatar name={nomeDaConta(c)} color={corDeAvatar(c.resumo?.avatarColor)} size="sm" />
+                <div className="min-w-0">
+                  <p className="truncate text-body-emphasis text-text-primary">{nomeDaConta(c)}</p>
+                  {c.resumo !== null && (
+                    <p className="truncate font-mono text-meta text-text-secondary">@{c.resumo.handle}</p>
+                  )}
+                </div>
+              </div>
+            </SettingsRow>
+          </li>
+        ))}
+      </ul>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="self-start"
+        disabled={emCurso}
+        onClick={() => void pedir({ tipo: "adicionar" })}
+      >
+        <Plus size={16} strokeWidth={2} aria-hidden="true" />
+        Adicionar conta
+      </Button>
+      <p className="text-meta text-text-secondary">{TEXTO_UMA_CONTA_ABERTA}</p>
+      <p className="text-meta text-text-tertiary">{TEXTO_MESMO_ENDERECO}</p>
+
+      {impacto !== null && (
+        <HostExitDialog
+          acao="trocar"
+          impact={impacto.itens}
+          semMedicao={impacto.semMedicao}
+          onClose={() => {
+            setImpacto(null);
+            setEmCurso(false);
+          }}
+          onConfirm={() => {
+            const pedido = impacto.pedido;
+            setImpacto(null);
+            void executar(pedido);
+          }}
+        />
+      )}
+    </SettingsSection>
+  );
+}

@@ -15,7 +15,7 @@ import { useToastStore } from "../../store/toastStore";
 import { copiarTexto } from "../../lib/copiar";
 import { nextAvatarColor } from "../../lib/avatar";
 import { useIdentityStore } from "../../store/identityStore";
-import { useCommunityStore } from "../../store/communityStore";
+import { selectJoinedCommunities, useCommunityStore } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { usePendingInviteStore } from "../../store/inviteStore";
@@ -26,12 +26,17 @@ import type { Identity, PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
 import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
 import { TEXTO_BACKUP_SEM_RECUPERACAO } from "./fraseDoBackup";
+import { ContasNesteComputador } from "../contas/ContasNesteComputador";
+import { ponteDeContas, textoDaRemocaoQueHospeda } from "../contas/contasDoComputador";
+import { contaDoDocumento, esquecerConta } from "../../store/persistenciaPorConta";
 
 /**
- * §10, 3.1 — identidade local e a zona de perigo.
+ * §10, 3.1 — as contas deste computador, a identidade local e a zona de perigo.
  *
- * "Sair desta identidade" diz o que ninguém pode desfazer: sem conta central, a única
- * recuperação é o backup de U-01 (§1, princípio 1; §5.5, emenda de 2026-12-08).
+ * U-35 (emenda de 2026-12-08): a zona de perigo deixou de ser "Sair desta identidade" — que
+ * apagava a instalação inteira e era a única forma de ter outra conta — e passou a ser
+ * "Remover esta conta deste computador". As outras contas não são tocadas, e o backup (U-01)
+ * fica a um clique antes da remoção: sem conta central, não há outra recuperação.
  */
 export function AccountIdentityTab({ identity }: { identity: Identity }) {
   const updateIdentity = useIdentityStore((state) => state.updateIdentity);
@@ -49,6 +54,8 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [fazendoBackup, setFazendoBackup] = useState(false);
   const [saindo, setSaindo] = useState(false);
+  // U-35 — quantas comunidades deixam de existir para todos se esta conta sair.
+  const hospedadas = useCommunityStore((s) => selectJoinedCommunities(s).filter((c) => c.isHostedByMe).length);
   // U-34 — a chave **inteira**. `null` só enquanto a identidade não carregou.
   const chavePublica = chaveParaExibir(identity.publicKey);
 
@@ -57,11 +64,17 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
     setSaindo(true);
     try {
       await api.identityWipe();
+      // §3.6 — o wipe é da conta. O que o renderer guardava dela sai daqui; quem tira a
+      // conta do registro, apaga o diretório e recarrega o documento na próxima é o main.
+      esquecerConta(contaDoDocumento());
       leaveVoice();
-      resetCommunities();
-      resetMessages();
-      clearPendingInvite();
-      clearIdentity();
+      if (ponteDeContas() === null) {
+        // Sem o main de contas (harness, shell anterior) não há recarga: a tela se limpa aqui.
+        resetCommunities();
+        resetMessages();
+        clearPendingInvite();
+        clearIdentity();
+      }
     } catch (e) {
       if (codigoDoErro(e) !== "E_CANCELLED") {
         showToast(motivoDaRecusa(codigoDoErro(e)));
@@ -74,6 +87,8 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
 
   return (
     <>
+      <ContasNesteComputador />
+
       <SettingsSection title="Identidade">
         <div className="flex items-center gap-4">
           <Avatar
@@ -209,9 +224,10 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
 
       <DangerZone>
         <p className="text-body text-text-secondary">
-          Apagar a identidade remove o par de chaves deste dispositivo.
-          Sem um backup, não há como recuperá-la — nem voltar às
-          comunidades em que você entrou com ela.
+          Remover esta conta apaga deste computador a identidade dela, as
+          comunidades e as mensagens. As outras contas não são tocadas. Sem um
+          backup, não há como recuperá-la — nem voltar às comunidades em que
+          você entrou com ela.
         </p>
         <Button
           variant="danger"
@@ -219,7 +235,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           onClick={() => setConfirmingSignOut(true)}
           className="self-start"
         >
-          Sair desta identidade
+          Remover esta conta deste computador
         </Button>
       </DangerZone>
 
@@ -227,16 +243,31 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
         <Modal
           open
           onClose={() => setConfirmingSignOut(false)}
-          title="Sair desta identidade?"
+          title="Remover esta conta deste computador?"
           size="sm"
         >
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
-              A identidade {identity.displayName} será apagada deste
-              dispositivo. Não há conta central: sem um backup, não existe
-              recuperação, e você precisaria de um convite novo para voltar a
-              qualquer comunidade.
+              A conta {identity.displayName} será apagada deste computador. Não
+              há conta central: sem um backup, não existe recuperação, e você
+              precisaria de um convite novo para voltar a qualquer comunidade.
             </p>
+            {hospedadas > 0 && (
+              <p role="alert" className="text-body text-feedback-danger">
+                {textoDaRemocaoQueHospeda(hospedadas)}
+              </p>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="self-start"
+              onClick={() => {
+                setConfirmingSignOut(false);
+                setFazendoBackup(true);
+              }}
+            >
+              Fazer backup antes
+            </Button>
             <div className="mt-2 flex justify-end gap-2">
               <Button
                 variant="secondary"
@@ -245,7 +276,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
                 Cancelar
               </Button>
               <Button variant="danger" onClick={signOut} disabled={saindo}>
-                Apagar identidade
+                Remover conta
               </Button>
             </div>
           </div>
