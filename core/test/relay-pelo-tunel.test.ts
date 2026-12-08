@@ -238,6 +238,29 @@ describe('§17.3 (emenda de 2026-12-06) — o túnel pelo datagrama da conexão'
     assert.deepEqual(chegou, []);
   });
 
+  it('a conexão que cai solta o próprio ouvinte uma vez só, e o túnel não a guarda (emenda de 2026-12-07)', () => {
+    const { ta, sa } = dois();
+    const soltos: number[] = [];
+    const conexoes: EventEmitter[] = [];
+    for (let i = 0; i < 3; i++) {
+      const stream = new EventEmitter();
+      conexoes.push(stream);
+      sa.entregar({
+        remotePublicKeyHex: B,
+        stream: stream as unknown as SwarmConnection['stream'],
+        topicsHex: [],
+        datagramas: { enviar: () => {}, aoReceber: () => () => void soltos.push(i) },
+        close: () => {},
+      } as SwarmConnection);
+    }
+    for (const c of conexoes.slice(0, 2)) c.emit('close');
+    assert.deepEqual(soltos, [0, 1]);
+    // Contrafactual: os `off` das conexões que caíram ficavam numa lista que só crescia, e o
+    // `close` os chamava de novo — `[0, 1, 0, 1, 2]` —, com os streams mortos presos até lá.
+    ta.close();
+    assert.deepEqual(soltos, [0, 1, 2]);
+  });
+
   it('a conexão que cai leva o caminho; com outra viva para a mesma chave, o caminho fica', async () => {
     const { ta, tb, sa, sb } = dois();
     const caidas: string[] = [];

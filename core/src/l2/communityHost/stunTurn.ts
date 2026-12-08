@@ -820,12 +820,18 @@ export class MediaServer {
     dec: DecodedStun,
     now: number,
     addr: MediaAddr,
-  ): { ok: true; sessionId: string; peerKeyHex: string; username: string; key: Buffer } | { ok: false; challenge: boolean } {
+  ): { ok: true; sessionId: string; peerKeyHex: string; username: string; key: Buffer } | { ok: false; challenge: boolean; stale?: true } {
     if (!dec.hasMessageIntegrity || dec.username === undefined || dec.realm !== this.#realm || dec.nonce === undefined) {
       return { ok: false, challenge: true };
     }
+    // RFC 5389 §10.2.2 — nonce que não vale mais é **438 Stale Nonce**, com REALM e NONCE
+    // novos, e não 401 (emenda de 2026-12-07). A diferença não é de nome: o `TurnPort` do
+    // Chromium só troca o nonce e repete o pedido no 438. Um 401 num `Refresh` é falha de
+    // alocação — ele põe a porta em só-recepção e poda TODAS as conexões dela —, e num
+    // `CreatePermission`/`ChannelBind` poda o par. Como o nonce é um só e vence a cada hora,
+    // toda chamada relayada caía uma vez por hora.
     if (dec.nonce !== this.#nonce || now - this.#nonceIssuedAt > NONCE_VALID_MS) {
-      return { ok: false, challenge: true };
+      return { ok: false, challenge: true, stale: true };
     }
     const parsed = parseTurnUsername(dec.username);
     if (parsed === null) {
@@ -890,13 +896,17 @@ export class MediaServer {
     return { ok: false, challenge: false };
   }
 
-  #challenge(dec: DecodedStun, challenge: boolean, addr: MediaAddr): void {
+  #challenge(dec: DecodedStun, challenge: boolean, addr: MediaAddr, stale = false): void {
     if (!challenge) {
       // autenticou mal (senha/expiração/sessão): 401 sem nonce novo evita ciclo de retry
       this.#sendRaw(encodeTurnError(dec.type, dec.txId, 401, 'Unauthorized'), addr);
       return;
     }
     const extra = { realm: this.#realm, nonce: this.#currentNonce(this.#now()) };
+    if (stale) {
+      this.#sendRaw(encodeTurnError(dec.type, dec.txId, 438, 'Stale Nonce', extra), addr);
+      return;
+    }
     this.#sendRaw(encodeTurnError(dec.type, dec.txId, 401, 'Unauthorized', extra), addr);
   }
 
@@ -908,7 +918,7 @@ export class MediaServer {
     }
     const auth = this.#authenticate(msg, dec, now, addr);
     if (!auth.ok) {
-      this.#challenge(dec, auth.challenge, addr);
+      this.#challenge(dec, auth.challenge, addr, auth.stale === true);
       return;
     }
     const clientAddr = keyOf(addr);
@@ -1000,7 +1010,7 @@ export class MediaServer {
     const now = this.#now();
     const auth = this.#authenticate(msg, dec, now, addr);
     if (!auth.ok) {
-      this.#challenge(dec, auth.challenge, addr);
+      this.#challenge(dec, auth.challenge, addr, auth.stale === true);
       return;
     }
     const alloc = this.#allocations.get(keyOf(addr));
@@ -1030,7 +1040,7 @@ export class MediaServer {
     const now = this.#now();
     const auth = this.#authenticate(msg, dec, now, addr);
     if (!auth.ok) {
-      this.#challenge(dec, auth.challenge, addr);
+      this.#challenge(dec, auth.challenge, addr, auth.stale === true);
       return;
     }
     const alloc = this.#allocations.get(keyOf(addr));
@@ -1055,7 +1065,7 @@ export class MediaServer {
     const now = this.#now();
     const auth = this.#authenticate(msg, dec, now, addr);
     if (!auth.ok) {
-      this.#challenge(dec, auth.challenge, addr);
+      this.#challenge(dec, auth.challenge, addr, auth.stale === true);
       return;
     }
     const alloc = this.#allocations.get(keyOf(addr));

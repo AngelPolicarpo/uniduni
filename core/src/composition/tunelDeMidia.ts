@@ -68,7 +68,12 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
   let deQuemUsa: OuvinteDoTunel | null = null;
   let deQuemServe: OuvinteDoTunel | null = null;
   let aoCair: ((chaveHex: string) => void) | null = null;
-  const desligar: Array<() => void> = [];
+  /**
+   * Os ouvintes de datagrama das conexões VIVAS. Era uma lista que só crescia: cada conexão
+   * que caía deixava o seu `off` aqui — e, com ele, o stream morto preso até o processo acabar
+   * (emenda de 2026-12-07). A conexão que sai leva o seu.
+   */
+  const desligar = new Set<() => void>();
 
   const enviar = (chaveHex: string, tipo: number, cliente: number, datagrama: Uint8Array): boolean => {
     const lista = vivas.get(chaveHex);
@@ -95,6 +100,7 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
     });
     const sair = (): void => {
       off();
+      desligar.delete(off);
       const restantes = (vivas.get(chave) ?? []).filter((x) => x !== viva);
       if (restantes.length > 0) {
         vivas.set(chave, restantes);
@@ -104,7 +110,7 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
       aoCair?.(chave);
     };
     conn.stream.once('close', sair);
-    desligar.push(off);
+    desligar.add(off);
   });
 
   return {
@@ -122,7 +128,8 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
     conectado: (chave) => (vivas.get(chave)?.length ?? 0) > 0,
     close: () => {
       offConexao();
-      for (const off of desligar.splice(0)) off();
+      for (const off of [...desligar]) off();
+      desligar.clear();
       vivas.clear();
       deQuemUsa = null;
       deQuemServe = null;

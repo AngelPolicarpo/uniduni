@@ -713,6 +713,8 @@ export type BlobsWriterPort = {
   readonly key: Buffer;
   /** §14.1/§16.1 — entra na replicação sobre um mux já montado (é ele quem serve os blocos). */
   replicate(mux: unknown): void;
+  /** §14.3(1) (emenda de 2026-12-07) — sai do mux: o par deixou de ter direito aos blocos. */
+  unreplicate?(mux: unknown): void;
   /** Appenda as fatias e devolve o `blockOffset` (o comprimento do core antes do append). */
   appendBlocks(chunks: readonly Uint8Array[]): Promise<number>;
   /**
@@ -727,6 +729,8 @@ export type BlobsReaderPort = {
   readonly key: Buffer;
   /** §14.1/§16.1 — entra na replicação sobre um mux já montado. Uma vez por (mux, core). */
   replicate(mux: unknown): void;
+  /** §14.3(1) (emenda de 2026-12-07) — sai do mux. */
+  unreplicate?(mux: unknown): void;
   /** Pede a faixa esparsa; resolve quando os blocos chegaram (ou rejeita por rede). */
   downloadRange(startBlock: number, endBlock: number): Promise<void>;
   /** Bloco já baixado; `null` quando ausente. */
@@ -866,10 +870,18 @@ export class BlobManager {
    * diretório ocupado.
    */
   readonly #fechamentos = new Set<Promise<void>>();
-  /** Todos os cores de blobs conhecidos, por chave hex — os que replicam nos muxes vivos. */
+  /**
+   * Todos os cores de blobs conhecidos, por chave hex — os que replicam nos muxes vivos.
+   * `communityId` é o **escopo** do core: a comunidade dele, ou a conversa direta (§31.14). É
+   * por ele que se decide a quem o core é servido (§13.4 → §14.3(1)); escopo desconhecido não
+   * é servido a ninguém.
+   */
   readonly #cores = new Map<string, { port: BlobsWriterPort | BlobsReaderPort; announce: boolean; topicHex: string; communityId: string | null }>();
-  /** Estado de replicação por mux — `replicate` é UMA vez por (mux, core). */
-  readonly #muxes = new Map<object, { done: Set<string> }>();
+  /**
+   * Estado de replicação por mux — `replicate` é UMA vez por (mux, core). `autoriza` é a
+   * pergunta de §14.3(1) sobre o par DAQUELE mux: este escopo pode receber os blocos?
+   */
+  readonly #muxes = new Map<object, { done: Set<string>; autoriza: (escopo: string | null) => boolean }>();
   /**
    * Resultado do último `stage` por ticket (§13.7 regra 1). Em memória de propósito: é o
    * material que liga o ticket ao blob local — `blobsCoreKey` e `blobId` — e que
@@ -1007,16 +1019,51 @@ export class BlobManager {
    * conexão avaliada e reavaliada; o custo de repetição é um `Set.has`. O `attachTo` do
    * hypercore **não** é idempotente: rechamar cria peers duplicados que se matam.
    */
-  serveMux(mux: object): void {
+  /**
+   * Liga ao mux os cores que o par dele pode receber.
+   *
+   * **A autorização é a de §14.3(1), core a core (emenda de 2026-12-07).** §13.4 já dizia
+   * isso — "a autorização continua sendo a de §14.3(1), canal a canal" —, e o código ligava
+   * todo core conhecido a toda conexão, antes de qualquer pergunta. Quem tivesse a chave de um
+   * core de blobs (ela está no log, e o log fica com quem saiu ou foi banido) baixava os
+   * anexos novos, que não são cifrados. `autoriza` é a pergunta sobre o par deste mux; quem a
+   * responde é a composição, que conhece as comunidades e as conversas.
+   */
+  serveMux(mux: object, autoriza: (escopo: string | null) => boolean): void {
     let entrada = this.#muxes.get(mux);
     if (entrada === undefined) {
-      entrada = { done: new Set<string>() };
+      entrada = { done: new Set<string>(), autoriza };
       this.#muxes.set(mux, entrada);
     }
+    entrada.autoriza = autoriza;
     for (const [keyHex, registro] of this.#cores) {
       if (entrada.done.has(keyHex)) continue;
+      if (!autoriza(registro.communityId)) continue;
       entrada.done.add(keyHex);
       registro.port.replicate(mux);
+    }
+  }
+
+  /**
+   * §14.3(1)/§18.1 (emenda de 2026-12-07) — reconfere todo core já ligado. O que perdeu a
+   * autorização (ban, expulsão, saída, conversa bloqueada) sai do mux na hora; o que ganhou
+   * entra. Sem isto, a revogação só valia para conexões novas, e a conexão de quem foi banido
+   * continuava recebendo os anexos enquanto vivesse. `escopo` limita a reconferência aos
+   * cores de uma comunidade ou conversa — é o que muda num lote projetado.
+   */
+  reavaliar(escopo?: string): void {
+    for (const [mux, entrada] of this.#muxes) {
+      for (const [keyHex, registro] of this.#cores) {
+        if (escopo !== undefined && registro.communityId !== escopo) continue;
+        const pode = entrada.autoriza(registro.communityId);
+        if (entrada.done.has(keyHex) && !pode) {
+          entrada.done.delete(keyHex);
+          registro.port.unreplicate?.(mux);
+        } else if (!entrada.done.has(keyHex) && pode) {
+          entrada.done.add(keyHex);
+          registro.port.replicate(mux);
+        }
+      }
     }
   }
 
@@ -1030,15 +1077,27 @@ export class BlobManager {
     if (registro === undefined) return;
     for (const [mux, entrada] of this.#muxes) {
       if (entrada.done.has(keyHex)) continue;
+      if (!entrada.autoriza(registro.communityId)) continue;
       entrada.done.add(keyHex);
       registro.port.replicate(mux);
     }
   }
 
-  async #readerFor(blobsCoreKey: Buffer): Promise<BlobsReaderPort | null> {
+  /**
+   * O leitor do core alheio, registrado com o **escopo** do download — a comunidade da
+   * mensagem, ou a conversa direta. É por ele que o leitor só entra no mux de quem tem
+   * direito aos blocos (§14.3(1)); sem escopo, não entra em mux nenhum.
+   */
+  async #readerFor(blobsCoreKey: Buffer, escopo: string | null): Promise<BlobsReaderPort | null> {
     const keyHex = blobsCoreKey.toString('hex');
     const existente = this.#cores.get(keyHex);
-    if (existente !== undefined && !existente.announce) return existente.port as BlobsReaderPort;
+    if (existente !== undefined && !existente.announce) {
+      if (existente.communityId === null && escopo !== null) {
+        existente.communityId = escopo;
+        this.#replicarEmTodos(keyHex);
+      }
+      return existente.port as BlobsReaderPort;
+    }
     if (existente !== undefined) return null; // é o core local; dono não baixa de si mesmo
     if (this.#openReader === undefined || this.#openReader === null) return null;
     const reader = await this.#openReader(blobsCoreKey);
@@ -1047,7 +1106,7 @@ export class BlobManager {
       port: reader,
       announce: false,
       topicHex: discoveryKeyHexForBlobsCoreKey(reader.key),
-      communityId: null,
+      communityId: escopo,
     });
     // O leitor pode nascer depois das conexões: entra nos muxes vivos na hora.
     this.#replicarEmTodos(reader.key.toString('hex'));
@@ -1446,7 +1505,7 @@ export class BlobManager {
     // os blocos chegam pela replicação — o mesmo mux das comunidades, canal próprio do
     // hypercore. Sem leitor injetado (rigs), vale a busca local de baixo.
     if (opts.blobId !== undefined) {
-      const reader = await this.#readerFor(blobsCoreKey);
+      const reader = await this.#readerFor(blobsCoreKey, opts.communityId ?? null);
       if (reader !== null) {
         return await this.#baixarPelaRede(reader, opts as DownloadOpts & { blobId: NonNullable<DownloadOpts['blobId']> });
       }

@@ -33,6 +33,13 @@ export type CoreHandle = {
    */
   replicate?(mux: unknown): void;
   /**
+   * §14.3(1)/§18.1 (emenda de 2026-12-07) — tira o core do mux: fecha o canal do hypercore
+   * nele e desfaz o registro que deixaria o par reabri-lo. É a revogação que faltava a
+   * `replicate` — o canal RPC fechava no ban, e o log e os blobs continuavam fluindo pela
+   * mesma conexão enquanto ela vivesse. Um `replicate` depois volta a ligar.
+   */
+  unreplicate?(mux: unknown): void;
+  /**
    * §14.2 — pede a faixa inteira do log em background. O hypercore é esparso: replicar o
    * canal não baixa bloco nenhum, e o projector pararia no primeiro buraco (§10.5 passo 6)
    * esperando um `append` que nunca viria. Opcional pelo mesmo motivo que `replicate`.
@@ -135,6 +142,25 @@ const ESPERAS_DE_REABERTURA_MS = [0, 50, 250, 1_000] as const;
  * reabertura controlada (`test/fork-hypercore.test.ts`); o produto o recebe de `openCore`,
  * `createCore` e `openWritableCore`.
  */
+/** O canal que o hypercore abre num mux, visto pelo que a revogação precisa dele. */
+type CanalDoMux = { readonly protocol?: string; readonly id?: Uint8Array | null; close(): void };
+
+/**
+ * Tira um core de um `Protomux`: o registro (`pair`) que deixaria o par reabrir o canal sai, e
+ * o canal aberto fecha. O hypercore não tem isto em API pública; `detachFrom` do replicador é
+ * o que ele mesmo usa ao se destruir, e o fechamento do canal é o do `protomux`, que é público.
+ */
+function desligarDoMux(core: Hypercore, mux: unknown): void {
+  const dk = core.discoveryKey;
+  const replicador = (core as unknown as { core?: { replicator?: { detachFrom?(m: unknown): void } } }).core?.replicator;
+  replicador?.detachFrom?.(mux);
+  if (dk === null || dk === undefined || typeof (mux as Iterable<unknown>)[Symbol.iterator] !== 'function') return;
+  for (const canal of [...(mux as Iterable<CanalDoMux>)]) {
+    if (canal.protocol !== 'hypercore/alpha' || canal.id === null || canal.id === undefined) continue;
+    if (Buffer.from(canal.id).equals(Buffer.from(dk))) canal.close();
+  }
+}
+
 export class CoreHandleImpl implements WritableCoreHandle {
   #core: Hypercore;
   /** Abre de novo o MESMO core, com as mesmas opções — é o que permite sobreviver ao fork. */
@@ -230,6 +256,10 @@ export class CoreHandleImpl implements WritableCoreHandle {
 
   replicate(mux: unknown): void {
     this.#core.replicate(mux);
+  }
+
+  unreplicate(mux: unknown): void {
+    desligarDoMux(this.#core, mux);
   }
 
   download(start = 0): void {

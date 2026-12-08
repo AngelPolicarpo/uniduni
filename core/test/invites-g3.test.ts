@@ -440,10 +440,13 @@ describe('G3 — Convite delegado e consumo atômico (POC-05)', () => {
     await admission.drain();
   });
 
-  it('replay de joinProof já usado é recusado (R-9 par idempotente)', async () => {
+  it('resgate repetido de quem já entrou por este convite responde de novo, sem op nova (§12.4, emenda de 2026-12-07)', async () => {
+    // A resposta do primeiro resgate se perdeu (canal caído, prazo de 30 s): o `member.join`
+    // está no log e o candidato não sabe. O segundo resgate devolve o mesmo desfecho em vez de
+    // `E_INVITE_INVALID`, e o log não ganha um segundo `member.join` — R-9 continua no fold.
     const secret = generateInviteSecret();
     const { publicKey: pk, secretKey: sk } = deriveInviteKeypair(secret);
-    await admission.submit(makeInviteCreateEnvelope(world.core.publicKey, g.founder, pk, nextSeqFor(admission, g.founder), { maxUses: 2 }));
+    await admission.submit(makeInviteCreateEnvelope(world.core.publicKey, g.founder, pk, nextSeqFor(admission, g.founder), { maxUses: 1 }));
     await admission.drain();
     const cand = keypairFromSeed('cand-join-replay');
     const jp = createJoinProof(sk, world.core.publicKey, pk, cand.publicKey);
@@ -453,6 +456,53 @@ describe('G3 — Convite delegado e consumo atômico (POC-05)', () => {
     const r1 = await managerHost.redeem({ envelope: env, liveProof: live1, challenge: ch1.challenge, candidatePublicKey: cand.publicKey, invitePublicKey: pk });
     assert.equal(r1.ok, true);
     await admission.drain();
+    const tamanho = core.length;
+    const seqAgora = admission.state.interpretedSeq;
+
+    // Convite de uso único, já esgotado: o resgate repetido ainda assim responde.
+    const ch2 = managerHost.createChallenge();
+    const live2 = createLiveProof(sk, pk, world.core.publicKey, cand.publicKey, ch2.challenge);
+    const r2 = await managerHost.redeem({ envelope: env, liveProof: live2, challenge: ch2.challenge, candidatePublicKey: cand.publicKey, invitePublicKey: pk });
+    assert.deepEqual(r2, { ok: true, seq: seqAgora });
+    await admission.drain();
+    assert.equal(core.length, tamanho, 'o resgate repetido escreveu outro registro no log');
+
+    // A prova viva continua obrigatória: sem o segredo do convite, nada.
+    const ch3 = managerHost.createChallenge();
+    const forjada = createLiveProof(keypairFromSeed('outro-convite').secretKey, pk, world.core.publicKey, cand.publicKey, ch3.challenge);
+    const r3 = await managerHost.redeem({ envelope: env, liveProof: forjada, challenge: ch3.challenge, candidatePublicKey: cand.publicKey, invitePublicKey: pk });
+    assert.deepEqual(r3, { ok: false, code: 'E_INVITE_INVALID' });
+  });
+
+  it('replay de joinProof já usado por quem SAIU é recusado (R-9 par idempotente)', async () => {
+    const secret = generateInviteSecret();
+    const { publicKey: pk, secretKey: sk } = deriveInviteKeypair(secret);
+    await admission.submit(makeInviteCreateEnvelope(world.core.publicKey, g.founder, pk, nextSeqFor(admission, g.founder), { maxUses: 2 }));
+    await admission.drain();
+    const cand = keypairFromSeed('cand-join-replay-saiu');
+    const jp = createJoinProof(sk, world.core.publicKey, pk, cand.publicKey);
+    const env = makeMemberJoinEnvelope(world.core.publicKey, cand, pk, jp, 'Replay', 1, keypairFromSeed('mb-replay-saiu').publicKey, 1);
+    const ch1 = managerHost.createChallenge();
+    const live1 = createLiveProof(sk, pk, world.core.publicKey, cand.publicKey, ch1.challenge);
+    const r1 = await managerHost.redeem({ envelope: env, liveProof: live1, challenge: ch1.challenge, candidatePublicKey: cand.publicKey, invitePublicKey: pk });
+    assert.equal(r1.ok, true);
+    await admission.drain();
+
+    const saida = encodeOp({
+      v: OP_VERSION,
+      communityId: world.core.publicKey,
+      kind: KINDS['member.leave'],
+      author: cand.publicKey,
+      sequenceScope: { kind: 'community' },
+      authorSeq: 2,
+      ts: T0,
+      payload: encodePayload('member.leave', {}),
+    });
+    const rSaida = await admission.submit(encodeEnvelope({ op: saida, sig: signOp(saida, cand.secretKey) }));
+    assert.equal(rSaida.ok, true, `member.leave recusado: ${JSON.stringify(rSaida)}`);
+    await admission.drain();
+    assert.equal(admission.state.members.get(cand.publicKey.toString('hex'))?.state, 'left');
+
     const ch2 = managerHost.createChallenge();
     const live2 = createLiveProof(sk, pk, world.core.publicKey, cand.publicKey, ch2.challenge);
     const r2 = await managerHost.redeem({ envelope: env, liveProof: live2, challenge: ch2.challenge, candidatePublicKey: cand.publicKey, invitePublicKey: pk });

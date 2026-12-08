@@ -124,7 +124,8 @@ const IN_FLIGHT: Record<RpcProtocolName, { member: number; preMember: number }> 
 export type RpcRole = 'member' | 'pre-member';
 
 export type RpcCallOk = { readonly ok: true; readonly body: Uint8Array };
-export type RpcCallErr = { readonly ok: false; readonly code: string };
+/** `retryAfterMs` só vem quando o par o mandou (`r` no quadro de resposta, §20.3 regra 4). */
+export type RpcCallErr = { readonly ok: false; readonly code: string; readonly retryAfterMs?: number };
 export type RpcCallResult = RpcCallOk | RpcCallErr;
 
 type Pending = {
@@ -286,7 +287,12 @@ export class RpcClient {
     if (res.ok === true) {
       pending.resolve({ ok: true, body: new Uint8Array(Buffer.from(res.b ?? '', 'base64')) });
     } else {
-      pending.resolve({ ok: false, code: typeof res.e === 'string' ? res.e : 'E_INTERNAL' });
+      const r = (res as { r?: unknown }).r;
+      pending.resolve({
+        ok: false,
+        code: typeof res.e === 'string' ? res.e : 'E_INTERNAL',
+        ...(typeof r === 'number' && Number.isFinite(r) && r >= 0 ? { retryAfterMs: r } : {}),
+      });
     }
     this.#pump();
   }

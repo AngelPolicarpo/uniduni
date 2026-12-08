@@ -3,7 +3,45 @@
 O que está aberto, hoje. Uma linha por item: **nome e ponteiro**. A descrição mora na
 referência — repetir aqui seria a segunda cópia a envelhecer.
 
-Não normativo. Atualizado em 2026-12-07: **B20**, **B21** e **B22** fecharam, e a seção
+Não normativo. Atualizado em 2026-12-08: a revisão da conexão entre usuários achou nove
+defeitos no caminho de rede, a validação da correção achou mais dois, e todos foram
+corrigidos — nenhum tinha item aqui. O texto normativo são as emendas de 2026-12-07 de §12.3,
+§12.4, §12.6, §14.3, §16.1, §17.3 e §31.8, e a de 2026-12-08 de §16.1.
+
+- **Convite.** O candidato segurava uma das oito vagas pré-membro do preview até fechar o app;
+  oito prévias abandonadas trancavam o convite, a nona via uma tela quebrada (prévia
+  `rate-limited`, fora da união de §12.3) e a décima "não foi possível falar com quem
+  hospeda". Agora o canal fecha com a prévia, o host fecha canal parado em 120 s, e orçamento
+  cheio é `E_RATE_LIMITED` com o prazo, que a tela mostra. O resgate cuja resposta se perdeu
+  conclui num segundo resgate, e colar um código já resgatado responde "já está nessa
+  comunidade" sem rede, em vez de 24 s até "inalcançável".
+- **Conversa direta.** Quem foi bloqueado reabria o canal a cada recusa, num laço na
+  velocidade da rede (25 mil eventos em 2 s no rig), enquanto a conexão vivesse.
+- **Anexos e log.** Todo core de blobs era servido a toda conexão, antes de qualquer
+  autorização, e o ban não tirava o log nem os anexos do mux quando a conexão sobrevivia. Na
+  conversa direta, o mesmo: bloquear fechava o canal e deixava os cores replicando, e o que o
+  bloqueado escrevia continuava chegando ao disco de quem bloqueou.
+- **TURN.** O nonce vencido respondia 401, e o Chromium poda a porta inteira num 401 de
+  `Refresh`: toda chamada relayada caía uma vez por hora. Agora é 438.
+- **Endereço do par.** Nunca chegava (lido de um campo que o hyperswarm 4 não tem): as metades
+  por /24 dos rate limits de §12.6 e §31.18 nunca valeram. Passam a valer — ver a consequência
+  na emenda de §12.6 item 4, que é decisão de produto a confirmar.
+- **Teto escondido do hyperswarm.** Ver **B46**.
+- **IP local recusado pela sessão inteira** (achado na validação desta correção, 2026-12-08).
+  O `hyperdht` testa cada IP local com 500 ms de espera e guarda a resposta para sempre; um
+  travamento do event loop nesse intervalo (o boot do núcleo) tirava o atalho de rede local
+  até o app fechar. Era a falha intermitente do primeiro contato da conversa direta na suíte
+  (`dm-desynced`, `dm-dht`), que falhava em 5 de 8 rodadas e agora passa em 4 de 4. Correção
+  e limite na emenda de 2026-12-08 de §16.1.
+- Vazamentos: as conexões mortas ficavam presas no transporte da conversa direta e no túnel de
+  mídia.
+
+Cada correção tem teste com contrafactual (a mutação que a desfaz derruba o teste):
+`convite-orcamento`, `anexos-autorizacao`, `revogacao-replicacao`, `hyperswarm-endereco-teto`,
+`ip-local-revalidado`, `rpc-prazo`, e casos novos em `dm-rede`, `media-stun-turn`,
+`relay-pelo-tunel`, `invites-g3` e no render da prévia de convite.
+
+Atualizado antes em 2026-12-07: **B20**, **B21** e **B22** fecharam, e a seção
 *Qualidade* saiu da lista.
 
 **B21** — a fronteira da IPC-R passou a recusar o tipo errado em vez de ignorá-lo. Campo
@@ -650,7 +688,7 @@ mediu. Implementar antes da medida é pagar o custo sem saber se há ganho.
 
 | # | Item | O que destrava | Referência |
 |---|---|---|---|
-| B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita nunca é passado. As três variáveis dele (`P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS`, `P2P_BG_ROTATION_MS`) já são lidas e chegam ao swarm desde o B82, declaradas sem efeito até aqui — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
+| B46 | **Teto de conexões do host.** O escalonador de §14.2 (`allocateForCommunities`) é código sem chamador, e o `maxPeers` que o backend de hyperswarm aceita era omitido — e omitido não era "sem teto": o hyperswarm aplicava 64 conexões de saída **divididas** pelo número de pares explícitos (cada conversa direta conta, mesmo offline), e um membro com quatro conversas parava em 16 e não alcançava mais o host de uma comunidade nova. Desde 2026-12-08 o backend passa `Infinity`: sem teto de verdade, que é o estado que esta linha já descrevia, até a medida decidir o número. As três variáveis dele (`P2P_SWARM_MAX_CONNECTIONS`, `P2P_HOST_MAX_PEERS`, `P2P_BG_ROTATION_MS`) já são lidas e chegam ao swarm desde o B82, declaradas sem efeito até aqui — conexões sem teto num host de longa duração é o candidato estrutural de B17. O número é política de capacidade sem medida nenhuma | A medida em máquina real (quantas conexões o host sustenta com o gasto de memória/CPU medido); depois dela, o valor e onde a política mora | §97.4, §14.2, `poc/poc-03-runtime/REPORT.md` |
 | B9 | Residência `light` efetiva no projector. Exige um `MessageLookup` injetado no `fold` — que hoje não existe — e mexe na assinatura do módulo mais puro e mais testado do sistema, com o teste de determinismo de §28.4 no caminho | A medida de G9. §8.1 estima 24 MiB por 200 mil mensagens e marca "a medir em G9"; nada mais no caminho depende disto | §8.1, §57.3 |
 
 ## Fora do v1

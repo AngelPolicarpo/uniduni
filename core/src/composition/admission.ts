@@ -14,6 +14,9 @@
 //        (§14.4, ordem 1→2): quadro limitado não existe para nós. É node-level, uma única
 //        vez — o `InviteManager` não recebe o par justamente para não limitar duas vezes.
 //   §12.3 passo 4 prova errada → fecha a conexão, sem segunda tentativa.
+//   §12.6 (emenda de 2026-12-07) o canal pré-membro não segura vaga parado: o candidato o
+//        fecha quando a prévia chega e o reabre para o resgate; o host fecha o que fica
+//        `PREMEMBER_IDLE_MS` sem pedido; orçamento cheio é `E_RATE_LIMITED` com prazo.
 //   §14.3(5) enquanto houver convite hospedado, o firewall de conexão cede (`setPreMemberSurface`);
 //            a autorização por comunidade (§14.3(1)) não muda.
 
@@ -69,6 +72,31 @@ const RODADAS_CANAL = 3;
  * é escrita e escrita que não aconteceu é recusa.
  */
 const INALCANCAVEL: InvitePreview = { status: 'unreachable' };
+
+/**
+ * §12.6 (emenda de 2026-12-07) — canal pré-membro sem pedido por este tempo fecha, no host.
+ * A vaga do orçamento é de quem está no fluxo do convite; quem abriu a prévia e deixou o app
+ * aberto a segurava até fechar o app, e oito prévias abandonadas trancavam o convite. Dois
+ * minutos cobrem o candidato de versão anterior, que mantém o canal da prévia até o clique em
+ * "Entrar"; o de agora fecha o canal ao receber a prévia e não depende deste prazo.
+ */
+export const PREMEMBER_IDLE_MS = 120_000;
+
+/**
+ * §12.6 + §20.3 regra 4 (emenda de 2026-12-07) — o prazo que o host sugere a quem encontra o
+ * orçamento cheio. A vaga se libera quando um candidato termina (segundos) ou quando o canal
+ * parado fecha (`PREMEMBER_IDLE_MS`); dez segundos é o primeiro desses, sem martelar o host.
+ */
+export const ORCAMENTO_RETRY_MS = 10_000;
+
+/** O canal que só existe para dizer "orçamento cheio" não vive mais que um pedido pré-membro. */
+const RECUSA_VIVE_MS = 10_000;
+
+/** Recusas de resgate que matam o convite para este candidato — a prévia guardada cai. */
+const DEFINITIVAS: ReadonlySet<string> = new Set(['E_INVITE_INVALID', 'E_INVITE_EXHAUSTED', 'E_COMMUNITY_ENDED', 'E_BANNED']);
+
+/** Os desfechos de §12.5 que um host pode responder — o resto é quadro que não se entende. */
+const DESFECHOS: ReadonlySet<string> = new Set(['ok', 'invalid', 'ended', 'banned', 'already-member']);
 
 function b64(b: Uint8Array): string {
   return Buffer.from(b).toString('base64');
@@ -126,7 +154,18 @@ function desfechoParaCodigo(preview: InvitePreview): string {
   }
 }
 
-type ChamadaResultado = { readonly ok: true; readonly body: Record<string, unknown> } | { readonly ok: false; readonly code: string };
+type ChamadaResultado =
+  | { readonly ok: true; readonly body: Record<string, unknown> }
+  | { readonly ok: false; readonly code: string; readonly retryAfterMs?: number };
+
+/** A recusa do fio, levando junto o prazo quando o host mandou um (§20.3 regra 4). */
+function recusaDe(r: { readonly code: string; readonly retryAfterMs?: number }): {
+  readonly ok: false;
+  readonly code: string;
+  readonly retryAfterMs?: number;
+} {
+  return { ok: false, code: r.code, ...(r.retryAfterMs !== undefined ? { retryAfterMs: r.retryAfterMs } : {}) };
+}
 
 async function chamada(
   client: RpcClient,
@@ -139,7 +178,7 @@ async function chamada(
     new Uint8Array(Buffer.from(JSON.stringify(payload), 'utf8')),
     ...(timeoutMs !== undefined ? [{ timeoutMs }] : []),
   );
-  if (!r.ok) return { ok: false, code: r.code };
+  if (!r.ok) return recusaDe(r);
   try {
     return { ok: true, body: JSON.parse(Buffer.from(r.body).toString('utf8')) as Record<string, unknown> };
   } catch {
@@ -178,11 +217,11 @@ export type AdmissionServiceDeps = {
 
 export type ResolveResultado =
   | { readonly ok: true; readonly preview: InvitePreview }
-  | { readonly ok: false; readonly code: string };
+  | { readonly ok: false; readonly code: string; readonly retryAfterMs?: number };
 
 export type RedeemResultado =
   | { readonly ok: true; readonly communityId: string; readonly defaultChannelId: string; readonly seq: number }
-  | { readonly ok: false; readonly code: string };
+  | { readonly ok: false; readonly code: string; readonly retryAfterMs?: number };
 
 export class AdmissionService {
   readonly #deps: AdmissionServiceDeps;
@@ -244,39 +283,98 @@ export class AdmissionService {
     if ('error' in parsed) return { ok: false, code: parsed.error };
     const identity = this.#deps.selfKey();
     if (identity === null) return { ok: false, code: 'E_NO_IDENTITY' };
-    const transporte = await this.#garantirTransporte();
-    if (transporte === null) return { ok: true, preview: INALCANCAVEL };
 
     const sessao = this.#sessao(parsed.normalized, parsed.secret);
-    transporte.seekInviteTopic(sessao.topicHex);
-    if (!(await this.#esperarCanal(sessao, transporte))) return { ok: true, preview: INALCANCAVEL };
-    const cliente = sessao.client!;
+    const local = this.#previewLocal(sessao.invitePk.toString('hex'), identity.publicKey);
+    if (local !== null) return { ok: true, preview: local };
     if (sessao.lastPreview !== null) return { ok: true, preview: sessao.lastPreview };
 
-    const hello = await chamada(cliente, 'admissionHello', { clientOpVersion: OP_VERSION });
-    if (!hello.ok) return { ok: false, code: hello.code };
-    const challenge = unb64(hello.body['challenge']);
-    const hostPk = unb64(hello.body['hostPk']);
-    if (challenge === null || hostPk === null) return { ok: false, code: 'E_MALFORMED' };
-    if (hello.body['hostOpVersion'] !== OP_VERSION) return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
-    sessao.hostPk = hostPk;
+    const transporte = await this.#garantirTransporte();
+    if (transporte === null) return { ok: true, preview: INALCANCAVEL };
+    transporte.seekInviteTopic(sessao.topicHex);
+    if (!(await this.#esperarCanal(sessao, transporte))) return { ok: true, preview: INALCANCAVEL };
+    const canal = sessao.transport!;
+    const cliente = sessao.client!;
 
-    // §12.3 passo 3 — liveProof amarra hostPk + candidatePk + challenge (T-06).
-    const liveProof = createLiveProof(sessao.inviteSk, sessao.invitePk, hostPk, identity.publicKey, challenge);
-    const r = await chamada(cliente, 'inviteResolve', {
-      invitePk: b64(sessao.invitePk),
-      candidatePk: b64(identity.publicKey),
-      liveProof: b64(liveProof),
-      challenge: b64(challenge),
-    });
-    if (!r.ok) return { ok: false, code: r.code };
-    const preview = r.body as unknown as InvitePreview;
-    if (typeof preview !== 'object' || preview === null || typeof preview.status !== 'string') {
-      return { ok: false, code: 'E_MALFORMED' };
+    let r: ChamadaResultado;
+    try {
+      const hello = await chamada(cliente, 'admissionHello', { clientOpVersion: OP_VERSION });
+      if (!hello.ok) return recusaDe(hello);
+      const challenge = unb64(hello.body['challenge']);
+      const hostPk = unb64(hello.body['hostPk']);
+      if (challenge === null || hostPk === null) return { ok: false, code: 'E_MALFORMED' };
+      if (hello.body['hostOpVersion'] !== OP_VERSION) return { ok: false, code: 'E_VERSION_UNSUPPORTED' };
+      sessao.hostPk = hostPk;
+
+      // §12.3 passo 3 — liveProof amarra hostPk + candidatePk + challenge (T-06).
+      const liveProof = createLiveProof(sessao.inviteSk, sessao.invitePk, hostPk, identity.publicKey, challenge);
+      r = await chamada(cliente, 'inviteResolve', {
+        invitePk: b64(sessao.invitePk),
+        candidatePk: b64(identity.publicKey),
+        liveProof: b64(liveProof),
+        challenge: b64(challenge),
+      });
+    } finally {
+      // §12.6 (emenda de 2026-12-07) — a prévia respondida (ou recusada) libera a vaga: o
+      // canal fecha aqui e o resgate o reabre. Mantê-lo aberto enquanto a pessoa lê a prévia
+      // era segurar uma das oito vagas do convite pelo tempo que o app ficasse aberto.
+      canal.close();
     }
+    if (!r.ok) return recusaDe(r);
+    const bruto = r.body as { status?: unknown; retryAfterMs?: unknown };
+    // O host de antes desta emenda responde orçamento cheio como PRÉVIA `rate-limited`, que
+    // não é desfecho de §12.5 e que a tela não tinha: caía no ramo de `ok` e quebrava. Aqui ela
+    // vira o que é — recusa de taxa, com o prazo que veio.
+    if (bruto.status === 'rate-limited') {
+      const prazo = typeof bruto.retryAfterMs === 'number' && bruto.retryAfterMs >= 0 ? bruto.retryAfterMs : ORCAMENTO_RETRY_MS;
+      return { ok: false, code: 'E_RATE_LIMITED', retryAfterMs: prazo };
+    }
+    if (typeof bruto.status !== 'string' || !DESFECHOS.has(bruto.status)) return { ok: false, code: 'E_MALFORMED' };
+    const preview = r.body as unknown as InvitePreview;
     sessao.lastPreview = preview;
     if (preview.status === 'ok') sessao.previewOk = { communityId: preview.community.id };
+    // §12.4 (emenda de 2026-12-07) — o host diz que já sou membro, e a comunidade não está
+    // nesta máquina: o resgate anterior foi aplicado no log do host e a resposta não chegou. O
+    // resgate de novo é idempotente para quem já entrou por este convite, e é ele que traz as
+    // chaves que faltam. Sem isto, "já está nessa comunidade" levava a uma comunidade que não
+    // abre.
+    if (preview.status === 'already-member' && this.#deps.runtime.get(preview.community.id) === undefined) {
+      sessao.previewOk = { communityId: preview.community.id };
+    }
+    // Desfecho que não leva a resgate: o tópico do convite deixa de ser procurado.
+    if (sessao.previewOk === null) transporte.releaseInviteTopic(sessao.topicHex);
     return { ok: true, preview };
+  }
+
+  /**
+   * §12.5 decidido aqui, sem rede (emenda de 2026-12-07). O convite de uma comunidade aberta
+   * nesta instalação está no log dela (`invite.create`), e o host responderia com o mesmo
+   * desfecho, na mesma ordem de §12.3: encerrada, banido, já membro. Perguntar custava 24 s de
+   * "inalcançável" justamente no caso mais comum — o convite que eu mesmo gastei: o host para
+   * de anunciar o tópico do convite esgotado, e ninguém mais responde nele. Fora desses três
+   * (saí da comunidade, por exemplo), quem decide é o host.
+   */
+  #previewLocal(invitePkHex: string, eu: Buffer): InvitePreview | null {
+    const euHex = eu.toString('hex');
+    for (const c of this.#deps.runtime.communities()) {
+      const ds = c.projector.ds;
+      if (!ds.community.exists || !ds.invites.has(invitePkHex)) continue;
+      const name = ds.community.name || 'Comunidade';
+      if (ds.community.endedAt !== undefined) return { status: 'ended', communityName: name };
+      const estado = ds.members.get(euHex)?.state;
+      if (estado === 'banned') return { status: 'banned', communityName: name };
+      if (estado !== 'active') return null;
+      return {
+        status: 'already-member',
+        community: {
+          id: ds.communityId,
+          name,
+          ...(ds.community.iconEmoji !== undefined ? { iconEmoji: ds.community.iconEmoji } : {}),
+          iconColor: ds.community.iconColor,
+        },
+      };
+    }
+    return null;
   }
 
   /**
@@ -302,11 +400,46 @@ export class AdmissionService {
 
     if (sessao.previewOk === null) {
       const pre = await this.resolve(a);
-      if (!pre.ok) return { ok: false, code: pre.code };
-      if (pre.preview.status !== 'ok') return { ok: false, code: desfechoParaCodigo(pre.preview) };
+      if (!pre.ok) return recusaDe(pre);
+      if (sessao.previewOk === null) return { ok: false, code: desfechoParaCodigo(pre.preview) };
     }
     const alvoCid = sessao.previewOk!.communityId;
-    if (sessao.client === null && !(await this.#esperarCanal(sessao, transporte))) return { ok: false, code: 'E_HOST_UNAVAILABLE' };
+    if (sessao.client === null) {
+      // A prévia fechou o canal (§12.6, emenda de 2026-12-07): reabre na conexão que já existe.
+      transporte.seekInviteTopic(sessao.topicHex);
+      if (!(await this.#esperarCanal(sessao, transporte))) return { ok: false, code: 'E_HOST_UNAVAILABLE' };
+    }
+    const canal = sessao.transport!;
+    try {
+      const r = await this.#resgatar(sessao, identity, alvoCid, displayName, avatarColor);
+      if (!r.ok && DEFINITIVAS.has(r.code)) {
+        // O convite morreu entre a prévia e o clique: a prévia guardada não vale mais, e
+        // colar o código de novo tem de perguntar ao host em vez de mostrá-la.
+        sessao.lastPreview = null;
+        sessao.previewOk = null;
+      }
+      if (r.ok) {
+        // Convite cumprido: para de procurar o tópico e descarta a sessão. (`leave` encerra
+        // a descoberta, não a conexão — os tópicos não são donos de conexão no hyperswarm.)
+        transporte.releaseInviteTopic(sessao.topicHex);
+        this.#sessoes.delete(parsed.normalized);
+      }
+      return r;
+    } finally {
+      // §12.6 (emenda de 2026-12-07) — dando certo ou não, o canal pré-membro não fica aberto
+      // segurando vaga no host; o próximo pedido o reabre.
+      canal.close();
+    }
+  }
+
+  /** §12.4 passos 1–2 e 6 sobre o canal já aberto da sessão. */
+  async #resgatar(
+    sessao: Sessao,
+    identity: { readonly publicKey: Buffer; readonly secretKey: Buffer },
+    alvoCid: string,
+    displayName: string,
+    avatarColor: number,
+  ): Promise<RedeemResultado> {
 
     // Core de blobs local de quem entra (§13.1): a semente é DERIVADA da identidade —
     // `BLAKE2b-256('ns/memberblobs/1' ‖ identitySeed ‖ communityId)`, a linha de §5.2 —,
@@ -344,7 +477,7 @@ export class AdmissionService {
     });
 
     const hello = await chamada(sessao.client!, 'admissionHello', { clientOpVersion: OP_VERSION });
-    if (!hello.ok) return { ok: false, code: hello.code };
+    if (!hello.ok) return recusaDe(hello);
     const challenge = unb64(hello.body['challenge']);
     const hostPk = unb64(hello.body['hostPk']);
     if (challenge === null || hostPk === null) return { ok: false, code: 'E_MALFORMED' };
@@ -356,7 +489,7 @@ export class AdmissionService {
       { envelope: b64(sealed.envelope), liveProof: b64(liveProof), challenge: b64(challenge) },
       RPC_TIMEOUT_REDEEM_MS,
     );
-    if (!r.ok) return { ok: false, code: r.code };
+    if (!r.ok) return recusaDe(r);
     const resp = r.body;
     if (
       typeof resp['seq'] !== 'number' ||
@@ -400,11 +533,6 @@ export class AdmissionService {
       return { ok: false, code: 'E_INTERNAL' };
     }
 
-    // Convite cumprido: para de procurar o tópico e descarta a sessão. (`leave` encerra
-    // a descoberta, não a conexão — os tópicos não são donos de conexão no hyperswarm.)
-    transporte.releaseInviteTopic(sessao.topicHex);
-    sessao.transport?.close();
-    this.#sessoes.delete(parsed.normalized);
     return { ok: true, communityId: resp['communityId'], defaultChannelId: resp['defaultChannelId'], seq: resp['seq'] };
   }
 
@@ -501,20 +629,24 @@ export class AdmissionService {
     const manager = aberta.host.invites;
 
     // Orçamento de conexões pré-membro (§12.6): por tópico de convite, separado do
-    // orçamento de membros. Estourou → recusa o canal na hora, sem trabalho nenhum.
+    // orçamento de membros. Estourou → `E_RATE_LIMITED` com prazo, num canal que não ocupa
+    // vaga e fecha logo depois (emenda de 2026-12-07).
     let ocupados = this.#ocupacao.get(info.topicHex);
     if (ocupados === undefined) {
       ocupados = new Set<string>();
       this.#ocupacao.set(info.topicHex, ocupados);
     }
     const orcamento = this.#deps.swarm.budget.preMemberBudget;
-    if (ocupados.has(info.peerKeyHex) === false && ocupados.size >= orcamento) return false;
+    if (ocupados.has(info.peerKeyHex) === false && ocupados.size >= orcamento) {
+      this.#recusarPorOrcamento(info);
+      return true;
+    }
     ocupados.add(info.peerKeyHex);
-    manager.incrementPreMemberConnections();
     info.transport.onDown(() => {
       const atual = this.#ocupacao.get(info.topicHex);
-      if (atual !== undefined) atual.delete(info.peerKeyHex);
-      manager.decrementPreMemberConnections();
+      if (atual === undefined) return;
+      atual.delete(info.peerKeyHex);
+      if (atual.size === 0) this.#ocupacao.delete(info.topicHex);
     });
 
     const server = new RpcServer({
@@ -524,8 +656,21 @@ export class AdmissionService {
       maxFrameBytes: this.#deps.runtime.config.preMemberMaxFrameBytes,
     });
     const peerKeyBuf = Buffer.from(info.peerKeyHex, 'hex');
+    // §12.6 (emenda de 2026-12-07) — o relógio do ócio é rearmado por PEDIDO atendido, não por
+    // quadro: o que o rate limit descarta "não existe para nós", e não pode segurar a vaga.
+    const rearmar = this.#vigiarOcio(info.transport);
+    const registrar = (metodo: string, h: (body: Uint8Array) => ReturnType<Parameters<RpcServer['register']>[1]>): void => {
+      server.register(metodo, async (body) => {
+        rearmar();
+        try {
+          return await h(body);
+        } finally {
+          rearmar();
+        }
+      });
+    };
 
-    server.register('admissionHello', (body) => {
+    registrar('admissionHello', (body) => {
       let arg: Record<string, unknown>;
       try {
         arg = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown>;
@@ -540,7 +685,7 @@ export class AdmissionService {
       );
     });
 
-    server.register('inviteResolve', (body) => {
+    registrar('inviteResolve', (body) => {
       let arg: Record<string, unknown>;
       try {
         arg = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown>;
@@ -559,10 +704,13 @@ export class AdmissionService {
         queueMicrotask(() => info.transport.close());
         return { code: 'E_INVITE_INVALID' };
       }
+      // §12.3 (emenda de 2026-12-07) — taxa não é desfecho de prévia. Este caminho não passa
+      // `peerKeyHex`, e o limite mora no portão; a conversão garante a regra mesmo assim.
+      if (r.status === 'rate-limited') return { code: 'E_RATE_LIMITED', retryAfterMs: r.retryAfterMs };
       return Buffer.from(JSON.stringify(r), 'utf8');
     });
 
-    server.register('inviteRedeem', async (body) => {
+    registrar('inviteRedeem', async (body) => {
       let arg: Record<string, unknown>;
       try {
         arg = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string, unknown>;
@@ -604,6 +752,56 @@ export class AdmissionService {
       );
     });
     return true;
+  }
+
+  /**
+   * §12.6 (emenda de 2026-12-07) — fecha o canal pré-membro que passa `PREMEMBER_IDLE_MS` sem
+   * pedido atendido. Devolve o rearme.
+   */
+  #vigiarOcio(transport: ProtomuxTransport): () => void {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let caiu = false;
+    const rearmar = (): void => {
+      if (caiu) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => transport.close(), PREMEMBER_IDLE_MS);
+      timer.unref?.();
+    };
+    transport.onDown(() => {
+      caiu = true;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    });
+    rearmar();
+    return rearmar;
+  }
+
+  /**
+   * §12.6 + §20.3 regra 4 (emenda de 2026-12-07) — orçamento cheio é recusa DITA. O canal
+   * nasce só para responder `E_RATE_LIMITED` com o prazo e fecha logo depois; ele não ocupa
+   * vaga. Recusar o canal na porta, como antes, chegava ao candidato como queda de transporte
+   * — `E_HOST_UNAVAILABLE`, "não foi possível falar com quem hospeda" —, que é a confusão
+   * entre taxa e host fora do ar que a regra 4 proíbe. O rate limit continua antes de tudo:
+   * quadro limitado não ganha nem esta resposta.
+   */
+  #recusarPorOrcamento(info: AdmissionChannelInfo): void {
+    const server = new RpcServer({
+      protocol: 'admission',
+      transport: gateLimitado(info.transport, info.peerKeyHex, info.address, this.#limiter),
+      maxFrameBytes: this.#deps.runtime.config.preMemberMaxFrameBytes,
+    });
+    const recusar = (): { code: string; retryAfterMs: number } => {
+      // Depois da resposta, não antes: o `RpcServer` responde na volta do `await`, e um
+      // fechamento em microtask chegaria primeiro e engoliria a resposta.
+      setImmediate(() => info.transport.close());
+      return { code: 'E_RATE_LIMITED', retryAfterMs: ORCAMENTO_RETRY_MS };
+    };
+    server.register('admissionHello', recusar);
+    server.register('inviteResolve', recusar);
+    server.register('inviteRedeem', recusar);
+    const prazo = setTimeout(() => info.transport.close(), RECUSA_VIVE_MS);
+    prazo.unref?.();
+    info.transport.onDown(() => clearTimeout(prazo));
   }
 
   // ─── Reconciliação da superfície hospedada (§12.2 passo 3 + §14.3(5)) ────────────────

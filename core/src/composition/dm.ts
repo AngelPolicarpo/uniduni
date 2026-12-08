@@ -72,7 +72,12 @@ import {
   RPC_FRAME_MAX_BYTES_DM_ACCEPTED,
   RpcServer,
 } from '../l3/rpcServer/index.ts';
-import { muxOf, protomuxChannelTransport, type ProtomuxTransport } from '../l3/rpcServer/protomux.ts';
+import {
+  muxOf,
+  protomuxAoAbrirem,
+  protomuxChannelTransport,
+  type ProtomuxTransport,
+} from '../l3/rpcServer/protomux.ts';
 
 /** §31.8 — `dm.typing`: efêmero, TTL 5 s, refresh 3 s, teto de 1 / 2 s (números de §17.6). */
 export const DM_TYPING_TTL_MS = 5_000;
@@ -81,7 +86,15 @@ const DM_TYPING_RATE_MS = 2_000;
 
 /** §31.18 — bucket por `remotePublicKey`, na coluna que se aplica. */
 const BUCKET_DESCONHECIDO = { perPeerMax: 10, perPeerWindowMs: 60_000, perSubnetMax: 30, perSubnetWindowMs: 60_000 };
-const BUCKET_ACEITO = { perPeerMax: 40, perPeerWindowMs: 10_000, perSubnetMax: 0, perSubnetWindowMs: 0 };
+// A coluna do par aceito não tem teto por /24 ("—" em §31.18): `Infinity`, e não `0`. Com
+// `0`, o primeiro quadro de um par com endereço conhecido estourava o teto (`0 >= 0`), e só
+// não estourava porque o transporte nunca entregava endereço (emenda de 2026-12-07).
+const BUCKET_ACEITO = {
+  perPeerMax: 40,
+  perPeerWindowMs: 10_000,
+  perSubnetMax: Number.POSITIVE_INFINITY,
+  perSubnetWindowMs: 0,
+};
 
 function b64(b: Uint8Array): string {
   return Buffer.from(b).toString('base64');
@@ -178,6 +191,8 @@ export type DmTransport = {
   typingDoPar(conversationId: string): boolean;
   /** Canais `p2p-dm/1` vivos — para métrica e teste. */
   channelCount(): number;
+  /** Conexões que o transporte ainda acompanha — para métrica e teste. Só as vivas. */
+  connectionCount(): number;
   stop(): Promise<void>;
 };
 
@@ -240,8 +255,11 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
   const muxes = new Map<object, unknown>();
   /** `conversationId` → canal vivo. Um por conversa: há um par só do outro lado. */
   const canais = new Map<string, Canal>();
-  /** §31.13 — `attachTo` não é idempotente: uma replicação por `(mux, core)`. */
-  const replicando = new WeakMap<object, Set<string>>();
+  /**
+   * §31.13 — `attachTo` não é idempotente: uma replicação por `(mux, core)`. Guarda o core, e
+   * não só a chave, porque é daqui que `fecharCanal` o tira do mux (emenda de 2026-12-07).
+   */
+  const replicando = new WeakMap<object, Map<string, CoreHandle>>();
   const vivas = new Set<SwarmConnection>();
   /** §31.18 — um limitador por coluna da tabela. */
   const limiteDesconhecido = new PreMemberRateLimiter(BUCKET_DESCONHECIDO);
@@ -342,6 +360,22 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     canais.delete(conversationId);
     canal.client.detach();
     canal.transport.close();
+    // §31.8(4) (emenda de 2026-12-07) — os cores saem do mux junto com o canal. Quem fecha
+    // daqui é o bloqueio, o esquecer e o par que deixou de ser autorizado, e nos três a
+    // replicação tem de parar: com a conexão de pé (uma comunidade em comum basta), o que o
+    // bloqueado escrevesse continuava entrando no disco de quem bloqueou, e o esquecido
+    // voltava a baixar o que a pessoa mandou apagar. A marca de "já ligado" sai junto, para
+    // a autorização que volta (desbloquear, recontato) religar. Stream morto não tem mux a
+    // desfazer: `muxes` já o soltou, e criar um mux para ele seria a sobra que §97 nomeia.
+    // A marca é da conexão, não do canal: o canal reaberto na mesma conexão encontra os cores
+    // já ligados e não os liga de novo. Uma conexão é um par, e um par é uma conversa (§31.2
+    // regra 3) — tudo o que está marcado neste stream é desta conversa.
+    const muxDoCanal = muxes.get(canal.stream);
+    const ligados = replicando.get(canal.stream);
+    for (const core of ligados?.values() ?? []) {
+      if (muxDoCanal !== undefined) core.unreplicate?.(muxDoCanal);
+    }
+    ligados?.clear();
   };
 
   // ── §31.8(3) — a prova de posse, viva ──────────────────────────────────────────────
@@ -512,7 +546,7 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     if (row === null) return;
 
     const stream = canal.stream;
-    const jaLigado = replicando.get(stream) ?? new Set<string>();
+    const jaLigado = replicando.get(stream) ?? new Map<string, CoreHandle>();
     replicando.set(stream, jaLigado);
 
     const meu = deps.dm.coreDe(conversationId);
@@ -523,7 +557,7 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       const chave = core.key.toString('hex');
       if (jaLigado.has(chave)) return;
       core.replicate?.(mux(stream));
-      jaLigado.add(chave);
+      jaLigado.set(chave, core);
       baixar();
     };
 
@@ -651,7 +685,6 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
         // e o estado da conversa já é o do canal novo.
         const atual = canais.get(conversationId);
         if (atual !== undefined && atual !== canalCriado) return;
-        const fechadoPeloOutroLado = atual === canalCriado;
         canais.delete(conversationId);
         typingDoPar.delete(conversationId);
         // §31.15 — a chamada do par morre com o cabo. `dm.callState{on:false}` sai porque a
@@ -660,14 +693,12 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
         if (chamadaDoPar.delete(conversationId)) {
           avisarChamada(conversationId, conn.remotePublicKeyHex, false);
         }
-        // O canal fechou e a conexão não: o outro lado o fechou de propósito (esquecer,
-        // bloquear, desbloquear). Os dois lados só se reencontram se os dois reabrirem — o
-        // `p2p-dm/1` é aberto pelos dois, sem quem aceite —, e sem esta reavaliação quem não
-        // fechou ficava sem canal até a conexão cair. Quem fechou por bloqueio não reabre
-        // (`avaliar` recusa `blocked`), e o canal deste lado fica esperando, que é o que
-        // qualquer reconexão com um bloqueador já produz.
-        const stream = conn.stream as unknown as { destroyed?: boolean };
-        if (fechadoPeloOutroLado && !parado && stream.destroyed !== true) setImmediate(() => avaliar(conn));
+        // **Fechado não se reabre daqui (emenda de 2026-12-07).** Quem fechou de propósito
+        // (esquecer, bloquear) é quem decide se o canal volta: ao reabrir, a conexão deste
+        // lado o atende pelo `pair` de `atender`. Reabrir a cada fechamento remoto era um
+        // laço contra quem bloqueou — o `protomux` dele recusa na hora o canal que ninguém
+        // registrou, a recusa chega aqui como fechamento remoto, e o canal reabria na
+        // velocidade da rede, com um `dm.sync{unauthorized}` por volta (25 mil em 2 s no rig).
       },
     });
     if (transport === null) return;
@@ -842,8 +873,33 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
   // Pela fachada, e não por `swarm.backend`: a conversa direta pode ser montada junto com a
   // identidade (§31, emenda de 2026-09-03), e nessa ordem o backend de rede ainda não foi
   // anexado. Ler o backend uma vez deixaria este transporte surdo para sempre.
+  /**
+   * §31.8 — o lado que atende. O `p2p-dm/1` é aberto pelos dois, mas um dos lados pode chegar
+   * sem canal: fechou-o ao esquecer, ou o par acabou de desbloquear. Quando o par abre e aqui
+   * não há canal, `avaliar` decide — cria o canal, que o `protomux` casa com o pedido, ou
+   * recusa calado (`blocked`), que é o silêncio de §31.9 regra 2.
+   */
+  const atender = (conn: SwarmConnection): void => {
+    const conversationId = idDoPar(conn.remotePublicKeyHex);
+    if (conversationId === null) return;
+    protomuxAoAbrirem(
+      mux(conn.stream as unknown as object) as never,
+      { protocol: 'dm', id: Buffer.from(conversationId, 'hex') },
+      () => avaliar(conn),
+    );
+  };
+
   const off = deps.swarm.onConexao((conn) => {
     vivas.add(conn);
+    // A conexão que morreu sai dos dois mapas: sem isto, cada reconexão deixava o stream
+    // morto (e o mux dele) preso aqui até o processo acabar, e todo `refresh` reavaliava
+    // conexões que não existem mais.
+    const stream = conn.stream as unknown as object;
+    conn.stream.once('close', () => {
+      vivas.delete(conn);
+      muxes.delete(stream);
+    });
+    atender(conn);
     avaliar(conn);
   });
 
@@ -871,6 +927,9 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     },
     channelCount(): number {
       return canais.size;
+    },
+    connectionCount(): number {
+      return vivas.size;
     },
     async stop(): Promise<void> {
       parado = true;

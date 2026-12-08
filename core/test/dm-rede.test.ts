@@ -538,6 +538,133 @@ describe('§31.8 — as quatro camadas, cada uma com o seu contrafactual', () =>
   });
 });
 
+describe('§31.8 (emenda de 2026-12-07) — o canal fechado do outro lado não volta em laço', () => {
+  it('quem foi bloqueado não reabre o canal contra quem bloqueou, e o desbloqueio o devolve na conexão viva', async () => {
+    const a = noDeRede('alice-laco');
+    const b = noDeRede('bob-laco');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    conectar(a, b);
+    await ate(() => b.dm.conversa(id) !== null, 'o pedido não chegou');
+    await b.dm.aceitar(id);
+    b.transporte?.refresh();
+    // O aceite fecha e reabre o canal do lado de Bob; Alice atende o pedido de abertura na
+    // MESMA conexão, sem reabrir por conta própria.
+    await ate(
+      () => a.dm.conversa(id)?.peer_core_key != null && a.transporte?.channelCount() === 1 && b.transporte?.channelCount() === 1,
+      'o canal não firmou depois do aceite',
+    );
+
+    // Alice bloqueia. A conexão continua de pé — no produto, uma comunidade em comum basta.
+    const antes = b.eventos.length;
+    a.dm.bloquear(id);
+    a.transporte?.refresh();
+    await new Promise((r) => setTimeout(r, 1_000));
+    const recusas = b.eventos
+      .slice(antes)
+      .filter((e) => e.topic === 'dm.sync' && e.data['state'] === 'unauthorized').length;
+    // Contrafactual: com a reabertura a cada fechamento remoto, eram milhares por segundo —
+    // um laço na velocidade da rede, os dois núcleos girando enquanto a conexão vivesse.
+    assert.ok(recusas <= 1, `o lado bloqueado reabriu o canal ${recusas} vezes em 1 s`);
+    assert.equal(b.transporte?.channelCount(), 0);
+    assert.equal(a.transporte?.channelCount(), 0);
+
+    // Desbloquear: quem bloqueou reabre, e o outro lado atende — sem conexão nova.
+    await a.dm.desbloquear(id);
+    a.transporte?.refresh();
+    await ate(
+      () => a.transporte?.channelCount() === 1 && b.transporte?.channelCount() === 1,
+      'o canal não voltou depois do desbloqueio',
+    );
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+
+  it('o bloqueio tira os dois cores da conversa do mux da conexão viva, e o desbloqueio os religa', async () => {
+    const a = noDeRede('alice-desliga');
+    const b = noDeRede('bob-desliga');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    conectar(a, b);
+    await ate(() => b.dm.conversa(id) !== null, 'o pedido não chegou');
+    await b.dm.aceitar(id);
+    b.transporte?.refresh();
+    await ate(() => a.dm.coreDoPar(id) !== null, 'Alice não abriu o core de Bob');
+    const meu = a.dm.coreDe(id) as CoreDeRede;
+    const dele = a.dm.coreDoPar(id) as CoreDeRede;
+    await ate(() => meu.replicacoes.length === 1 && dele.replicacoes.length === 1, 'os cores não entraram no mux');
+    const muxDaConexao = meu.replicacoes[0];
+    // O canal vivo aqui é o segundo desta conexão — o aceite de Bob fechou e reabriu o dele —,
+    // e o core de Alice entrou no mux pelo primeiro. Por isso a marca do que está ligado é da
+    // conexão, não do canal: uma lista por canal deixaria o core de Alice de fora do desligamento.
+
+    a.dm.bloquear(id);
+    a.transporte?.refresh();
+    // Contrafactual: o canal RPC fechava e os cores ficavam no mux — a replicação é outro canal
+    // `protomux` —, e o que Bob escrevesse depois do bloqueio continuava chegando ao disco de
+    // Alice enquanto a conexão vivesse.
+    assert.deepEqual(meu.desligamentos, [muxDaConexao]);
+    assert.deepEqual(dele.desligamentos, [muxDaConexao]);
+
+    // Desbloquear religa na mesma conexão: a marca de "já ligado" saiu junto com os cores.
+    await a.dm.desbloquear(id);
+    a.transporte?.refresh();
+    await ate(() => meu.replicacoes.length === 2 && dele.replicacoes.length === 2, 'o desbloqueio não religou os cores');
+    assert.equal(meu.replicacoes[1], muxDaConexao);
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+
+  it('esquecer tira do mux os cores que o canal antigo ligou (§31.19)', async () => {
+    const a = noDeRede('alice-esquece-mux');
+    const b = noDeRede('bob-esquece-mux');
+    const id = idEntre(a, b);
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    conectar(a, b);
+    await ate(() => b.dm.conversa(id) !== null, 'o pedido não chegou');
+    await b.dm.aceitar(id);
+    b.transporte?.refresh();
+    await ate(() => a.dm.coreDoPar(id) !== null, 'Alice não abriu o core de Bob');
+    const meu = a.dm.coreDe(id) as CoreDeRede;
+    const dele = a.dm.coreDoPar(id) as CoreDeRede;
+    await ate(() => meu.replicacoes.length === 1 && dele.replicacoes.length === 1, 'os cores não entraram no mux');
+
+    // Depois de esquecer a conversa some do runtime: os cores só são alcançáveis pelo canal
+    // que os ligou. Contrafactual: o canal fechava e a replicação pedida antes seguia trazendo
+    // blocos de uma conversa que a pessoa mandou apagar desta máquina.
+    await a.dm.esquecer(id);
+    a.transporte?.refresh();
+    assert.deepEqual(meu.desligamentos, [meu.replicacoes[0]]);
+    assert.deepEqual(dele.desligamentos, [dele.replicacoes[0]]);
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+
+  it('a conexão que cai sai das contas do transporte — os dois lados, sem sobra', async () => {
+    const a = noDeRede('alice-vivas');
+    const b = noDeRede('bob-vivas');
+    await a.dm.abrir(b.identity.publicKey);
+    subirTransporte(a);
+    subirTransporte(b);
+    for (let i = 0; i < 5; i++) {
+      const derrubar = conectar(a, b);
+      await ate(() => a.transporte?.connectionCount() === 1 && b.transporte?.connectionCount() === 1, `conexão ${i + 1} não contou`);
+      derrubar();
+      // Contrafactual: o conjunto de conexões vivas só crescia, e cada stream morto ficava
+      // preso a ele (e ao mux) até o processo acabar.
+      await ate(() => a.transporte?.connectionCount() === 0 && b.transporte?.connectionCount() === 0, `conexão ${i + 1} ficou nas contas`);
+    }
+    await a.transporte?.stop();
+    await b.transporte?.stop();
+  });
+});
+
 // ─── §31.18 — os tetos ─────────────────────────────────────────────────────────────────
 
 /**

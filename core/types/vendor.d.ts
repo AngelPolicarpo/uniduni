@@ -216,6 +216,12 @@ declare module 'hyperswarm' {
      * 2026-12-06 sobre a DHT local: MTU informado de 1200 bytes.
      */
     trySend?(buffer: Uint8Array): void;
+    /**
+     * O stream UDX debaixo do Noise. `remoteHost` é o endereço de onde o par fala — o dado
+     * que §12.6 lê para a metade por /24 do rate limit. O `PeerInfo` do hyperswarm 4 não o
+     * traz (medido em 2026-12-07: `info.peer` não existe), e é daqui que ele sai.
+     */
+    readonly rawStream?: { readonly remoteHost?: string | null } | null;
     on(event: 'message', listener: (buffer: Buffer) => void): SwarmStream;
     off(event: 'message', listener: (buffer: Buffer) => void): SwarmStream;
     destroy(err?: Error): void;

@@ -38,6 +38,9 @@ function servico(): AdmissionService {
     config: DEFAULT_CONFIG,
     onTransport: () => () => undefined,
     whenTransport: async () => null,
+    // Nenhuma comunidade aberta: a prévia não se decide localmente (emenda de 2026-12-07).
+    communities: () => [],
+    get: () => undefined,
   } as unknown as CoreRuntime;
   return new AdmissionService({
     runtime,

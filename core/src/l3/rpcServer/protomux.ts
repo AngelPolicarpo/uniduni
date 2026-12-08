@@ -142,6 +142,24 @@ export function protomuxChannelAcceptor(
   return () => mux.unpair(pairOpts);
 }
 
+/**
+ * O lado que **responde** num canal simétrico (`p2p-dm/1`, §31.8). Quando o par abre
+ * `(protocol, id)` e este lado ainda não tem canal, `quandoAbrirem` decide: criar o canal com
+ * `protomuxChannelTransport` — o `protomux` o casa com o pedido pendente — ou não fazer nada,
+ * e aí o `protomux` recusa o pedido. Sem este registro, um canal fechado só voltava se os DOIS
+ * lados reabrissem, e reabrir a cada recusa era um laço na velocidade da rede contra quem
+ * bloqueou (emenda de 2026-12-07). Devolve o desregistro.
+ */
+export function protomuxAoAbrirem(
+  mux: Protomux,
+  opts: { readonly protocol: RpcProtocolName; readonly id: Buffer },
+  quandoAbrirem: () => void,
+): () => void {
+  const pairOpts = { protocol: RPC_PROTOCOL_ID[opts.protocol], id: opts.id };
+  mux.pair(pairOpts, () => quandoAbrirem());
+  return () => mux.unpair(pairOpts);
+}
+
 /** `Protomux` do stream, criando-o na primeira vez. Uma conexão, um mux (§16.1). */
 export function muxOf(stream: unknown): Protomux {
   return Protomux.from(stream);

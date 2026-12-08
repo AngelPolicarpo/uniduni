@@ -317,14 +317,31 @@ export class ChallengeStore {
 
 export type RateLimitResult = { readonly allowed: true } | { readonly allowed: false; readonly retryAfterMs: number };
 
+/**
+ * §12.6 — o prefixo /24 do endereço observado, que é a metade "por rede" do rate limit.
+ * IPv4 mapeado em IPv6 (`::ffff:a.b.c.d`) conta como o IPv4 que é; fora de IPv4 vale o
+ * endereço inteiro. `undefined` quando o transporte não entregou endereço.
+ */
+export function prefixoDeRede(address: string | undefined): string | undefined {
+  if (address === undefined || address.length === 0) return undefined;
+  const ip = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address;
+  const partes = ip.split('.');
+  return partes.length === 4 ? partes.slice(0, 3).join('.') : ip;
+}
+
+/** A cada quantas consultas o limitador esquece as chaves paradas (B17: acumulador sem poda). */
+const VARREDURA_A_CADA = 256;
+
 export class PreMemberRateLimiter {
   // por remotePublicKey e por /24
   readonly #perPeer = new Map<string, number[]>();
   readonly #perSubnet = new Map<string, number[]>();
   readonly #peerLimit: number;
   readonly #peerWindowMs: number;
+  /** `Infinity` = sem teto por rede — a coluna do par aceito de §31.18 ("—"). */
   readonly #subnetLimit: number;
   readonly #subnetWindowMs: number;
+  #consultas = 0;
 
   constructor(opts: { perPeerMax?: number; perPeerWindowMs?: number; perSubnetMax?: number; perSubnetWindowMs?: number } = {}) {
     this.#peerLimit = opts.perPeerMax ?? 10; // 10 req /60s por peer (§12.6)
@@ -349,14 +366,17 @@ export class PreMemberRateLimiter {
    */
   check(peerKeyHex: string, address: string | undefined, now = Date.now()): RateLimitResult {
     const nowMs = now;
+    this.#varrerDeVezEmQuando(nowMs);
     // peer
     const peerArr = this.prune(nowMs, this.#perPeer.get(peerKeyHex) ?? [], this.#peerWindowMs);
     if (peerArr.length >= this.#peerLimit) {
       const retryAfterMs = peerArr[0] !== undefined ? this.#peerWindowMs - (nowMs - peerArr[0]) : 1000;
       return { allowed: false, retryAfterMs: Math.max(0, retryAfterMs) };
     }
-    // subnet /24
-    const subnet = address === undefined ? undefined : address.split('.').slice(0, 3).join('.');
+    // subnet /24 — só quando a coluna tem teto por rede. Sem esta guarda, o par aceito de
+    // §31.18 (que não tem) recusaria todo quadro no instante em que o transporte passasse a
+    // entregar o endereço: `0 >= 0` (emenda de 2026-12-07).
+    const subnet = Number.isFinite(this.#subnetLimit) ? prefixoDeRede(address) : undefined;
     const subArr =
       subnet === undefined ? undefined : this.prune(nowMs, this.#perSubnet.get(subnet) ?? [], this.#subnetWindowMs);
     if (subArr !== undefined && subArr.length >= this.#subnetLimit) {
@@ -370,6 +390,28 @@ export class PreMemberRateLimiter {
       this.#perSubnet.set(subnet, subArr);
     }
     return { allowed: true };
+  }
+
+  /** Chaves rastreadas agora — para métrica e teste. */
+  get tamanho(): { readonly pares: number; readonly redes: number } {
+    return { pares: this.#perPeer.size, redes: this.#perSubnet.size };
+  }
+
+  /**
+   * Cada par e cada /24 que já falou deixava uma entrada para sempre: a janela só era podada
+   * quando a MESMA chave voltava. Um host de vida longa, ou um par que gira identidades
+   * (L-8), crescia sem teto. De tempos em tempos sai o que já não tem nada dentro da janela.
+   */
+  #varrerDeVezEmQuando(now: number): void {
+    if (++this.#consultas % VARREDURA_A_CADA !== 0) return;
+    for (const [k, arr] of this.#perPeer) {
+      const ultimo = arr[arr.length - 1];
+      if (ultimo === undefined || ultimo < now - this.#peerWindowMs) this.#perPeer.delete(k);
+    }
+    for (const [k, arr] of this.#perSubnet) {
+      const ultimo = arr[arr.length - 1];
+      if (ultimo === undefined || ultimo < now - this.#subnetWindowMs) this.#perSubnet.delete(k);
+    }
   }
 
   reset(): void {
@@ -424,8 +466,6 @@ export class InviteManager {
   readonly #clock: { now(): number };
   readonly #challenges: ChallengeStore;
   readonly #rateLimiter: PreMemberRateLimiter;
-  #preMemberConnections = 0;
-  readonly #preMemberBudget: number;
 
   constructor(opts: {
     readonly communityId: string;
@@ -435,7 +475,6 @@ export class InviteManager {
     readonly getDecisionState: () => DecisionState;
     readonly hostPublicKey: Buffer;
     readonly clock?: { now(): number };
-    readonly preMemberBudget?: number;
   }) {
     this.#communityId = opts.communityId;
     this.#swarm = opts.swarm;
@@ -446,19 +485,6 @@ export class InviteManager {
     this.#clock = opts.clock ?? { now: () => Date.now() };
     this.#challenges = new ChallengeStore(this.#hostPublicKey);
     this.#rateLimiter = new PreMemberRateLimiter();
-    this.#preMemberBudget = opts.preMemberBudget ?? 8;
-  }
-
-  get preMemberConnections(): number {
-    return this.#preMemberConnections;
-  }
-
-  incrementPreMemberConnections(): void {
-    this.#preMemberConnections++;
-  }
-
-  decrementPreMemberConnections(): void {
-    if (this.#preMemberConnections > 0) this.#preMemberConnections--;
   }
 
   get challengeStore(): ChallengeStore {
@@ -524,10 +550,10 @@ export class InviteManager {
   // ── Host: preview — valida liveProof + avalia 6 desfechos (§12.3) ─────────
 
   preview(req: AdmissionPreviewRequest): AdmissionPreviewResponse {
-    // Budget pré-membro §12.6
-    if (this.#preMemberConnections >= this.#preMemberBudget) {
-      return { status: 'rate-limited', retryAfterMs: 1000 };
-    }
+    // O orçamento de conexões pré-membro de §12.6 NÃO mora aqui (emenda de 2026-12-07). Ele é
+    // por tópico de convite e recusa o canal na composição (`admission.ts`); a cópia que havia
+    // aqui contava por comunidade, ignorava `P2P_PREMEMBER_CONN_BUDGET` e já incluía o próprio
+    // candidato na conta — o 8º de 8 recebia `rate-limited`, um desfecho que a tela não tinha.
     // Rate limit por peer/subnet
     if (req.peerKeyHex !== undefined) {
       const r = this.#rateLimiter.check(req.peerKeyHex, req.peerAddress, this.#clock.now());
@@ -595,6 +621,22 @@ export class InviteManager {
     if (!liveOk) return { ok: false, code: 'E_INVITE_INVALID' };
 
     if (this.#hostAdmission === null) return { ok: false, code: 'E_HOST_UNAVAILABLE' };
+    // §12.4 (emenda de 2026-12-07) — o resgate de quem JÁ entrou por este convite e continua
+    // membro ativo responde de novo, sem op nova. O `member.join` foi aplicado e a resposta se
+    // perdeu (canal caído, prazo de 30 s): o candidato ficava membro no log e sem a comunidade
+    // na máquina, e o segundo resgate esbarrava em R-9 — o par `(convite, autor)` já usado é
+    // `E_INVITE_INVALID`. A prova viva acima já mostrou que quem pede tem o segredo do convite,
+    // e o Noise, que é a chave do membro; devolver a ele o que ele já recebeu não abre nada.
+    const ds = this.#getState();
+    const candidatoHex = req.candidatePublicKey.toString('hex');
+    if (
+      ds.joinedByInvite.has(`${req.invitePublicKey.toString('hex')}:${candidatoHex}`) &&
+      ds.members.get(candidatoHex)?.state === 'active' &&
+      ds.community.endedAt === undefined
+    ) {
+      return { ok: true, seq: ds.interpretedSeq };
+    }
+
     const res = await this.#hostAdmission.submit(req.envelope);
     if (!res.ok) return { ok: false, code: res.code };
     return { ok: true, seq: res.seq };

@@ -52,16 +52,61 @@ export type HyperswarmBackendOptions = {
   };
 }
 
-/** Endereço do par no recorte que o `info` do hyperswarm entrega, em qualquer variante. */
-function enderecoDoPar(info: { peer?: { address?: unknown } | null }): string | undefined {
+/**
+ * O endereço de onde o par fala, para a metade por /24 do rate limit (§12.6, §31.18) e para a
+ * perna de transporte da ponte do TURN (§17.3, B27).
+ *
+ * **Vem do stream UDX, não do `PeerInfo` (emenda de 2026-12-07).** Esta função lia
+ * `info.peer.address`, que o hyperswarm 4 não tem: o campo nunca foi preenchido em produção,
+ * os dois tetos por rede nunca valeram, e a suíte não via porque o cabo de teste entrega o
+ * endereço à mão. O `rawStream` é o stream UDX conectado ao par, e `remoteHost` é o IP dele.
+ */
+export function enderecoDoPar(
+  stream: { readonly rawStream?: { readonly remoteHost?: string | null } | null },
+  info: { peer?: { address?: unknown } | null },
+): string | undefined {
+  const host = stream.rawStream?.remoteHost;
+  // IPv4 mapeado em IPv6 (`::ffff:a.b.c.d`) vira o IPv4: é ele que o roster do TURN compara
+  // com o `XOR-PEER-ADDRESS` (RFC 5766 §9), e é por ele que se conta a /24.
+  if (typeof host === 'string' && host.length > 0) return host.toLowerCase().startsWith('::ffff:') && host.includes('.') ? host.slice(7) : host;
   const addr = info.peer?.address;
   if (addr === undefined || addr === null) return undefined;
   if (typeof addr === 'string') return addr;
   if (typeof addr === 'object' && 'host' in (addr as Record<string, unknown>)) {
-    const host = (addr as { host?: unknown }).host;
-    return typeof host === 'string' ? host : undefined;
+    const h = (addr as { host?: unknown }).host;
+    return typeof h === 'string' ? h : undefined;
   }
   return undefined;
+}
+
+/**
+ * **O IP local recusado num travamento volta a ser testado (emenda de 2026-12-08).** O
+ * `hyperdht` só anuncia um IP local a quem disca depois de testá-lo — 1 byte de uma socket
+ * para ela mesma, com 500 ms de espera — e guarda a resposta para a vida do nó, sem limpar nem
+ * na troca de rede. Um event loop parado mais de 500 ms nesse intervalo (o boot do núcleo, com
+ * SQLite e `fold`, logo depois de o nó começar a escutar) faz o timer vencer antes da leitura:
+ * todo IP local fica recusado pela sessão inteira, o nó se anuncia só pelo endereço que a DHT
+ * viu, e quem disca da mesma rede vê a conexão "abrir" e morrer em ~13 s, em toda tentativa.
+ *
+ * A cada `REVALIDAR_IP_LOCAL_MS`, as recusas saem do cache e o handshake seguinte testa de
+ * novo, com o loop calmo. As aceitações ficam. Uma interface que de fato não recebe custa até
+ * 500 ms a um handshake por ciclo, que é o preço que o próprio `hyperdht` já cobra no primeiro.
+ * O cache é interno do `hyperdht` (`_validatedLocalAddresses`), lido como `mediaSocket()` lê a
+ * socket: sem ele, nada a fazer, e nada quebra.
+ */
+export const REVALIDAR_IP_LOCAL_MS = 10_000;
+
+export function esquecerIpsLocaisRecusados(cache: unknown): void {
+  if (!(cache instanceof Map)) return;
+  const validados = cache as Map<string, unknown>;
+  for (const [host, valido] of validados) {
+    const esquecer = (): void => {
+      if (validados.get(host) === valido) validados.delete(host);
+    };
+    void Promise.resolve(valido).then((ok) => {
+      if (ok !== true) esquecer();
+    }, esquecer);
+  }
 }
 
 /** Backend de produto: `Hyperswarm` sobre o `hyperdht`. */
@@ -92,6 +137,7 @@ export class HyperswarmBackend implements SwarmBackendPort {
    */
   readonly #streamsDeRecusa = new Set<object>();
   readonly #refusalBudget: number;
+  readonly #revalidacao: ReturnType<typeof setInterval>;
 
   constructor(opts: HyperswarmBackendOptions = {}) {
     const firewall = opts.firewall;
@@ -99,7 +145,13 @@ export class HyperswarmBackend implements SwarmBackendPort {
     this.#swarm = new Hyperswarm({
       ...(opts.bootstrap !== undefined ? { bootstrap: [...opts.bootstrap] } : {}),
       ...(opts.keyPair !== undefined ? { keyPair: opts.keyPair } : {}),
-      ...(opts.maxPeers !== undefined ? { maxPeers: opts.maxPeers } : {}),
+      // **Sem teto escondido (emenda de 2026-12-07).** Sem `maxPeers`, o hyperswarm aplica o
+      // dele — 64 conexões —, dividido por um fator que cresce com os pares de `joinPeer`
+      // (1, 2, 3 e 4 a partir de quatro conversas diretas). Com quatro conversas, o nó parava
+      // de abrir conexão por tópico ao chegar a 16 vivas: o host de uma comunidade que
+      // reiniciava não era mais alcançado, e nada dizia por quê. O teto de §14.2 é política
+      // de capacidade bloqueada por medida (B46); até ela, nenhum vale.
+      maxPeers: opts.maxPeers ?? Number.POSITIVE_INFINITY,
       ...(firewall !== undefined
         ? {
             // §14.4: aplicado ANTES de qualquer trabalho criptográfico ou de decode.
@@ -117,6 +169,10 @@ export class HyperswarmBackend implements SwarmBackendPort {
         : {}),
     });
 
+    const dht = (this.#swarm as unknown as { dht?: { _validatedLocalAddresses?: unknown } }).dht;
+    this.#revalidacao = setInterval(() => esquecerIpsLocaisRecusados(dht?._validatedLocalAddresses), REVALIDAR_IP_LOCAL_MS);
+    this.#revalidacao.unref?.();
+
     this.#swarm.on('connection', (stream, info) => {
       this.#live.add(stream);
       // `info.topics` são as discovery keys que trouxeram este par; o cruzamento com o que
@@ -129,7 +185,7 @@ export class HyperswarmBackend implements SwarmBackendPort {
       // segundo convite do mesmo host (§12.3) nunca chegar ao canal de admissão.
       const topicsHex = (): readonly string[] =>
         info.topics.map((t) => t.toString('hex')).filter((hex) => this.#topics.has(hex));
-      const endereco = enderecoDoPar(info as { peer?: { address?: unknown } | null });
+      const endereco = enderecoDoPar(stream, info as { peer?: { address?: unknown } | null });
       const conn: SwarmConnection = {
         remotePublicKeyHex: stream.remotePublicKey.toString('hex'),
         stream,
@@ -241,7 +297,7 @@ export class HyperswarmBackend implements SwarmBackendPort {
     if (sockets.length === 0) return null;
 
     // Responder pela MESMA socket que recebeu é o que preserva o mapeamento NAT: sair por
-    // outra порта faria o pacote chegar de um endereço que o cliente não está esperando.
+    // outra porta faria o pacote chegar de um endereço que o cliente não está esperando.
     let atual: UdxSocketLike = sockets[0]!;
 
     return {
@@ -338,6 +394,7 @@ export class HyperswarmBackend implements SwarmBackendPort {
   }
 
   async destroy(): Promise<void> {
+    clearInterval(this.#revalidacao);
     this.#sessions.clear();
     this.#topics.clear();
     this.#listeners.clear();

@@ -390,6 +390,54 @@ describe('TURN Allocate com credencial de curta duração (§17.3)', () => {
     assert.equal((await refresh())?.errorCode, 401);
   });
 
+  it('nonce vencido é 438 Stale Nonce com REALM e NONCE novos, e o pedido repetido com eles passa (emenda de 2026-12-07)', async () => {
+    // A chamada longa: o `TurnPort` renova a alocação a cada poucos minutos com o nonce que
+    // recebeu no começo. Na virada da hora o nonce vence. RFC 5389 §10.2.2 manda 438, e é só
+    // no 438 que o Chromium troca o nonce e repete; o 401 que saía aqui, num `Refresh`, punha
+    // a porta em só-recepção e podava as conexões dela — a chamada relayada caía de hora em hora.
+    const f = fixture();
+    await allocate(f);
+    assert.equal(decode(f.socket.sents.at(-1)!.data)?.type, 0x0103);
+    const doComeco = currentNonce(f);
+    const refresh = (nonce: string): void => {
+      f.server.handleDatagram(authedRequest(f, TURN_REFRESH, [{ type: ATTR_LIFETIME, value: u32(600) }], { nonce }), CLIENT);
+    };
+
+    let resposta: ReturnType<typeof decode> = null;
+    for (let minuto = 0; minuto < 70; minuto += 8) {
+      f.clock.advance(8 * 60_000);
+      refresh(doComeco);
+      await drain();
+      resposta = decode(f.socket.sents.at(-1)!.data);
+      if (resposta?.type !== 0x0104) break;
+    }
+    assert.equal(resposta?.errorCode, 438, `o nonce vencido respondeu ${resposta?.errorCode ?? resposta?.type}`);
+    assert.equal(resposta?.realm, REALM, '438 sem REALM: o `UpdateNonce` do Chromium desiste');
+    assert.ok(resposta?.nonce !== undefined && resposta.nonce !== doComeco, '438 sem NONCE novo');
+
+    refresh(resposta!.nonce!);
+    await drain();
+    assert.equal(decode(f.socket.sents.at(-1)!.data)?.type, 0x0104, 'o Refresh repetido com o nonce novo não passou');
+
+    // O mesmo vale para `CreatePermission`, onde o 401 podava o par.
+    f.server.handleDatagram(
+      authedRequest(f, TURN_CREATE_PERMISSION, [{ type: ATTR_XOR_PEER, value: xorPeerValue(PEER_ADDR) }], { nonce: doComeco }),
+      CLIENT,
+    );
+    await drain();
+    assert.equal(decode(f.socket.sents.at(-1)!.data)?.errorCode, 438);
+  });
+
+  it('senha errada com nonce válido continua 401 sem nonce novo — o 438 é só para o nonce', async () => {
+    const f = fixture();
+    await allocate(f);
+    f.server.handleDatagram(authedRequest(f, TURN_REFRESH, [{ type: ATTR_LIFETIME, value: u32(600) }], { password: 'senha-errada' }), CLIENT);
+    await drain();
+    const r = decode(f.socket.sents.at(-1)!.data);
+    assert.equal(r?.errorCode, 401);
+    assert.equal(r?.nonce, undefined);
+  });
+
   it('credencial vencida não abre alocação NOVA, nem no mesmo membro em sessão', async () => {
     const f = fixture();
     await allocate(f);

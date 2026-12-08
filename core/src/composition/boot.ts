@@ -1940,7 +1940,6 @@ export class CoreRuntime {
         getDecisionState: () => projector.ds,
         hostPublicKey: identidade?.publicKey ?? Buffer.alloc(32),
         clock: { now },
-        preMemberBudget: deps.swarm.budget.preMemberBudget,
       });
       // §17.5/§17.6 — a saúde da tela. O monitor já existia e era testado, mas ninguém o
       // instanciava: `share.health` estava na tabela de §15.5 e na de §16.3 e **nenhuma
@@ -3095,6 +3094,9 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         // esta ponta, `query.dmMessage` devolvia meio `AttachmentDto` e o cartão da
         // conversa não sabia que o arquivo já estava no disco.
         cache: (blobsCoreKey, blobIdHex) => blobs.cache.get(blobsCoreKey, blobIdHex),
+        // §31.14 → §31.8(4) (emenda de 2026-12-07) — bloquear tira os anexos da conversa do
+        // mux do par na hora; desbloquear os devolve.
+        reavaliar: (conversationId) => blobs.reavaliar(conversationId),
       },
     });
     runtime.dm = dmRuntime;

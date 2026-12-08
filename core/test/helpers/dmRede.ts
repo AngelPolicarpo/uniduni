@@ -91,6 +91,13 @@ export class CoreDeRede implements WritableCoreHandle {
     this.replicacoes.push(mux);
   }
 
+  /** Cada mux de que o core saiu (§31.8(4), emenda de 2026-12-07), na ordem. */
+  readonly desligamentos: unknown[] = [];
+
+  unreplicate(mux: unknown): void {
+    this.desligamentos.push(mux);
+  }
+
   readonly #aoConflito = new Set<(ev: { readonly length: number }) => void>();
 
   onConflict(l: (ev: { readonly length: number }) => void): () => void {

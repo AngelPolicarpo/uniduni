@@ -3111,6 +3111,27 @@ tópico e captura a prova não consegue reusá-la para si nem contra outro host.
 fechamento de conexão a cada prova errada. O firewall de banidos vale para o canal de
 **replicação** (§14.3), não para o de admissão.
 
+**Emenda de 2026-12-07 — o que o candidato já sabe, ele decide sem rede; e a prévia não tem
+desfecho fora da união.**
+
+1. **Prévia local.** O convite de uma comunidade aberta nesta instalação está no log dela
+   (`invite.create`), e o host responderia pelo mesmo `DecisionState`. Quando o `invitePk` do
+   código está no `DS` de uma comunidade aberta aqui, o candidato decide sozinho, na ordem do
+   passo 5: encerrada → `ended`; banido → `banned`; membro ativo → `already-member`. Fora
+   desses três (saiu da comunidade, por exemplo), quem decide é o host, como sempre. É o caso
+   mais comum de convite colado de novo — o que a própria pessoa já usou —, e a resposta não
+   depende do host: o convite esgotado sai do anúncio dele (§22.2 `invite.topicSweep`), e o
+   host pode estar fora do ar. Nos dois casos eram três rodadas de procura (24 s) até um
+   `unreachable` falso.
+2. **Orçamento cheio não é desfecho.** A união é a do passo 5 mais o passo 6; não existe
+   `status: 'rate-limited'`. Orçamento cheio é a recusa `E_RATE_LIMITED` com `retryAfterMs`
+   (§12.6, emenda de 2026-12-07). O host de antes desta emenda respondia com a prévia
+   `{ status: 'rate-limited' }`, que a tela não conhecia e que a quebrava; o host desta emenda
+   não a manda, e o candidato que a recebe de um host antigo a converte na recusa (prazo de
+   10 s quando não vier outro). Prévia com `status` fora da união é `E_MALFORMED`.
+3. **O canal pré-membro fecha quando a prévia chega**, ou a recusa, e o resgate o reabre na
+   conexão que existe (§12.6, emenda de 2026-12-07).
+
 ### 12.4 Resgate (`inviteRedeem`)
 
 ```
@@ -3141,6 +3162,34 @@ join foi autorizado.
 
 **`member.join` é assinado pelo próprio candidato** (fecha `F-06`): o host não fabrica
 autoria; ele só decide se o registro entra.
+
+**Emenda de 2026-12-07 — o resgate repetido de quem já entrou por este convite.**
+
+O passo 5 pode não chegar: o canal cai, o prazo de 30 s de §16.1 vence, o app fecha. O
+`member.join` já está no log do host e o candidato não tem a comunidade. O segundo resgate
+esbarrava em R-9 — o par `(invitePk, candidatePk)` já usado é `E_INVITE_INVALID` —, e a
+pessoa ficava membro no log e sem a comunidade na máquina, sem saída pela tela. Normativo,
+no host, depois de revalidar `liveProof` (passo 3) e antes de entregar o envelope à fila
+(passo 4):
+
+```
+(invitePk, candidatePk) ∈ joinedByInvite
+∧ members[candidatePk].state = 'active'
+∧ comunidade não encerrada
+  → responde o passo 5 de novo, com seq = interpretedSeq, sem op nova
+```
+
+R-9 não muda: o `fold` continua recusando o segundo `member.join` do mesmo par, e quem saiu
+ou foi banido continua recusado (o estado não é `active`). Quem recebe a resposta é o próprio
+membro — F-06: o autor do envelope é a `remotePublicKey` do Noise —, e ela só leva o que ele
+já recebeu uma vez.
+
+No candidato, a prévia `already-member` cuja comunidade **não** está nesta instalação é o
+resgate cuja resposta se perdeu: ela habilita `invite.redeem`, e a tela oferece "Concluir a
+entrada" em vez de "Ir para a comunidade", que levaria a uma comunidade que não abre. O
+resgate recusado de forma definitiva (`E_INVITE_INVALID`, `E_INVITE_EXHAUSTED`,
+`E_COMMUNITY_ENDED`, `E_BANNED`) descarta a prévia guardada na sessão de admissão: colar o
+código de novo pergunta ao host em vez de mostrar a prévia velha.
 
 ### 12.5 O que o preview vaza, e o que não vaza
 
@@ -3181,6 +3230,36 @@ pré-membro (`p2p-admission/1`) fixou três pontos que a tabela acima pressupunh
    cada tópico pertence a exatamente uma comunidade.
 3. **Prova errada fecha a conexão sem resposta útil**: o host envia `E_INVITE_INVALID` e
    fecha; o candidato vê falha de transporte, que é o contrato de §12.3 passo 4.
+
+**Emenda de 2026-12-07 — a vaga é de quem está no fluxo, orçamento cheio é dito, e a /24
+passa a valer.**
+
+O orçamento contava canais abertos, e o candidato mantinha o seu aberto da prévia até fechar
+o app. Oito pessoas que olharam o convite e não entraram trancavam o convite: a nona recebia
+a prévia `rate-limited` que a tela não conhecia, e o canal recusado na porta chegava à
+décima como queda de transporte — "não foi possível falar com quem hospeda", com o host ali,
+que é a confusão que §20.3 regra 4 proíbe. Normativo:
+
+1. **O candidato não segura vaga parado.** Fecha o canal `p2p-admission/1` quando a prévia
+   (ou a recusa) chega, reabre na mesma conexão para o resgate e fecha depois dele, dando
+   certo ou não.
+2. **`PREMEMBER_IDLE_MS` = 120 s.** O host fecha o canal pré-membro que passa esse tempo sem
+   pedido **atendido**; quadro descartado pelo rate limit não rearma o relógio. Cobre o
+   candidato de versão anterior, que guarda o canal da prévia até o clique em "Entrar".
+3. **Orçamento cheio é `E_RATE_LIMITED` com `retryAfterMs` = 10 s.** O host aceita o canal só
+   para responder isso a qualquer pedido e o fecha logo depois da resposta; esse canal não
+   ocupa vaga e não vive mais de 10 s. O rate limit continua antes (§14.4): quadro limitado não
+   recebe nem esta resposta. O prazo viaja no campo `r` do quadro de recusa (§16.1, emenda de
+   2026-12-07) e chega à tela, que diz que o convite está bom e quanto esperar.
+4. **A metade por /24 passa a valer.** O endereço do par era lido de `info.peer.address`, que
+   o hyperswarm 4 não preenche: em produção ele nunca existiu, e só a metade por chave mordia.
+   Ele vem do stream UDX (`rawStream.remoteHost`); IPv4 mapeado em IPv6 conta como o IPv4.
+   **Consequência a conhecer:** candidatos atrás da mesma /24 — o mesmo NAT, a mesma
+   operadora com CGNAT — dividem `INVITE_RATE_PER_SUBNET` = 30 pedidos / 60 s, e uma entrada
+   custa quatro (`admissionHello` + `inviteResolve` na prévia, `admissionHello` +
+   `inviteRedeem` no resgate): cerca de sete entradas por minuto por /24 no default. Quem
+   passa do teto não recebe resposta (item 1 da emenda de 2026-08-22) e vê `unreachable`
+   quando a chamada vence. O valor é configurável (§27.2) e não foi medido contra uso real.
 
 **LIMITAÇÃO DECLARADA (L-8) — Sybil:** identidade é gratuita e não há custo de entrada. O
 convite limita **quem entra**, não **quantas identidades uma pessoa tem**. Um convite
@@ -3684,6 +3763,32 @@ hospeda **algum** convite ativo, o firewall de conexão **cede** para qualquer p
 autorização de (1) não muda — ela continua valendo **canal a canal**, e é quem impede um
 banido de receber bloco. O custo é abrir a conexão (e o handshake Noise) a mais; os tetos
 de §12.6 protegem a superfície pré-membro, e nenhum dado cruza sem passar por (1).
+
+**Emenda de 2026-12-07 — a autorização de (1) vale para os cores de blobs, e (3) tira o core
+do mux, não só o canal RPC.**
+
+1. **Blobs.** §13.4 diz que a autorização do download "continua sendo a de §14.3(1), canal a
+   canal", e a implementação ligava todo core de blobs conhecido a toda conexão, antes de
+   qualquer pergunta. A chave do core de blobs está no log (o `member.join` a publica), o log
+   fica com quem saiu ou foi banido, e anexo não é cifrado: quem tivesse a chave baixava os
+   anexos novos de qualquer membro com quem tivesse conexão. Normativo: cada core de blobs tem
+   **escopo** — a comunidade dele, ou a conversa direta (§31.14) — e só entra no mux de um par
+   que (1) autoriza naquele escopo; na conversa, o par dela pelo predicado de §31.8(4). O
+   leitor aberto por um download herda o escopo do download; escopo desconhecido não é servido
+   a ninguém.
+2. **Revogação.** (3) fechava o canal de §16.1, e o canal de replicação do hypercore seguia
+   aberto quando a conexão sobrevivia — outra comunidade em comum, ou um par que é só outro
+   membro e nunca teve canal de §16.1. O lote que projeta o ban, a expulsão ou a saída **tira
+   o core do mux** daquele par: fecha o canal do hypercore e desfaz o registro que deixaria o
+   par reabri-lo. O mesmo vale para os cores de blobs do escopo.
+3. **Conversa direta.** O canal `p2p-dm/1` fechado também não interrompia a replicação dos
+   dois cores da conversa: com a conexão de pé, o que o bloqueado escrevesse depois do
+   bloqueio continuava entrando no disco de quem bloqueou, e a conversa esquecida voltava a
+   baixar o que a pessoa mandou apagar (§31.19). O bloqueio, o esquecer e o par que deixa de
+   passar em §31.8(4) tiram do mux os dois cores, e os de blobs da conversa.
+
+A autorização que volta (desbanir, desbloquear, o recontato depois de esquecer) religa na
+conexão viva, sem conexão nova.
 
 ### 14.4 Controle de admissão do transporte
 
@@ -4733,6 +4838,30 @@ não o registrou é recusado pelo `protomux` e morre. Como o membro só descobre
 host registra o par `(protocolo, id)` e aceita quando pedirem. A assimetria é a mesma do
 anúncio na DHT: o host anuncia o tópico, o membro procura.
 
+**Emenda de 2026-12-07 — `r`, o prazo da recusa.** O quadro de resposta recusada ganha um
+campo opcional: `{ i, ok: false, e, r? }`, com `r` em milissegundos, inteiro e não negativo.
+É o `retryAfterMs` de §15.2 atravessando o fio: sem ele, a recusa de taxa do canal
+pré-membro (§12.6, emenda de 2026-12-07) chegava à tela sem o prazo, e §20.3 regra 4 pede o
+prazo. Quem não conhece o campo o ignora; quem recusa sem prazo não o manda.
+
+**Emenda de 2026-12-08 — o IP local recusado num travamento volta a ser testado.** O
+`hyperdht` só põe um IP local no anúncio de um nó depois de testá-lo: 1 byte de uma socket
+para ela mesma, com 500 ms de espera, e a resposta fica guardada pela vida do nó — nem a troca
+de rede a limpa. Um event loop parado mais de 500 ms nesse intervalo faz o timer vencer antes
+da leitura, e o boot do núcleo (SQLite, `fold`, a abertura das comunidades), logo depois de o
+nó começar a escutar, é exatamente isso. Todo IP local fica recusado pela sessão inteira: sem
+eles no anúncio não há atalho de rede local, e dois nós na mesma rede dependem do caminho pelo
+endereço público, que atrás de um NAT sem hairpin não fecha. Medido na suíte: o primeiro
+contato da conversa direta falhava quando o boot de um nó parava o loop durante a validação do
+outro, no mesmo processo — todos os IPs de um recusados, os do outro aceitos.
+
+Normativo: a cada `REVALIDAR_IP_LOCAL_MS` = 10 s, as recusas saem do cache e o handshake
+seguinte testa de novo; as aceitações ficam. Uma interface que de fato não recebe custa até
+500 ms a um handshake por ciclo, o mesmo preço que o `hyperdht` cobra no primeiro. O cache é
+interno do `hyperdht` 6.33 (`_validatedLocalAddresses`), lido como `mediaSocket()` lê a socket:
+sem ele a varredura não faz nada, e `core/test/ip-local-revalidado.test.ts` falha — é o aviso
+de que a versão nova do `hyperdht` precisa ser olhada.
+
 ### 16.2 Métodos
 
 | Método | Protocolo | Request | Response | Erros |
@@ -5700,6 +5829,22 @@ máximo 5 s.
   a conexão do swarm e os endereços do serviço são virtuais. O que continua só IPv4 é o
   `stun:` do host, e servir STUN em IPv6 não teria uso: um endereço IPv6 global já é o
   próprio endereço reflexivo.
+
+#### Emenda de 2026-12-07 — nonce vencido é 438, não 401
+
+O nonce do TURN vale uma hora (`NONCE_VALID_MS`) e é um só. Passada a hora, o servidor
+respondia **401** a qualquer pedido com o nonce velho. Para o `TurnPort` do Chromium a
+diferença é de comportamento, não de nome: um 401 num `Refresh` é falha de alocação — a porta
+vai para só-recepção e **poda todas as conexões dela** —, e num `CreatePermission` ou
+`ChannelBind` poda o par; só no **438 Stale Nonce** ele troca o nonce e repete o pedido. Toda
+chamada relayada caía uma vez por hora.
+
+Normativo (RFC 5389 §10.2.2): nonce que não é o atual, ou que passou do prazo, é **438** com
+`REALM` e `NONCE` novos, nos quatro pedidos autenticados (`Allocate`, `Refresh`,
+`CreatePermission`, `ChannelBind`). Credencial errada com nonce válido continua **401 sem
+nonce novo**, que é o que encerra a tentativa. O `Allocate` com nonce vencido não tem
+recuperação no Chromium (ele não trata 438 ali), mas isso só acontece entre o desafio e a
+resposta dele, na virada da hora.
 
 ### 17.4 Autorização de sessão de mídia — tickets
 
@@ -8212,6 +8357,9 @@ tenha de passar por esta lista em vez de aparecer sem dono.
 | `REPETIR_OFERTA_MS` | 3 s | §17.3 — a repetição da oferta a um par que não responde (renderer) |
 | `ACEITES_LEMBRADOS_POR_COMUNIDADE` | 100 | §11.2 (emenda de 2026-12-01, B18) — quantos aceites `local_outbox_accepted` guarda por comunidade. Quem lê é a primeira `query.outbox` depois do `hello`; o número só precisa passar das escritas aceitas nesse intervalo |
 | `CONFERENCIA_DE_ESPACO_MS` | 5 s | §15.2 (emenda de 2026-12-01, B65) — a cadência com que o núcleo em `storage: 'full'` confere o volume do `dataDir` |
+| `PREMEMBER_IDLE_MS` | 120 s | §12.6 (emenda de 2026-12-07) — quanto o host deixa um canal pré-membro sem pedido atendido antes de fechá-lo. Cobre o candidato de versão anterior, que guarda o canal da prévia até o clique em "Entrar" |
+| `NONCE_VALID_MS` | 1 h | §17.3 (emenda de 2026-12-07) — a validade do nonce do TURN do host. Vencido, a resposta é 438 com nonce novo, nunca 401 |
+| `REVALIDAR_IP_LOCAL_MS` | 10 s | §16.1 (emenda de 2026-12-08) — de quanto em quanto tempo os IPs locais que o `hyperdht` recusou voltam a ser testados no handshake seguinte |
 
 **Nomes de fora do Uniduni** — citados porque o comportamento deles importa aqui:
 `FILE_SHARE_DELETE` (Windows, §18.6) · `SQLITE_CORRUPT_VTAB` (SQLite, §10.3) · `SQLITE_FULL`
@@ -9060,6 +9208,23 @@ necessário, e inventar um seria mecanismo sem ameaça.
 **Ordem de admissão do transporte**, por request: **(1)** teto de bytes → **(2)** bucket →
 **(3)** decode → **(4)** verificação de assinatura → **(5)** `dmFold`. Nunca o contrário
 (§14.4, sem alteração). Os valores estão em §31.18.
+
+**Emenda de 2026-12-07 — o canal fechado do outro lado não se reabre daqui.** O `p2p-dm/1` é
+aberto pelos dois lados, e quem não fechou reabria o canal a cada fechamento remoto. Contra
+quem bloqueou isso era um laço na velocidade da rede: o `protomux` do bloqueador recusa na
+hora o canal que ninguém registrou, a recusa chega como fechamento remoto, e o canal reabria —
+um `dm.sync{unauthorized}` por volta, dezenas de milhares por segundo, os dois núcleos
+girando enquanto a conexão vivesse. Normativo:
+
+1. **Cada lado registra o par `(p2p-dm/1, conversationId)` em toda conexão** com o par da
+   conversa, como §16.1 já faz para o host. Quando o outro lado abre e este ainda não tem
+   canal, este reavalia (4) e cria o seu, ou não faz nada — e aí o `protomux` recusa.
+2. **Fechamento remoto não reabre.** Quem fechou de propósito (esquecer, bloquear) é quem
+   decide se o canal volta; ao reabrir, o item 1 atende do outro lado. Desbloquear reabre na
+   conexão viva, sem conexão nova.
+3. **A coluna do par aceito de §31.18 não tem teto por /24** ("—"): a implementação o tinha
+   como zero, o que, com o endereço do par preenchido (§12.6, emenda de 2026-12-07), recusaria
+   todo quadro de toda conversa aceita.
 
 ### 31.9 Consentimento, bloqueio e spam
 

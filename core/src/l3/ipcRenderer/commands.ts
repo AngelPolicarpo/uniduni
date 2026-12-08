@@ -26,8 +26,8 @@ import type { MediaDispatcher } from './media.ts';
 import type { IpcServer } from './index.ts';
 
 /** Recusa nomeada → erro com `.code` que o IpcServer traduz na resposta (§20.1). */
-function refuse(code: string): never {
-  throw Object.assign(new Error(code), { code });
+function refuse(code: string, retryAfterMs?: number): never {
+  throw Object.assign(new Error(code), { code, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
 }
 
 function okOrThrow<T extends { readonly ok: boolean }>(result: T): Extract<T, { readonly ok: true }> {
@@ -162,12 +162,17 @@ export type CoreCommandDeps = {
       | { ok: false; code: string; field?: string }
     >;
     revoke(args: { readonly communityId: string; readonly invitePublicKey: string }): Promise<{ ok: true; seq: number } | { ok: false; code: string }>;
-    resolve(args: { readonly codeOrLink: string }): Promise<{ ok: true; preview: InvitePreview } | { ok: false; code: string }>;
+    resolve(args: { readonly codeOrLink: string }): Promise<
+      { ok: true; preview: InvitePreview } | { ok: false; code: string; retryAfterMs?: number }
+    >;
     redeem(args: {
       readonly codeOrLink: string;
       readonly displayName?: string;
       readonly avatarColor?: number;
-    }): Promise<{ ok: true; communityId: string; defaultChannelId: string; seq: number } | { ok: false; code: string }>;
+    }): Promise<
+      | { ok: true; communityId: string; defaultChannelId: string; seq: number }
+      | { ok: false; code: string; retryAfterMs?: number }
+    >;
   };
   /**
    * Estrutura da comunidade (§15.4 "Canais e categorias" + `community.update`). Todas ⏱: a
@@ -981,7 +986,8 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     // Classe open (§15.3): a consulta não muda estado e o código é a própria capacidade.
     const arg = (rawArg ?? {}) as Arg;
     const r = await convites().resolve({ codeOrLink: str(arg, 'codeOrLink') });
-    if (!r.ok) refuse(r.code);
+    // §20.3 regra 4 — a recusa de taxa leva o prazo até a tela.
+    if (!r.ok) refuse(r.code, r.retryAfterMs);
     return r.preview;
   });
 
@@ -994,7 +1000,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
       ...(displayName !== undefined ? { displayName } : {}),
       ...(avatarColor !== undefined ? { avatarColor } : {}),
     });
-    if (!r.ok) refuse(r.code);
+    if (!r.ok) refuse(r.code, r.retryAfterMs);
     return { communityId: r.communityId, defaultChannelId: r.defaultChannelId, seq: r.seq };
   });
 

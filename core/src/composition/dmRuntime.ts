@@ -191,6 +191,11 @@ export type DmRuntimeDeps = {
     /** §31.19 — `dm.forget` e `close()`: solta o core e sai do tópico de §13.4. */
     soltar(conversationId: string): Promise<void>;
     /**
+     * §31.8(4) (emenda de 2026-12-07) — reconfere a quem os anexos desta conversa são servidos.
+     * O estado da conversa decide (`autorizaDm`): bloqueada, os blocos param de sair.
+     */
+    reavaliar?(conversationId: string): void;
+    /**
      * §13.7 regra 1 — este núcleo escreveu mesmo este blob? `dm.send` recebe o `attachment`
      * completo no argumento (§31.16.1), diferente de `message.send`, que manda só o
      * `ticketId`; a regra é a mesma nos dois, e sem este confronto o renderer poderia
@@ -431,6 +436,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     // idempotente, e é o próprio `DmTransport` que declara isso.
     if (ev.topic === 'dm.conversationChanged' || ev.topic === 'dm.requested') {
       transporte?.refresh();
+      const conversationId = (ev.data as { conversationId?: unknown }).conversationId;
+      if (typeof conversationId === 'string') deps.blobs?.reavaliar?.(conversationId);
     }
   };
 

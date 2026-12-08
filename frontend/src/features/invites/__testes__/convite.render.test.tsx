@@ -40,8 +40,8 @@ const PREVIA_OK: InvitePreview = {
   invitedBy: { key: "aa".repeat(32), displayName: "Ana", handle: "@ana" },
 };
 
-function recusa(code: string): IpcCommandError {
-  return new IpcCommandError({ code, message: code } as never);
+function recusa(code: string, retryAfterMs?: number): IpcCommandError {
+  return new IpcCommandError({ code, message: code, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) } as never);
 }
 
 const estadoInicial = {
@@ -127,6 +127,80 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByText("Oficina")).toBeTruthy();
     expect(resolve).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 regra 4)", () => {
+  const OFICINA_AQUI = {
+    id: "c9",
+    name: "Oficina",
+    iconColor: "accent",
+    hostPeerId: "bb".repeat(32),
+    isHostedByMe: false,
+    memberCount: 3,
+    categoryIds: [],
+    roleIds: [],
+    connectionHealth: { hostStatus: "online" },
+  } as Community;
+  const JA_MEMBRO: InvitePreview = {
+    status: "already-member",
+    community: { id: "c9", name: "Oficina", iconColor: 2 },
+  };
+
+  it("orçamento cheio do host é recusa de taxa com o prazo, não erro genérico; repetir pergunta de novo", async () => {
+    const resolve = vi
+      .spyOn(api, "inviteResolve")
+      .mockRejectedValueOnce(recusa("E_RATE_LIMITED", 10_000))
+      .mockResolvedValueOnce(PREVIA_OK);
+    abrirPorLink(CODIGO);
+    expect(await screen.findByText(/recebendo convidados demais agora/)).toBeTruthy();
+    expect(screen.getByText(/tente de novo em 10 s/)).toBeTruthy();
+    // §20.3 regra 4 — nem o banner de erro com o código cru, nem a cara de host fora do ar.
+    expect(screen.queryByText(/Não foi possível resolver este convite/)).toBeNull();
+    expect(screen.queryByText(/E_RATE_LIMITED/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Oficina")).toBeTruthy();
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it("a recusa de taxa no resgate diz o prazo por cima da prévia, e \"Entrar\" continua", async () => {
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(PREVIA_OK);
+    useSessao.setState({ entrarComunidade: vi.fn(async () => Promise.reject(recusa("E_RATE_LIMITED", 4_200))) } as never);
+    abrirPorLink(CODIGO);
+    fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
+    expect(await screen.findByText(/tente de novo em 5 s/)).toBeTruthy();
+    expect(screen.queryByText(/E_RATE_LIMITED/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Entrar em Oficina/ })).toBeTruthy();
+  });
+
+  it("\"já está nessa comunidade\" sem ela nesta máquina oferece concluir a entrada, que resgata de novo", async () => {
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(JA_MEMBRO);
+    const entrar = vi.fn(async () => ({ communityId: "c9", defaultChannelId: "ch-1", seq: 9 }));
+    useSessao.setState({ entrarComunidade: entrar } as never);
+    abrirPorLink(CODIGO);
+    // Contrafactual: "Ir para a comunidade" levava a uma comunidade que não abre.
+    expect(screen.queryByRole("button", { name: "Ir para a comunidade" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Concluir a entrada" }));
+    await waitFor(() => expect(entrar).toHaveBeenCalledWith({ codeOrLink: CODIGO }));
+    await waitFor(() => expect(useUiStore.getState().overlay).toBeNull());
+  });
+
+  it("\"já está nessa comunidade\" com ela aqui continua levando até ela", async () => {
+    useCommunityStore.setState({
+      remote: { ...ESPELHO_VAZIO, communities: { c9: OFICINA_AQUI }, order: ["c9"], euId: "aa".repeat(32) },
+    });
+    vi.spyOn(api, "inviteResolve").mockResolvedValue(JA_MEMBRO);
+    abrirPorLink(CODIGO);
+    expect(await screen.findByRole("button", { name: "Ir para a comunidade" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Concluir a entrada" })).toBeNull();
+  });
+
+  it("um desfecho fora da união de §12.5 não derruba a tela", async () => {
+    // O host de antes da emenda respondia orçamento cheio como prévia `rate-limited`.
+    vi.spyOn(api, "inviteResolve").mockResolvedValue({ status: "rate-limited" } as never);
+    abrirPorLink(CODIGO);
+    expect(await screen.findByText("Não foi possível resolver este convite")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
   });
 });
 

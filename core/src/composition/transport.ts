@@ -174,6 +174,22 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
     });
   };
 
+  /**
+   * §13.4 → §14.3(1) (emenda de 2026-12-07) — quem pode receber os blocos de um core de blobs:
+   * o membro ativo e não banido da comunidade do core, ou, sendo de conversa direta (§31.14),
+   * o par dela, pelo mesmo `autorizaDm` que guarda o canal `p2p-dm/1`. Escopo que este nó não
+   * conhece não é servido a ninguém.
+   */
+  const autorizaAnexo =
+    (peerKeyHex: string) =>
+    (escopo: string | null): boolean => {
+      if (escopo === null) return false;
+      const c = deps.runtime.get(escopo);
+      if (c !== undefined) return c.projector.ds.community.exists && autorizado(c, peerKeyHex);
+      const conversas = deps.runtime.dm;
+      return conversas !== null && conversas.dm.autorizaDm(Buffer.from(peerKeyHex, 'hex'), escopo);
+    };
+
   const fecharCanal = (canal: LiveChannel): void => {
     canal.detach?.();
     canal.transport.close();
@@ -188,7 +204,10 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
    * seria a da socket do DHT, que não é a do `RTCPeerConnection` de ninguém.
    */
   const soIp = (endereco: string): string | null => {
-    const sem = endereco.startsWith('[') ? endereco.slice(1, endereco.indexOf(']')) : endereco.split(':')[0];
+    // IPv6 sem colchete e sem porta — o que o stream UDX entrega desde a emenda de 2026-12-07
+    // — tem mais de um `:` e vai inteiro; cortar no primeiro deixava só o primeiro grupo.
+    const ipv6Cru = !endereco.startsWith('[') && endereco.indexOf(':') !== endereco.lastIndexOf(':');
+    const sem = ipv6Cru ? endereco : endereco.startsWith('[') ? endereco.slice(1, endereco.indexOf(']')) : endereco.split(':')[0];
     return sem !== undefined && sem.length > 0 ? sem : null;
   };
 
@@ -243,8 +262,9 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
 
     // §13.4/§14.1 — os cores de blobs conhecidos (o local desta instalação e os que já
     // estão em download) entram no MESMO mux das comunidades; o hypercore abre canal
-    // próprio para cada um, e o manager marca uma replicação por (mux, core).
-    deps.runtime.blobs.serveMux(mux);
+    // próprio para cada um, e o manager marca uma replicação por (mux, core). Só os que o
+    // par desta conexão pode receber (§14.3(1), emenda de 2026-12-07).
+    deps.runtime.blobs.serveMux(mux, autorizaAnexo(conn.remotePublicKeyHex));
 
     // Quais comunidades esta conexão pode servir. `conn.topicsHex` só vem preenchido do
     // lado que **procurou** o tópico, e o hyperdht deduplica conexão por par — a conexão da
@@ -374,14 +394,18 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
     const jaAdmissao = admissaoPorStream.get(stream) ?? new Set<string>();
     for (const topicHex of conn.topicsHex) {
       if (!procurados.has(topicHex) || jaAdmissao.has(topicHex)) continue;
-      jaAdmissao.add(topicHex);
-      admissaoPorStream.set(stream, jaAdmissao);
       const transport = protomuxChannelTransport(mux, { protocol: 'admission', id: Buffer.from(topicHex, 'hex'), maxFrameBytes: deps.runtime.config.preMemberMaxFrameBytes });
       if (transport === null) continue;
-      if (canalCb === null || !canalCb(infoDe(conn, topicHex, transport))) {
-        transport.close();
-        jaAdmissao.delete(topicHex);
-      }
+      jaAdmissao.add(topicHex);
+      admissaoPorStream.set(stream, jaAdmissao);
+      // O canal que cai libera o tópico NESTA conexão (emenda de 2026-12-07). A marca era para
+      // sempre: um canal fechado — pelo host, pelo ócio, ou pelo próprio candidato ao receber a
+      // prévia — nunca mais reabria na mesma conexão, e o resgate esperava as rodadas de §12.3
+      // até cair em "inalcançável" com o host ali, conectado.
+      transport.onDown(() => {
+        if (admissaoPorStream.get(stream) === jaAdmissao) jaAdmissao.delete(topicHex);
+      });
+      if (canalCb === null || !canalCb(infoDe(conn, topicHex, transport))) transport.close();
     }
 
     // Host: registra o par `(protocolo, id)` para cada convite ativo — é o que permite o
@@ -450,6 +474,23 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
       }
     }
     for (const conn of vivas) avaliar(conn);
+    // §14.3(1)/§18.1 (emenda de 2026-12-07) — o log sai do mux de quem perdeu a autorização.
+    // `avaliar` só decide o que ENTRA; o que já estava ligado continuava replicando para o
+    // banido, o expulso e quem saiu, enquanto a conexão vivesse — e ela vive quando há outra
+    // comunidade em comum, ou quando o par é só outro membro (que não tem canal RPC, e por
+    // isso nunca entrava em `cortados` abaixo).
+    if (c !== undefined) {
+      for (const conn of vivas) {
+        const stream = conn.stream as unknown as object;
+        const jaReplica = replicando.get(stream);
+        if (jaReplica?.has(communityId) !== true || autorizado(c, conn.remotePublicKeyHex)) continue;
+        const mux = muxes.get(stream);
+        if (mux !== undefined) c.core.unreplicate?.(mux);
+        jaReplica.delete(communityId);
+      }
+    }
+    // O mesmo para os anexos da comunidade (§13.4 → §14.3(1)).
+    deps.runtime.blobs.reavaliar(communityId);
     // §18.1 (`mod.ban`/`mod.kick`) — "canais de replicação fechados; conexões
     // derrubadas": fechar só o canal RPC deixa o hypercore replicando bloco novo
     // para quem saiu da comunidade. A conexão cai INTEIRA quando o par não tem
@@ -530,12 +571,19 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
     },
     channelCount: () => [...canais.values()].reduce((n, m) => n + m.size, 0),
     seekInviteTopic(topicHex: string): void {
-      if (procurados.has(topicHex)) return;
-      procurados.add(topicHex);
-      deps.swarm.join(topicHex, { topicHex, kind: 'invite', communityId: null }, { server: false, client: true });
-      // Kick na DHT: a consulta não precisa estar concluída para isto resolver, mas não
-      // deve esperar o próximo tick do escalonador para começar.
-      void deps.swarm.flush().catch(() => {});
+      if (!procurados.has(topicHex)) {
+        procurados.add(topicHex);
+        deps.swarm.join(topicHex, { topicHex, kind: 'invite', communityId: null }, { server: false, client: true });
+        // Kick na DHT: a consulta não precisa estar concluída para isto resolver, mas não
+        // deve esperar o próximo tick do escalonador para começar.
+        void deps.swarm.flush().catch(() => {});
+      }
+      // A conexão com o host pode já existir — a do canal que a prévia fechou (§12.6, emenda
+      // de 2026-12-07). Reavaliar agora reabre o canal nela, em vez de esperar o DHT
+      // reapresentar o par, o que não acontece: ele já está conectado.
+      for (const conn of [...vivas]) {
+        if (conn.topicsHex.includes(topicHex)) avaliar(conn);
+      }
     },
     releaseInviteTopic(topicHex: string): void {
       if (!procurados.delete(topicHex)) return;

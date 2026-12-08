@@ -7,11 +7,12 @@ import { TextField } from "../../components/ui/TextField";
 import { cn } from "../../lib/cn";
 import { AVATAR_BG_CLASS, initialsFrom } from "../../lib/avatar";
 import { api } from "../../ipc/api";
-import { codigoDoErro } from "../../ipc/frames";
+import { codigoDoErro, IpcCommandError } from "../../ipc/frames";
 import { tokenDaCor } from "../../ipc/cores";
 import type { InvitePreview } from "../../ipc/dto";
 import { mensagemDeErro, useSessao } from "../../live/sessao";
 import {
+  selectCommunity,
   selectFirstTextChannelId,
   useCommunityStore,
 } from "../../store/communityStore";
@@ -31,10 +32,30 @@ const ENDED_MESSAGE = "Esta comunidade foi encerrada.";
 interface Falha {
   codigo: string;
   mensagem: string;
+  /** §20.3 regra 4 — quando a recusa é de taxa, o prazo que o host mandou. */
+  retryAfterMs?: number;
 }
 
 function falhaDe(e: unknown): Falha {
-  return { codigo: codigoDoErro(e), mensagem: mensagemDeErro(e) };
+  const retryAfterMs = e instanceof IpcCommandError ? e.retryAfterMs : undefined;
+  return {
+    codigo: codigoDoErro(e),
+    mensagem: mensagemDeErro(e),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  };
+}
+
+/**
+ * §12.6 + §20.3 regra 4 (emenda de 2026-12-07) — o host está atendendo convidados demais
+ * agora. É recusa de TAXA, e a regra 4 manda que ela não se pareça com host fora do ar: o
+ * convite está bom, quem hospeda está lá, e o prazo é o que ele mandou.
+ */
+function textoDeTaxa(retryAfterMs: number | undefined): string {
+  const quando =
+    retryAfterMs === undefined
+      ? "em instantes"
+      : `em ${Math.max(1, Math.ceil(retryAfterMs / 1000))} s`;
+  return `Quem hospeda esta comunidade está recebendo convidados demais agora. O convite está bom — tente de novo ${quando}.`;
 }
 
 /**
@@ -198,6 +219,11 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   const [resolvendo, setResolvendo] = useState(false);
   const [erro, setErro] = useState<Falha | null>(null);
   const [entrando, setEntrando] = useState(false);
+  const comunidadeAqui = useCommunityStore((state) =>
+    preview?.status === "already-member"
+      ? selectCommunity(state, preview.community.id) !== undefined
+      : true,
+  );
   const [erroDeEntrada, setErroDeEntrada] = useState<Falha | null>(null);
   /** Sequência da resolução em voo — só a última escreve estado. */
   const resolucaoAtual = useRef(0);
@@ -290,7 +316,12 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   }
 
   async function handleJoin() {
-    if (preview?.status !== "ok" || entrando) return;
+    if (entrando) return;
+    // §12.4 (emenda de 2026-12-07) — "já está nessa comunidade" com a comunidade fora desta
+    // máquina é o resgate cuja resposta se perdeu: entrar de novo conclui, sem op nova.
+    const podeEntrar =
+      preview?.status === "ok" || (preview?.status === "already-member" && !comunidadeAqui);
+    if (!podeEntrar) return;
     setEntrando(true);
     setErroDeEntrada(null);
     try {
@@ -348,6 +379,7 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
         entrando={entrando}
         erroDeEntrada={erroDeEntrada}
         code={code}
+        comunidadeAqui={comunidadeAqui}
         onRetry={() => void resolver()}
         onJoin={() => void handleJoin()}
         onGoTo={goToCommunity}
@@ -410,6 +442,12 @@ function CodigoUsado({ code }: { code: string }) {
   return <p className="mt-1 text-meta text-text-tertiary">Código usado: {code || "—"}</p>;
 }
 
+/** A recusa do resgate em cima da prévia: a de taxa com o prazo, o resto com o código de §20. */
+function textoDaRecusaDeEntrada(falha: Falha): string {
+  if (falha.codigo === "E_RATE_LIMITED") return textoDeTaxa(falha.retryAfterMs);
+  return `Não foi possível entrar (${falha.codigo})`;
+}
+
 function PreviewCard({
   preview,
   resolvendo,
@@ -417,6 +455,7 @@ function PreviewCard({
   entrando,
   erroDeEntrada,
   code,
+  comunidadeAqui,
   onRetry,
   onJoin,
   onGoTo,
@@ -429,6 +468,8 @@ function PreviewCard({
   entrando: boolean;
   erroDeEntrada: Falha | null;
   code: string;
+  /** `already-member`: a comunidade já está nesta máquina? */
+  comunidadeAqui: boolean;
   onRetry: () => void;
   onJoin: () => void;
   onGoTo: (communityId: string, channelId?: string) => void;
@@ -455,6 +496,20 @@ function PreviewCard({
               Cancelar
             </Button>
           </div>
+        </>
+      );
+    }
+    if (erro !== null && erro.codigo === "E_RATE_LIMITED") {
+      return (
+        <>
+          <div className="rounded-md border border-border-default bg-surface-sidebar p-4">
+            <p className="text-body text-text-primary">{textoDeTaxa(erro.retryAfterMs)}</p>
+          </div>
+          <AcoesFinais onCancel={onCancel}>
+            <Button size="lg" onClick={onRetry}>
+              Tentar novamente
+            </Button>
+          </AcoesFinais>
         </>
       );
     }
@@ -550,6 +605,36 @@ function PreviewCard({
     );
   }
 
+  if (preview.status === "already-member" && !comunidadeAqui) {
+    // O host diz que já entrei, e a comunidade não está aqui: o resgate anterior foi aplicado
+    // e a resposta não chegou (§12.4, emenda de 2026-12-07). "Ir para a comunidade" levaria a
+    // uma comunidade que não abre; entrar de novo traz o que falta.
+    const { community } = preview;
+    return (
+      <>
+        <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
+          <CommunityGlyph name={community.name} iconEmoji={community.iconEmoji} iconColor={community.iconColor} />
+          <div className="min-w-0">
+            <p className="truncate text-heading-3 text-text-primary">{community.name}</p>
+            <p className="text-meta text-text-secondary">
+              Você já entrou, mas a comunidade ainda não chegou a esta máquina.
+            </p>
+          </div>
+        </div>
+        {erroDeEntrada !== null && (
+          <div className="mt-4 rounded-md border border-feedback-danger bg-surface-sidebar p-4">
+            <p className="text-body text-feedback-danger">{textoDaRecusaDeEntrada(erroDeEntrada)}</p>
+          </div>
+        )}
+        <AcoesFinais onCancel={onCancel}>
+          <Button size="lg" loading={entrando} onClick={onJoin}>
+            Concluir a entrada
+          </Button>
+        </AcoesFinais>
+      </>
+    );
+  }
+
   if (preview.status === "already-member") {
     const { community } = preview;
     return (
@@ -566,6 +651,24 @@ function PreviewCard({
             Ir para a comunidade
           </Button>
         </div>
+      </>
+    );
+  }
+
+  // Defesa no limite da IPC: um desfecho fora da união de §12.5 não chega à tela de `ok`. O
+  // host de antes da emenda de 2026-12-07 respondia orçamento cheio como prévia
+  // `rate-limited`, e esta linha desmontava `community` de quem não tinha — a tela quebrava.
+  if ((preview as { status: string }).status !== "ok") {
+    return (
+      <>
+        <div className="rounded-md border border-feedback-danger bg-surface-sidebar p-4">
+          <p className="text-body text-feedback-danger">Não foi possível resolver este convite</p>
+        </div>
+        <AcoesFinais onCancel={onCancel}>
+          <Button size="lg" onClick={onRetry}>
+            Tentar novamente
+          </Button>
+        </AcoesFinais>
       </>
     );
   }
@@ -590,9 +693,7 @@ function PreviewCard({
 
       {erroDeEntrada !== null && (
         <div className="mt-4 rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-          <p className="text-body text-feedback-danger">
-            Não foi possível entrar ({erroDeEntrada.codigo})
-          </p>
+          <p className="text-body text-feedback-danger">{textoDaRecusaDeEntrada(erroDeEntrada)}</p>
         </div>
       )}
 

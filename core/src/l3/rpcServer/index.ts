@@ -80,12 +80,23 @@ export interface RpcTransportPort {
   onDown(cb: () => void): void;
 }
 
+/**
+ * A recusa nomeada de um método: o código de §20.2 e, quando a recusa é de **taxa**
+ * (`E_RATE_LIMITED`, `E_BUSY`), quando vale tentar de novo. §20.3 regra 4 manda a UI mostrar
+ * esse prazo; sem ele no fio, quem recebe só poderia inventar um.
+ */
+export type RpcRecusa = { readonly code: string; readonly retryAfterMs?: number };
+
 export type RpcMethodHandler = (
   body: Uint8Array,
-) => Promise<Uint8Array | { readonly code: string }> | Uint8Array | { readonly code: string };
+) => Promise<Uint8Array | RpcRecusa> | Uint8Array | RpcRecusa;
 
 type ReqFrame = { i: number; m: string; b?: string };
-type ResFrame = { i: number; ok: true; b?: string } | { i: number; ok: false; e: string };
+/**
+ * `r` (emenda de 2026-12-07) é o `retryAfterMs` da recusa. Opcional e ignorado por quem não o
+ * conhece: o cliente de antes lê `e` e segue sem o prazo.
+ */
+type ResFrame = { i: number; ok: true; b?: string } | { i: number; ok: false; e: string; r?: number };
 /** §16.3 — notificação host → membro: sem `i`, sem resposta, sem retentativa. */
 type NotifyFrame = { n: string; b?: string };
 
@@ -245,8 +256,15 @@ export class RpcServer {
       const result = await handler(new Uint8Array(body));
       if (!Buffer.isBuffer(result) && !(result instanceof Uint8Array)) {
         // recusa nomeada do domínio: {code} do catálogo §20.2
-        const code = typeof (result as { code?: string }).code === 'string' ? (result as { code: string }).code : 'E_INTERNAL';
-        this.#reply({ i: req.i, ok: false, e: code });
+        const recusa = result as { code?: unknown; retryAfterMs?: unknown };
+        const code = typeof recusa.code === 'string' ? recusa.code : 'E_INTERNAL';
+        const r = recusa.retryAfterMs;
+        this.#reply({
+          i: req.i,
+          ok: false,
+          e: code,
+          ...(typeof r === 'number' && Number.isFinite(r) && r >= 0 ? { r: Math.ceil(r) } : {}),
+        });
         return;
       }
       const res: ResFrame = { i: req.i, ok: true };

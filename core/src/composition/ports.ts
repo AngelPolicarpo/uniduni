@@ -572,6 +572,9 @@ export function blobCorePorts(coresDir: string): {
         replicate(mux) {
           core.replicate?.(mux);
         },
+        unreplicate(mux) {
+          core.unreplicate?.(mux);
+        },
         async appendBlocks(chunks) {
           const blockOffset = core.length;
           if (chunks.length > 0) await core.append(chunks);
@@ -601,6 +604,9 @@ export function blobCorePorts(coresDir: string): {
         },
         replicate(mux) {
           core.replicate!(mux);
+        },
+        unreplicate(mux) {
+          core.unreplicate?.(mux);
         },
         downloadRange: (startBlock, endBlock) => core.downloadRange!(startBlock, endBlock),
         // O `get` do cabo já é `wait: false`: a espera pela rede tem dono — o prazo que o
