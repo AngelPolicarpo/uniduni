@@ -18,7 +18,7 @@
 >
 > | Documento | Papel |
 > |---|---|
-> | `docs/adr-v2.md` | Registro de decisões arquiteturais v2 (ADR-A01..A29), com o mapa de substituição das ADR-01..20 de v1 |
+> | `docs/adr-v2.md` | Registro de decisões arquiteturais v2 (ADR-A01..A31), com o mapa de substituição das ADR-01..20 de v1 |
 > | `docs/plano-de-validacao-experimental-v2.md` | PoCs e benchmarks obrigatórios, com hipótese, critério de aprovação e consequência objetiva de falha |
 > | `docs/deltas-ux-v2.md` | Mudanças de produto/UX exigidas por esta arquitetura, e a resolução dos 117 comportamentos da matriz de rastreabilidade |
 > | `docs/resolucao-arquitetural-v2.md` | O que mudou, o que foi resolvido, o que virou risco aceito, o que continua `REQUIRES POC`, e o veredito final |
@@ -299,6 +299,13 @@ em uso quando foi dado; `identity.wipe` o remove (§18.6), exigindo novo consent
 se a instalação for recriada sem secret store. Um aceite antigo não autoriza abrir em modo
 inseguro uma instalação cuja Data Key está em modo `secure` — a regra 3 vence.
 
+**Emenda de 2026-12-08 (§3.6) — por conta.** Onde este item diz "instalação" sobre o aceite,
+o modo e a Data Key, leia-se **conta**: cada conta tem o próprio `keystore-accepted` e o
+próprio `keystore_mode`, ao lado da própria Data Key. O aceite de L-2 é dado por quem cria ou
+restaura **aquela** identidade, e uma conta nova sem secret store pede o consentimento de
+novo. A escolha do backend de `safeStorage` (`keystore-backend`, no `userData`) continua sendo
+da instalação: é propriedade da sessão do sistema operacional, não de uma identidade.
+
 **Emenda de 2026-09-08 — fronteira de strings e zeração de sementes derivadas em memória.**
 O item 4 exige zerar o `Buffer` da Data Key (`buf.fill(0)`). Na fronteira IPC-M com o Electron,
 o segredo trafega em base64 e interage com `safeStorage.encryptString`/`decryptString`; primitivas
@@ -487,6 +494,110 @@ achado em `observed_ops` pela posição no log (índice `(community_id, seq)`), 
 da mensagem" copia `comunidadep2p://m/<ref>` — a forma que esta gramática define e que
 `query.resolveMessageLink` resolve. A bolha que ainda não foi observada não tem `ref`, e a
 ação de copiar não aparece para ela.
+
+### 3.6 Contas numa instalação (emenda de 2026-12-08, B83)
+
+**Por que existe.** Até aqui uma instalação tinha no máximo uma identidade (§6.1), e ter uma
+segunda exigia apagar a primeira (`identity.wipe`). Esta seção permite que a mesma pessoa
+mantenha **várias contas no mesmo computador** e alterne entre elas. A decisão e as
+alternativas descartadas estão na ADR-A31; a interface, em U-35; o que isto não entrega, na
+L-30.
+
+**Definições.**
+
+- **Conta** é um diretório de dados com o layout de §10.1: uma identidade (§6.1), a Data Key
+  que a protege (§5.4), `manifest.db`, `view.db`, os cores, os anexos, os logs e o aceite de
+  L-2 (§3.2).
+- **Instalação** é o `userData` do app: uma ou mais contas, o registro de contas e o que é da
+  máquina — `config.json` (§27.2) e a escolha do backend de `safeStorage` (§3.2).
+
+**Uma conta aberta por vez.** Um núcleo abre exatamente uma conta, a **conta ativa**. Trocar
+de conta é encerrar o núcleo pelo `draining` de §3.3 e subir outro na conta seguinte; nunca há
+dois núcleos vivos na mesma instalação (§10.8). O par de chaves do swarm é a identidade
+(§14.3), então uma conta só existe na rede enquanto está aberta — o custo disso é a L-30.
+
+**Layout.**
+
+```
+<userData>/
+  config.json                   configuração operacional (§27.2) — da instalação
+  keystore-backend(-probe)      backend de safeStorage escolhido (§3.2) — da instalação
+  contas.json                   registro de contas — do main
+  p2p/                          a primeira conta, id `padrao` (§10.1, sem migração)
+  contas/<id>/                  cada conta seguinte, mesmo layout
+```
+
+O `id` de uma conta é `padrao` ou 16 caracteres hexadecimais minúsculos aleatórios. O caminho
+de uma conta sai de **uma** função, a partir do `id`; qualquer outro valor é recusado, e o
+caminho nunca sai de `<userData>` nem é o próprio `<userData>`.
+
+**Registro (`contas.json`).** É do main, e só dele:
+
+```
+{ versao: 1, ativa: <id>,
+  contas: [{ id, resumo: {publicKey, handle, displayName, avatarColor} | null,
+             criadaEm, ultimoUsoEm }],
+  removerPendente: [<id>] }
+```
+
+1. **Gravação atômica** (arquivo temporário, `fsync`, `rename`). Falha em gravar aborta a
+   operação que a pediu antes de qualquer efeito: uma troca que não gravou a conta ativa não
+   encerra o núcleo.
+2. **Não guarda segredo.** O `resumo` é o perfil local da identidade, informado pelo núcleo da
+   conta (§15.7, `account.identity`); serve para listar as contas sem abrir o banco de
+   nenhuma.
+3. **É reconstruível.** Faltando ou ilegível, o main o refaz varrendo `p2p/` e `contas/*/`, com
+   `resumo` nulo até cada conta abrir de novo, e ativa `padrao` se existir, senão a primeira
+   encontrada.
+
+**Como o núcleo sabe qual conta abrir.** O main passa o `id` por argumento do `fork`
+(`--conta=<id>`); `P2P_DATA_DIR` continua sendo a raiz (§25.5 item 5). Sem o argumento, o
+núcleo abre `padrao` — é o que preserva os harnesses que sobem só o núcleo. O núcleo valida o
+`id` pela mesma regra do main; `id` inválido é recusa de abertura (`blocked`, `E_VALIDATION`),
+nunca uma conta escolhida por fallback.
+
+**Trocar de conta.**
+
+1. A UI mostra o impacto de §18.7 — o modal de U-06, com o verbo da troca: para as
+   comunidades que a conta ativa hospeda, trocar é sair.
+2. O main confere que não há encerramento nem outra troca em curso e que a conta pedida existe
+   e não é a ativa; grava `ativa`.
+3. O main pede `core.shutdown` e **recarrega o documento do renderer**. O núcleo drena (§3.3,
+   §18.7), sai limpo, e o main sobe o núcleo da conta nova com `epoch+1` (§15.2).
+4. **A porta IPC-R só é entregue a um documento quando o núcleo vivo é o da conta ativa.** Sem
+   esta regra, o documento recarregado pode receber a porta do núcleo antigo, que ainda drena.
+5. **Nada do renderer atravessa a troca.** O documento é sempre recarregado, então não sobra
+   estado de módulo, fila de escrita nem cache de uma conta na sessão da outra. O que o
+   renderer persiste localmente é separado por conta, exceto as preferências da máquina que
+   U-35 enumera (dispositivos, volumes, processamento de voz, push-to-talk, mudo, ensurdecer).
+
+**Adicionar uma conta.** O main cria a linha e o diretório vazio e troca para ela. O núcleo
+novo fica em `awaiting-identity` (§3.3) e só aceita `identity.create` e `identity.import`
+(§5.5). Existe **no máximo uma conta sem identidade** por vez; voltar dela para outra conta a
+descarta, com a linha e o diretório.
+
+**Remover uma conta.** Só a conta ativa, e só por `identity.wipe` (§18.6), que é
+`main-confirmed` (§15.3). Concluído o wipe e encerrado o processo, o main tira a linha do
+registro, apaga o diretório e abre a conta de `ultimoUsoEm` mais recente; sem nenhuma, cria
+uma conta vazia e a UI cai em 0.1, como antes desta emenda. **Um `id` nunca é reusado**, nem o
+`padrao`: a conta vazia que substitui a última nasce com `id` novo, porque o renderer guarda
+estado local por conta e uma escrita tardia da conta removida reapareceria na que herdasse o
+mesmo `id`.
+
+**A mesma identidade nunca está em duas contas.** `identity.import` recusa com
+`E_IDENTITY_IN_OTHER_ACCOUNT` (§5.5).
+
+**Conta que não abre.** As recusas de abertura de §3.3 (lock, schema à frente, keystore) e o
+esgotamento dos reinícios de §15.2 são terminais **para aquela conta**. Havendo outra conta
+com identidade, a caixa de erro do main oferece abri-la em vez de só encerrar o app; sem
+outra, encerra como antes.
+
+**Deep links** (§3.5) vão para a conta ativa. O convite pendente que a UI guarda não é de
+conta nenhuma: é resgatado pela conta que estiver aberta quando a pessoa confirmar.
+
+**Fora de escopo:** contas abertas ao mesmo tempo (A31), remover uma conta que não está
+aberta, e qualquer contagem de não lidas ou notificação de conta inativa — ela está offline e
+não há dado.
 
 ---
 
@@ -691,6 +802,12 @@ manifesto na mesma transação em que a participação é registrada.
 via IPC-M e gravados em `manifest.secrets`. Protege: `identitySeed`, todo `communitySeed`,
 todo `escrowSeed`. Rotação: fora de escopo do v1 (`LIMITAÇÃO DECLARADA L-3`).
 
+**Emenda de 2026-12-08 (§3.6) — uma Data Key por conta.** "Gerada no primeiro boot" passa a
+ser "no primeiro boot **de cada conta**": cada diretório de conta tem o próprio
+`manifest.secrets.data_key`, embrulhado pelo mesmo `safeStorage`. As derivações de §5.2 que
+partem da `dataKey` (`ns/hostturn/1`, `ns/dmturn/1`) passam, portanto, a ser da conta.
+Nenhuma chave atravessa de uma conta para outra.
+
 ### 5.5 Backup e restauração de identidade
 
 **Muda a premissa 3 da spec de UX** (registrado em `deltas-ux-v2.md`, delta U-01).
@@ -707,6 +824,28 @@ usarem a mesma identidade e **hospedarem a mesma comunidade**, os dois escritore
 um fork do Hypercore. O núcleo **detecta** o fork (bloco conflitante ao replicar), marca a
 comunidade `forked`, **para de appendar** e exige resolução manual (§18.9). Não há merge
 automático. Frase secreta perdida = backup perdido; não há recuperação.
+
+**Emenda de 2026-12-08 (§3.6, U-35) — restaurar é numa conta vazia.**
+
+1. "Só em instalação sem identidade" passa a ser **só em conta sem identidade**. Restaurar ao
+   lado de contas que já existem é adicionar uma conta (§3.6) e restaurar nela.
+2. **O import passa pelos mesmos portões de keystore de `identity.create`**:
+   `E_KEYSTORE_UNAVAILABLE` sem secret store respondendo, `E_KEYSTORE_INSECURE` em
+   `insecure-fallback` sem o aceite de L-2. A tabela acima não os listava e o import os
+   pulava: restaurar dispensava o consentimento que criar exige, e a identidade restaurada é
+   a mesma chave privada.
+3. **Recusa `E_IDENTITY_IN_OTHER_ACCOUNT`** quando a chave pública do backup já é a de outra
+   conta desta instalação. É a L-4 dentro da mesma máquina: as duas contas abririam cópias
+   diferentes dos mesmos cores com o mesmo escritor. A conferência acontece **depois de
+   decifrar e antes de gravar** qualquer coisa — a recusa não deixa semente, linha de
+   comunidade nem par anexado. Quem confere é o núcleo, contra as chaves que o main mantém no
+   registro (§15.7, `accounts.otherIdentities`); lista indisponível recusa com `E_INTERNAL`,
+   nunca libera. Conta cujo resumo ainda não chegou ao registro (registro reconstruído, §3.6)
+   fica fora da conferência — declarado.
+4. **A frase secreta** tem confirmação e mínimo de 8 code points na **exportação** (U-01,
+   emenda de 2026-12-08). É regra de interface: o núcleo continua aceitando qualquer frase
+   não vazia, e importar não impõe mínimo — um backup antigo de frase curta continua
+   restaurável.
 
 ---
 
@@ -746,6 +885,11 @@ comunidade, e a UI é obrigada a mostrar o aviso. Não há bloqueio de nome dupl
 
 **Operações:** `identity.create`, `identity.update`, `identity.setPresence` (efêmera),
 `identity.export`, `identity.import`, `identity.wipe`.
+
+**Emenda de 2026-12-08 (§3.6) — por conta, não por instalação.** A restrição acima passa a
+ser **no máximo uma Identity por conta**; uma instalação tem uma ou mais contas, uma aberta
+por vez, e a mesma Identity nunca está em duas contas da mesma instalação (§5.5). O ciclo vale
+por conta: `identity.wipe` leva a conta aberta a `(nenhuma)`, e o main a remove (§18.6).
 
 ### 6.2 Community
 
@@ -2283,6 +2427,15 @@ comunidades), com isolamento por coluna `community_id` **indexada em toda tabela
 presente em **toda** chave primária. Isso é o que impede o vazamento entre comunidades que
 `T-30`/`T-25` exploravam.
 
+**Emenda de 2026-12-08 (§3.6) — um diretório destes por conta.** O bloco acima é o diretório
+de **uma conta**. A primeira continua em `<userData>/p2p/`, sem migração; as seguintes ficam
+em `<userData>/contas/<id>/`, com o mesmo conteúdo — e também `install-id`,
+`identity.meta.json`, `keystore-accepted` e o sentinela `WIPE`, que já moravam aqui e a lista
+não citava. Na raiz do `userData`, fora de qualquer conta, ficam só `config.json` (§27.2), os
+arquivos do backend de `safeStorage` (§3.2) e o registro `contas.json` (§3.6). "Um `view.db`
+para todas as comunidades" vale dentro da conta: duas contas não compartilham banco, e a
+mesma comunidade pode ter uma réplica em cada uma.
+
 ### 10.2 `manifest.db` — schema
 
 **Nunca é apagado por reprojeção. Nunca é reconstruído a partir do log.** É a resposta
@@ -2590,6 +2743,12 @@ Regras:
   o órfão de outra instalação — nunca decidir se o lock está livre.
 - Falha em (3) ou (4) → libera (2) antes de encerrar; nunca deixa lock pendurado.
 - `identity.wipe` só roda com (2) em mãos e usa a máquina de estados de §18.6.
+
+**Emenda de 2026-12-08 (§3.6) — um núcleo por conta, no máximo um por instalação.** O
+diretório de dados desta seção é o **diretório da conta**: a etapa (2) é `<dirDaConta>/LOCK`.
+A etapa (1) continua sendo da instalação, e o main nunca sobe um núcleo antes de o anterior
+sair — trocar de conta é `draining` completo, `stopped` e só então o núcleo da outra conta.
+Duas contas nunca têm núcleo vivo ao mesmo tempo, e nenhuma etapa precisa travar as duas.
 
 `REQUIRES POC` — G0/G10 (lock órfão, crash em cada etapa, `wipe`, deep link com app aberto).
 G0 e G10 saíram `APROVADO` nos dois alvos (`poc/poc-03-runtime`, `poc/poc-10-identity`) para
@@ -4140,9 +4299,9 @@ renderer comprometido). As três regras que faltavam:
 
 | Comando | Escopo (campo do argumento) | O que a caixa nativa diz |
 |---|---|---|
-| `identity.wipe` | — | "Apagar esta instalação?" / "Identidade, comunidades e mensagens locais são removidas. Não há desfazer." |
+| `identity.wipe` | — | ~~"Apagar esta instalação?" / "Identidade, comunidades e mensagens locais são removidas. Não há desfazer."~~ **Emenda de 2026-12-08 (§3.6):** "Remover esta conta deste computador?" / "A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não há desfazer." O detalhe nomeia a conta — "Conta: <nome> (@handle)" —, lido pelo main do registro de §3.6, nunca do renderer |
 | `identity.export` | — | "Exportar a identidade?" / "Grava um backup cifrado pela frase secreta que você digitou." |
-| `identity.import` | — | "Restaurar identidade de um backup?" / "Substitui o estado local desta instalação pelo backup escolhido." |
+| `identity.import` | — | ~~"Restaurar identidade de um backup?" / "Substitui o estado local desta instalação pelo backup escolhido."~~ **Emenda de 2026-12-08 (§3.6):** "Restaurar uma identidade de um backup?" / "A identidade do arquivo escolhido passa a ser a desta conta." |
 | `community.end` | `communityId` | "Encerrar a comunidade?" / "Quem está conectado cai, e a comunidade deixa de existir para todos." |
 | `community.forget` | `communityId` | "Esquecer esta comunidade?" / "A réplica local é apagada desta máquina." |
 | `community.assumeHost` | `communityId` | "Assumir a hospedagem?" / "Cria a continuação da comunidade sob esta máquina (§18.8)." |
@@ -4171,8 +4330,8 @@ Coluna **Cl.** = classe de autorização · **A** = assíncrono por contrato (ou
 | `identity.update` | `{displayName?, avatarColor?}` | standard | `{queued:[{communityId, opId}]}` — **A**, uma op por comunidade | `E_VALIDATION` |
 | `identity.setPresence` | `{presence}` | standard | `{}` | `E_VALIDATION` |
 | `identity.export` | `{passphrase}` | main-confirmed | `{savedTo}` — o main grava o arquivo | `E_VALIDATION.passphrase`, `E_CANCELLED` |
-| `identity.import` | `{passphrase}` | main-confirmed | `{publicKey, handle, communities:int}` | `E_IDENTITY_EXISTS`, `E_BAD_PASSPHRASE`, `E_MALFORMED` |
-| `identity.wipe` | `{}` | main-confirmed | `{}` (o núcleo reinicia) | `E_WIPE_INCOMPLETE` |
+| `identity.import` | `{passphrase}` | main-confirmed | `{publicKey, handle, communities:int}` | `E_IDENTITY_EXISTS`, `E_BAD_PASSPHRASE`, `E_MALFORMED`; **emenda de 2026-12-08 (§5.5):** `E_KEYSTORE_UNAVAILABLE`, `E_KEYSTORE_INSECURE`, `E_IDENTITY_IN_OTHER_ACCOUNT` |
+| `identity.wipe` | `{}` | main-confirmed | `{}` (o núcleo reinicia; **emenda de 2026-12-08:** o main remove a conta e abre outra, §3.6) | `E_WIPE_INCOMPLETE` |
 | `identity.acceptInsecureKeystore` | `{}` | open | `{}` | `E_VALIDATION` |
 | `core.status` | `{}` | open | §15.6 `CoreStatus` | — |
 | `core.storageCheck` | `{}` | open | `{state: 'ok'\|'full'\|'recovering'}` — confere o volume na hora e, havendo a folga, pede o reinício de §15.2 (emenda de 2026-12-01, B65). Fora de `full`, responde o estado sem conferir | — |
@@ -4740,6 +4899,8 @@ não segredo criptográfico. A UX precisa dizer isso (delta U-07).
 | `exit.impact` / `exit.impactResult` | main → núcleo → main | `{}` / `[{communityId, name, onlineCount, inCallCount, pendingReplication}]` |
 | `file.save` | núcleo → main | `{suggestedName, dataRef}` — usado por `identity.export` |
 | `shell.open` | núcleo → main | `{path, mode}` — só depois da allowlist de §13.6 |
+| `account.identity` — **emenda de 2026-12-08** | núcleo → main | `{publicKey, handle, displayName, avatarColor} \| null` — o resumo da identidade da conta aberta: no `ready` e depois de `identity.create`, `identity.import` e `identity.update`; `null` depois de um `identity.wipe` bem-sucedido. É o que o registro de §3.6 guarda |
+| `accounts.otherIdentities` / resposta — **emenda de 2026-12-08** | núcleo → main → núcleo | `{}` / `{publicKeys: hex[]}` — as chaves públicas das **outras** contas, para a recusa de §5.5 |
 
 **Emenda de 2026-08-22 — `file.pick`.** A tabela tinha só a metade de volta
 (`staging.ticket`): §15.4 diz que `file.pickForAttachment` é um comando do renderer e que
@@ -4769,6 +4930,12 @@ responde**, e três consequências que só existem com a resposta vindo do núcl
 
 **Nenhuma mensagem de IPC-M carrega dado de domínio.** Nenhuma delas é acessível ao
 renderer, direta ou indiretamente.
+
+**Emenda de 2026-12-08 (§3.6) — o perfil local da própria identidade cruza até o main.**
+`account.identity` é a única exceção, e é estreita: carrega nome, cor, `handle` e chave
+pública **da própria pessoa** — dado local, que não é de comunidade nenhuma e não replica por
+este caminho —, porque o main precisa listar as contas sem abrir o banco de cada uma. Nunca
+carrega segredo. O renderer recebe a lista de contas do main, não esta mensagem.
 
 ---
 
@@ -7038,6 +7205,15 @@ none → requested → swarm-down → cores-closed → view-deleted → manifest
   diretório sobreviver após a tentativa de remoção (e.g. bloqueio de descritor em Windows), a
   operação lança `E_WIPE_INCOMPLETE` imediatamente. Esta regra é simétrica e obrigatória tanto no
   fluxo direto de `executeWipe` quanto no ramo de retomada pós-sentinela de `resumePendingWipe`.
+- **Emenda de 2026-12-08 (§3.6) — o wipe é da conta.** A máquina acima apaga o diretório da
+  **conta aberta**, e nada fora dele: as outras contas, `config.json` e o registro não são
+  tocados. Concluída a máquina, o núcleo avisa o main (`account.identity` com `null`, §15.7) e
+  sai; o main então remove a conta do registro e apaga o **diretório inteiro** — inclusive o
+  que a máquina preserva para uma instalação que continua (`logs/`, `install-id`, `LOCK`),
+  porque a conta não continua. Isso só acontece depois de o processo sair, com o `LOCK` já
+  solto; falha em apagar deixa a conta em `removerPendente`, e o main tenta de novo no boot
+  seguinte, antes de subir qualquer núcleo. O wipe retomado no boot (§3.3) continua sendo da
+  conta que o boot abriu, e termina nela vazia, em `awaiting-identity`.
 
 ### 18.7 Saída do host
 
@@ -7137,6 +7313,12 @@ a parada do transporte depois, com o que sobrar do orçamento.** O orçamento to
 sendo o mesmo, e continua menor que a rede de segurança do main (§3.3): perder o dreno é
 aceitável, perder o desligamento não.
 
+**Emenda de 2026-12-08 (§3.6, U-35) — trocar de conta é saída do host.** Para as comunidades
+que a conta aberta hospeda, trocar de conta tem o mesmo efeito de fechar o app: o núcleo dela
+entra em `draining` e sai do swarm. Vale tudo desta seção — o mesmo `host.exitImpact`, o mesmo
+modal (U-06, com o verbo da troca em vez do de fechar), a mesma barreira e o mesmo orçamento.
+A conta seguinte só abre depois de `stopped` (§10.8).
+
 ### 18.8 Sucessão de host e continuidade da comunidade
 
 Fecha `T-43` na parte de continuidade. Sem isso, a máquina do host morrer é a comunidade
@@ -7227,6 +7409,12 @@ que a reentrada não lave moderação. A UX precisa mostrar o conjunto pendente 
 migração de pessoas é assíncrona (delta U-18).
 
 `REQUIRES POC` — G12.
+
+**Emenda de 2026-12-08 (§3.6, L-30) — conta inativa conta como host ausente.**
+`HOST_INACTIVITY_MS` mede registros no log, e uma conta que não está aberta não escreve nada:
+as comunidades que ela hospeda correm o prazo enquanto outra conta da mesma instalação está
+em uso. Não há pausa nem exceção — a rede não distingue conta inativa de host que sumiu. A UI
+declara isso na troca (U-35).
 
 ### 18.9 Fork detectado
 
@@ -7529,6 +7717,7 @@ Coluna **R** = a outbox retenta.
 | `E_ID_COLLISION` | bug | 500 | não | Colisão de id determinístico |
 | `E_SUCCESSION_DENIED` | autorização | 403 | não | Assunção de host não autorizada (R-18) |
 | `E_IDENTITY_EXISTS` | conflito | 409 | não | Já há identidade |
+| `E_IDENTITY_IN_OTHER_ACCOUNT` | conflito | 409 | não | A identidade do backup já é a de outra conta desta instalação (§5.5, emenda de 2026-12-08) |
 | `E_BAD_PASSPHRASE` | cliente | 401 | não | Frase secreta de import errada |
 | `E_CANCELLED` | cliente | 499 | não | Usuário cancelou diálogo do SO |
 | `E_KEYSTORE_UNAVAILABLE` | infra | 500 | não | `safeStorage` indisponível |
@@ -7961,6 +8150,11 @@ multiplexa STUN/TURN quando em modo host) e as sockets do `RTCPeerConnection` no
    ao lado dele, e o indicador existe para o que a pessoa não vê. Ela também não é o "valor de
    rede sensível lido de arquivo" que este item recusa: só liga ou desliga o servidor do
    default, e não aponta para servidor nenhum (§17.2, emenda de 2026-12-01).
+5. **Emenda de 2026-12-08 (§3.6) — a conta não é configuração.** O argumento `--conta=<id>`
+   com que o main sobe o núcleo escolhe **qual** diretório de conta abrir sob a raiz, não
+   **onde** a raiz fica, e não acende o indicador. Segue o precedente do argumento com que o
+   main diz ao núcleo que a raiz saiu do default (item 3): fala só entre main e núcleo e não é
+   superfície de configuração de ninguém. `P2P_DATA_DIR` continua sendo a raiz.
 
 ### 25.6 Detecção de censura e de reescrita (`L-1`)
 
@@ -8045,6 +8239,7 @@ interface**, na superfície indicada.
 | **L-27** | **A ordem de uma conversa direta é acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que viu e posicionar as próprias mensagens fora da ordem causal; a outra vê isso **marcado** (`ackAhead`), não corrigido | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear uma conversa direta é silencioso e indistinguível de estar offline.** O bloqueado vê o `ack` parar de avançar, e nada mais. É deliberado: avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
 | **L-29** | **Retirada em 2026-12-06.** ~~Voz numa conversa direta falha mais que voz numa comunidade: não há relay voluntário, porque ele pressupõe uma comunidade com terceiros e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece~~ Cada lado serve o relay ao outro pelo `p2p-dm/1` que já está de pé (§17.3, §31.15), então a conversa direta deixou de falhar mais que a comunidade. Sem conexão entre os dois não há conversa nenhuma, nem texto nem voz | §31.15 | — |
+| **L-30** | **Só uma conta fica aberta por vez** (emenda de 2026-12-08, §3.6, A31). As outras ficam **offline**: as comunidades que hospedam ficam sem host, as conversas diretas para elas não são entregues (L-26), elas não aparecem online e o prazo de sucessão de §18.8 continua correndo. Duas contas da mesma instalação nunca estão online juntas, então uma conversa direta entre elas nunca é entregue. **Contas não são compartimentos:** usam o mesmo endereço de rede, e quem observa a DHT e conhece as duas chaves pode associá-las (L-24, L-20); quem usa o computador vê todas (L-21) | §3.6, §18.8 | Seletor de contas e aviso na troca (**U-35**) |
 
 **Regra:** uma limitação que não está nesta lista **não é aceita** — é buraco de spec e
 deve ser levantada. Acrescentar uma linha aqui é decisão de produto e segurança, não de
@@ -8236,7 +8431,7 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 
 | Variável | Default | Faixa | Efeito |
 |---|---|---|---|
-| `P2P_DATA_DIR` | `<userData>/p2p` | caminho | Raiz de dados — **só env/flag** (§25.5). **Emenda de 2026-12-01 (B81):** no app empacotado o main sempre a define como o `userData` do Electron (os dados ficam em `<P2P_DATA_DIR>/p2p`) e não repassa a da pessoa; quem a move é `--user-data-dir`. Ver §25.5 |
+| `P2P_DATA_DIR` | `<userData>/p2p` | caminho | Raiz de dados — **só env/flag** (§25.5). **Emenda de 2026-12-01 (B81):** no app empacotado o main sempre a define como o `userData` do Electron (os dados ficam em `<P2P_DATA_DIR>/p2p`) e não repassa a da pessoa; quem a move é `--user-data-dir`. Ver §25.5. **Emenda de 2026-12-08 (§3.6):** a primeira conta fica em `<P2P_DATA_DIR>/p2p` e as seguintes em `<P2P_DATA_DIR>/contas/<id>`; `config.json` continua na raiz, de todas |
 | `P2P_BOOTSTRAP` | default do `hyperdht` | lista `host:port` | Bootstrap do DHT — **só env/flag** |
 | `P2P_STUN_SERVERS` | STUN público (Google) | lista | STUN de terceiro — **só env/flag**; ligar expõe o IP a um terceiro e a UI avisa. **Correção de 2026-08-30:** a linha dizia *(vazio)*, mas a emenda de 2026-08-25 de §17.2 (§81.5) decidiu o default **LIGADO** — "o STUN de terceiros passa a vir ligado", com os três guardas lá declarados (o do host vem primeiro; `P2P_STUN_SERVERS=""` vence o default, distinguindo "não definida" de "definida e vazia"; o parser só aceita `stun:`/`stuns:`). O código seguia a emenda e esta tabela, a antiga: divergência em silêncio é o que §81.5 proíbe. ~~A superfície de configuração fora de env/flag continua sendo o B29~~ **Emenda de 2026-12-01 (B29):** fora de env/flag existe a chave de 3.1 → Rede, que só liga ou desliga o servidor do default; a variável vence a chave enquanto estiver definida (§17.2). No app, a forma vazia só passou a chegar ao núcleo nesta data — o `utilityProcess` descarta variável vazia (§17.2, achado da mesma emenda) |
 | `P2P_LOG_LEVEL` | `info` | `error`…`trace` | Nível mínimo do log de §24.1. **Emenda de 2026-12-01 (B82):** sem escolha, `debug` no canal `dev` (§24.1); `trace` é nível de filtro válido, sem produtor nesta fase |

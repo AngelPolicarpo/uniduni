@@ -663,7 +663,7 @@ o mesmo texto.
 
 | # | Item | Referência |
 |---|---|---|
-| — | **Vazio.** O B82 fechou em 2026-12-01 (cabeçalho desta lista) | — |
+| B83 | **Várias contas no mesmo computador, uma aberta por vez**, e as telas de backup e restauração de U-01 que nunca tinham sido feitas. Decisão do operador (2026-12-08); o texto normativo veio primeiro | `backend-v2.md` §3.6, A31, U-35, L-30, §137 |
 
 **B76** fechou no código em `9d69a78`: `DmMessageRow` ganhou a barra de ações (responder,
 editar, apagar, reagir) e o composer envia o `replyToId`.

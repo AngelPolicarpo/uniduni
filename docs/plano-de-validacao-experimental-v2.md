@@ -263,6 +263,23 @@ começa sem o artefato do gate.
 | **Reprovação** | Qualquer material de chave em claro no caminho declarado; identidade irrecuperável sem ação especificada; duas instâncias escrevendo; lock permanente após crash; deep link perdido com o app aberto; `wipe` que não retoma. |
 | **Se falhar** | Restringir plataforma, ou mudar a fronteira de confiança (por exemplo, exigir frase secreta de sessão no Linux sem secret store). **Não** manter "safeStorage protege" sem qualificar a plataforma. |
 
+**Emenda de 2026-12-08 (A31, `backend-v2.md` §3.6) — contas.** A hipótese passa a ser "**um
+núcleo por diretório de conta, e no máximo um por instalação**, inclusive após crash, `wipe`,
+**troca de conta** e deep link". A aprovação original deste gate continua de pé: o que ele
+mediu (lock composto, `wipe` retomável, fronteira da chave) não muda de mecanismo, só passa a
+valer por conta. As cláusulas novas, e o que as cobre:
+
+| Cláusula | Cenário | Evidência |
+|---|---|---|
+| Troca não sobrepõe núcleos | trocar de conta com o núcleo drenando; crash do núcleo durante a troca; segunda troca pedida antes da primeira terminar | `smoke:contas` (decisões puras do main e utility real) |
+| A porta só vai à conta ativa | documento recarregado antes de o núcleo antigo sair | `smoke:contas` (preload real) |
+| Mesma identidade nunca em duas contas | import do backup de uma conta numa conta nova → `E_IDENTITY_IN_OTHER_ACCOUNT`, sem semente nem linha gravada; mutação: com o registro vazio, o import passa | `smoke:contas` e `core/test/identidade-superficie.test.ts` |
+| `wipe` de uma conta não toca as outras | wipe da conta B; a conta A reabre com a mesma identidade | `smoke:contas` |
+| Material de chave não vaza entre contas | varredura da semente de A nos diretórios das outras contas e no registro `contas.json` | `smoke:contas` |
+| Caminho de conta não escapa da raiz | `--conta=../x` → `blocked`, nada criado fora de `userData` | `smoke:contas` |
+
+`poc/poc-10-identity` não é tocado: as cláusulas novas são do produto e se medem nele.
+
 ---
 
 ### POC-11 / G11 — Superfície de decodificador de anexo

@@ -40,7 +40,8 @@
 (core de blobs por autor), A10 (ordenação fracionária), A11 (reação idempotente), A12
 (autorização de replicação), A14 (contrato de IPC), A15 (ticket de anexo), A22 (tickets de
 mídia), A23 (sucessão de host), A24 (backup de identidade), A25 (eixo otimista único),
-A29 (conversa direta entre identidades).
+A29 (conversa direta entre identidades), A31 (várias contas por instalação, emenda de
+2026-12-08).
 
 ---
 
@@ -793,6 +794,12 @@ device linking que não está desenhado.
 
 **Status.** Aceita. **Fecha:** `T-43` na parte de identidade.
 
+**Emenda de 2026-12-08 (A31).** "Só em instalação sem identidade" passa a ser "só em **conta**
+sem identidade" (`backend-v2.md` §3.6, §5.5): restaurar ao lado de outras contas é adicionar
+uma conta e restaurar nela. O import passa pelos portões de keystore do `identity.create` e
+recusa a identidade que já é de outra conta da mesma instalação (`E_IDENTITY_IN_OTHER_ACCOUNT`)
+— a L-4 dentro da mesma máquina. As telas de U-01 foram implementadas junto com U-35.
+
 ---
 
 ### A25 — Um único eixo otimista
@@ -1035,6 +1042,55 @@ metadados de release no repositório público do GitHub (`AngelPolicarpo/uniduni
 
 ---
 
+### A31 — Várias contas por instalação, uma aberta por vez (emenda de 2026-12-08, B83)
+
+**Contexto.** A spec admitia no máximo uma identidade por instalação (`backend-v2.md` §6.1).
+Quem queria uma segunda conta no mesmo computador — trabalho e pessoal, uma comunidade
+hospedada sob outro nome — precisava apagar a primeira (`identity.wipe`), e a "saída" que a
+UI oferecia era esse apagamento. L-8 e L-6 já aceitavam que uma pessoa tenha quantas
+identidades quiser; o que faltava era tê-las na mesma máquina sem destruir nenhuma.
+
+**Decisão.** Uma **conta** é um diretório de dados completo (§10.1): identidade, Data Key,
+`manifest.db`, `view.db`, cores, logs e aceite de L-2. A primeira conta continua em
+`<userData>/p2p`, sem migração; as seguintes ficam em `<userData>/contas/<id>`. O main mantém
+um registro (`contas.json`) com a conta ativa e um resumo não secreto de cada uma, e sobe o
+núcleo com `--conta=<id>`. **Só uma conta fica aberta por vez:** trocar é o `draining` de §3.3,
+a saída do host de §18.7 e um núcleo novo com `epoch+1`, com o documento do renderer sempre
+recarregado. Remover é o `identity.wipe` da conta aberta, seguido da remoção do diretório
+pelo main. A mesma identidade nunca está em duas contas (`E_IDENTITY_IN_OTHER_ACCOUNT`).
+Texto normativo: `backend-v2.md` §3.6.
+
+**Consequências.**
+- **L-30:** contas inativas ficam offline — comunidades hospedadas sem host, DMs não
+  entregues, prazo de sucessão correndo — e contas da mesma máquina são associáveis pela
+  rede. Superfície em U-35.
+- O que o núcleo já fazia por diretório (lock de §10.8, Data Key, modo de keystore, wipe
+  retomável, derivações de `dataKey`) passa a valer por conta sem mudança de mecanismo. O
+  núcleo ganha duas mensagens de IPC-M (§15.7) e a recusa de duplicata no import.
+- O renderer não carrega estado de uma conta para outra: o reload descarta o estado de
+  módulo, e o que ele persiste é separado por conta, salvo as preferências da máquina.
+- G10 ganha cláusulas de troca e de wipe por conta (`plano-de-validacao-experimental-v2.md`),
+  cobertas por `smoke:contas` e pelos testes do núcleo; a aprovação original e os artefatos
+  de `poc/` não mudam.
+
+**Alternativas descartadas.**
+- *Várias identidades num núcleo só:* o par do swarm **é** a identidade (§14.3, L-24) e o
+  primeiro backend do swarm vence; o manifesto tem identidade, Data Key e `wipe_state` em
+  linhas únicas, e o wipe apaga o diretório inteiro. Seria reescrever o núcleo para ganhar o
+  que um diretório por conta já dá.
+- *Contas abertas ao mesmo tempo* (um núcleo e um swarm por conta): todas receberiam DMs e
+  hospedariam, mas o custo de conexões multiplica pelo número de contas (B46), o main e o
+  renderer passariam a falar com N núcleos, e a associação de contas pela rede ficaria
+  contínua em vez de alternada. Decisão do operador (2026-12-08): uma por vez.
+- *`--user-data-dir` manual:* já funciona como instalação separada, mas não tem interface,
+  acende o indicador de U-21 e a trava de instância única do Electron impede alternar sem
+  fechar o app.
+
+**Status.** Aceita, sem dependência experimental.
+**Achados que fecha:** nenhum anterior — é requisito de produto novo (B83).
+
+---
+
 ## 3. Decisões que **não** viraram ADR, e por quê
 
 | Assunto | Onde está | Por que não é ADR |
@@ -1051,7 +1107,7 @@ metadados de release no repositório público do GitHub (`AngelPolicarpo/uniduni
 
 | Status | ADRs |
 |---|---|
-| **Aceita, sem dependência experimental** | A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30** |
+| **Aceita, sem dependência experimental** | A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30**, **A31** |
 | **Aceita, gate aprovado** | A13 (G10), A14 (G6, em Node), A16 (G0) |
 | **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A22 (G7), A23 (G12), **A29 (G14)** |
 | **Aceita, `BENCHMARK REQUIRED`** | A27 (G9) |

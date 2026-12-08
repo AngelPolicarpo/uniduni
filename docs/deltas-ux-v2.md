@@ -10,9 +10,10 @@
 >
 > **Comparação com v1.** A §25 de `docs/historico/backend.md` (v1) listava 12 deltas. A auditoria de
 > rastreabilidade mostrou que sobravam 21 divergências das classes `CONTRADICTORY` e
-> `MISSING` sem delta correspondente. Este documento tem **30 deltas** e cobre todas.
+> `MISSING` sem delta correspondente. Este documento tem **30 deltas** e cobre todas. Os
+deltas acrescentados depois, por emenda, seguem numerados (até **U-35**, de 2026-12-08).
 >
-> **Regra de completude:** toda limitação declarada em `backend-v2.md` §25.8 (L-1 a L-29)
+> **Regra de completude:** toda limitação declarada em `backend-v2.md` §25.8 (L-1 a L-30)
 > tem uma superfície de UI obrigatória. Um delta que some daqui sem que a limitação
 > correspondente saia de §25.8 é regressão.
 
@@ -34,6 +35,15 @@
 | **Por quê** | `T-43`: sem isso, perder a máquina é perder permanentemente toda comunidade hospedada. O ARB classificou como limitação de produto **não aceita**. `adr-v2.md` A24. |
 | **Telas novas** | 3.1 → Identidade: "Fazer backup da identidade" (com aviso de que a frase secreta não tem recuperação) e, na Camada 0, uma terceira porta de entrada em 0.1: "Restaurar identidade a partir de um backup". |
 | **Texto obrigatório** | "Se você perder este arquivo **e** a frase secreta, a identidade não pode ser recuperada. Não existe conta, não existe servidor, não existe 'esqueci minha senha'." E: "Usar a mesma identidade em dois computadores ao mesmo tempo, hospedando a mesma comunidade, corrompe a comunidade." |
+
+**Emenda de 2026-12-08 (U-35, `backend-v2.md` §5.5) — implementado.** As duas telas existem:
+"Fazer backup da identidade" em 3.1 → Minha conta, com a frase, a confirmação dela e um mínimo
+de 8 code points (regra de interface, só na exportação); e a terceira porta da 0.1,
+"Restaurar a partir de um backup". Restaurar acontece sempre numa conta vazia, e "só em
+instalação sem identidade" passa a ser "só em conta sem identidade". A identidade que já é de
+outra conta deste computador é recusada, com o texto "Esta identidade já está neste
+computador, em outra conta. Use Trocar de conta." A frase da zona de perigo de 3.1 que dizia
+"não há recuperação" deixa de valer onde contradiz o backup.
 
 ---
 
@@ -610,6 +620,23 @@ Não é o apelido de `frontend.md` §8 1.4 (premissa 11: auto-atribuído, viaja 
 | **O que não muda** | O restante de 3.1 — nome editável, "Gerar outra cor", presença e a zona de perigo com "Sair desta identidade" sob confirmação. Nenhum componente novo: `TextField` somente-leitura e o botão de copiar já existem. |
 | **Por quê** | `frontend.md` 3.1 e §31.8 se contradizem, e a precedência resolve (`backend-v2.md` 1 > `deltas-ux-v2.md` 4 > `frontend.md` 5). Mas a contradição precisa estar **escrita**, e não resolvida em silêncio no código: **L-24** é uma limitação declarada em §25.8, e a regra de completude deste documento manda toda limitação de §25.8 ter superfície de UI obrigatória. A de L-24 era "não há descoberta: você precisa da chave" — e ela não estava coberta dos dois lados. U-33 cobriu o lado de quem **cola**; este cobre o lado de quem **entrega**. |
 
+**Nota de 2026-12-08 (U-35):** a zona de perigo citada em "O que não muda" passa a ser
+"Remover esta conta deste computador"; o resto desta linha continua valendo.
+
+---
+
+**U-35 — Várias contas no mesmo computador (emenda de 2026-12-08; `backend-v2.md` §3.6, A31, L-30)**
+
+| | |
+|---|---|
+| **Onde** | `frontend.md` premissa 3 e "Fora de escopo"; Camada 0 e tela 0.1; barra de usuário (1.1) e popover de perfil; §10, 3.1 (Configurações → Minha conta) |
+| **Hoje** | Uma identidade por instalação. A saída de 3.1, "Sair desta identidade", é `identity.wipe`: apaga tudo, e era a única forma de ter outra conta. |
+| **Muda para** | **"Contas neste computador"**, no topo de 3.1 → Minha conta: a lista das contas (cor, nome, `handle`, marca da conta aberta), "Trocar" em cada conta que não está aberta e "Adicionar conta". A barra de usuário e o popover de perfil ganham a entrada **"Trocar de conta"**, que abre essa seção — sem ícone novo na barra. **Adicionar** abre a 0.1 numa conta vazia, com três portas: criar, restaurar a partir de um backup (U-01) e "Voltar para <conta>". **Trocar** passa pelo modal de saída de U-06 quando a conta aberta hospeda alguma comunidade, com o título e o botão da troca; enquanto o núcleo da outra conta abre, a tela de conexão diz "Abrindo a conta de <nome>…". **Remover** substitui "Sair desta identidade" na zona de perigo: "Remover esta conta deste computador", com o impacto do que ela hospeda e um atalho para o backup antes. |
+| **Preferências** | São **da máquina** e valem em todas as contas: dispositivos de entrada e saída, volumes, processamento de voz, sensibilidade, push-to-talk, mudo, ensurdecer e as do Modo Música. São **da conta**: notificações (globais, por comunidade e por conversa), o nome local e o silêncio de cada conversa direta, as decisões de repasse por comunidade e todo o estado de navegação e de leitura. A chave do STUN de terceiro (§17.2) é da conta, e a conta nova **herda** a da conta aberta quando foi adicionada: quem a desligou por privacidade não a encontra ligada. |
+| **Texto obrigatório** | Na seção de contas, o da L-30: "Só uma conta fica aberta por vez. As outras ficam offline: as comunidades que elas hospedam ficam sem host, as mensagens diretas para elas não são entregues enquanto estiverem fechadas, e o prazo de sucessão das comunidades delas continua correndo." E: "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são da mesma máquina." Na remoção de uma conta que hospeda: "As N comunidades que esta conta hospeda deixam de existir para todos, a não ser que alguém assuma por sucessão ou que você restaure um backup." |
+| **O que a UI não pode fazer** | Mostrar contagem de não lidas, menção ou notificação de conta que não está aberta — ela está offline e não há dado (§3.6). Sugerir que contas são anônimas entre si ou compartimentos de privacidade. Remover uma conta que não está aberta (§3.6). |
+| **Por quê** | A31: a mesma pessoa pode querer mais de uma identidade — L-8 já aceitava isso —, e a única forma de ter outra era destruir a primeira. |
+
 ---
 
 ## 2. Resolução das divergências da matriz de rastreabilidade
@@ -757,7 +784,7 @@ nenhum" — e porque é informação necessária para a decisão de produto.
 Para deixar explícito o que a arquitetura preservou:
 
 Arquitetura de informação em 4 camadas · navegação e rotas (exceto a adição da restauração
-de identidade) · design system inteiro (superfícies, cor, tipografia, espaçamento, motion) ·
+de identidade e, por U-35, a volta à conta anterior na 0.1) · design system inteiro (superfícies, cor, tipografia, espaçamento, motion) ·
 biblioteca de componentes · canal de texto, thread, busca, painel de membros, perfil ·
 CRUD de canais e categorias · gestão de cargos (exceto o modelo de ordenação) ·
 moderação (exceto os textos de honestidade) · voz e câmera em mesh · barra de chamada
