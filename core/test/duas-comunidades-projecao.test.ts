@@ -24,6 +24,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import Database from 'better-sqlite3';
+
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { VIEW_SCHEMA_VERSION, openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
@@ -35,6 +37,7 @@ import { bootCore } from '../src/composition/boot.ts';
 import { silentLogger } from '../src/composition/logger.ts';
 import { tempDir } from './helpers/composition.ts';
 import { T0 } from './helpers/world.ts';
+import { SCHEMA_DA_1_3_0, VERSAO_DA_1_3_0 } from './fixtures/viewSchemaV8.ts';
 
 const DATA_KEY = Buffer.alloc(32, 66);
 
@@ -194,6 +197,72 @@ describe('duas comunidades no mesmo núcleo — a projeção de uma não apaga a
       assert.deepEqual(await estruturaDe(r.io, beta), ['GERAL/geral'], 'a reprojeção total perdeu Beta');
     } finally {
       await r.fechar();
+    }
+  });
+});
+
+/** Devolve o `view.db` à forma da 1.3.0: as tabelas antigas, sem as colunas novas, e o carimbo 8. */
+function voltarParaA130(arquivo: string): void {
+  const db = new Database(arquivo);
+  try {
+    const tabelas = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
+    for (const { name } of tabelas) db.exec(`DROP TABLE IF EXISTS "${name}"`);
+    db.exec(SCHEMA_DA_1_3_0);
+    db.prepare("INSERT INTO meta(key, value) VALUES ('view_schema_version', ?)").run(VERSAO_DA_1_3_0);
+  } finally {
+    db.close();
+  }
+}
+
+// A 1.4.0 não abria o `view.db` de nenhuma instalação da 1.3.0. O construtor aplicava o schema
+// novo por cima do antigo antes de olhar a versão; o `CREATE TABLE IF NOT EXISTS` deixava
+// `members` sem as colunas novas, e o índice novo sobre `avatar_image_id` lançava "no such
+// column". O shell engolia a exceção e o boot caía adiante, em "Cannot read properties of null
+// (reading 'schemaVersionMismatch')". Nenhum teste abria um `view.db` de versão anterior.
+//
+// Verificado por mutação: voltar o construtor a `exec(SCHEMA)` incondicional derruba os dois.
+describe('view.db de versão anterior (§10.5)', () => {
+  it('abre sem aplicar o schema novo, sinaliza o descompasso, e o wipe traz o schema atual', () => {
+    const dir = tempDir('view-v8');
+    const arquivo = path.join(dir, 'view.db');
+    try {
+      const antigo = new Database(arquivo);
+      antigo.exec(SCHEMA_DA_1_3_0);
+      antigo.prepare("INSERT INTO meta(key, value) VALUES ('view_schema_version', ?)").run(VERSAO_DA_1_3_0);
+      antigo.close();
+
+      const view = openViewDb(arquivo);
+      try {
+        assert.equal(view.schemaVersionMismatch(), true);
+        assert.equal(view.metaGet('view_schema_version'), VERSAO_DA_1_3_0, 'a versão antiga tem de sobreviver até o wipe');
+        view.wipe();
+        assert.equal(view.schemaVersionMismatch(), false);
+        const colunas = (view.prepare('PRAGMA table_info(members)').all() as Array<{ name: string }>).map((c) => c.name);
+        assert.ok(colunas.includes('avatar_image_id'), colunas.join(','));
+      } finally {
+        view.close();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
+  it('o núcleo sobe numa instalação da 1.3.0 e reprojeta as comunidades do log (§3.3)', async () => {
+    const primeiro = await rigHost('da-1-3-0');
+    const dir = primeiro.dir;
+    let alfa = '';
+    try {
+      alfa = await criar(primeiro.io, 'Alfa', 0);
+    } finally {
+      await primeiro.fechar(false);
+    }
+    voltarParaA130(path.join(dir, 'view.db'));
+    const segundo = await rigHost('da-1-3-0', dir);
+    try {
+      assert.deepEqual(await estruturaDe(segundo.io, alfa), ['GERAL/geral'], 'Alfa não voltou do log');
+      assert.equal(segundo.view.metaGet('view_schema_version'), VIEW_SCHEMA_VERSION);
+    } finally {
+      await segundo.fechar();
     }
   });
 });

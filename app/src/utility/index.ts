@@ -328,10 +328,14 @@ async function boot(): Promise<void> {
   });
   if (houveLimpeza) log('wipe-resume concluído — instalação zerada');
 
-  const manifest = manifestoAberto() as {
+  // Daqui em diante um banco que não abre derruba o boot com o erro DELE. Os abridores
+  // tolerantes acima (`null` em qualquer falha) são da retomada do wipe; usados aqui, eles
+  // trocavam "no such column: avatar_image_id" (o `view.db` da 1.3.0 na 1.4.0) por "Cannot
+  // read properties of null (reading 'schemaVersionMismatch')", longe da causa.
+  const manifest = new ManifestDbCtor(manifestPath) as {
     getSecret(name: string): { ciphertext: Buffer } | null;
   } & Record<string, unknown>;
-  const view = viewAberta() as object;
+  const view = ViewFactory(path.join(dataDir, 'view.db'));
 
   // §5.4 — a Data Key: unwrap da cópia embrulhada pelo main; primeira instalação gera
   // (e o `identity.create` persiste a cópia embrulhada em manifest.secrets).

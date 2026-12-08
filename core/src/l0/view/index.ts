@@ -159,16 +159,28 @@ class ViewDbImpl implements ViewDb {
     this.path = path;
     this.#db = new Database(path);
     for (const [k, v] of PRAGMAS) this.#db.pragma(`${k} = ${v}`);
-    this.#db.exec(SCHEMA);
+    // §10.5 — um `view.db` de versão anterior **não** recebe o schema atual por cima: as
+    // tabelas dele continuam na forma antiga (o `CREATE TABLE IF NOT EXISTS` não as toca), e
+    // um índice novo sobre coluna nova falha nelas. Foi o que derrubou o boot de toda
+    // instalação da 1.3.0 na 1.4.0: `idx_members_avatar` sobre `members` sem
+    // `avatar_image_id`, a exceção engolida pelo shell e o boot quebrando adiante num `view`
+    // nulo. Na versão antiga só se sinaliza (`schemaVersionMismatch()`); o `wipe()` do boot
+    // (§10.5 passo 2) apaga e cria o schema inteiro.
+    const gravada = this.#versaoGravada();
+    if (gravada === null || gravada === VIEW_SCHEMA_VERSION) this.#db.exec(SCHEMA);
     // §10.3.1 — `view_schema_version` é escrita "na criação e na recria do schema". O `exec`
     // acima **é** a criação, e só o `wipe()` carimbava: um `view.db` novo nascia reportando
     // `schemaVersionMismatch()`, e todo consumidor que não passasse pelo `wipe` do boot (§3.3)
     // reprojetava do `seq` 0 em **todo** boot — inclusive com um `ds_snapshot` válido na mão.
     // Só carimba quando não há versão nenhuma: uma versão ANTIGA tem de sobreviver, senão o
     // boot perde o bump que manda apagar e recriar (§10.5).
-    if (this.metaGet(META_VIEW_SCHEMA_VERSION) === null) {
-      this.metaSet(META_VIEW_SCHEMA_VERSION, VIEW_SCHEMA_VERSION);
-    }
+    if (gravada === null) this.metaSet(META_VIEW_SCHEMA_VERSION, VIEW_SCHEMA_VERSION);
+  }
+
+  /** A versão carimbada no arquivo, lida antes de qualquer `CREATE`; `null` sem `meta` ou sem carimbo. */
+  #versaoGravada(): string | null {
+    const temMeta = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    return temMeta === undefined ? null : this.metaGet(META_VIEW_SCHEMA_VERSION);
   }
 
   transaction<T>(fn: () => T): T {

@@ -303,10 +303,13 @@ export function outraContaParaAbrir(registro: RegistroDeContas, alem: string | n
   return maisRecente(registro.contas.filter((c) => c.id !== alem && c.resumo !== null)) ?? null;
 }
 
-/** Como a caixa do main nomeia uma conta: "Nome (@handle)". */
+/**
+ * Como a caixa do main nomeia uma conta: "Nome (@handle)". O `handle` do núcleo já começa com
+ * `@` (§5.1, `computeHandle`); prefixar de novo dava "Angel (@@hfhf-xs22)".
+ */
 export function nomeDaConta(c: EntradaDeConta | undefined): string {
   if (c === undefined || c.resumo === null) return 'conta sem identidade';
-  return `${c.resumo.displayName} (@${c.resumo.handle})`;
+  return `${c.resumo.displayName} (${c.resumo.handle.replace(/^@?/, '@')})`;
 }
 
 /** O que o renderer vê: sem `removerPendente`, sem caminho. */
