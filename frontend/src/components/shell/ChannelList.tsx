@@ -1,9 +1,10 @@
-import { ChevronDown, FolderPlus, Plus, Settings } from "lucide-react";
+import { ChevronDown, FolderPlus, MoreHorizontal, Plus, Settings } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ChannelListItem } from "./ChannelListItem";
 import { useContextMenu } from "./useContextMenu";
 import { Menu } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
+import { useGestoDeContexto } from "../ui/useGestoDeContexto";
 import {
   useCategories,
   useChannels,
@@ -45,23 +46,12 @@ function CategorySection({
   const channels = useChannels(category.channelIds);
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const menu = useContextMenu();
+  // Só o cabeçalho abre o menu da categoria; os canais têm o deles.
+  const gesto = useGestoDeContexto(menu.abrirNoPonto, canManage && hostOnline);
 
   return (
-    <section
-      className="group/category mb-4 last:mb-0"
-      onContextMenu={
-        canManage && hostOnline
-          ? (event) => {
-              // Só o header abre o menu da categoria; dentro dos canais o
-              // menu do próprio canal já cuidou do evento.
-              if ((event.target as HTMLElement).closest("li")) return;
-              event.preventDefault();
-              menu.show();
-            }
-          : undefined
-      }
-    >
-      <div className="relative flex items-center gap-1 pr-1">
+    <section className="group/category mb-4 last:mb-0">
+      <div className="relative flex items-center gap-1 pr-1" {...gesto}>
         <h3 className="min-w-0 flex-1">
         <button
           type="button"
@@ -125,7 +115,9 @@ function CategorySection({
                 "text-text-tertiary transition-colors duration-(--duration-fast) ease-out",
                 "hover:bg-surface-primary hover:text-text-primary",
                 "disabled:cursor-not-allowed disabled:text-text-disabled disabled:hover:bg-transparent",
-                "tablet:invisible tablet:group-hover/category:visible tablet:focus-visible:visible",
+                // Opacidade, não `invisible`: `visibility: hidden` não recebe foco, e o
+                // `focus-visible` desta linha nunca acontecia.
+                "tablet:opacity-0 tablet:group-hover/category:opacity-100 tablet:focus-visible:opacity-100",
               )}
             >
               <Plus size={16} strokeWidth={2} aria-hidden="true" />
@@ -133,11 +125,36 @@ function CategorySection({
           </Tooltip>
         )}
 
+        {/*
+          §19.4 — renomear e excluir a categoria tinham só o botão direito. O "⋯" é o
+          caminho de teclado e de toque para o mesmo menu, como no item de canal.
+        */}
+        {canManage && hostOnline && (
+          <button
+            type="button"
+            onClick={menu.toggle}
+            aria-label={`Opções da categoria ${category.name}`}
+            aria-haspopup="menu"
+            aria-expanded={menu.open}
+            className={cn(
+              "grid size-6 shrink-0 place-items-center rounded-sm",
+              "text-text-tertiary transition-colors duration-(--duration-fast) ease-out",
+              "hover:bg-surface-primary hover:text-text-primary",
+              "tablet:opacity-0 tablet:group-hover/category:opacity-100 tablet:focus-visible:opacity-100",
+              menu.open && "tablet:opacity-100",
+            )}
+          >
+            <MoreHorizontal size={16} strokeWidth={2} aria-hidden="true" />
+          </button>
+        )}
+
         {canManage && hostOnline && (
           <Menu
             open={menu.open}
             onClose={menu.close}
             side="bottom"
+            ponto={menu.ponto}
+            label={`Ações da categoria ${category.name}`}
             items={[
               {
                 id: "create",

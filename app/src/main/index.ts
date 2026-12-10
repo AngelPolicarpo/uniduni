@@ -36,6 +36,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 import { parseDeepLink, type DeepLink } from './deeplink';
 import { permissaoConcedida } from './permissoes';
 import { inicializarAtualizacao, definirJanelaAtualizacao } from './atualizacao';
+import { ligarMenuDeEdicao } from './menuDeEdicao';
 import { ambienteDoNucleo, argumentosDoNucleo } from './ambienteDoNucleo';
 import { CAIXA_POR_COMANDO } from './caixas';
 import {
@@ -842,6 +843,7 @@ function createWindow(): void {
     },
   });
   definirJanelaAtualizacao(mainWindow);
+  ligarMenuDeEdicao(mainWindow);
 
   mainWindow.on('maximize', () => {
     mainWindow?.webContents.send('window-maximized-change', true);

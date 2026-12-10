@@ -4,7 +4,9 @@ import { cn } from "../../lib/cn";
 import { AVATAR_BG_CLASS, initialsFrom } from "../../lib/avatar";
 import { Badge } from "../ui/Badge";
 import { Menu } from "../ui/Menu";
+import type { PontoDeMenu } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
+import { useGestoDeContexto } from "../ui/useGestoDeContexto";
 import { useHostStatus } from "../../store/connectionStore";
 import { useCommunityUnread } from "../../store/communityStore";
 import type { Community } from "../../domain/types";
@@ -39,7 +41,8 @@ export function CommunityIcon({
   // Sem isto, não-lida e menção só existem dentro da comunidade já aberta
   // — e a premissa 7 põe as duas no v1 (§8, 1.1).
   const { unread, mentions } = useCommunityUnread(community.id);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<{ ponto: PontoDeMenu } | null>(null);
+  const gesto = useGestoDeContexto((ponto) => setMenu({ ponto }), onOpenSettings !== undefined);
 
   return (
     <div className="relative flex w-full justify-center">
@@ -73,11 +76,7 @@ export function CommunityIcon({
         <button
           type="button"
           onClick={onSelect}
-          onContextMenu={(event) => {
-            if (!onOpenSettings) return;
-            event.preventDefault();
-            setMenuOpen(true);
-          }}
+          {...gesto}
           // Sem isto o nome acessível do botão é o que estiver desenhado —
           // as iniciais, ou pior, só o emoji do ícone.
           aria-label={community.name}
@@ -122,8 +121,10 @@ export function CommunityIcon({
 
       {onOpenSettings && (
         <Menu
-          open={menuOpen}
-          onClose={() => setMenuOpen(false)}
+          open={menu !== null}
+          onClose={() => setMenu(null)}
+          ponto={menu?.ponto ?? null}
+          label={`Ações de ${community.name}`}
           items={[
             {
               id: "settings",

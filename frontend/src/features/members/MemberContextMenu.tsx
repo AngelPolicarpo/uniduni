@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Ban, Mic, MicOff, Timer, User, UserMinus } from "lucide-react";
 import { Menu } from "../../components/ui/Menu";
-import type { MenuItem, MenuProps } from "../../components/ui/Menu";
+import type { MenuItem, MenuProps, PontoDeMenu } from "../../components/ui/Menu";
 import {
   selectCanModerate,
   useCommunityStore,
@@ -31,6 +31,8 @@ export interface MemberContextMenuProps {
   /** "Ver perfil" abre o popover de 1.4 — o gatilho continua sendo do chamador. */
   onOpenProfile: () => void;
   side?: MenuProps["side"];
+  /** Botão direito / long-press: abre no ponto do gesto (§6). */
+  ponto?: PontoDeMenu | null;
 }
 
 /**
@@ -54,6 +56,7 @@ export function MemberContextMenu({
   inCall = false,
   onOpenProfile,
   side = "bottom",
+  ponto = null,
 }: MemberContextMenuProps) {
   const findMember = useFindMember();
   const member = findMember(communityId, identityId);
@@ -132,7 +135,14 @@ export function MemberContextMenu({
 
   return (
     <>
-      <Menu open={open} onClose={onClose} items={items} side={side} />
+      <Menu
+        open={open}
+        onClose={onClose}
+        items={items}
+        side={side}
+        ponto={ponto}
+        label={`Ações de ${label || member?.displayName || "membro"}`}
+      />
 
       {/* Fica fora do `Menu` de propósito: o menu fecha ao escolher o item, e
           o modal precisa continuar de pé depois disso. */}

@@ -5,8 +5,20 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type {
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+} from "react";
 import { cn } from "../../lib/cn";
+import {
+  posicaoNaAncora,
+  posicaoNoPonto,
+  type LadoDoMenu,
+  type PontoDeMenu,
+} from "./menuDeContexto";
+
+export type { PontoDeMenu } from "./menuDeContexto";
 
 export interface MenuItem {
   id: string;
@@ -22,31 +34,68 @@ export interface MenuProps {
   open: boolean;
   onClose: () => void;
   items: MenuItem[];
-  /** Ancoragem relativa ao gatilho; o rail abre à direita do botão. */
-  side?: "right" | "bottom" | "bottom-end";
+  /** Ancoragem relativa ao contêiner do gatilho; o rail abre à direita do botão. */
+  side?: LadoDoMenu;
+  /**
+   * Menu de contexto (botão direito, long-press): abre **no ponto do gesto**, em
+   * coordenadas de viewport, e ignora `side`. Sem ponto, ancora no contêiner.
+   */
+  ponto?: PontoDeMenu | null;
+  /** Nome acessível do menu ("Ações da mensagem"). */
+  label?: string;
   className?: string;
 }
 
 /**
- * Dropdown menu (§6) — seleção de opção única. Fecha com `Esc` ou clique
- * fora. Itens que a permissão não autoriza simplesmente não são passados,
- * nunca aparecem desabilitados (§15).
+ * Menu (§6) — de contexto ou de botão. Item que a permissão não autoriza não é passado:
+ * nunca aparece desabilitado (§15).
+ *
+ * **Teclado** (§19.4): abre com o foco no primeiro item; ↑/↓ circulam, Home/End vão às
+ * pontas; Tab e Esc fecham e devolvem o foco a quem o tinha antes de abrir. Escolher um item
+ * também devolve o foco **antes** de executar a ação — o modal que o item abre guarda o
+ * gatilho como foco anterior e volta a ele ao fechar, em vez de largar o foco no `body`.
+ *
+ * **Camadas:** o `Esc` é ouvido na captura da `window` e não segue adiante. O painel, a
+ * busca e o modal por baixo também ouvem `Esc`, e fechavam junto com o menu.
+ *
+ * **Sem portal, de propósito:** o menu é `fixed` no lugar onde é montado. Um portal para o
+ * `body` o tiraria de dentro do `<dialog>` modal (o filtro de Moderação, em Configurações),
+ * e tudo fora do diálogo modal fica atrás da camada dele e inerte.
  */
-/** Distância entre o gatilho e o menu, e margem mínima da viewport. */
-const GAP = 8;
-const EDGE = 8;
-
 export function Menu({
   open,
   onClose,
   items,
   side = "right",
+  ponto = null,
+  label,
   className,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(
     null,
   );
+  // Rolar a lista move o gatilho; o menu ancorado nele acompanha.
+  const [rolagem, setRolagem] = useState(0);
+  const focoAnterior = useRef<HTMLElement | null>(null);
+  // O ponto chega como literal do pai: as dependências são os números, não o objeto.
+  const px = ponto?.x;
+  const py = ponto?.y;
+  const comPonto = px !== undefined && py !== undefined;
+
+  // Quem tinha o foco antes de abrir: é para lá que ele volta.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const ativo = document.activeElement;
+    focoAnterior.current =
+      ativo instanceof HTMLElement && ativo !== document.body ? ativo : null;
+  }, [open]);
+
+  function devolverFoco() {
+    const alvo = focoAnterior.current;
+    focoAnterior.current = null;
+    if (alvo?.isConnected) alvo.focus({ preventScroll: true });
+  }
 
   /**
    * `onClose` chega como literal do pai e muda de identidade a cada redesenho.
@@ -56,33 +105,58 @@ export function Menu({
   const fechar = useEffectEvent(() => {
     onClose();
   });
+  const fecharDevolvendoFoco = useEffectEvent(() => {
+    devolverFoco();
+    onClose();
+  });
 
   useEffect(() => {
     if (!open) return;
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") fechar();
+      if (event.key !== "Escape") return;
+      // Uma camada por `Esc`: o menu é a de cima.
+      event.preventDefault();
+      event.stopPropagation();
+      fecharDevolvendoFoco();
     }
     function handlePointerDown(event: PointerEvent) {
-      if (!ref.current?.contains(event.target as Node)) fechar();
+      const alvo = event.target instanceof Element ? event.target : null;
+      if (alvo && ref.current?.contains(alvo)) return;
+      // O gatilho aberto decide no próprio clique, que alterna. Fechar aqui fazia o clique
+      // seguinte reabrir: o "⋯" nunca fechava o menu que tinha aberto.
+      if (alvo?.closest('[aria-haspopup="menu"][aria-expanded="true"]')) return;
+      fechar();
+    }
+    function handleResize() {
+      fechar();
+    }
+    function handleScroll() {
+      setRolagem((n) => n + 1);
     }
 
-    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     // `capture` para fechar antes de o clique virar ação em outro lugar.
     document.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("blur", handleResize);
+    if (!comPonto) window.addEventListener("scroll", handleScroll, true);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
       document.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("blur", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
     };
-  }, [open]);
+  }, [open, comPonto]);
 
   /**
-   * Posição em coordenadas de viewport, medida a partir do contêiner que
-   * ancora o menu — o mesmo elemento `relative` que o `absolute` usava.
+   * Posição em coordenadas de viewport. Com ponto, a do gesto; sem ele, a do
+   * contêiner que monta o menu (o mesmo elemento `relative` que o `absolute` usava).
    *
-   * Trocar `absolute` por `fixed` é o que tira o menu do recorte: ancorado
-   * dentro da lista de canais, um menu aberto no último canal perdia 111px
-   * na borda do `<nav>` rolável. Medido, não suposto.
+   * `fixed` em vez de `absolute` é o que tira o menu do recorte: ancorado dentro
+   * da lista de canais, um menu aberto no último canal perdia 111px na borda do
+   * `<nav>` rolável. Medido, não suposto.
    */
   useLayoutEffect(() => {
     if (!open) {
@@ -90,34 +164,66 @@ export function Menu({
       return;
     }
     const el = ref.current;
-    const anchor = el?.parentElement;
-    if (!el || !anchor) return;
+    if (!el) return;
+    // Tamanho de layout, não `getBoundingClientRect`: na primeira medida o menu está no
+    // começo do `modal-in` (`scale(0.98)`, `translateY(8px)`), e o retângulo sai menor que o
+    // menu. Medido na tela: o menu virado para cima passava 6px do ponto do clique.
+    const menu = { width: el.offsetWidth, height: el.offsetHeight };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    if (px !== undefined && py !== undefined) {
+      setPosition(posicaoNoPonto({ x: px, y: py }, menu, viewport));
+      return;
+    }
+    const anchor = el.parentElement;
+    if (!anchor) return;
+    setPosition(posicaoNaAncora(side, anchor.getBoundingClientRect(), menu, viewport));
+  }, [open, side, items.length, px, py, rolagem]);
 
-    const a = anchor.getBoundingClientRect();
-    const m = el.getBoundingClientRect();
+  const visivel = open && position !== null;
 
-    const left =
-      side === "right"
-        ? a.right + GAP
-        : side === "bottom-end"
-          ? a.right - m.width
-          : a.left;
-    let top = side === "right" ? a.top : a.bottom + (side === "bottom" ? GAP : 4);
+  // O foco entra só depois de medido: antes disso o menu é `invisible`, e um elemento
+  // invisível não recebe foco.
+  useEffect(() => {
+    if (!visivel) return;
+    if (ref.current?.contains(document.activeElement)) return;
+    ref.current
+      ?.querySelector<HTMLElement>('[role="menuitem"]')
+      ?.focus({ preventScroll: true });
+  }, [visivel]);
 
-    // Não cabe embaixo: vira para cima, em vez de ser cortado na borda.
-    if (top + m.height + EDGE > window.innerHeight)
-      top = a.top - GAP - m.height;
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const itens = Array.from(
+      ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    if (itens.length === 0) return;
+    const atual = itens.indexOf(document.activeElement as HTMLElement);
+    let proximo: HTMLElement | undefined;
+    switch (event.key) {
+      case "ArrowDown":
+        proximo = itens[(atual + 1) % itens.length];
+        break;
+      case "ArrowUp":
+        proximo = itens[atual <= 0 ? itens.length - 1 : atual - 1];
+        break;
+      case "Home":
+        proximo = itens[0];
+        break;
+      case "End":
+        proximo = itens[itens.length - 1];
+        break;
+      case "Tab":
+        event.preventDefault();
+        devolverFoco();
+        onClose();
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    proximo?.focus({ preventScroll: true });
+  }
 
-    const clamp = (value: number, size: number, limit: number) =>
-      Math.min(Math.max(EDGE, value), Math.max(EDGE, limit - size - EDGE));
-
-    setPosition({
-      left: clamp(left, m.width, window.innerWidth),
-      top: clamp(top, m.height, window.innerHeight),
-    });
-  }, [open, side, items.length]);
-
-  if (!open) return null;
+  if (!open || items.length === 0) return null;
 
   const style = {
     "--menu-x": `${position?.left ?? 0}px`,
@@ -128,9 +234,14 @@ export function Menu({
     <div
       ref={ref}
       role="menu"
+      aria-label={label}
+      aria-orientation="vertical"
       style={style}
+      onKeyDown={handleMenuKeyDown}
       className={cn(
-        "fixed z-40 w-56 overflow-hidden rounded-lg border border-border-default",
+        // Largura pelo conteúdo, entre 224 e 320px: "Copiar link da mensagem" quebrava em
+        // duas linhas nos 224px fixos.
+        "fixed z-40 w-max max-w-80 min-w-56 overflow-hidden rounded-lg border border-border-default",
         "bg-surface-elevated p-1 shadow-elevated",
         "animate-modal-in",
         "left-(--menu-x) top-(--menu-y)",
@@ -140,7 +251,7 @@ export function Menu({
       )}
     >
       {items.map((item, index) => (
-        <div key={item.id}>
+        <div key={item.id} role="none">
           {/* Divisor antes do primeiro item destrutivo (§15). */}
           {item.danger && !items[index - 1]?.danger && index > 0 && (
             <hr className="my-1 border-t border-border-subtle" />
@@ -148,14 +259,19 @@ export function Menu({
           <button
             type="button"
             role="menuitem"
+            tabIndex={-1}
             onClick={() => {
-              item.onSelect();
+              devolverFoco();
               onClose();
+              item.onSelect();
             }}
             className={cn(
               "flex w-full items-start gap-3 rounded-md px-3 py-2 text-left",
               "transition-colors duration-(--duration-fast) ease-out",
-              item.danger ? "hover:bg-feedback-danger/15" : "hover:bg-accent-muted-bg",
+              "focus-visible:outline-none",
+              item.danger
+                ? "hover:bg-feedback-danger/15 focus-visible:bg-feedback-danger/15"
+                : "hover:bg-accent-muted-bg focus-visible:bg-accent-muted-bg",
             )}
           >
             {item.icon && (

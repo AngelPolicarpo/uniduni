@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Ban,
+  Copy,
   Link2,
   MessagesSquare,
   MoreHorizontal,
@@ -14,7 +15,7 @@ import {
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
-import type { MenuItem } from "../../components/ui/Menu";
+import type { MenuItem, PontoDeMenu } from "../../components/ui/Menu";
 import { Modal } from "../../components/ui/Modal";
 import { EmojiPicker } from "./EmojiPicker";
 import { ModerationDialog } from "../moderation/ModerationDialog";
@@ -36,6 +37,10 @@ export interface MessageActionsProps {
   /** Canal somente-leitura desliga responder e reagir. */
   readOnly: boolean;
   menuOpen: boolean;
+  /** Botão direito / long-press: o menu abre no ponto do gesto; sem ponto, sob o "⋯". */
+  menuPonto?: PontoDeMenu | null;
+  /** Texto selecionado na linha quando o menu abriu — o que "Copiar seleção" leva. */
+  selecao?: string;
   onMenuOpenChange: (open: boolean) => void;
   onReply: () => void;
   onStartEdit: () => void;
@@ -58,6 +63,8 @@ export function MessageActions({
   localMemberId,
   readOnly,
   menuOpen,
+  menuPonto = null,
+  selecao = "",
   onMenuOpenChange,
   onReply,
   onStartEdit,
@@ -106,6 +113,11 @@ export function MessageActions({
     else showToast("Não foi possível copiar o link", "error");
   }
 
+  async function handleCopyText(texto: string) {
+    if (await copiarTexto(texto)) showToast("Texto copiado");
+    else showToast("Não foi possível copiar o texto", "error");
+  }
+
   const items: MenuItem[] = [];
   if (canReact) {
     items.push({
@@ -143,6 +155,17 @@ export function MessageActions({
         <Pin size={ICON} strokeWidth={2} />
       ),
       onSelect: () => setPinned(message, !message.pinned),
+    });
+  }
+  // O Electron não tem menu de edição sobre a mensagem: o clique direito é deste menu, e
+  // sem este item não havia como copiar o que se acabou de selecionar.
+  const textoParaCopiar = selecao !== "" ? selecao : message.content.trim();
+  if (textoParaCopiar !== "") {
+    items.push({
+      id: "copy-text",
+      label: selecao !== "" ? "Copiar seleção" : "Copiar texto",
+      icon: <Copy size={ICON} strokeWidth={2} />,
+      onSelect: () => void handleCopyText(textoParaCopiar),
     });
   }
   // A bolha que ainda não foi observada no log não tem MSGREF: não há op a que o link aponte.
@@ -238,6 +261,8 @@ export function MessageActions({
             onClose={() => onMenuOpenChange(false)}
             items={items}
             side="bottom-end"
+            ponto={menuPonto}
+            label="Ações da mensagem"
           />
         </div>
 

@@ -215,3 +215,44 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
     expect(assinarTypingDoCanal).toHaveBeenLastCalledWith(C, "ch2");
   });
 });
+
+/* ─── Menu da mensagem no ponto do clique ─────────────────────────────────── */
+
+describe("menu da mensagem (§6, fatia de menus)", () => {
+  function comRetangulos() {
+    // jsdom não faz layout: a linha ocupa a largura, o menu é uma caixa de 200×100.
+    const espioes = [
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 1000, 50),
+      ),
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200),
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100),
+    ];
+    return { mockRestore: () => espioes.forEach((e) => e.mockRestore()) };
+  }
+
+  it("clique direito abre no ponto do clique, não sob o \"⋯\" do canto", () => {
+    useMessageStore.setState({ remoteMessages: { [canal.id]: [mensagem(1, BIA, "bom dia")] } });
+    const { container } = render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
+    const espiao = comRetangulos();
+    try {
+      const linha = container.querySelector("#msg-m1")!;
+      expect(fireEvent.contextMenu(linha, { clientX: 420, clientY: 35 })).toBe(false);
+      const menu = screen.getByRole("menu", { name: "Ações da mensagem" });
+      expect(menu.style.getPropertyValue("--menu-x")).toBe("420px");
+      expect(menu.style.getPropertyValue("--menu-y")).toBe("35px");
+      expect(screen.getByRole("menuitem", { name: "Copiar texto" })).toBeTruthy();
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  it("mensagem apagada não tem menu, e o clique direito segue para o sistema", () => {
+    useMessageStore.setState({
+      remoteMessages: { [canal.id]: [{ ...mensagem(1, BIA, ""), deleted: true }] },
+    });
+    const { container } = render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
+    expect(fireEvent.contextMenu(container.querySelector("#msg-m1")!)).toBe(true);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});

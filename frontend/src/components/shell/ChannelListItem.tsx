@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BellOff, Hash, MoreHorizontal, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../ui/Avatar";
@@ -7,12 +7,14 @@ import { ChannelContextMenu } from "./ChannelContextMenu";
 import { MemberContextMenu } from "../../features/members/MemberContextMenu";
 import { ProfilePopover } from "../../features/members/ProfilePopover";
 import { useContextMenu } from "./useContextMenu";
+import { useGestoDeContexto } from "../ui/useGestoDeContexto";
+import type { PontoDeMenu } from "../ui/menuDeContexto";
 import {
   useIsInVoiceChannel,
   useVoiceChannelCount,
   useVoiceChannelParticipantIds,
 } from "../../store/voiceStore";
-import type { Channel } from "../../domain/types";
+import type { Channel, Member } from "../../domain/types";
 import { useCommunityStore, useFindMember } from "../../store/communityStore";
 
 export interface ChannelListItemProps {
@@ -59,6 +61,7 @@ export function ChannelListItem({
 }: ChannelListItemProps) {
   const findMember = useFindMember();
   const menu = useContextMenu();
+  const gesto = useGestoDeContexto(menu.abrirNoPonto);
   // Participante da lista cujo perfil está aberto (§8, 1.4) — o mesmo popover
   // dos outros três gatilhos, com o retângulo da linha como âncora.
   const [profile, setProfile] = useState<{
@@ -67,10 +70,11 @@ export function ChannelListItem({
   } | null>(null);
   // Botão direito na pessoa é do menu DELA; o do canal fica com o resto do
   // item. Guarda o retângulo da linha porque "Ver perfil" precisa ancorar o
-  // popover no mesmo lugar de onde o menu saiu.
+  // popover na linha, e o ponto porque o menu abre onde foi o clique.
   const [participantMenu, setParticipantMenu] = useState<{
     identityId: string;
     anchor: DOMRect;
+    ponto: PontoDeMenu;
   } | null>(null);
   const toggleChannelMuted = useCommunityStore(
     (state) => state.toggleChannelMuted,
@@ -173,12 +177,7 @@ export function ChannelListItem({
   );
 
   return (
-    <li
-      onContextMenu={(event) => {
-        event.preventDefault();
-        menu.show();
-      }}
-    >
+    <li {...gesto}>
       {/*
         A linha do canal é o seu próprio bloco, separada da lista de gente
         embaixo: o "⋯", o dot e o menu de contexto se ancoram nela, e não no
@@ -227,11 +226,13 @@ export function ChannelListItem({
           aria-label={`Opções de ${channel.name}`}
           aria-haspopup="menu"
           aria-expanded={menu.open}
+          // Opacidade, não `hidden`: um botão com `display: none` não recebe Tab, e o
+          // caminho de teclado que este comentário promete não existia.
           className={cn(
-            "absolute top-0 right-1 hidden size-8 place-items-center rounded-md",
+            "absolute top-0 right-1 grid size-8 place-items-center rounded-md",
             "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
-            "group-hover:grid focus-visible:grid",
-            menu.open && "grid",
+            "opacity-0 group-hover:opacity-100 focus-visible:bg-surface-elevated focus-visible:opacity-100",
+            menu.open && "opacity-100",
           )}
         >
           <MoreHorizontal size={16} strokeWidth={2} aria-hidden="true" />
@@ -243,6 +244,7 @@ export function ChannelListItem({
           hostOnline={hostOnline}
           open={menu.open}
           onClose={menu.close}
+          ponto={menu.ponto}
         />
       </div>
 
@@ -252,55 +254,17 @@ export function ChannelListItem({
             const member = findMember(channel.communityId, identityId);
             if (!member) return null;
             return (
-              <li key={identityId} className="relative">
-                <button
-                  type="button"
-                  onClick={(event) =>
-                    setProfile({
-                      identityId,
-                      anchor: event.currentTarget.getBoundingClientRect(),
-                    })
-                  }
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    // Sem isto o menu do canal abriria por cima: o `li` do
-                    // canal escuta o mesmo evento, mais acima na árvore.
-                    event.stopPropagation();
-                    setParticipantMenu({
-                      identityId,
-                      anchor: event.currentTarget.getBoundingClientRect(),
-                    });
-                  }}
-                  className={cn(
-                    "flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-8 text-left",
-                    "text-text-secondary",
-                    "transition-colors duration-(--duration-fast) ease-out",
-                    "hover:bg-surface-primary hover:text-text-primary",
-                  )}
-                >
-                  <Avatar
-                    name={member.displayName}
-                    color={member.avatarColor}
-                    rgb={member.avatarRgb}
-                    imageId={member.avatarImageId}
-                    size="sm"
-                  />
-                  <span className="min-w-0 flex-1 truncate text-meta">
-                    {member.displayName}
-                  </span>
-                </button>
-
-                <MemberContextMenu
-                  communityId={channel.communityId}
-                  identityId={identityId}
-                  open={participantMenu?.identityId === identityId}
-                  onClose={() => setParticipantMenu(null)}
-                  inCall={inThisCall}
-                  onOpenProfile={() => {
-                    if (participantMenu) setProfile(participantMenu);
-                  }}
-                />
-              </li>
+              <ParticipanteDaChamada
+                key={identityId}
+                member={member}
+                inCall={inThisCall}
+                menu={participantMenu?.identityId === identityId ? participantMenu : null}
+                onOpenProfile={(anchor) => setProfile({ identityId, anchor })}
+                onOpenMenu={(anchor, ponto) =>
+                  setParticipantMenu({ identityId, anchor, ponto })
+                }
+                onCloseMenu={() => setParticipantMenu(null)}
+              />
             );
           })}
           {alemDaLista > 0 && (
@@ -323,6 +287,76 @@ export function ChannelListItem({
           inCall={inThisCall}
         />
       )}
+    </li>
+  );
+}
+
+interface ParticipanteDaChamadaProps {
+  member: Member;
+  inCall: boolean;
+  menu: { anchor: DOMRect; ponto: PontoDeMenu } | null;
+  onOpenProfile: (anchor: DOMRect) => void;
+  onOpenMenu: (anchor: DOMRect, ponto: PontoDeMenu) => void;
+  onCloseMenu: () => void;
+}
+
+/**
+ * Uma pessoa dentro do canal de voz (§6, item de lista de canal). Clique abre o perfil
+ * (§8, 1.4); botão direito e long-press abrem o menu DELA, no ponto do gesto — o gesto não
+ * chega ao item do canal, que fica com o resto da linha.
+ */
+function ParticipanteDaChamada({
+  member,
+  inCall,
+  menu,
+  onOpenProfile,
+  onOpenMenu,
+  onCloseMenu,
+}: ParticipanteDaChamadaProps) {
+  const linha = useRef<HTMLButtonElement>(null);
+  const gesto = useGestoDeContexto((ponto) =>
+    onOpenMenu(
+      linha.current?.getBoundingClientRect() ?? new DOMRect(ponto.x, ponto.y, 0, 0),
+      ponto,
+    ),
+  );
+  return (
+    <li className="relative">
+      <button
+        ref={linha}
+        type="button"
+        onClick={(event) => onOpenProfile(event.currentTarget.getBoundingClientRect())}
+        {...gesto}
+        className={cn(
+          "flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-8 text-left",
+          "text-text-secondary",
+          "transition-colors duration-(--duration-fast) ease-out",
+          "hover:bg-surface-primary hover:text-text-primary",
+        )}
+      >
+        <Avatar
+          name={member.displayName}
+          color={member.avatarColor}
+          rgb={member.avatarRgb}
+          imageId={member.avatarImageId}
+          size="sm"
+        />
+        <span className="min-w-0 flex-1 truncate text-meta">
+          {member.displayName}
+        </span>
+      </button>
+
+      <MemberContextMenu
+        communityId={member.communityId}
+        identityId={member.identityId}
+        open={menu !== null}
+        ponto={menu?.ponto ?? null}
+        onClose={onCloseMenu}
+        inCall={inCall}
+        onOpenProfile={() => {
+          if (menu) onOpenProfile(menu.anchor);
+        }}
+      />
     </li>
   );
 }

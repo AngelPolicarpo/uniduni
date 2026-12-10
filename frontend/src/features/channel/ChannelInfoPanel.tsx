@@ -224,10 +224,11 @@ export function ChannelInfoPanel({
                         type="button"
                         onClick={() => setPinned(message, false)}
                         aria-label="Desafixar mensagem"
+                        // Opacidade, não `hidden`: com `display: none` o botão não recebia Tab.
                         className={cn(
-                          "absolute top-2 right-2 hidden size-7 place-items-center rounded-md",
+                          "absolute top-2 right-2 grid size-7 place-items-center rounded-md",
                           "text-text-tertiary hover:bg-surface-elevated hover:text-text-primary",
-                          "group-hover:grid focus-visible:grid",
+                          "opacity-0 group-hover:opacity-100 focus-visible:bg-surface-elevated focus-visible:opacity-100",
                         )}
                       >
                         <PinOff size={16} strokeWidth={2} aria-hidden="true" />

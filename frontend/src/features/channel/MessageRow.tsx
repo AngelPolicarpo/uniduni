@@ -25,6 +25,8 @@ import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/m
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
 import { Tooltip } from "../../components/ui/Tooltip";
+import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
+import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import type { Message } from "../../domain/types";
 import {
   citacaoDe,
@@ -35,8 +37,6 @@ import {
 } from "./citacao";
 import { marcaDeHorario } from "./horario";
 
-/** §9, 2.1 responsividade — no toque a barra de ações vem por long-press. */
-const LONG_PRESS_MS = 500;
 
 /** Nome de autor colorido pelo cargo mais alto do membro (§5.4, §9 2.1.1). */
 function useAuthorLabel(communityId: string, identityId: string) {
@@ -223,10 +223,14 @@ export function MessageRow({
     (state) => state.highlightedMessageId === message.id,
   );
 
-  const [menuOpen, setMenuOpen] = useState(false);
+  // O menu abre no ponto do gesto, ou sob o "⋯" quando é o botão que o abre (ponto nulo).
+  // A seleção é lida no clique direito: é o texto que "Copiar" vai levar.
+  const [menu, setMenu] = useState<{ ponto: PontoDeMenu | null; selecao: string } | null>(
+    null,
+  );
+  const artigo = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
-  const longPress = useRef<number | undefined>(undefined);
 
   const toggleReaction = useMessageStore((state) => state.toggleReaction);
   const editMessage = useMessageStore((state) => state.editMessage);
@@ -241,27 +245,18 @@ export function MessageRow({
   const citacao = citacaoDe(message, repliedTo);
   const marcaHorario = marcaDeHorario(message);
 
-  function cancelLongPress() {
-    window.clearTimeout(longPress.current);
-  }
+  // Sem barra de ações não há menu para abrir: a linha apagada (R-8), a em edição — o
+  // menu só montaria ao sair dela, e abria do nada — e a da thread (2.2).
+  const gesto = useGestoDeContexto(
+    (ponto) => setMenu({ ponto, selecao: selecaoDentro(artigo.current) }),
+    !semAcao && !editing && !hideActions,
+  );
 
   return (
     <article
       id={`msg-${message.id}`}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        if (!semAcao) setMenuOpen(true);
-      }}
-      onPointerDown={(event) => {
-        if (event.pointerType !== "touch" || semAcao) return;
-        longPress.current = window.setTimeout(
-          () => setMenuOpen(true),
-          LONG_PRESS_MS,
-        );
-      }}
-      onPointerUp={cancelLongPress}
-      onPointerCancel={cancelLongPress}
-      onPointerLeave={cancelLongPress}
+      ref={artigo}
+      {...gesto}
       className={cn(
         "group relative flex gap-3 px-4 py-0.5",
         "transition-colors duration-(--duration-fast) ease-out",
@@ -281,8 +276,10 @@ export function MessageRow({
           communityId={communityId}
           localMemberId={localMemberId}
           readOnly={readOnly}
-          menuOpen={menuOpen}
-          onMenuOpenChange={setMenuOpen}
+          menuOpen={menu !== null}
+          menuPonto={menu?.ponto ?? null}
+          selecao={menu?.selecao ?? ""}
+          onMenuOpenChange={(open) => setMenu(open ? { ponto: null, selecao: "" } : null)}
           onReply={() => onReply(message)}
           onStartEdit={() => setEditing(true)}
         />
@@ -441,4 +438,12 @@ export function MessageRow({
       )}
     </article>
   );
+}
+
+/** O texto selecionado dentro da linha, se a seleção começa e termina nela. */
+function selecaoDentro(linha: HTMLElement | null): string {
+  const selecao = window.getSelection();
+  if (!linha || !selecao || selecao.isCollapsed) return "";
+  if (!linha.contains(selecao.anchorNode) || !linha.contains(selecao.focusNode)) return "";
+  return selecao.toString().trim();
 }

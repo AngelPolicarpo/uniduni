@@ -1,7 +1,6 @@
-import type { ReactNode } from "react";
 import { Bell, BellOff, Check, Link2, Pencil, Trash2 } from "lucide-react";
 import { Menu } from "../ui/Menu";
-import type { MenuItem } from "../ui/Menu";
+import type { MenuItem, PontoDeMenu } from "../ui/Menu";
 import { copiarTexto } from "../../lib/copiar";
 import { alvoDoLinkDoCanal, linkDeMensagem } from "../../lib/messageLink";
 import {
@@ -23,7 +22,8 @@ export interface ChannelContextMenuProps {
   hostOnline: boolean;
   open: boolean;
   onClose: () => void;
-  anchor?: ReactNode;
+  /** Botão direito / long-press: abre no ponto do gesto; sem ele, sob a linha do canal. */
+  ponto?: PontoDeMenu | null;
 }
 
 /**
@@ -40,6 +40,7 @@ export function ChannelContextMenu({
   hostOnline,
   open,
   onClose,
+  ponto = null,
 }: ChannelContextMenuProps) {
   const toggleChannelMuted = useCommunityStore(
     (state) => state.toggleChannelMuted,
@@ -117,5 +118,14 @@ export function ChannelContextMenu({
       });
   }
 
-  return <Menu open={open} onClose={onClose} items={items} side="bottom" />;
+  return (
+    <Menu
+      open={open}
+      onClose={onClose}
+      items={items}
+      side="bottom"
+      ponto={ponto}
+      label={`Ações do canal ${channel.name}`}
+    />
+  );
 }

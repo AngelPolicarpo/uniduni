@@ -4,6 +4,8 @@ import { Search, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { SlidePanel } from "../../components/ui/SlidePanel";
+import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
+import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { MemberContextMenu } from "./MemberContextMenu";
 import { ProfilePopover } from "./ProfilePopover";
 import { corDoCargoComoTexto } from "../../lib/role";
@@ -42,9 +44,9 @@ interface MemberRowProps {
   inVoice: boolean;
   inCall?: boolean;
   onOpenProfile: (identityId: string, anchor: DOMRect) => void;
-  /** Botão direito / long-press: o menu de contexto de membro de §6. */
-  menuAberto: boolean;
-  onOpenMenu: () => void;
+  /** Botão direito / long-press: o menu de contexto de membro de §6, no ponto do gesto. */
+  menuPonto: PontoDeMenu | null;
+  onOpenMenu: (ponto: PontoDeMenu) => void;
   onCloseMenu: () => void;
 }
 
@@ -54,10 +56,11 @@ function MemberRow({
   inVoice,
   inCall,
   onOpenProfile,
-  menuAberto,
+  menuPonto,
   onOpenMenu,
   onCloseMenu,
 }: MemberRowProps) {
+  const gesto = useGestoDeContexto(onOpenMenu);
   // Apelido definido nesta sessão vence o que o núcleo respondeu (§8, 1.4).
   const label = useMemberLabel(member.communityId, member.identityId);
   // "Ver perfil" no menu abre o popover ancorado na MESMA linha que abriu o menu.
@@ -75,10 +78,7 @@ function MemberRow({
             event.currentTarget.getBoundingClientRect(),
           )
         }
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onOpenMenu();
-        }}
+        {...gesto}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left",
           "transition-colors duration-(--duration-fast) ease-out",
@@ -120,7 +120,8 @@ function MemberRow({
       <MemberContextMenu
         communityId={member.communityId}
         identityId={member.identityId}
-        open={menuAberto}
+        open={menuPonto !== null}
+        ponto={menuPonto}
         onClose={onCloseMenu}
         inCall={inCall}
         onOpenProfile={() => onOpenProfile(member.identityId, ancoraDoMenu())}
@@ -149,7 +150,7 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
     identityId: string;
     anchor: DOMRect;
   } | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ identityId: string; ponto: PontoDeMenu } | null>(null);
 
   const roles = useCommunityStore(
     useShallow((state) =>
@@ -291,8 +292,8 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
                     setMenu(null);
                     setProfile({ identityId, anchor });
                   }}
-                  menuAberto={menu === member.identityId}
-                  onOpenMenu={() => setMenu(member.identityId)}
+                  menuPonto={menu?.identityId === member.identityId ? menu.ponto : null}
+                  onOpenMenu={(ponto) => setMenu({ identityId: member.identityId, ponto })}
                   onCloseMenu={() => setMenu(null)}
                 />
               ))}
