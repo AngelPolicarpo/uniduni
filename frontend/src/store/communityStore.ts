@@ -615,6 +615,32 @@ export function useFindMember(): (communityId: string, identityId: string) => Me
     roster[communityId]?.find((m) => m.identityId === identityId);
 }
 
+/** O rótulo de um membro já em mãos: apelido, senão nome (§8, 1.4). */
+export function rotuloDoMembro(m: Pick<Member, "displayName" | "nickname">): string {
+  return m.nickname ?? m.displayName;
+}
+
+/** Idem, com o começo da chave quando o roster não conhece a pessoa (fila de fala, chips). */
+export function rotuloOuChave(
+  m: Pick<Member, "displayName" | "nickname"> | undefined,
+  chaveHex: string,
+): string {
+  return m === undefined ? chaveHex.slice(0, 8) : rotuloDoMembro(m);
+}
+
+/**
+ * O rótulo de `selectMemberLabel` (apelido, senão nome) para quem resolve vários membros num
+ * laço ou num callback — o indicador de digitação, a fila de fala, os chips de transmissão.
+ * `undefined` quando o roster não conhece a pessoa: o chamador escolhe a frase de "alguém".
+ */
+export function useRotuloDeMembro(): (communityId: string, identityId: string) => string | undefined {
+  const roster = useCommunityStore((state) => state.remote.membersByCommunity);
+  return (communityId, identityId) => {
+    const m = roster[communityId]?.find((x) => x.identityId === identityId);
+    return m === undefined ? undefined : rotuloDoMembro(m);
+  };
+}
+
 /** Idem para `findMembers(communityId)`. */
 export function useFindMembers(): (communityId: string) => Member[] {
   const roster = useCommunityStore((state) => state.remote.membersByCommunity);

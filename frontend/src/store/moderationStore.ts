@@ -24,6 +24,8 @@ export interface BanRecord {
   identityId: string;
   /** Identificador exibido — em P2P não há nome real garantido (§10, 3.3). */
   label: string;
+  /** §6.1 L-5 (a) — o `handle` junto do nome na lista de banidos. */
+  handle?: string;
   byId: string;
   at: string;
   reason?: string;
@@ -33,6 +35,7 @@ export interface TimeoutRecord {
   communityId: string;
   identityId: string;
   label: string;
+  handle?: string;
   byId: string;
   at: string;
   /** Epoch em ms — a lista mostra a contagem regressiva (§10, 3.3). */

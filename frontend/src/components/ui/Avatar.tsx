@@ -24,6 +24,23 @@ const SIZE_CLASS: Record<AvatarSize, string> = {
   lg: "size-20 text-heading-1",
 };
 
+/**
+ * As formas de §5.4 (emenda de 2026-12-10) são pintadas na cor do anel (`border-color:
+ * inherit`), não recortadas: o anel continua inteiro e a mordida da lua tem a cor da
+ * superfície em volta, em qualquer `presenceRingClass`. Um círculo é uma caixa de tamanho
+ * zero com borda; uma barra, uma caixa de altura zero com borda em cima.
+ */
+const LUA_POR_TAMANHO: Partial<Record<AvatarSize, string>> = {
+  sm: "-top-[0.5px] -left-[0.5px] border-[1.5px]",
+  md: "-top-[0.5px] -left-[0.5px] border-[2px]",
+  lg: "-top-[0.5px] -left-[0.5px] border-[6px]",
+};
+const BARRA_POR_TAMANHO: Partial<Record<AvatarSize, string>> = {
+  sm: "w-[3px] border-t-[1px]",
+  md: "w-[4px] border-t-[2px]",
+  lg: "w-[10px] border-t-[2px]",
+};
+
 const PRESENCE_SIZE_CLASS: Record<AvatarSize, string> = {
   xs: "size-1.5",
   sm: "size-2",
@@ -161,7 +178,26 @@ export function Avatar({
           )}
           role="img"
           aria-label={PRESENCE_LABEL[presence]}
-        />
+          data-presenca={presence}
+        >
+          {/* §5.4 (emenda de 2026-12-10) — cor nunca é a única pista: ausente é lua,
+              ocupado leva uma barra. Na miniatura `xs` não há onde desenhar forma. */}
+          {presence === "idle" && LUA_POR_TAMANHO[size] !== undefined && (
+            <span
+              data-forma="lua"
+              className={cn("absolute size-0 rounded-full border-solid [border-color:inherit]", LUA_POR_TAMANHO[size])}
+            />
+          )}
+          {presence === "dnd" && BARRA_POR_TAMANHO[size] !== undefined && (
+            <span
+              data-forma="barra"
+              className={cn(
+                "absolute top-1/2 left-1/2 h-0 -translate-x-1/2 -translate-y-1/2 border-solid [border-color:inherit]",
+                BARRA_POR_TAMANHO[size],
+              )}
+            />
+          )}
+        </span>
       )}
     </span>
   );

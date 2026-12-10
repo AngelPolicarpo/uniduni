@@ -12,9 +12,13 @@ import { mensagemDeErro } from "../../live/sessao";
 import { dicaSemHost } from "../../live/recusas";
 import { useHostStatus } from "../../store/connectionStore";
 import { sincronizarConvites } from "../../live/sincronizacao";
-import { useFindMember, useInvites } from "../../store/communityStore";
+import { useFindMember, useInvites, rotuloDoMembro } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
-import type { Community, Invite } from "../../domain/types";
+import type { Community, Invite, Member } from "../../domain/types";
+
+function nomeDeQuemCriou(m: Member | undefined): string {
+  return m ? rotuloDoMembro(m) : "Alguém";
+}
 
 const EXPIRY_OPTIONS = [
   { value: "0", label: "Nunca" },
@@ -198,8 +202,7 @@ export function CommunityInvitesSection({
               </span>
             )}
             <span className="block truncate text-meta text-text-tertiary">
-              {findMember(community.id, invite.createdById)?.displayName ??
-                "Alguém"}{" "}
+              {nomeDeQuemCriou(findMember(community.id, invite.createdById))}{" "}
               · {invite.uses}
               {invite.maxUses ? `/${invite.maxUses}` : ""} usos ·{" "}
               {textoDaExpiracao(invite.expiresAt)}

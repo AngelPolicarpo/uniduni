@@ -439,6 +439,31 @@ describe("aba de moderação — os botões são das permissões de escrita (§1
     expect(screen.getByRole("button", { name: "Revogar banimento" })).toBeTruthy();
   });
 
+  it("L-5 (a): o log e a lista de banidos levam o handle junto do nome", () => {
+    semear(ADMIN);
+    comRegistros({
+      bans: [{ communityId: C, identityId: "ee".repeat(32), label: "Eva", handle: "@xxxx-eeee", byId: EU, at: "2026-12-06T00:00:00.000Z" }],
+      auditLog: [
+        {
+          id: "a1",
+          communityId: C,
+          type: "ban",
+          targetId: "ee".repeat(32),
+          targetLabel: "Eva",
+          targetHandle: "@xxxx-eeee",
+          authorId: EU,
+          authorLabel: "Ana",
+          authorHandle: "@aaaa-0000",
+          timestamp: "2026-12-06T00:00:00.000Z",
+        },
+      ],
+    });
+    render(<ModerationTab community={comunidade} />);
+    expect(document.body.textContent).toContain("Ana (@aaaa-0000) baniu Eva (@xxxx-eeee)");
+    fireEvent.click(screen.getByRole("tab", { name: /Banidos/ }));
+    expect(screen.getByText("@xxxx-eeee")).toBeTruthy();
+  });
+
   it("\"Carregar mais\" busca o lote seguinte na fonte e some sem cursor (§14)", () => {
     semear(ADMIN);
     useModerationStore.setState({ auditCursor: "cursor-1" });

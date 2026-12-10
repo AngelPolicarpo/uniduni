@@ -16,7 +16,8 @@ import {
   useVoiceChannelParticipantIds,
 } from "../../store/voiceStore";
 import type { Channel, Member } from "../../domain/types";
-import { useCommunityStore, useFindMember } from "../../store/communityStore";
+import { NomeDeMembro } from "../../features/members/NomeDeMembro";
+import { useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
 
 export interface ChannelListItemProps {
   channel: Channel;
@@ -336,15 +337,17 @@ function ParticipanteDaChamada({
         )}
       >
         <Avatar
-          name={member.displayName}
+          name={rotuloDoMembro(member)}
           color={member.avatarColor}
           rgb={member.avatarRgb}
           imageId={member.avatarImageId}
           size="sm"
         />
-        <span className="min-w-0 flex-1 truncate text-meta">
-          {member.displayName}
-        </span>
+        <NomeDeMembro
+          communityId={member.communityId}
+          identityId={member.identityId}
+          className="flex-1 text-meta"
+        />
       </button>
 
       <MemberContextMenu

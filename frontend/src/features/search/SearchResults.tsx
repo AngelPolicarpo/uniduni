@@ -3,7 +3,8 @@ import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { formatMessageTimestamp } from "../../lib/format";
-import { useFindMember, useRecentChannels } from "../../store/communityStore";
+import { rotuloDoMembro, useFindMember, useRecentChannels } from "../../store/communityStore";
+import { MarcaDeNomeRepetido, NomeDeMembro } from "../members/NomeDeMembro";
 import {
   LISTAS_IDS,
   RESULTS_PER_GROUP,
@@ -186,15 +187,21 @@ export function SearchResults({
                   >
                     <span className="flex items-center gap-2 text-meta text-text-tertiary">
                       <Avatar
-                        name={author?.displayName ?? "?"}
+                        name={author ? rotuloDoMembro(author) : "?"}
                         color={author?.avatarColor ?? "role-neutral"}
                         rgb={author?.avatarRgb}
                         imageId={author?.avatarImageId}
                         size="sm"
                       />
-                      <span className="text-text-secondary">
-                        {author?.displayName ?? "Membro"}
-                      </span>
+                      {author ? (
+                        <NomeDeMembro
+                          communityId={author.communityId}
+                          identityId={author.identityId}
+                          nomeClassName="text-text-secondary"
+                        />
+                      ) : (
+                        <span className="text-text-secondary">Membro</span>
+                      )}
                       <span>#{message.channelName}</span>
                       <span>
                         {formatMessageTimestamp(new Date(message.timestamp))}
@@ -286,7 +293,7 @@ export function SearchResults({
                     )}
                   >
                     <Avatar
-                      name={member.displayName}
+                      name={rotuloDoMembro(member)}
                       color={member.avatarColor}
                       rgb={member.avatarRgb}
                       imageId={member.avatarImageId}
@@ -300,6 +307,12 @@ export function SearchResults({
                         query={debounced}
                       />
                     </span>
+                    {/* §6.1 L-5 — achar "Ana" na busca e não saber qual: o `handle` separa. */}
+                    {member.collision === true ? (
+                      <MarcaDeNomeRepetido handle={member.handle} />
+                    ) : (
+                      <span className="text-meta text-text-tertiary">{member.handle}</span>
+                    )}
                   </button>
                 </li>
               );

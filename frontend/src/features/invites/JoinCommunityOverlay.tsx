@@ -686,7 +686,8 @@ function PreviewCard({
             {community.memberCount.toLocaleString("pt-BR")} membros
           </p>
           <p className="text-meta text-text-tertiary">
-            Convite de {invitedBy.displayName}
+            {/* §6.1 L-5 (a) — o `handle` junto do nome na prévia de convite. */}
+            Convite de {invitedBy.displayName} {invitedBy.handle}
           </p>
         </div>
       </div>

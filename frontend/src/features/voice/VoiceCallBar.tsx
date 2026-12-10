@@ -3,7 +3,7 @@ import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
 import { useLeaveVoiceGuard } from "./leaveGuard";
-import { selectChannel, selectCommunity, useCommunityStore, useFindMember } from "../../store/communityStore";
+import { selectChannel, selectCommunity, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { VoiceParticipant } from "../../domain/types";
 
@@ -33,7 +33,7 @@ function ParticipantStack({ communityId, participants }: StackProps) {
         return (
           <Avatar
             key={participant.identityId}
-            name={member?.displayName ?? "Participante"}
+            name={member ? rotuloDoMembro(member) : "Participante"}
             color={member?.avatarColor ?? "role-neutral"}
             rgb={member?.avatarRgb}
             imageId={member?.avatarImageId}

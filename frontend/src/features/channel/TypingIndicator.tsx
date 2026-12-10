@@ -1,5 +1,5 @@
 import { useTypingIn } from "../../store/messageStore";
-import { useFindMember, useLocalMemberId } from "../../store/communityStore";
+import { useFindMember, useLocalMemberId, rotuloDoMembro } from "../../store/communityStore";
 
 /**
  * "X está digitando…" (§9, 2.1) — rodapé do canal, acima do composer, com
@@ -23,7 +23,10 @@ export function TypingIndicator({
   if (typingIds.length === 0) return null;
 
   const names = typingIds.map(
-    (id) => findMember(communityId, id)?.displayName ?? "Alguém",
+    (id) => {
+      const m = findMember(communityId, id);
+      return m ? rotuloDoMembro(m) : "Alguém";
+    },
   );
   const label =
     names.length === 1

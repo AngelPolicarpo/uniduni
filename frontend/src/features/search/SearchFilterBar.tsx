@@ -4,10 +4,14 @@ import { Calendar, Hash, Paperclip, User, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuItem } from "../../components/ui/Menu";
-import { useFindMember, useFindMembers, useTextChannels } from "../../store/communityStore";
+import { rotuloDoMembro, useFindMember, useFindMembers, useTextChannels } from "../../store/communityStore";
 import { useUiStore } from "../../store/uiStore";
 import type { DateFilter, KindFilter, SearchFilters } from "./searchIndex";
-import type { Channel, Community } from "../../domain/types";
+import type { Channel, Community, Member } from "../../domain/types";
+
+function rotuloDoFiltro(m: Member | undefined): string | undefined {
+  return m === undefined ? undefined : rotuloDoMembro(m);
+}
 
 const DATE_LABEL: Record<DateFilter, string> = {
   today: "Hoje",
@@ -102,7 +106,7 @@ export function SearchFilterBar({
   const members = findMembers(community.id);
 
   const authorName = filters.authorId
-    ? findMember(community.id, filters.authorId)?.displayName
+    ? rotuloDoFiltro(findMember(community.id, filters.authorId))
     : undefined;
   const channelName = filters.channelId
     ? textChannels.find((channel) => channel.id === filters.channelId)?.name
@@ -129,7 +133,9 @@ export function SearchFilterBar({
         onClear={() => setFilters((f) => ({ ...f, authorId: undefined }))}
         items={members.map((member) => ({
           id: member.identityId,
-          label: member.displayName,
+          label: rotuloDoMembro(member),
+          // Duas pessoas com o mesmo nome no filtro só se separam pelo `handle` (L-5).
+          description: member.handle,
           onSelect: () =>
             setFilters((f) => ({ ...f, authorId: member.identityId })),
         }))}

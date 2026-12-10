@@ -7,10 +7,11 @@ import { SlidePanel } from "../../components/ui/SlidePanel";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { Tabs } from "../../components/ui/Tabs";
 import { formatFileSize, formatMessageTimestamp } from "../../lib/format";
-import { useCommunityStore, useFindMember, useHasPermission } from "../../store/communityStore";
+import { useCommunityStore, useFindMember, useHasPermission, rotuloDoMembro } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { anexosDaMensagem, useAnexosRemotos, useChannelMessages, useMessageStore } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
+import { NomeDeMembro } from "../members/NomeDeMembro";
 import type {
   Attachment,
   Channel,
@@ -69,15 +70,21 @@ function EntryHeader({ communityId, message }: EntryHeaderProps) {
   return (
     <span className="flex min-w-0 items-center gap-2">
       <Avatar
-        name={member?.displayName ?? "Alguém"}
+        name={member ? rotuloDoMembro(member) : "Alguém"}
         color={member?.avatarColor ?? "role-neutral"}
         rgb={member?.avatarRgb}
         imageId={member?.avatarImageId}
         size="sm"
       />
-      <span className="min-w-0 truncate text-body-emphasis text-text-primary">
-        {member?.displayName ?? "Alguém"}
-      </span>
+      {member ? (
+        <NomeDeMembro
+          communityId={communityId}
+          identityId={message.authorId}
+          nomeClassName="text-body-emphasis text-text-primary"
+        />
+      ) : (
+        <span className="min-w-0 truncate text-body-emphasis text-text-primary">Alguém</span>
+      )}
       <span className="shrink-0 text-meta text-text-tertiary">
         {formatMessageTimestamp(new Date(message.timestamp))}
       </span>

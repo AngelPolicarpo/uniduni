@@ -10,6 +10,7 @@ import { selectHighestRole, useCommunityStore, useFindMember } from "../../store
 import { useVoiceStore } from "../../store/voiceStore";
 import type { VoiceParticipant } from "../../domain/types";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
+import { MarcaDeNomeRepetido } from "../members/NomeDeMembro";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 
 export interface VoiceTileProps {
@@ -71,7 +72,8 @@ export function VoiceTile({
     selectHighestRole(state, member?.roleIds ?? []),
   );
 
-  const name = member?.displayName ?? "Participante";
+  // O nome da comunidade (apelido, senão nome — §8 1.4), como em toda tela de membro.
+  const name = member ? (member.nickname ?? member.displayName) : "Participante";
   const failed = participant.connectionToMe === "failed";
   const degraded = participant.connectionToMe === "degraded";
   // Conexão ruim derruba o vídeo antes da voz: o áudio tem prioridade
@@ -212,8 +214,9 @@ export function VoiceTile({
           uma miniatura de 40px e não havia como aumentar nenhuma.
         */
         onDoubleClick={() => alternarFixado(participant.identityId)}
-        aria-label={`${name}${isLocal ? " (você)" : ""}`}
-        aria-pressed={fixado}
+        // O clique abre o perfil, não alterna nada: `aria-pressed` anunciava um botão de
+        // ligar e desligar. Fixar (clique duplo) fica dito no rótulo.
+        aria-label={`${name}${isLocal ? " (você)" : ""}${fixado ? ", fixado como principal" : ""}`}
         title={
           fixado
             ? "Clique duplo para desafixar"
@@ -333,6 +336,8 @@ export function VoiceTile({
               <span className="text-text-tertiary"> (você)</span>
             )}
           </span>
+          {/* §6.1 L-5 (b) — nome repetido na chamada leva o `handle` à vista. */}
+          {member?.collision === true && <MarcaDeNomeRepetido handle={member.handle} />}
           {failed && (
             <span className="text-meta text-conn-failed">
               Sem conexão com você

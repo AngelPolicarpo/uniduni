@@ -682,6 +682,20 @@ a conversa dela (§31.2 regra 1) —, e nenhuma superfície de pessoa oferecia f
 | **O que a UI não pode fazer** | Prometer que a foto some de quem já a viu: ela vai no log e fica no histórico de quem replicou (a mesma natureza de L-7). Recusar cor por contraste — o seletor avisa, e o nome é clareado na tela. Mandar a foto em tempo real enquanto se enquadra: nada sai antes de "Salvar". |
 | **Por quê** | Pedido de produto. A foto vai no log (e não no core de blobs) porque o host nunca recebe bytes de blob (§13.1): pelo core de blobs ela sumiria com o dono offline. A cor livre viaja ao lado da curada mais próxima, que é o que um binário anterior desenha. |
 
+
+**U-37 — A mesma pessoa em toda tela (emenda de 2026-12-10; `backend-v2.md` §6.1, L-5)**
+
+| | |
+|---|---|
+| **Onde** | Todo lugar da comunidade que escreve o nome de alguém: mensagem, painel de membros, popover de perfil (§8 1.3, 1.4), autocomplete de menção (§9 2.1.1), chamada (tile, barra, linha de participante, palco, fila, chips), busca, fixados, digitação, resposta, convites, editor de cargo e moderação (§10 3.3) |
+| **Hoje** | **L-5 (b) não aparecia:** o núcleo marca `collision` desde §57 e o adaptador do renderer a descartava, então o aviso que §6.1 torna obrigatório nunca foi desenhado. **L-5 (a) faltava** no log de moderação, na lista de banidos e na prévia de convite. O apelido valia na mensagem e na lista de membros e era ignorado na chamada, na busca, na digitação e nos fixados: a mesma pessoa tinha dois nomes conforme a tela. O autocomplete separava duas "Ana" só pelo cargo. |
+| **O nome** | Em toda superfície da comunidade, o **rótulo** é o apelido, senão o nome de exibição (§8 1.4). A ordem das listas (painel, autocomplete) é a do rótulo, com o `handle` desempatando — a mesma de `query.members`. |
+| **O aviso de nome repetido (L-5 b)** | Membro com `collision` leva, ao lado do nome, um ícone de pessoas e o `handle` na cor `feedback-warning`, com "Outro membro desta comunidade usa este mesmo nome. O identificador ao lado diz quem é quem." no título e no texto de leitor de tela. Aparece na mensagem, no painel, na chamada, na busca, nos fixados e na linha de participante. O popover de perfil diz a frase por extenso, numa caixa, com o `handle` da pessoa. Não bloqueia nada, como §6.1 manda. |
+| **O `handle` junto do nome (L-5 a)** | No log de moderação, quem agiu e o alvo pessoa levam o `handle` entre parênteses ("Ana Torres (@k3f9-2mqa) baniu Diego (@x8f2-1abc)"); o do alvo é derivado de `targetKey` pela conta de §6.1, porque o fio não o traz. Banidos e timeouts levam o `handle` ao lado do nome. A prévia de convite diz "Convite de Ana @k3f9-2mqa". O modal de moderação mostra o alvo com o `handle` antes do texto. Na busca, o resultado de membro, e no filtro de autor, cada pessoa com o `handle`. O autocomplete de menção diz "Cargo · @handle" na segunda linha. |
+| **Painel de membros (§8 1.3)** | `query.members` devolve cada membro, online ou não, e o painel os punha no grupo do cargo. Os offline vão para "Offline — N" no fim, **recolhido por padrão**, que abre num clique e abre sozinho durante a busca. "Carregando" é o skeleton de §8 1.3, enquanto o roster da comunidade não chegou. |
+| **Paridade na chamada** | O perfil aberto pelo autor de uma mensagem leva as ações de chamada (volume, silenciar, fixar) quando os dois estão nela, como o da grade e o do painel. O tile da chamada deixa de se anunciar como botão de alternar (`aria-pressed`): o clique abre o perfil, e "fixado como principal" vai no rótulo. |
+| **O que não muda** | Nada é bloqueado por nome repetido. O nome do contato da conversa direta continua fora da comunidade (U-33, emenda de 2026-12-10). "Ensurdecer nesta chamada" continua inexistente: ensurdecer é estado de quem ouve, e o equivalente é o volume em 0 (`frontend.md`, registro da Parte 8 — Voz). |
+
 ---
 
 ## 2. Resolução das divergências da matriz de rastreabilidade

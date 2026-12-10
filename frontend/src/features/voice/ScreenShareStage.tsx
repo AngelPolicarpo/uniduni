@@ -3,7 +3,7 @@ import { EyeOff, Monitor, TriangleAlert } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { StatusBanner } from "../../components/ui/StatusBanner";
-import { useFindMember } from "../../store/communityStore";
+import { useFindMember, rotuloDoMembro } from "../../store/communityStore";
 import {
   useLocalParticipant,
   useVoiceStore,
@@ -72,7 +72,7 @@ export function ScreenShareStage({
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const presenter = findMember(communityId, share.presenterId);
-  const presenterName = presenter?.displayName ?? "Participante";
+  const presenterName = presenter ? rotuloDoMembro(presenter) : "Participante";
 
   useShareVideoElement({
     videoRef,

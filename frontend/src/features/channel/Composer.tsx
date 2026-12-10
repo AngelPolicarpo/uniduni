@@ -15,7 +15,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { useAttachmentStaging } from "./composerAttachment";
 import { ComposerFormatting } from "./ComposerFormatting";
 import { TypingIndicator } from "./TypingIndicator";
-import { useFindMember } from "../../store/communityStore";
+import { useFindMember, rotuloDoMembro } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
 import { avisarQueEstouDigitando } from "../../live/sincronizacao";
 import { corDoCargoComoTexto } from "../../lib/role";
@@ -58,7 +58,7 @@ function ReplyingTo({
           )}
           style={highest ? corDoCargoComoTexto(highest).style : undefined}
         >
-          {member?.displayName ?? "membro"}
+          {member ? rotuloDoMembro(member) : "membro"}
         </span>
       </p>
       <button

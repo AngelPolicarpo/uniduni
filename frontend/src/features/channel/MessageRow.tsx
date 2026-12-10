@@ -25,6 +25,8 @@ import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/m
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
 import { MemberContextMenu } from "../members/MemberContextMenu";
+import { MarcaDeNomeRepetido } from "../members/NomeDeMembro";
+import { useVoiceStore } from "../../store/voiceStore";
 import { Tooltip } from "../../components/ui/Tooltip";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
@@ -55,6 +57,8 @@ function useAuthorLabel(communityId: string, identityId: string) {
       member?.nickname ??
       member?.displayName ??
       (isLocal ? identity.displayName : "Membro desconhecido"),
+    // §6.1 L-5 (b) — o nome repetido leva o `handle` à vista, junto do nome.
+    nomeRepetido: member?.collision === true ? member.handle : null,
     avatarColor:
       member?.avatarColor ?? (isLocal ? identity.avatarColor : "role-neutral"),
     avatarRgb: member ? member.avatarRgb : isLocal ? identity.avatarRgb : undefined,
@@ -232,6 +236,18 @@ export function MessageRow({
   const artigo = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  // §8 1.4 — o perfil do autor oferece volume, silenciar e fixar quando os dois estão na mesma
+  // chamada, como o da grade e o do painel de membros já ofereciam.
+  const naMesmaChamada = useVoiceStore((s) => {
+    if (s.communityId !== communityId || s.localId === null) return false;
+    const autor = message.authorId.toLowerCase();
+    const eu = s.localId.toLowerCase();
+    return (
+      autor !== eu &&
+      s.participants.some((p) => p.identityId.toLowerCase() === autor) &&
+      s.participants.some((p) => p.identityId.toLowerCase() === eu)
+    );
+  });
   // O menu de MEMBRO, no botão direito do avatar ou do nome do autor (U-33, emenda de
   // 2026-12-10): é a pessoa que se aponta ali, não a mensagem. O gatilho mais interno vence
   // (`useGestoDeContexto` para a propagação), e o corpo continua com o menu da mensagem.
@@ -353,6 +369,7 @@ export function MessageRow({
             >
               {author.name}
             </button>
+            {author.nomeRepetido !== null && <MarcaDeNomeRepetido handle={author.nomeRepetido} />}
             <span
               className="text-meta text-text-tertiary"
               title={formatFullTimestamp(timestamp)}
@@ -450,6 +467,7 @@ export function MessageRow({
           open={menuDoAutor !== null}
           ponto={menuDoAutor}
           onClose={() => setMenuDoAutor(null)}
+          inCall={naMesmaChamada}
           onOpenProfile={() =>
             menuDoAutor !== null &&
             setProfileAnchor(new DOMRect(menuDoAutor.x, menuDoAutor.y, 0, 0))
@@ -463,6 +481,7 @@ export function MessageRow({
           identityId={message.authorId}
           anchor={profileAnchor}
           onClose={() => setProfileAnchor(null)}
+          inCall={naMesmaChamada}
         />
       )}
     </article>

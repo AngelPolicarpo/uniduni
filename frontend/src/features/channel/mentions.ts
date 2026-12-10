@@ -156,7 +156,11 @@ export function useMentionCandidates(communityId: string): MentionCandidate[] {
       .sort((a, b) => {
         const presence = PRESENCE_ORDER[a.presence] - PRESENCE_ORDER[b.presence];
         if (presence !== 0) return presence;
-        return a.displayName.localeCompare(b.displayName, "pt-BR");
+        // O nome que a linha mostra, e o `handle` desempatando (a ordem de `query.members`).
+        return (
+          memberLabel(a, nicknames).localeCompare(memberLabel(b, nicknames), "pt-BR") ||
+          a.handle.localeCompare(b.handle)
+        );
       });
 
     for (const member of members) {
@@ -169,7 +173,9 @@ export function useMentionCandidates(communityId: string): MentionCandidate[] {
         kind: "member",
         id: member.identityId,
         label: memberLabel(member, nicknames),
-        secondary: highest?.name ?? "Membro",
+        // §6.1 L-5 — o cargo sozinho não separa duas "Ana" com o mesmo cargo; o `handle` sim
+        // (emenda de 2026-12-10 em §9 2.1.1).
+        secondary: `${highest?.name ?? "Membro"} · ${member.handle}`,
         avatarColor: member.avatarColor,
         ...(member.avatarRgb !== undefined ? { avatarRgb: member.avatarRgb } : {}),
         ...(member.avatarImageId !== undefined ? { avatarImageId: member.avatarImageId } : {}),

@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
+import { rotuloOuChave } from "../../store/communityStore";
 import { Tooltip } from "../../components/ui/Tooltip";
 
 /* ─── §16.4 (emenda de 2026-08-28) — a fila de karaokê ──────────────────────────────── */
@@ -29,7 +30,7 @@ interface FilaKaraokêProps {
   entrarNaFila: () => void;
   sairDaFila: () => void;
   moderar: (a: { action: "promote" | "skip" | "remove" | "addTime" | "open" | "close"; targetKey?: string; seconds?: number }) => Promise<void>;
-  findMember: (communityId: string, identityId: string) => { displayName: string } | undefined;
+  findMember: (communityId: string, identityId: string) => { displayName: string; nickname?: string } | undefined;
 }
 
 /** Relógio de 1 s para a contagem do turno — a UI não decide nada, só desenha. */
@@ -95,7 +96,7 @@ export function FilaKaraokê({
 }: FilaKaraokêProps) {
   const agora = useAgora();
   const nomeDe = (keyHex: string): string =>
-    findMember(communityId, keyHex)?.displayName ?? keyHex.slice(0, 8);
+    rotuloOuChave(findMember(communityId, keyHex), keyHex);
 
   const euNaFila = fila?.items.findIndex((i) => i.keyHex === localId) ?? -1;
   const souTitular = fila?.turn?.keyHex === localId;

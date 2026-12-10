@@ -22,6 +22,7 @@ import {
   useCommunityStore,
   useFindMember,
   useHasPermission,
+  useRotuloDeMembro,
 } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
@@ -39,6 +40,7 @@ import { useVoiceStore } from "../../store/voiceStore";
  */
 export function VoiceOverlay() {
   const findMember = useFindMember();
+  const rotuloDe = useRotuloDeMembro();
   const channelId = useVoiceStore((state) => state.channelId);
   const communityId = useVoiceStore((state) => state.communityId);
   const localId = useVoiceStore((state) => state.localId);
@@ -122,7 +124,7 @@ export function VoiceOverlay() {
     (p) => p.identityId !== localId && p.connectionToMe !== "ok",
   );
   const unstableName = unstable
-    ? (findMember(communityId, unstable.identityId)?.displayName ?? "um peer")
+    ? (rotuloDe(communityId, unstable.identityId) ?? "um peer")
     : null;
 
   /** Mobile: lista vertical compacta; acima de 4, carrossel horizontal. */

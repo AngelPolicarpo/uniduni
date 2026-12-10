@@ -19,7 +19,7 @@ import type { MenuItem, PontoDeMenu } from "../../components/ui/Menu";
 import { Modal } from "../../components/ui/Modal";
 import { EmojiPicker } from "./EmojiPicker";
 import { ModerationDialog } from "../moderation/ModerationDialog";
-import { selectCanModerate, selectEscritaSuspensa, useCommunityStore, useFindMember, useHasPermission } from "../../store/communityStore";
+import { selectCanModerate, selectEscritaSuspensa, useCommunityStore, useFindMember, useHasPermission, rotuloDoMembro } from "../../store/communityStore";
 import { useMessageStore, useThreadForRoot } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
@@ -102,8 +102,8 @@ export function MessageActions({
   const [banning, setBanning] = useState(false);
 
   const isOwn = message.authorId === localMemberId;
-  const authorName =
-    findMember(communityId, message.authorId)?.displayName ?? "este membro";
+  const autor = findMember(communityId, message.authorId);
+  const authorName = autor ? rotuloDoMembro(autor) : "este membro";
 
   async function handleCopyLink(ref: string) {
     // §3.5 — o MSGREF é do núcleo: `communityId ‖ opId`, sem nome de canal nem conteúdo, e só

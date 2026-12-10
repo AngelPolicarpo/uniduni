@@ -219,6 +219,11 @@ export interface Member {
   avatarImageId?: string;
   /** Apelido dentro desta comunidade (§2). */
   nickname?: string;
+  /**
+   * §6.1 L-5 (b) — o `fold` marca todo membro ativo cujo nome de exibição normalizado
+   * coincide com o de outro membro ativo da comunidade, e a UI é obrigada a mostrar o aviso.
+   */
+  collision?: true;
   roleIds: string[];
   joinedAt: string;
   presence: PresenceStatus;
@@ -453,6 +458,13 @@ export interface ModerationAction {
    * mesmo depois de o autor sair e o roster o esquecer.
    */
   authorLabel?: string;
+  /**
+   * §6.1 L-5 (a) — o `handle` junto do nome no log de moderação. O de quem agiu vem no
+   * `UserRef` de `by`; o do alvo é derivado de `targetKey`, que o fio só manda quando o alvo
+   * é uma pessoa.
+   */
+  authorHandle?: string;
+  targetHandle?: string;
   reason?: string;
   timestamp: string;
 }

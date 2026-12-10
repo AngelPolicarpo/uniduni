@@ -13,6 +13,7 @@ import {
 import { dicaSemHost } from "../../live/recusas";
 import { useCommunityStore, selectCommunity } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
+import { NomeDeMembro } from "../members/NomeDeMembro";
 import { useToastStore } from "../../store/toastStore";
 
 export type ModerationKind = "kick" | "ban" | "timeout";
@@ -132,6 +133,14 @@ export function ModerationDialog({
       size="sm"
     >
       <div className="flex flex-col gap-4">
+        {/* §6.1 L-5 — quem vai sofrer a ação, com o `handle`: duas pessoas podem ter o mesmo
+            nome, e banir a errada não se desfaz em silêncio. */}
+        <NomeDeMembro
+          communityId={communityId}
+          identityId={targetId}
+          mostrarHandle
+          className="text-body-emphasis text-text-primary"
+        />
         <p className="text-body text-text-secondary">
           {kind === "ban" &&
             `${targetLabel} não consegue mais entrar nesta comunidade com esta identidade, e as mensagens dele saem do canal. Revogar o banimento reexibe as mensagens.`}

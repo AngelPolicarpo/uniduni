@@ -1,3 +1,4 @@
+import { UsersRound } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
@@ -14,6 +15,7 @@ import {
   useMemberLabel,
 } from "../../store/communityStore";
 import { ProfileCallActions } from "./ProfileCallActions";
+import { TEXTO_NOME_REPETIDO } from "./NomeDeMembro";
 import { ProfileModerationActions } from "./ProfileModerationActions";
 import { ProfileOwnSettings } from "./ProfileOwnSettings";
 import { codigoDoErro } from "../../ipc/frames";
@@ -116,7 +118,7 @@ export function ProfilePopover({
   const isOwnProfile = identityId === localMemberId;
 
   return (
-    <Popover anchor={anchor} onClose={onClose} label={`Perfil de ${member.displayName}`}>
+    <Popover anchor={anchor} onClose={onClose} label={`Perfil de ${label}`}>
       <div className="flex flex-col gap-4 p-4">
         <div className="flex items-center gap-3">
           <Avatar
@@ -147,6 +149,14 @@ export function ProfilePopover({
             )}
           </div>
         </div>
+
+        {/* §6.1 L-5 (b) — o aviso obrigatório, por extenso, onde se decide quem é quem. */}
+        {member.collision === true && (
+          <p className="flex items-start gap-2 rounded-md border border-feedback-warning/40 bg-surface-primary p-2 text-meta text-text-secondary">
+            <UsersRound size={14} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0 text-feedback-warning" />
+            <span>{TEXTO_NOME_REPETIDO} Este é {member.handle}.</span>
+          </p>
+        )}
 
         {recusa !== null && (
           <p role="alert" className="rounded-md border border-feedback-danger/40 bg-surface-primary p-2 text-meta text-feedback-danger">
@@ -273,7 +283,7 @@ export function ProfilePopover({
         <ProfileModerationActions
           communityId={communityId}
           identityId={identityId}
-          targetLabel={member.displayName}
+          targetLabel={label}
           escrever={escrever}
           onClose={onClose}
         />

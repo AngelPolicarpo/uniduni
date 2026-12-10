@@ -10,12 +10,16 @@
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../../testes/dialogoJsdom";
 
 import type { Channel, Member, Message } from "../../../domain/types";
 import { useSessao } from "../../../live/sessao";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
 import { useIdentityStore } from "../../../store/identityStore";
 import { useMessageStore } from "../../../store/messageStore";
+import { useVoiceStore } from "../../../store/voiceStore";
+
+const estadoDaVoz = useVoiceStore.getState();
 
 let soltarReconexao: () => void = () => {};
 vi.mock("../../../live/sincronizacao", async (original) => ({
@@ -260,6 +264,50 @@ describe("menu da mensagem (§6, fatia de menus)", () => {
       expect(screen.getByRole("menuitem", { name: "Enviar pedido de conversa" })).toBeTruthy();
     } finally {
       espiao.mockRestore();
+    }
+  });
+
+  it("o perfil aberto pelo autor leva as ações de chamada quando os dois estão nela (U-37)", () => {
+    useMessageStore.setState({ remoteMessages: { [canal.id]: [mensagem(1, BIA, "bom dia")] } });
+    const participante = (identityId: string) => ({
+      identityId,
+      speaking: false,
+      muted: false,
+      deafened: false,
+      cameraOn: false,
+      sharingScreen: false,
+      connectionToMe: "ok" as const,
+    });
+    render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Bia" }));
+    expect(screen.queryByRole("button", { name: "Fixar como principal" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    cleanup();
+
+    useVoiceStore.setState({ communityId: C, localId: EU, participants: [participante(EU), participante(BIA)] });
+    // Quem modera a voz vê "Silenciar nesta chamada" também no menu do autor.
+    useCommunityStore.setState((s) => ({
+      remote: {
+        ...s.remote,
+        roles: { mod: { id: "mod", communityId: C, name: "Mod", position: 1, permissions: ["voice_mute_others"] } as never },
+        membersByCommunity: {
+          [C]: s.remote.membersByCommunity[C]!.map((m) => (m.identityId === EU ? { ...m, roleIds: ["mod"] } : m)),
+        },
+      },
+    }));
+    const espiao = comRetangulos();
+    try {
+      render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: "Bia" }));
+      expect(screen.getByRole("button", { name: "Fixar como principal" })).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
+      cleanup();
+      render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
+      fireEvent.contextMenu(screen.getByRole("button", { name: "Bia" }), { clientX: 120, clientY: 30 });
+      expect(screen.getByRole("menuitem", { name: /Silenciar nesta chamada/ })).toBeTruthy();
+    } finally {
+      espiao.mockRestore();
+      useVoiceStore.setState(estadoDaVoz, true);
     }
   });
 

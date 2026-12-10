@@ -1,7 +1,7 @@
 import { Star, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { useFindMember } from "../../store/communityStore";
+import { useFindMember, rotuloOuChave } from "../../store/communityStore";
 import { useShareHealth, type ActiveShare, type ShareQuality } from "../../store/voiceStore";
 
 /** §17.5 — os três perfis normativos. Não existe "auto": a degradação é do sistema. */
@@ -84,7 +84,7 @@ export function ShareStatusChips({
               key={v.key}
               className="rounded-full border border-border-default bg-surface-app/80 px-2.5 py-1 text-meta text-text-secondary"
             >
-              {findMember(communityId, v.key)?.displayName ?? v.key.slice(0, 8)} ·{" "}
+              {rotuloOuChave(findMember(communityId, v.key), v.key)} ·{" "}
               {/* Ainda não medido: "—" em vez de um zero que parece medida. */}
               {v.rttMs === undefined ? "—" : `${Math.round(v.rttMs)} ms`} ·{" "}
               {v.lossPct === undefined ? "—" : `${v.lossPct.toFixed(1)}%`} ·{" "}

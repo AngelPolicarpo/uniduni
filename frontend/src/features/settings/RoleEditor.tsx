@@ -18,13 +18,8 @@ import { dicaSemHost } from "../../live/recusas";
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { PERMISSION_GROUPS } from "../../mocks/dataset";
-import {
-  selectCanActOnRole,
-  selectCanModerate,
-  selectLocalPermissions,
-  selectMemberRoleIds,
-  useCommunityStore,
-} from "../../store/communityStore";
+import { selectCanActOnRole, selectCanModerate, selectLocalPermissions, selectMemberRoleIds, useCommunityStore, rotuloDoMembro } from "../../store/communityStore";
+import { NomeDeMembro } from "../members/NomeDeMembro";
 import type { Community, Member, Permission, Role, RoleColor } from "../../domain/types";
 
 /**
@@ -469,10 +464,13 @@ function MembroDoCargo({
       }
     >
       <span className="flex items-center gap-2">
-        <Avatar name={member.displayName} color={member.avatarColor} rgb={member.avatarRgb} imageId={member.avatarImageId} size="sm" />
-        <span className="truncate text-body text-text-primary">
-          {member.displayName}
-        </span>
+        <Avatar name={rotuloDoMembro(member)} color={member.avatarColor} rgb={member.avatarRgb} imageId={member.avatarImageId} size="sm" />
+        <NomeDeMembro
+          communityId={member.communityId}
+          identityId={member.identityId}
+          mostrarHandle
+          nomeClassName="text-body text-text-primary"
+        />
       </span>
     </SettingsRow>
   );

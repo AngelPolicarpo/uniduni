@@ -53,6 +53,7 @@ import type {
   UserRef,
 } from "../ipc/dto";
 import type { BanRecord, TimeoutRecord } from "../store/moderationStore";
+import { handleDaChave } from "../lib/handle";
 import type { BuscaResults } from "../domain/types";
 
 /* ─── Escalares ──────────────────────────────────────────────────────────── */
@@ -154,6 +155,8 @@ export function membroDeRef(communityId: string, u: UserRef, extra?: Partial<Mem
     avatarColor: corDeAvatar(u.avatarColor),
     ...aparencia(u),
     ...(u.nickname !== undefined ? { nickname: u.nickname } : {}),
+    // §6.1 L-5 (b) — vinha no fio e era descartada aqui: o aviso nunca aparecia.
+    ...(u.collision === true ? { collision: true as const } : {}),
     roleIds: [],
     joinedAt: iso(0),
     presence: "offline",
@@ -494,6 +497,7 @@ export function entradaDeAuditoria(
   item: AuditItem,
   communityId: string,
 ): ModerationAction {
+  const alvoHandle = item.targetKey !== undefined ? handleDaChave(item.targetKey) : null;
   return {
     id: item.id,
     communityId,
@@ -502,6 +506,8 @@ export function entradaDeAuditoria(
     targetLabel: item.targetLabel ?? item.targetKey ?? item.targetId ?? "—",
     authorId: item.by.key,
     authorLabel: item.byLabel,
+    authorHandle: item.by.handle,
+    ...(alvoHandle !== null ? { targetHandle: alvoHandle } : {}),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     timestamp: iso(item.at),
   };
@@ -513,6 +519,7 @@ export function banido(item: BanItem, communityId: string): BanRecord {
     communityId,
     identityId: item.target.key,
     label: item.target.displayName || item.target.key.slice(0, 8),
+    handle: item.target.handle,
     byId: item.by.key,
     at: iso(item.at),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
@@ -526,6 +533,7 @@ export function timeout(item: TimeoutItem, communityId: string): TimeoutRecord |
     communityId,
     identityId: item.target.key,
     label: item.target.displayName || item.target.key.slice(0, 8),
+    handle: item.target.handle,
     byId: item.by.key,
     at: iso(item.at),
     until: item.until,

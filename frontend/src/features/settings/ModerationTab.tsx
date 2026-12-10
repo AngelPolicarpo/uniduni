@@ -71,9 +71,15 @@ const ACTION_ICON: Partial<Record<ModerationActionType, LucideIcon>> = {
   revokeInvite: ShieldOff,
 };
 
-/** Uma frase por tipo — o log é lido, não decifrado (§10, 3.3). */
+/**
+ * Uma frase por tipo — o log é lido, não decifrado (§10, 3.3). Pessoa leva o `handle` junto
+ * do nome (§6.1 L-5 a): um nome livre sozinho deixaria "Ana baniu Ana" ambíguo.
+ */
 function describe(entry: ModerationAction, authorName: string): string {
-  const alvo = entry.targetLabel;
+  const alvo =
+    entry.targetHandle !== undefined
+      ? `${entry.targetLabel} (${entry.targetHandle})`
+      : entry.targetLabel;
   switch (entry.type) {
     case "ban": return `${authorName} baniu ${alvo}`;
     case "kick": return `${authorName} expulsou ${alvo}`;
@@ -270,8 +276,11 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
             <ul className="flex flex-col gap-2">
               {filtered.map((entry) => {
                 const Icon = ACTION_ICON[entry.type] ?? RefreshCcw;
+                const nomeDoAutor = entry.authorLabel ?? `${entry.authorId.slice(0, 8)}…`;
                 const author =
-                  entry.authorLabel ?? `${entry.authorId.slice(0, 8)}…`;
+                  entry.authorHandle !== undefined
+                    ? `${nomeDoAutor} (${entry.authorHandle})`
+                    : nomeDoAutor;
                 return (
                   <li key={entry.id}>
                     <SettingsRow>
@@ -359,8 +368,11 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
                       ) : undefined
                     }
                   >
-                    <span className="block truncate font-mono text-body text-text-primary">
-                      {ban.label}
+                    <span className="flex min-w-0 items-baseline gap-1.5">
+                      <span className="truncate text-body text-text-primary">{ban.label}</span>
+                      {ban.handle !== undefined && (
+                        <span className="shrink-0 text-meta text-text-tertiary">{ban.handle}</span>
+                      )}
                     </span>
                     <span className="block text-meta text-text-tertiary">
                       {formatRelativeTime(ban.at)}
@@ -399,8 +411,11 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
                       ) : undefined
                     }
                   >
-                    <span className="block truncate text-body text-text-primary">
-                      {timeout.label}
+                    <span className="flex min-w-0 items-baseline gap-1.5">
+                      <span className="truncate text-body text-text-primary">{timeout.label}</span>
+                      {timeout.handle !== undefined && (
+                        <span className="shrink-0 text-meta text-text-tertiary">{timeout.handle}</span>
+                      )}
                     </span>
                     <span className="block text-meta text-text-tertiary">
                       {remaining(timeout.until, now)}
