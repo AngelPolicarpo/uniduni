@@ -38,7 +38,12 @@ import {
   rotuloDoPainelDeChamada,
   tempoDesdeEscrita,
   textoDoArmazenamentoDaConversa,
+  mensagensEsperando,
+  temNomeProprio,
+  textoEmComum,
+  TEXTO_RECUSAR_PEDIDO,
 } from "../dmRegras";
+import { itensDoMenuDaConversa } from "../menuDaConversa";
 import type { DmMessageDto, DmSync } from "../../../ipc/dto";
 
 const AGORA = 1_800_000_000_000;
@@ -621,6 +626,78 @@ describe("U-33 (emenda de 2026-09-13) — o nome do contato, deste aparelho", ()
     expect(nomeDoAutor(eu, par.key, "Mãe")).toBe("Ana");
     // A chave vem em hex de caixas diferentes conforme a fonte — a comparação não pode depender.
     expect(nomeDoAutor({ key: "aa11", displayName: "Maria Silva" }, par.key, "Mãe")).toBe("Mãe");
+  });
+
+  it("emenda de 2026-12-10 — sem nome escolhido, vale o nome da primeira comunidade em comum", () => {
+    const chave = "3ee74a29".padEnd(64, "0");
+    const emComum = [
+      { communityId: "c1", name: "Clã Teste", displayName: "Maria S.", nickname: "Mari" },
+      { communityId: "c2", name: "Vale", displayName: "Maria" },
+    ];
+    // O pedido que eu mandei e ainda não foi aceito: o núcleo nomeia pela chave.
+    const semPerfil = { key: chave, displayName: chave.slice(0, 8), handle: "@k3f9-2mqa" };
+    // A gênese de antes da emenda de §31.5: o `handle` no lugar do nome.
+    const genesisAntiga = { key: chave, displayName: "@k3f9-2mqa", handle: "@k3f9-2mqa" };
+    expect(temNomeProprio(semPerfil)).toBe(false);
+    expect(temNomeProprio(genesisAntiga)).toBe(false);
+    expect(temNomeProprio(par)).toBe(true);
+    expect(nomeDoContato(semPerfil, undefined, emComum)).toBe("Maria S.");
+    expect(nomeDoContato(genesisAntiga, undefined, emComum)).toBe("Maria S.");
+    // Nunca passa por cima: nem do nome que eu dei, nem do que a pessoa escolheu na conversa.
+    expect(nomeDoContato(semPerfil, "Mãe", emComum)).toBe("Mãe");
+    expect(nomeDoContato(par, undefined, emComum)).toBe("Maria Silva");
+    // Sem comunidade em comum, fica o que havia.
+    expect(nomeDoContato(semPerfil, undefined, [])).toBe(chave.slice(0, 8));
+    expect(nomeDoAutor(semPerfil, chave, undefined, emComum)).toBe("Maria S.");
+  });
+
+  it("a linha de comunidades em comum: só afirma \"nenhuma\" depois da resposta", () => {
+    const c = (name: string) => ({ communityId: name, name, displayName: "X" });
+    expect(textoEmComum(undefined)).toBeNull();
+    expect(textoEmComum([])).toBe("Nenhuma comunidade em comum");
+    expect(textoEmComum([c("Clã")])).toBe("Em comum: Clã");
+    expect(textoEmComum([c("Clã"), c("Vale")])).toBe("Em comum: Clã · Vale");
+    expect(textoEmComum([c("Clã"), c("Vale"), c("Rio"), c("Mar")])).toBe("Em comum: Clã · Vale (+2)");
+  });
+
+  it("o pedido conta mensagens, e recusar ainda nomeia a marca que fica (L-25)", () => {
+    expect(mensagensEsperando(0)).toBe("Nenhuma mensagem ainda");
+    expect(mensagensEsperando(1)).toBe("1 mensagem esperando");
+    expect(mensagensEsperando(3)).toBe("3 mensagens esperando");
+    expect(TEXTO_RECUSAR_PEDIDO).toMatch(/marca mínima/);
+    expect(TEXTO_RECUSAR_PEDIDO).toMatch(/não é avisada/);
+  });
+
+  it("o menu da conversa é o mesmo no cabeçalho e na lista, e segue o estado (§15)", () => {
+    const ctx = {
+      temNomeLocal: false,
+      muda: false,
+      alternarMudo: () => {},
+      aceitar: () => {},
+      desbloquear: () => {},
+      abrir: () => {},
+    };
+    const ids = (state: Parameters<typeof itensDoMenuDaConversa>[0]["state"], extra = {}) =>
+      itensDoMenuDaConversa({ ...ctx, state, ...extra }).map((i) => i.id);
+    expect(ids("accepted")).toEqual([
+      "silenciar-conversa",
+      "renomear-contato",
+      "editar-perfil",
+      "bloquear",
+      "esquecer",
+    ]);
+    expect(ids("pending-in")).toEqual(["silenciar-conversa", "aceitar", "editar-perfil", "bloquear", "esquecer"]);
+    expect(ids("blocked", { muda: true })).toEqual([
+      "reativar-notificacoes",
+      "renomear-contato",
+      "editar-perfil",
+      "desbloquear",
+      "esquecer",
+    ]);
+    const renomear = itensDoMenuDaConversa({ ...ctx, state: "accepted", temNomeLocal: true }).find(
+      (i) => i.id === "renomear-contato",
+    );
+    expect(renomear?.label).toBe("Mudar o nome do contato");
   });
 
   it("§13 — vazio ou só espaços remove o nome, não é erro", () => {

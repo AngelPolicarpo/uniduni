@@ -17,6 +17,7 @@ import type {
   StagedAttachmentDto,
   DmConversationDetail,
   DmConversationItem,
+  SharedCommunity,
   DmConvState,
   DmMessageFull,
   DmMessagesPage,
@@ -790,4 +791,8 @@ export const api = {
     req<DmMessageFull | null>("query.dmMessage", arg),
 
   dmPrefs: () => req<{ contactPolicy: "anyone" | "shared-community" }>("query.dmPrefs"),
+
+  /** §31.16.3 (emenda de 2026-12-10) — 1 a 500 chaves; toda chave pedida volta, `[]` se nenhuma. */
+  sharedCommunities: (identityKeys: Key[]) =>
+    req<Record<Key, SharedCommunity[]>>("query.sharedCommunities", { identityKeys }),
 } as const;

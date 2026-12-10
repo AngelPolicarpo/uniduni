@@ -65,7 +65,7 @@ import {
   type DmSyncState,
 } from '../l2/directMessages/index.ts';
 import { startDmTransport, type DmTransport } from './dm.ts';
-import { dmQueryPorts, type DmQueryPorts } from './dmQueries.ts';
+import { dmQueryPorts, type DmQueryPorts, type SharedCommunityDto } from './dmQueries.ts';
 import { aeadSealPacked } from './community.ts';
 
 /** O recorte do `attachment` de §31.5 que a guarda de RD-11 e a de §13.7 precisam ver. */
@@ -152,12 +152,19 @@ export type DmRuntimeDeps = {
   /**
    * §31.5 — o perfil que vai no `dm.hello` de gênese. §31.7.5 exige `displayName` de **2 a
    * 32 code points**: um nome vazio faz o `dmFold` recusar a gênese com `E_VALIDATION`, e RD-1
-   * marca aquele lado **inteiro** como `invalid` — a conversa nasce morta. O default é o
-   * `handle` de §6.1, que é derivado da chave e nunca é vazio.
+   * marca aquele lado **inteiro** como `invalid` — a conversa nasce morta. A composição
+   * entrega o perfil da identidade (emenda de 2026-12-10); o `handle` de §6.1, derivado da
+   * chave e nunca vazio, é só o piso.
    */
-  perfil?(): { readonly displayName: string; readonly avatarColor: number };
+  perfil?(): { readonly displayName: string; readonly avatarColor: number } | null;
   /** §31.9 regra 5 — tem comunidade em comum com este par? */
   compartilhaComunidade?(peerKey: Buffer): boolean;
+  /**
+   * §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — QUAIS comunidades, com o
+   * nome que o par usa em cada uma. A composição deriva `compartilhaComunidade` desta mesma
+   * função, para a tela e a política nunca discordarem.
+   */
+  comunidadesEmComum?(peerKey: Buffer): readonly SharedCommunityDto[];
   now?(): number;
   /** §27.2 `P2P_REMOVED_RETENTION_DAYS`. */
   retentionDays?: number;
@@ -854,6 +861,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     },
     ...(deps.blobs?.cache !== undefined ? { blobCache: deps.blobs.cache.bind(deps.blobs) } : {}),
     ...(deps.limites !== undefined ? { storageWarnBytes: deps.limites.storageWarnBytes } : {}),
+    ...(deps.comunidadesEmComum !== undefined
+      ? { comunidadesEmComum: (hex: string) => deps.comunidadesEmComum!(Buffer.from(hex, 'hex')) }
+      : {}),
   });
 
   const transport = startDmTransport({

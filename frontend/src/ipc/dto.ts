@@ -723,6 +723,18 @@ export interface DmPeerRef {
   avatarImageId?: string;
 }
 
+/**
+ * §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — uma comunidade aberta nesta
+ * conta em que a pessoa é membro ativo, com o nome que ela usa lá. O predicado é o de §31.9
+ * regra 5: "em comum" na tela e a política `shared-community` nunca discordam.
+ */
+export interface SharedCommunity {
+  communityId: string;
+  name: string;
+  displayName: string;
+  nickname?: string;
+}
+
 export interface DmMessageDto {
   id: string;
   ordSum: number;

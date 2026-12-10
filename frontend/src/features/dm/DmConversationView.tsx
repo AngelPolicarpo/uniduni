@@ -18,17 +18,14 @@ import { Spinner } from "../../components/ui/Spinner";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { cn } from "../../lib/cn";
 import { MESSAGE_GROUP_WINDOW_MS, formatFileSize } from "../../lib/format";
-import {
-  DmBloquearModal,
-  DmEsquecerModal,
-  DmNomeDoContatoModal,
-  DmPerfilConversaModal,
-} from "./DmDialogs";
 import { DmComposer } from "./DmComposer";
+import { DmDialogosDaConversa } from "./DmDialogosDaConversa";
+import { DmPessoaCard } from "./DmPessoaCard";
 import { DmMessageRow } from "./DmMessageRow";
 import { DmPeerLabel } from "./DmPeerLabel";
 import { DmVideoPanel } from "./DmVideoPanel";
-import { useNomeLocalDoContato } from "./useNomeDoContato";
+import { useEmComum, useNomeLocalDoContato } from "./useNomeDoContato";
+import { itensDoMenuDaConversa, type DialogoDaConversa } from "./menuDaConversa";
 import {
   acoesDaConversa,
   acoesDeChamada,
@@ -41,17 +38,14 @@ import {
   faixaDeSincronizacao,
   nomeDoAutor,
   nomeDoContato,
-  podeRenomearContato,
   primeiraNaoLida,
   textoDoArmazenamentoDaConversa,
+  textoEmComum,
 } from "./dmRegras";
 import {
   aceitarConversa,
-  bloquearConversa,
   carregarMensagens,
-  definirPerfil,
   desbloquearConversa,
-  esquecerConversa,
 } from "../../live/dm";
 import {
   chamar,
@@ -123,16 +117,18 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
 
   const [menuAberto, setMenuAberto] = useState(false);
   const [menuTela, setMenuTela] = useState(false);
-  const [bloquear, setBloquear] = useState(false);
-  const [esquecer, setEsquecer] = useState(false);
-  const [editarPerfil, setEditarPerfil] = useState(false);
-  const [renomear, setRenomear] = useState(false);
+  const [dialogo, setDialogo] = useState<DialogoDaConversa | null>(null);
+  // Emenda de 2026-12-10 — o nome no cabeçalho abre o cartão de quem é a pessoa.
+  const [cartao, setCartao] = useState<DOMRect | null>(null);
   // U-33 (emenda de 2026-09-13) — o nome que EU dei a este contato, deste aparelho. Toda
   // frase desta tela que nomeia o par passa por ele; as minhas mensagens, não.
   const nomeLocal = useNomeLocalDoContato(conversa.conversationId);
-  const nome = nomeDoContato(conversa.peer, nomeLocal);
+  // §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — sem nome escolhido na
+  // conversa, o par é nomeado pela primeira comunidade em comum, não pela chave.
+  const emComum = useEmComum(conversa.peer.key);
+  const nome = nomeDoContato(conversa.peer, nomeLocal, emComum);
   const nomeDe = (autor: { key: string; displayName: string }) =>
-    nomeDoAutor(autor, conversa.peer.key, nomeLocal);
+    nomeDoAutor(autor, conversa.peer.key, nomeLocal, emComum);
   const [respondendoA, setRespondendoA] = useState<DmMessageDto | null>(null);
   // B63(b) — o mudo desta conversa, preferência local deste aparelho.
   const conversaMuda = useSettingsStore((s) => s.dmMutedByConversation[conversa.conversationId] === true);
@@ -216,11 +212,28 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           <ChevronLeft size={16} strokeWidth={2} aria-hidden="true" />
         </Button>
 
-        <DmPeerLabel
-          peer={conversa.peer}
-          conversationId={conversa.conversationId}
-          className="min-w-0 flex-1"
-        />
+        {/*
+          Emenda de 2026-12-10 — quem é a pessoa: o nome abre o cartão (as comunidades em
+          comum, a chave, "Dar um nome a este contato"), e a linha de baixo já diz onde vocês
+          se cruzam. O `handle` continua ao lado do nome (L-5).
+        */}
+        <button
+          type="button"
+          onClick={(event) =>
+            setCartao((aberto) => (aberto ? null : event.currentTarget.getBoundingClientRect()))
+          }
+          aria-haspopup="dialog"
+          aria-expanded={cartao !== null}
+          aria-label={`Sobre ${nome}`}
+          className="-mx-1 flex min-w-0 flex-1 rounded-md px-1 py-0.5 text-left transition-colors duration-(--duration-fast) hover:bg-surface-elevated"
+        >
+          <DmPeerLabel
+            peer={conversa.peer}
+            conversationId={conversa.conversationId}
+            subtitulo={textoEmComum(emComum)}
+            className="min-w-0"
+          />
+        </button>
 
         {/*
           §31.15 — chamar, atender, desligar e a câmera de §17.2. §15: item aparece só quando
@@ -379,66 +392,16 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           <Menu
             open={menuAberto}
             onClose={() => setMenuAberto(false)}
-            items={[
-              // B63(b) — como o mudo de canal: tira a conversa da conta do selo sem
-              // avisar ninguém. Vale em qualquer estado visível (inclusive bloqueada).
-              conversaMuda
-                ? {
-                    id: "reativar-notificacoes",
-                    label: "Reativar notificações",
-                    onSelect: () => alternarMudoConversa(conversa.conversationId, false),
-                  }
-                : {
-                    id: "silenciar-conversa",
-                    label: "Silenciar conversa",
-                    onSelect: () => alternarMudoConversa(conversa.conversationId, true),
-                  },
-              ...(acoes.includes("aceitar")
-                ? [
-                    {
-                      id: "aceitar",
-                      label: "Aceitar conversa",
-                      onSelect: () => void aceitarConversa(conversa.conversationId),
-                    },
-                  ]
-                : []),
-              ...(podeRenomearContato(conversa.state)
-                ? [
-                    {
-                      id: "renomear-contato",
-                      label: nomeLocal !== undefined ? "Mudar o nome do contato" : "Renomear contato",
-                      onSelect: () => setRenomear(true),
-                    },
-                  ]
-                : []),
-              {
-                id: "editar-perfil",
-                label: "Editar meu perfil nesta conversa",
-                onSelect: () => setEditarPerfil(true),
-              },
-              ...(acoes.includes("desbloquear")
-                ? [
-                    {
-                      id: "desbloquear",
-                      label: "Desbloquear",
-                      onSelect: () => void desbloquearConversa(conversa.conversationId),
-                    },
-                  ]
-                : []),
-              ...(acoes.includes("bloquear")
-                ? [{ id: "bloquear", label: "Bloquear", onSelect: () => setBloquear(true) }]
-                : []),
-              ...(acoes.includes("esquecer")
-                ? [
-                    {
-                      id: "esquecer",
-                      label: "Esquecer conversa",
-                      danger: true,
-                      onSelect: () => setEsquecer(true),
-                    },
-                  ]
-                : []),
-            ]}
+            label="Ações da conversa"
+            items={itensDoMenuDaConversa({
+              state: conversa.state,
+              temNomeLocal: nomeLocal !== undefined,
+              muda: conversaMuda,
+              alternarMudo: (muda) => alternarMudoConversa(conversa.conversationId, muda),
+              aceitar: () => void aceitarConversa(conversa.conversationId),
+              desbloquear: () => void desbloquearConversa(conversa.conversationId),
+              abrir: setDialogo,
+            })}
           />
         </div>
       </header>
@@ -485,12 +448,12 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           </p>
           <div className="flex shrink-0 gap-2">
             {acoes.includes("esquecer") && (
-              <Button size="sm" variant="ghost" onClick={() => setEsquecer(true)}>
+              <Button size="sm" variant="ghost" onClick={() => setDialogo("esquecer")}>
                 Esquecer conversa
               </Button>
             )}
             {acoes.includes("bloquear") && (
-              <Button size="sm" variant="ghost" onClick={() => setBloquear(true)}>
+              <Button size="sm" variant="ghost" onClick={() => setDialogo("bloquear")}>
                 Bloquear
               </Button>
             )}
@@ -585,7 +548,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
             <Button size="sm" onClick={() => void aceitarConversa(conversa.conversationId)}>
               Aceitar
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setBloquear(true)}>
+            <Button size="sm" variant="ghost" onClick={() => setDialogo("bloquear")}>
               Bloquear
             </Button>
           </div>
@@ -610,30 +573,23 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
         </p>
       )}
 
-      <DmBloquearModal
-        open={bloquear}
-        nomeDoPar={nome}
-        onClose={() => setBloquear(false)}
-        onConfirm={() => void bloquearConversa(conversa.conversationId)}
+      <DmDialogosDaConversa
+        conversa={conversa}
+        nome={nome}
+        aberto={dialogo}
+        onClose={() => setDialogo(null)}
       />
-      <DmEsquecerModal
-        open={esquecer}
-        nomeDoPar={nome}
-        onClose={() => setEsquecer(false)}
-        onConfirm={() => void esquecerConversa(conversa.conversationId)}
-      />
-      <DmPerfilConversaModal
-        open={editarPerfil}
-        nomeAtual={useIdentityStore.getState().identity?.displayName ?? ""}
-        onClose={() => setEditarPerfil(false)}
-        onConfirm={(novoNome) => void definirPerfil(conversa.conversationId, novoNome)}
-      />
-      <DmNomeDoContatoModal
-        open={renomear}
-        conversationId={conversa.conversationId}
-        peer={conversa.peer}
-        onClose={() => setRenomear(false)}
-      />
+      {cartao !== null && (
+        <DmPessoaCard
+          conversa={conversa}
+          anchor={cartao}
+          onClose={() => setCartao(null)}
+          onRenomear={() => {
+            setCartao(null);
+            setDialogo("renomear");
+          }}
+        />
+      )}
     </div>
   );
 }

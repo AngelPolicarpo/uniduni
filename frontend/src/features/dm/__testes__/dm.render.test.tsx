@@ -7,18 +7,22 @@
  */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../../testes/dialogoJsdom";
 
 import type { DmConversationItem, DmMessageDto, DmPeerRef } from "../../../ipc/dto";
 import { useDmCallStore } from "../../../store/dmCallStore";
 import { useDmStore, type DmAnexo } from "../../../store/dmStore";
 import { useDownloadStore } from "../../../store/downloadStore";
 import { useIdentityStore } from "../../../store/identityStore";
+import { useSettingsStore } from "../../../store/settingsStore";
 import { useUiStore } from "../../../store/uiStore";
 
 // Nada aqui pode falar com o núcleo: as ações de `live/` viram espiões.
 vi.mock("../../../live/dm", async (original) => ({
   ...(await original<typeof import("../../../live/dm")>()),
   abrirConversa: vi.fn(async () => undefined),
+  aceitarConversa: vi.fn(async () => undefined),
+  esquecerConversa: vi.fn(async () => undefined),
   carregarAnexo: vi.fn(async () => undefined),
 }));
 vi.mock("../../../live/dmVoz", async (original) => ({
@@ -26,7 +30,7 @@ vi.mock("../../../live/dmVoz", async (original) => ({
   desligar: vi.fn(async () => undefined),
 }));
 
-import { carregarAnexo } from "../../../live/dm";
+import { abrirConversa, aceitarConversa, carregarAnexo, esquecerConversa } from "../../../live/dm";
 import { desligar } from "../../../live/dmVoz";
 import { DmAttachmentCard } from "../DmAttachmentCard";
 import { DmCallPanel } from "../DmCallPanel";
@@ -71,6 +75,7 @@ const estadoInicial = {
   download: useDownloadStore.getState(),
   identidade: useIdentityStore.getState(),
   ui: useUiStore.getState(),
+  ajustes: useSettingsStore.getState(),
 };
 
 beforeEach(() => {
@@ -78,6 +83,7 @@ beforeEach(() => {
   useDmCallStore.setState(estadoInicial.chamada, true);
   useDownloadStore.setState(estadoInicial.download, true);
   useUiStore.setState(estadoInicial.ui, true);
+  useSettingsStore.setState(estadoInicial.ajustes, true);
   useIdentityStore.setState({
     ...estadoInicial.identidade,
     identity: {
@@ -90,6 +96,9 @@ beforeEach(() => {
     } as never,
   });
   vi.mocked(carregarAnexo).mockClear();
+  vi.mocked(abrirConversa).mockClear();
+  vi.mocked(aceitarConversa).mockClear();
+  vi.mocked(esquecerConversa).mockClear();
   vi.mocked(desligar).mockClear();
 });
 afterEach(cleanup);
@@ -251,5 +260,102 @@ describe("trecho da última mensagem na lista (U-33)", () => {
     expect(linhaBia?.textContent).toContain("Bia");
     const linhaCaio = screen.getByText("Mensagem apagada").closest("button");
     expect(linhaCaio?.textContent).toContain("Caio");
+  });
+});
+
+describe("quem é a pessoa (emenda de 2026-12-10)", () => {
+  const clã = { communityId: "k1", name: "Clã Teste", displayName: "Bia Lima", nickname: "Bia" };
+  const vale = { communityId: "k2", name: "Vale do Código", displayName: "Beatriz" };
+  const rio = { communityId: "k3", name: "Rio", displayName: "B." };
+
+  it("o pedido diz as comunidades em comum e quantas mensagens esperam, e abrir não aceita", () => {
+    useDmStore.setState({
+      conversas: [conversa({ state: "pending-in", pendingRecords: 2 })],
+      emComum: { [PAR]: [clã] },
+    });
+    render(<DmList />);
+    const pedidos = screen.getByRole("region", { name: /Pedidos/ });
+    expect(within(pedidos).getByText("Em comum: Clã Teste")).toBeTruthy();
+    expect(within(pedidos).getByText("2 mensagens esperando")).toBeTruthy();
+    fireEvent.click(within(pedidos).getByRole("button", { name: /Bia/ }));
+    expect(abrirConversa).toHaveBeenCalledWith(CONVERSA);
+    expect(aceitarConversa).not.toHaveBeenCalled();
+  });
+
+  it("sem comunidade em comum, o pedido diz isso — e recusar tem a frase de recusar", () => {
+    useDmStore.setState({
+      conversas: [conversa({ state: "pending-in", pendingRecords: 0 })],
+      emComum: { [PAR]: [] },
+    });
+    render(<DmList />);
+    expect(screen.getByText("Nenhuma comunidade em comum")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Recusar" }));
+    const modal = screen.getByRole("dialog", { name: "Recusar o pedido de Bia?" });
+    expect(modal.textContent).toMatch(/marca mínima/);
+    fireEvent.click(within(modal).getByRole("button", { name: "Recusar pedido" }));
+    expect(esquecerConversa).toHaveBeenCalledWith(CONVERSA);
+  });
+
+  it("o pedido que eu mandei sem resposta é nomeado pela comunidade, não pela chave", () => {
+    const semPerfil = { ...par, displayName: PAR.slice(0, 8) };
+    useDmStore.setState({
+      conversas: [conversa({ state: "pending-out", peer: semPerfil })],
+      emComum: { [PAR]: [clã] },
+    });
+    render(<DmList />);
+    const linha = screen.getByRole("button", { name: /Bia Lima/ });
+    expect(linha.textContent).not.toContain(PAR.slice(0, 8));
+    // L-5 — o `handle` continua ao lado.
+    expect(linha.textContent).toContain("@bia");
+  });
+
+  it("o modal de renomear não chama a chave de \"nome que a pessoa usa\"", () => {
+    const semPerfil = { ...par, displayName: PAR.slice(0, 8) };
+    useDmStore.setState({ conversas: [conversa({ state: "pending-out", peer: semPerfil })], emComum: { [PAR]: [clã] } });
+    render(<DmList />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: /Bia Lima/ }), { clientX: 30, clientY: 40 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Renomear contato" }));
+    const modal = screen.getByRole("dialog", { name: "Renomear contato" });
+    expect(modal.textContent).toContain("Nome que a pessoa usa em Clã Teste");
+    expect(modal.textContent).not.toContain(PAR.slice(0, 8));
+  });
+
+  it("o botão direito na linha abre o menu da conversa, e renomear abre o modal do contato", () => {
+    useDmStore.setState({ conversas: [conversa()] });
+    render(<DmList />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: /Bia/ }), { clientX: 30, clientY: 40 });
+    const menu = screen.getByRole("menu", { name: "Ações da conversa com Bia" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Renomear contato" }));
+    expect(screen.getByRole("dialog", { name: /nome/i })).toBeTruthy();
+    expect(screen.getByLabelText("Nome do contato")).toBeTruthy();
+  });
+
+  it("o cabeçalho diz onde vocês se cruzam, e o nome abre o cartão com as comunidades e a chave", () => {
+    useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA, emComum: { [PAR]: [clã, vale, rio] } });
+    render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
+    expect(screen.getByText("Em comum: Clã Teste · Vale do Código (+1)")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sobre Bia" }));
+    const cartao = screen.getByRole("dialog", { name: "Sobre Bia" });
+    expect(cartao.textContent).toContain("Clã Teste · como Bia Lima (apelido: Bia)");
+    expect(cartao.textContent).toContain("Vale do Código · como Beatriz");
+    expect(cartao.textContent).toContain(PAR);
+    expect(cartao.textContent).toContain("@bia");
+
+    fireEvent.click(within(cartao).getByRole("button", { name: "Dar um nome a este contato" }));
+    expect(screen.queryByRole("dialog", { name: "Sobre Bia" })).toBeNull();
+    expect(screen.getByLabelText("Nome do contato")).toBeTruthy();
+  });
+
+  it("com nome de contato, o cartão diz qual é o meu e qual é o da pessoa", () => {
+    useSettingsStore.getState().setDmNomeDoContato(CONVERSA, "Prima");
+    useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA, emComum: { [PAR]: [] } });
+    render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sobre Prima" }));
+    const cartao = screen.getByRole("dialog", { name: "Sobre Prima" });
+    expect(cartao.textContent).toContain("Nome do contato · só você vê");
+    expect(cartao.textContent).toContain("Nome que a pessoa usa: Bia");
+    expect(cartao.textContent).toContain("Nenhuma. Vocês só se conhecem por esta conversa.");
+    expect(within(cartao).getByRole("button", { name: "Mudar o nome do contato" })).toBeTruthy();
   });
 });

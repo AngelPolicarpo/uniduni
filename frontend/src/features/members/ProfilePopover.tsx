@@ -22,6 +22,8 @@ import { motivoDaRecusa } from "../../live/recusas";
 import { useVoiceStore } from "../../store/voiceStore";
 import { useUiStore } from "../../store/uiStore";
 import { ponteDeContas } from "../contas/contasDoComputador";
+import { useDmStore } from "../../store/dmStore";
+import { useNomeLocalDoContato } from "../dm/useNomeDoContato";
 import { useState } from "react";
 import type { Role } from "../../domain/types";
 
@@ -77,6 +79,13 @@ export function ProfilePopover({
   const fixado = useVoiceStore((state) => state.fixadoId === identityId);
   const localMemberId = useLocalMemberId(communityId);
   const label = useMemberLabel(communityId, identityId);
+  // U-33 (emendas de 2026-09-13 e 2026-12-10) — o nome que EU dei a esta pessoa numa
+  // conversa direta. Aparece só aqui, numa linha: na comunidade vale o nome que ela usa lá, e
+  // o nome do contato nunca o substitui (mensagens, membros e chamada não mudam).
+  const conversaComEla = useDmStore(
+    (s) => s.conversas.find((c) => c.peer.key === identityId)?.conversationId,
+  );
+  const nomeDoContato = useNomeLocalDoContato(conversaComEla);
 
   const [recusa, setRecusa] = useState<string | null>(null);
 
@@ -129,6 +138,11 @@ export function ProfilePopover({
             <p className="truncate text-meta text-text-tertiary">
               {member.handle} · {PRESENCE_LABEL[member.presence]}
             </p>
+            {nomeDoContato !== undefined && !isOwnProfile && (
+              <p className="truncate text-meta text-text-secondary">
+                Nas suas conversas: {nomeDoContato}
+              </p>
+            )}
           </div>
         </div>
 

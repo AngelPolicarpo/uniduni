@@ -309,6 +309,89 @@ describe('§120 a conversa direta nasce com a identidade (§31, §3.3)', () => {
       await r.fechar();
     }
   });
+
+  it('§31.5 (emenda de 2026-12-10) — o `dm.hello` de gênese leva o nome da identidade, não o handle', async () => {
+    const r = await rigHost('dm-nome-genese', {
+      extras: { identityProfile: () => ({ displayName: 'Dona Raiz', avatarColor: 3 }) },
+    });
+    try {
+      const eu = dadosPublicKey(r.manager);
+      const aberta = await r.io.request('dm.open', { peerKey: sodiumPar('par-nome') });
+      assert.ok(aberta.ok, JSON.stringify(aberta));
+      const id = (aberta.data as Record<string, unknown>)['conversationId'] as string;
+      const meuLado = () =>
+        r.view
+          .prepare('SELECT display_name AS nome, avatar_color AS cor FROM dm_participants WHERE conversation_id = ? AND identity_key = ?')
+          .get(id, Buffer.from(eu, 'hex')) as { nome: string; cor: number } | undefined;
+      await esperar(() => meuLado() !== undefined, 'a gênese não foi projetada');
+      // Antes, a composição não entregava o perfil ao runtime e o piso de §31.7.5 valia
+      // sempre: quem recebia o pedido lia o `handle` duas vezes.
+      assert.deepEqual(meuLado(), { nome: 'Dona Raiz', cor: 3 });
+    } finally {
+      await r.fechar();
+    }
+  });
+
+  it('§31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — só membro ativo, na ordem do rail', async () => {
+    const r = await rigHost('dm-em-comum', {
+      extras: { identityProfile: () => ({ displayName: 'Dona Raiz', avatarColor: 3 }) },
+    });
+    try {
+      const eu = dadosPublicKey(r.manager);
+      const a = await r.io.request('community.create', { name: 'Primeira', iconColor: 1 });
+      const b = await r.io.request('community.create', { name: 'Segunda', iconColor: 2 });
+      assert.ok(a.ok && b.ok);
+      const cidA = (a.data as Record<string, unknown>)['communityId'] as string;
+      const cidB = (b.data as Record<string, unknown>)['communityId'] as string;
+      for (const c of [cidA, cidB]) {
+        const com = r.runtime.get(c)!;
+        await esperar(() => com.projector.ds.members.get(eu)?.state === 'active', `${c}: a gênese não projetou`);
+      }
+
+      // Três pares que o `fold` da Segunda conhece, um por estado. Escrever no mapa é
+      // atalho de teste: sem rede, ninguém entra numa comunidade deste rig, e o que se mede
+      // aqui é o predicado da composição sobre o estado interpretado.
+      const membros = r.runtime.get(cidB)!.projector.ds.members;
+      const molde = membros.get(eu)!;
+      const [ativo, saiu, banido] = ['p-ativo', 'p-saiu', 'p-banido'].map(sodiumPar) as [string, string, string];
+      membros.set(ativo, { ...molde, roleIds: new Set(), displayName: 'Bia Lima', nickname: 'Bia', state: 'active' });
+      membros.set(saiu, { ...molde, roleIds: new Set(), displayName: 'Caio', state: 'left' });
+      membros.set(banido, { ...molde, roleIds: new Set(), displayName: 'Davi', state: 'banned' });
+      const estranho = sodiumPar('p-estranho');
+
+      // A ordem é a de `joined_at` (§23.2), não a de abertura: a Primeira passa a ter
+      // entrado depois — como quem sai e volta — e tem de ir para o fim.
+      const linhaA = r.manifest.getCommunity(cidA) as Record<string, unknown>;
+      const linhaB = r.manifest.getCommunity(cidB) as Record<string, unknown>;
+      r.manifest.upsertCommunity({
+        communityId: cidA,
+        coreKey: linhaA['core_key'] as Buffer,
+        blobsKey: linhaA['blobs_key'] as Buffer,
+        communitySeedEnc: (linhaA['community_seed_enc'] as Buffer | null) ?? null,
+        communitySeedNonce: (linhaA['community_seed_nonce'] as Buffer | null) ?? null,
+        isHost: linhaA['is_host'] === 1,
+        joinedAt: Number(linhaB['joined_at']) + 1,
+      });
+
+      const resp = await r.io.request('query.sharedCommunities', { identityKeys: [eu, ativo, saiu, banido, estranho] });
+      assert.ok(resp.ok, JSON.stringify(resp));
+      const mapa = resp.data as Record<string, Array<Record<string, unknown>>>;
+      assert.deepEqual(
+        mapa[eu]!.map((c) => [c['communityId'], c['name'], c['displayName']]),
+        [
+          [cidB, 'Segunda', 'Dona Raiz'],
+          [cidA, 'Primeira', 'Dona Raiz'],
+        ],
+        'na ordem de entrada, a mesma do rail',
+      );
+      assert.deepEqual(mapa[ativo], [{ communityId: cidB, name: 'Segunda', displayName: 'Bia Lima', nickname: 'Bia' }]);
+      assert.deepEqual(mapa[saiu], [], 'quem saiu não é "em comum"');
+      assert.deepEqual(mapa[banido], [], 'banido não é "em comum"');
+      assert.deepEqual(mapa[estranho], []);
+    } finally {
+      await r.fechar();
+    }
+  });
 });
 
 describe('§56.2 identity.update — **A**, uma op por comunidade (§15.4, §11.1 emendada)', () => {

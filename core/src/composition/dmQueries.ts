@@ -90,6 +90,17 @@ function limite(pedido: unknown, padrao: number): number {
 // ─── DTOs de §31.16.3 ──────────────────────────────────────────────────────────────────
 
 /** **Sem `collision`** — numa conversa de dois não há conjunto em que colidir (§31.16.3). */
+/**
+ * §31.16.3 (emenda de 2026-12-10) — uma comunidade aberta nesta conta em que a chave é
+ * membro ativo, com o nome que a pessoa usa nela.
+ */
+export type SharedCommunityDto = {
+  readonly communityId: string;
+  readonly name: string;
+  readonly displayName: string;
+  readonly nickname?: string;
+};
+
 export type DmPeerRef = {
   readonly key: string;
   readonly displayName: string;
@@ -192,6 +203,12 @@ export type DmQueryDeps = {
    * Ausente = sem aviso (rig).
    */
   readonly storageWarnBytes?: number;
+  /**
+   * §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — as comunidades abertas em
+   * que a chave (hex) é membro ativo. É a MESMA função que decide §31.9 regra 5 na
+   * composição. Ausente = nenhuma comunidade montada (o rig): toda chave responde `[]`.
+   */
+  comunidadesEmComum?(keyHex: string): readonly SharedCommunityDto[];
 };
 
 export function dmQueryPorts(deps: DmQueryDeps) {
@@ -604,6 +621,19 @@ export function dmQueryPorts(deps: DmQueryDeps) {
     /** `query.dmPrefs` (§31.16.3) — hoje só a política de contato de §31.9 regra 5. */
     prefs(): { contactPolicy: DmContactPolicy } {
       return { contactPolicy: dm.contactPolicy() };
+    },
+
+    /**
+     * `query.sharedCommunities` (§31.16.3, emenda de 2026-12-10). Toda chave pedida aparece
+     * na resposta — `[]` quando não há comunidade em comum —, para a tela distinguir
+     * "nenhuma" de "não perguntei". A forma (hex64, 1..500) é conferida na fronteira.
+     */
+    sharedCommunities(a: { identityKeys: readonly string[] }): Record<string, readonly SharedCommunityDto[]> {
+      const resposta: Record<string, readonly SharedCommunityDto[]> = {};
+      for (const chave of a.identityKeys) {
+        resposta[chave] = deps.comunidadesEmComum?.(chave) ?? [];
+      }
+      return resposta;
     },
   };
 }

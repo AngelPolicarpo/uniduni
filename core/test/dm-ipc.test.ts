@@ -666,6 +666,29 @@ describe('§31.16.3 — as cinco queries e o cursor por `(ordSum, authorKey, id)
     assert.equal((await a.request('dm.setContactPolicy', { policy: 'ninguem' })).code, 'E_VALIDATION');
     await a.close();
   });
+
+  it('`query.sharedCommunities` (emenda de 2026-12-10) — toda chave volta, e a forma é da fronteira', async () => {
+    const a = await no('alice');
+    const k1 = dmKeypair('par-1').publicKey.toString('hex');
+    const k2 = dmKeypair('par-2').publicKey.toString('hex');
+    // Sem comunidade montada (este rig não monta nenhuma), a resposta é `[]` por chave — e
+    // a chave aparece, para a tela distinguir "nenhuma em comum" de "não perguntei".
+    assert.deepEqual(ok(await a.request('query.sharedCommunities', { identityKeys: [k1, k2, k1] })), { [k1]: [], [k2]: [] });
+    for (const errado of [
+      {},
+      { identityKeys: [] },
+      { identityKeys: 'k' },
+      { identityKeys: [k1.toUpperCase()] },
+      { identityKeys: [k1.slice(2)] },
+      { identityKeys: [k1, 7] },
+      { identityKeys: Array.from({ length: 501 }, () => k1) },
+    ]) {
+      const r = await a.request('query.sharedCommunities', errado);
+      assert.equal(r.code, 'E_VALIDATION', JSON.stringify(errado).slice(0, 80));
+    }
+    assert.ok(ok(await a.request('query.sharedCommunities', { identityKeys: Array.from({ length: 500 }, () => k1) })));
+    await a.close();
+  });
 });
 
 // ─── §31.16.2 — os eventos ─────────────────────────────────────────────────────────────

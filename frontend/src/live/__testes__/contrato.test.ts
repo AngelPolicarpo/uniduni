@@ -417,6 +417,7 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["query.dmMessages", () => api.dmMessages({ conversationId: CONVERSA, cursor: "c1", limit: 50, direction: "before" })],
   ["query.dmMessage", () => api.dmMessage({ conversationId: CONVERSA, messageId: "m1" })],
   ["query.dmPrefs", () => api.dmPrefs()],
+  ["query.sharedCommunities", () => api.sharedCommunities([CHAVE])],
 ];
 
 describe("o roteador real aceita a forma dos argumentos que a UI monta", () => {

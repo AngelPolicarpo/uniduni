@@ -6,6 +6,7 @@ import type {
   DmConversationItem,
   DmMessageDto,
   DmSync,
+  SharedCommunity,
 } from "../../ipc/dto";
 
 /**
@@ -40,6 +41,18 @@ export const TEXTO_ESQUECER_CONVERSA =
   "esta pessoa corromperia a cópia que ela tem. Apagar tudo só é possível apagando a " +
   "identidade. Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta " +
   "como pedido, sem as mensagens apagadas.";
+
+/**
+ * Recusar um pedido é `dm.forget` sobre `pending-in` (U-33: as três ações do pedido são
+ * aceitar, bloquear e esquecer). A consequência é a mesma de esquecer, e por isso **L-25**
+ * continua nomeada — a marca mínima fica. O que muda é a frase: quem recusa um pedido não
+ * pensa em "apagar uma conversa" que nunca começou (emenda de 2026-12-10).
+ */
+export const TEXTO_RECUSAR_PEDIDO =
+  "O pedido sai da sua lista e as mensagens que chegaram com ele são apagadas desta " +
+  "máquina. A pessoa não é avisada. Uma marca mínima do pedido permanece no disco — sem " +
+  "ela, uma conversa futura com esta pessoa corromperia a cópia que ela tem. Recusar não " +
+  "é bloquear: se esta pessoa escrever de novo, o pedido volta, sem as mensagens apagadas.";
 
 /**
  * **L-28**, superfície obrigatória. O bloqueio é silencioso por decisão de segurança
@@ -361,10 +374,51 @@ export const LIMITE_NOME_DO_CONTATO = 32;
  * que eu mesmo dei é o único que o par não consegue forjar.
  */
 export function nomeDoContato(
-  peer: { displayName: string },
+  peer: { key?: string; displayName: string; handle?: string },
   nomeLocal: string | null | undefined,
+  emComum?: readonly SharedCommunity[],
 ): string {
-  return nomeLocal ?? peer.displayName;
+  if (nomeLocal !== null && nomeLocal !== undefined) return nomeLocal;
+  const primeira = emComum?.[0];
+  if (!temNomeProprio(peer) && primeira !== undefined) return primeira.displayName;
+  return peer.displayName;
+}
+
+/**
+ * O nome que veio do par **é** um nome? (Emenda de 2026-12-10.) Dois casos não são:
+ *
+ *   - sem `dm.profile` daquele lado — o pedido que eu mandei e ainda não foi aceito —, o
+ *     núcleo devolve os 8 primeiros caracteres da chave (§31.16.3, `DmPeerRef`);
+ *   - a gênese de antes da emenda de §31.5 levava o `handle` no lugar do nome.
+ *
+ * Nos dois, o nome que a pessoa usa numa comunidade em comum diz mais. Ele nunca substitui
+ * um nome escolhido: na conversa vale o que a pessoa disse ali.
+ */
+export function temNomeProprio(peer: { key?: string; displayName: string; handle?: string }): boolean {
+  if (peer.key !== undefined && peer.displayName === peer.key.slice(0, 8)) return false;
+  if (peer.handle !== undefined && peer.displayName === peer.handle) return false;
+  return true;
+}
+
+/**
+ * A linha "Em comum" (emenda de 2026-12-10) — no cabeçalho, no cartão do pedido. `null`
+ * quando ainda não se perguntou: "nenhuma" é fato, e não se afirma antes da resposta.
+ */
+export function textoEmComum(
+  emComum: readonly SharedCommunity[] | undefined,
+  maximo = 2,
+): string | null {
+  if (emComum === undefined) return null;
+  if (emComum.length === 0) return "Nenhuma comunidade em comum";
+  const nomes = emComum.slice(0, maximo).map((c) => c.name).join(" · ");
+  const resto = emComum.length - maximo;
+  return `Em comum: ${nomes}${resto > 0 ? ` (+${resto})` : ""}`;
+}
+
+/** `pendingRecords` conta `dm_messages` do par (§31.16.3), não registros crus. */
+export function mensagensEsperando(n: number): string {
+  if (n === 0) return "Nenhuma mensagem ainda";
+  return n === 1 ? "1 mensagem esperando" : `${n} mensagens esperando`;
 }
 
 /**
@@ -372,12 +426,13 @@ export function nomeDoContato(
  * minhas mensagens também passam por aqui, e renomear o contato não pode me renomear.
  */
 export function nomeDoAutor(
-  autor: { key: string; displayName: string },
+  autor: { key: string; displayName: string; handle?: string },
   peerKey: string,
   nomeLocal: string | null | undefined,
+  emComum?: readonly SharedCommunity[],
 ): string {
   return autor.key.toLowerCase() === peerKey.toLowerCase()
-    ? nomeDoContato(autor, nomeLocal)
+    ? nomeDoContato(autor, nomeLocal, emComum)
     : autor.displayName;
 }
 

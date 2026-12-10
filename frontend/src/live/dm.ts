@@ -34,6 +34,45 @@ export async function sincronizarConversas(): Promise<void> {
   const r = await api.dmConversations().catch(() => null);
   if (r === null) return;
   useDmStore.getState().setConversas(r.conversations);
+  void sincronizarEmComum();
+}
+
+/** §31.16.3 — o teto de chaves por `query.sharedCommunities`. */
+const MAX_CHAVES_EM_COMUM = 500;
+let emComumEmVoo = false;
+let emComumDeNovo = false;
+
+/**
+ * `query.sharedCommunities` (emenda de 2026-12-10) — QUEM é cada par, pelas comunidades que
+ * temos em comum, numa consulta só para a lista inteira.
+ *
+ * Os gatilhos chegam em rajada (um `members.changed` por op de membro, mais a lista de
+ * conversas que se refaz junto): com uma consulta em voo, os pedidos seguintes viram UMA
+ * releitura no fim, e a resposta nunca é de uma lista mais velha que a da tela.
+ */
+export async function sincronizarEmComum(): Promise<void> {
+  if (emComumEmVoo) {
+    emComumDeNovo = true;
+    return;
+  }
+  emComumEmVoo = true;
+  try {
+    do {
+      emComumDeNovo = false;
+      const chaves = [...new Set(useDmStore.getState().conversas.map((c) => c.peer.key))].slice(
+        0,
+        MAX_CHAVES_EM_COMUM,
+      );
+      if (chaves.length === 0) {
+        useDmStore.getState().setEmComum({});
+        continue;
+      }
+      const r = await api.sharedCommunities(chaves).catch(() => null);
+      if (r !== null) useDmStore.getState().setEmComum(r);
+    } while (emComumDeNovo);
+  } finally {
+    emComumEmVoo = false;
+  }
 }
 
 export async function sincronizarPrefsDm(): Promise<void> {
@@ -132,6 +171,13 @@ export function assinarDm(): void {
     void sincronizarConversas();
     if (daAtiva(d)) void recarregarDetalhe((d as { conversationId: string }).conversationId);
   });
+
+  // §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) não tem evento próprio: "em
+  // comum" muda quando alguém entra, sai ou é banido (`members.changed`), quando o nome de
+  // uma comunidade muda, e quando eu entro ou saio de uma.
+  for (const topico of ["members.changed", "community.changed", "community.joined", "community.left"]) {
+    cliente.subscribe(topico, () => void sincronizarEmComum());
+  }
 
   /**
    * A conversa **em foco** não acumula não lidas, e é aqui que isso acontece.

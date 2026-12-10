@@ -97,6 +97,7 @@ import {
 } from '../l3/ipcRenderer/media.ts';
 import type { CommunityTransport } from './transport.ts';
 import { criarDmRuntime, type DmRuntime } from './dmRuntime.ts';
+import type { SharedCommunityDto } from './dmQueries.ts';
 import type { DmPayloadOf } from '../l1/dmCodec/index.ts';
 import { criarDmCall } from './dmCall.ts';
 import { RpcClient } from '../l3/rpcClient/index.ts';
@@ -3133,6 +3134,44 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   // mesma transição, em vez de acontecer uma vez só no boot; sem isso, a conversa direta
   // respondia `E_UNKNOWN_COMMAND` até o app ser reaberto.
   let dmMontado = false;
+
+  /**
+   * §31.9 regra 5 e §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — UM predicado
+   * (`membroEmComum`) para as duas perguntas. "Comunidade em comum" é fato do estado interpretado: o par é
+   * membro ATIVO de uma comunidade aberta nesta conta. A tela diz "vocês têm X em comum" com
+   * o mesmo predicado com que a política `shared-community` aceita ou recusa o pedido, e por
+   * isso as duas nunca discordam. Ordem de entrada (`joined_at`), a mesma do rail.
+   */
+  const membroEmComum = (c: OpenCommunity, hex: string) => {
+    const m = c.projector.ds.members.get(hex);
+    return m?.state === 'active' ? m : undefined;
+  };
+  const compartilhaComunidade = (peerKey: Buffer): boolean => {
+    const hex = peerKey.toString('hex');
+    for (const c of abertas.values()) if (membroEmComum(c, hex) !== undefined) return true;
+    return false;
+  };
+  const comunidadesEmComum = (peerKey: Buffer): SharedCommunityDto[] => {
+    const hex = peerKey.toString('hex');
+    const achadas: SharedCommunityDto[] = [];
+    for (const c of abertas.values()) {
+      const m = membroEmComum(c, hex);
+      if (m === undefined) continue;
+      achadas.push({
+        communityId: c.communityId,
+        name: c.projector.ds.community.name,
+        displayName: m.displayName,
+        ...(m.nickname !== undefined ? { nickname: m.nickname } : {}),
+      });
+    }
+    if (achadas.length < 2) return achadas;
+    const entrada = new Map<string, number>();
+    for (const r of deps.manifest.listCommunities() as Array<Record<string, unknown>>) {
+      entrada.set(String(r['community_id']), Number(r['joined_at']));
+    }
+    return achadas.sort((a, b) => (entrada.get(a.communityId) ?? 0) - (entrada.get(b.communityId) ?? 0));
+  };
+
   const montarDm = async (): Promise<void> => {
     if (dmMontado || identityOf() === null) return;
     dmMontado = true;
@@ -3152,13 +3191,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         fanout.emit({ topic, data }, { ...(typeof data['conversationId'] === 'string' ? { conversationId: data['conversationId'] } : {}) }),
       // §31.9 regra 5 — "comunidade em comum" é fato do estado interpretado, e é aqui que
       // ele existe. Um par é conhecido quando é membro ativo de alguma comunidade aberta.
-      compartilhaComunidade: (peerKey) => {
-        const hex = peerKey.toString('hex');
-        for (const c of abertas.values()) {
-          if (c.projector.ds.members.get(hex)?.state === 'active') return true;
-        }
-        return false;
-      },
+      compartilhaComunidade,
+      comunidadesEmComum,
+      // §31.5 (emenda de 2026-12-10) — o nome e a cor da identidade vão no `dm.hello`. Sem
+      // isto o runtime caía no piso de §31.7.5, e toda gênese saía com o `handle` no lugar do
+      // nome: quem recebia o pedido lia "@abcd-efgh @abcd-efgh".
+      perfil: () => deps.identityProfile?.() ?? null,
       now,
       retentionDays: config.removedRetentionDays,
       // §31.18/§27.2 — os `P2P_DM_*` e os tetos de frame das duas colunas de §14.4.

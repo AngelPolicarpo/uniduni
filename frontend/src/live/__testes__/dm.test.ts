@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   dmConversation: vi.fn<() => Promise<unknown>>(),
   dmMessages: vi.fn<() => Promise<unknown>>(),
   dmPrefs: vi.fn<() => Promise<unknown>>(),
+  sharedCommunities: vi.fn<(keys: string[]) => Promise<unknown>>(),
   dmActivate: vi.fn<() => Promise<unknown>>(),
   dmMarkRead: vi.fn<() => Promise<unknown>>(),
   dmAccept: vi.fn<() => Promise<unknown>>(),
@@ -55,6 +56,7 @@ import {
   enviarMensagem,
   esquecerConversa,
   sincronizarConversas,
+  sincronizarEmComum,
 } from "../dm";
 import { anexo as paraDominio } from "../adaptadores";
 import { useDmStore } from "../../store/dmStore";
@@ -107,6 +109,62 @@ beforeEach(() => {
   api.dmConversation.mockResolvedValue(null);
   api.dmActivate.mockResolvedValue({ residency: "active" });
   api.dmMarkRead.mockResolvedValue({ unreadCount: 0 });
+  api.sharedCommunities.mockResolvedValue({});
+  useDmStore.setState({ emComum: {} });
+});
+
+describe("§31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — em lote e sem rajada", () => {
+  const item = (id: string, key: string) => ({
+    conversationId: id,
+    peer: { ...par, key },
+    state: "accepted",
+    sync: "synced",
+    unread: { count: 0 },
+  });
+  const clã = { communityId: "k1", name: "Clã", displayName: "Ana" };
+
+  it("a lista de conversas chega e a consulta vai UMA vez, com cada chave uma vez", async () => {
+    api.dmConversations.mockResolvedValue({
+      conversations: [item("c1", "aa"), item("c2", "bb"), item("c3", "aa")],
+    });
+    api.sharedCommunities.mockResolvedValue({ aa: [clã], bb: [] });
+    await sincronizarConversas();
+    await vi.waitFor(() => expect(useDmStore.getState().emComum).toEqual({ aa: [clã], bb: [] }));
+    expect(api.sharedCommunities).toHaveBeenCalledTimes(1);
+    expect(api.sharedCommunities).toHaveBeenCalledWith(["aa", "bb"]);
+  });
+
+  it("sem conversa, não pergunta nada e esvazia o que havia", async () => {
+    useDmStore.setState({ conversas: [], emComum: { aa: [clã] } });
+    await sincronizarEmComum();
+    expect(api.sharedCommunities).not.toHaveBeenCalled();
+    expect(useDmStore.getState().emComum).toEqual({});
+  });
+
+  it("gatilhos em rajada viram uma releitura no fim, nunca uma por gatilho", async () => {
+    useDmStore.setState({ conversas: [item("c1", "aa")] as never });
+    let soltar: (v: unknown) => void = () => {};
+    api.sharedCommunities.mockImplementationOnce(() => new Promise((r) => (soltar = r)));
+    api.sharedCommunities.mockResolvedValueOnce({ aa: [clã] });
+    const primeira = sincronizarEmComum();
+    void sincronizarEmComum();
+    void sincronizarEmComum();
+    void sincronizarEmComum();
+    soltar({ aa: [] });
+    await primeira;
+    expect(api.sharedCommunities).toHaveBeenCalledTimes(2);
+    expect(useDmStore.getState().emComum).toEqual({ aa: [clã] });
+  });
+
+  it("membro, comunidade e entrada/saída disparam a releitura", async () => {
+    useDmStore.setState({ conversas: [item("c1", "aa")] as never });
+    assinarDm();
+    for (const topico of ["members.changed", "community.changed", "community.joined", "community.left"]) {
+      api.sharedCommunities.mockClear();
+      ouvinte(topico)({ communityId: "k1" });
+      await vi.waitFor(() => expect(api.sharedCommunities).toHaveBeenCalledTimes(1));
+    }
+  });
 });
 
 describe("§31.16.1 — abrir uma conversa", () => {

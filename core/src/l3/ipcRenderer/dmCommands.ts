@@ -96,7 +96,11 @@ export type DmQuerySurface = {
   messages(a: { conversationId: string; cursor?: string; limit?: number; direction?: string }): unknown;
   message(a: { conversationId: string; messageId: string }): unknown;
   prefs(): unknown;
+  sharedCommunities(a: { identityKeys: readonly string[] }): unknown;
 };
+
+/** §31.16.3 (emenda de 2026-12-10) — teto de chaves por `query.sharedCommunities`. */
+const MAX_CHAVES_EM_COMUM = 500;
 
 /**
  * O que esta superfície precisa da raiz de composição. Repare no que **não** está aqui:
@@ -434,6 +438,25 @@ export function registerDmCommands(server: IpcServer, deps: DmSurfaceDeps): void
   });
 
   server.register('query.dmPrefs', 'open', () => deps.queries.prefs());
+
+  /**
+   * `query.sharedCommunities{identityKeys}` (emenda de 2026-12-10). A forma é toda conferida
+   * aqui (§15.1 regra 8): lista de 1 a 500 chaves hex64. Chave repetida não é erro — a
+   * resposta é um mapa, e ela aparece uma vez.
+   */
+  server.register('query.sharedCommunities', 'open', (rawArg) => {
+    const arg = (rawArg ?? {}) as Arg;
+    const v = arg['identityKeys'];
+    if (
+      !Array.isArray(v) ||
+      v.length === 0 ||
+      v.length > MAX_CHAVES_EM_COMUM ||
+      v.some((k) => typeof k !== 'string' || !/^[0-9a-f]{64}$/.test(k))
+    ) {
+      refuse('E_VALIDATION', { field: 'identityKeys' });
+    }
+    return deps.queries.sharedCommunities({ identityKeys: v as string[] });
+  });
 }
 
 /**

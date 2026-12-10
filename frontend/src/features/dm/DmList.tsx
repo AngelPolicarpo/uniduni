@@ -3,19 +3,26 @@ import { Check, Shield, UserPlus } from "lucide-react";
 
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { Menu } from "../../components/ui/Menu";
 import { StatusBanner } from "../../components/ui/StatusBanner";
+import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
+import { useContextMenu } from "../../components/shell/useContextMenu";
 import { cn } from "../../lib/cn";
 import { formatClock } from "../../lib/format";
 import { DmPeerLabel } from "./DmPeerLabel";
-import { nomeDoContato } from "./dmRegras";
-import { useNomeLocalDoContato } from "./useNomeDoContato";
-import { DmBloquearModal, DmEsquecerModal } from "./DmDialogs";
+import { mensagensEsperando, nomeDoContato, textoEmComum } from "./dmRegras";
+import { useEmComum, useNomeLocalDoContato } from "./useNomeDoContato";
+import { DmBloquearModal, DmRecusarModal } from "./DmDialogs";
+import { DmDialogosDaConversa } from "./DmDialogosDaConversa";
+import { itensDoMenuDaConversa, type DialogoDaConversa } from "./menuDaConversa";
 import {
   aceitarConversa,
   abrirConversa,
   bloquearConversa,
+  desbloquearConversa,
   esquecerConversa,
 } from "../../live/dm";
+import { useSettingsStore } from "../../store/settingsStore";
 import {
   selecionarConversas,
   selecionarPedidos,
@@ -31,90 +38,137 @@ import type { DmConversationItem } from "../../ipc/dto";
  * comum. A razão é §31.9 regra 1: **aceitar é o que cria o meu core**, e portanto é um
  * ato. Uma linha que abrisse a conversa e aceitasse de passagem faria o ato acontecer por
  * engano, e ele não é desfazível — o `dm.hello` já estaria no log.
+ *
+ * Emenda de 2026-12-10 — o pedido ABRE para leitura (o aceite continua sendo só o botão), e
+ * diz o que se sabe de quem pede: as comunidades em comum. As linhas de conversa têm o mesmo
+ * menu do "⋯" do cabeçalho no botão direito e no long-press.
  */
 
-function ItemDeConversa({
-  item,
-  ativa,
-  onSelect,
-}: {
-  item: DmConversationItem;
-  ativa: boolean;
-  onSelect: () => void;
-}) {
-  const bloqueada = item.state === "blocked";
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-current={ativa ? "true" : undefined}
-      className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
-        "transition-colors duration-(--duration-fast) ease-out",
-        /*
-          Era `hover:bg-surface-hover` e `bg-surface-active`: nomes que §5.1 não
-          define, então nenhuma das duas classes chegava ao CSS gerado. A lista de
-          conversas não tinha hover NEM estado selecionado — a conversa aberta era
-          indistinguível das outras. O vocabulário aqui é o do `ChannelListItem`,
-          que ocupa exatamente este slot de 240px.
-        */
-        ativa
-          ? "bg-accent-muted-bg text-text-primary"
-          : "hover:bg-surface-primary hover:text-text-primary",
-        // `blocked` é histórico legível, como a comunidade encerrada de U-17.
-        bloqueada && "opacity-60",
-      )}
-    >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <DmPeerLabel peer={item.peer} conversationId={item.conversationId} />
-        {/*
-          U-33 — "a linha de conversa mostra avatar, nome de exibição e o `handle` …, **o
-          trecho da última mensagem**, a hora e o contador de não-lidas". O trecho é o que
-          faltava, e ele não é enfeite: sem ele a lista de conversas de dois nomes conhecidos
-          não diz qual das duas tem algo novo para ler.
+/** Abre a conversa no painel de conteúdo — no Mobile, a lista dá lugar a ela (§16). */
+function abrir(conversationId: string) {
+  useUiStore.getState().setMobilePane("content");
+  void abrirConversa(conversationId);
+}
 
-          Tombstone (`excerpt: null`) tem frase própria, a mesma de `DmMessageRow`: mostrar a
-          linha vazia devolveria o silêncio no lugar do fato (A26).
-        */}
-        {item.lastMessage && (
-          // `pl-10` = a largura do avatar `md` (32px) mais o gap de 8px do `DmPeerLabel`:
-          // o trecho alinha com o nome, não com a foto.
-          <span className="truncate pl-10 text-caption text-text-tertiary">
-            {item.lastMessage.excerpt ?? "Mensagem apagada"}
-          </span>
+function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: boolean }) {
+  const bloqueada = item.state === "blocked";
+  const menu = useContextMenu();
+  const gesto = useGestoDeContexto(menu.abrirNoPonto);
+  const [dialogo, setDialogo] = useState<DialogoDaConversa | null>(null);
+  const nomeLocal = useNomeLocalDoContato(item.conversationId);
+  const nome = nomeDoContato(item.peer, nomeLocal, useEmComum(item.peer.key));
+  const muda = useSettingsStore((s) => s.dmMutedByConversation[item.conversationId] === true);
+  const alternarMudo = useSettingsStore((s) => s.setDmMuted);
+  return (
+    <li {...gesto}>
+      <button
+        type="button"
+        onClick={() => abrir(item.conversationId)}
+        aria-current={ativa ? "true" : undefined}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
+          "transition-colors duration-(--duration-fast) ease-out",
+          /*
+            Era `hover:bg-surface-hover` e `bg-surface-active`: nomes que §5.1 não
+            define, então nenhuma das duas classes chegava ao CSS gerado. A lista de
+            conversas não tinha hover NEM estado selecionado — a conversa aberta era
+            indistinguível das outras. O vocabulário aqui é o do `ChannelListItem`,
+            que ocupa exatamente este slot de 240px.
+          */
+          ativa
+            ? "bg-accent-muted-bg text-text-primary"
+            : "hover:bg-surface-primary hover:text-text-primary",
+          // `blocked` é histórico legível, como a comunidade encerrada de U-17.
+          bloqueada && "opacity-60",
         )}
-      </span>
-      <span className="flex shrink-0 flex-col items-end gap-0.5">
-        {item.lastMessage && (
-          <span className="text-caption text-text-tertiary tabular-nums">
-            {formatClock(new Date(item.lastMessage.ts))}
-          </span>
-        )}
-        {item.unread.count > 0 && (
-          <Badge
-            tone="danger"
-            count={item.unread.count}
-            srLabel={`${item.unread.count} não lidas`}
-          />
-        )}
-      </span>
-    </button>
+      >
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <DmPeerLabel peer={item.peer} conversationId={item.conversationId} />
+          {/*
+            U-33 — "a linha de conversa mostra avatar, nome de exibição e o `handle` …, **o
+            trecho da última mensagem**, a hora e o contador de não-lidas". O trecho é o que
+            faltava, e ele não é enfeite: sem ele a lista de conversas de dois nomes conhecidos
+            não diz qual das duas tem algo novo para ler.
+
+            Tombstone (`excerpt: null`) tem frase própria, a mesma de `DmMessageRow`: mostrar a
+            linha vazia devolveria o silêncio no lugar do fato (A26).
+          */}
+          {item.lastMessage && (
+            // `pl-10` = a largura do avatar `md` (32px) mais o gap de 8px do `DmPeerLabel`:
+            // o trecho alinha com o nome, não com a foto.
+            <span className="truncate pl-10 text-caption text-text-tertiary">
+              {item.lastMessage.excerpt ?? "Mensagem apagada"}
+            </span>
+          )}
+        </span>
+        <span className="flex shrink-0 flex-col items-end gap-0.5">
+          {item.lastMessage && (
+            <span className="text-caption text-text-tertiary tabular-nums">
+              {formatClock(new Date(item.lastMessage.ts))}
+            </span>
+          )}
+          {item.unread.count > 0 && (
+            <Badge
+              tone="danger"
+              count={item.unread.count}
+              srLabel={`${item.unread.count} não lidas`}
+            />
+          )}
+        </span>
+      </button>
+      <Menu
+        open={menu.open}
+        onClose={menu.close}
+        ponto={menu.ponto}
+        label={`Ações da conversa com ${nome}`}
+        items={itensDoMenuDaConversa({
+          state: item.state,
+          temNomeLocal: nomeLocal !== undefined,
+          muda,
+          alternarMudo: (m) => alternarMudo(item.conversationId, m),
+          aceitar: () => void aceitarConversa(item.conversationId),
+          desbloquear: () => void desbloquearConversa(item.conversationId),
+          abrir: setDialogo,
+        })}
+      />
+      <DmDialogosDaConversa
+        conversa={item}
+        nome={nome}
+        aberto={dialogo}
+        onClose={() => setDialogo(null)}
+      />
+    </li>
   );
 }
 
-function Pedido({ item }: { item: DmConversationItem }) {
+function Pedido({ item, ativa }: { item: DmConversationItem; ativa: boolean }) {
   const [bloquear, setBloquear] = useState(false);
-  const [esquecer, setEsquecer] = useState(false);
-  const nome = nomeDoContato(item.peer, useNomeLocalDoContato(item.conversationId));
+  const [recusar, setRecusar] = useState(false);
+  const emComum = useEmComum(item.peer.key);
+  const nome = nomeDoContato(item.peer, useNomeLocalDoContato(item.conversationId), emComum);
+  const contexto = textoEmComum(emComum);
 
   return (
-    <li className="rounded-md bg-surface-elevated p-2">
-      <DmPeerLabel peer={item.peer} conversationId={item.conversationId} layout="stacked" />
-      {item.pendingRecords !== undefined && (
-        <p className="mt-1 text-caption text-text-tertiary tabular-nums">
-          {item.pendingRecords} {item.pendingRecords === 1 ? "registro" : "registros"} recebidos
-        </p>
-      )}
+    <li className={cn("rounded-md bg-surface-elevated p-2", ativa && "ring-1 ring-accent-default")}>
+      {/*
+        Abrir é LER: a conversa aparece com a barra Aceitar/Bloquear, e nada no caminho
+        aceita (§31.9 regra 1). Até `P2P_DM_PENDING_MAX_RECORDS` registros já chegaram — é
+        com eles, e com as comunidades em comum, que se decide.
+      */}
+      <button
+        type="button"
+        onClick={() => abrir(item.conversationId)}
+        aria-current={ativa ? "true" : undefined}
+        className="-m-1 flex w-[calc(100%+0.5rem)] flex-col gap-1 rounded-md p-1 text-left transition-colors duration-(--duration-fast) hover:bg-surface-primary"
+      >
+        <DmPeerLabel peer={item.peer} conversationId={item.conversationId} layout="stacked" />
+        {contexto !== null && <span className="text-caption text-text-secondary">{contexto}</span>}
+        {item.pendingRecords !== undefined && (
+          <span className="text-caption text-text-tertiary tabular-nums">
+            {mensagensEsperando(item.pendingRecords)}
+          </span>
+        )}
+      </button>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {/* §31.9 regra 1 — o ato. Só aqui, e nunca por abrir a conversa. */}
         <Button size="sm" onClick={() => void aceitarConversa(item.conversationId)}>
@@ -124,7 +178,7 @@ function Pedido({ item }: { item: DmConversationItem }) {
         <Button size="sm" variant="ghost" onClick={() => setBloquear(true)}>
           Bloquear
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setEsquecer(true)}>
+        <Button size="sm" variant="ghost" onClick={() => setRecusar(true)}>
           Recusar
         </Button>
       </div>
@@ -135,10 +189,10 @@ function Pedido({ item }: { item: DmConversationItem }) {
         onClose={() => setBloquear(false)}
         onConfirm={() => void bloquearConversa(item.conversationId)}
       />
-      <DmEsquecerModal
-        open={esquecer}
+      <DmRecusarModal
+        open={recusar}
         nomeDoPar={nome}
-        onClose={() => setEsquecer(false)}
+        onClose={() => setRecusar(false)}
         onConfirm={() => void esquecerConversa(item.conversationId)}
       />
     </li>
@@ -212,7 +266,7 @@ export function DmList({ className }: { className?: string }) {
             </h3>
             <ul className="flex flex-col gap-1.5">
               {pedidos.map((p) => (
-                <Pedido key={p.conversationId} item={p} />
+                <Pedido key={p.conversationId} item={p} ativa={p.conversationId === ativa} />
               ))}
             </ul>
           </section>
@@ -236,16 +290,7 @@ export function DmList({ className }: { className?: string }) {
         ) : (
           <ul className="flex flex-col gap-0.5">
             {abertas.map((c) => (
-              <li key={c.conversationId}>
-                <ItemDeConversa
-                  item={c}
-                  ativa={c.conversationId === ativa}
-                  onSelect={() => {
-                    useUiStore.getState().setMobilePane("content");
-                    void abrirConversa(c.conversationId);
-                  }}
-                />
-              </li>
+              <ItemDeConversa key={c.conversationId} item={c} ativa={c.conversationId === ativa} />
             ))}
           </ul>
         )}

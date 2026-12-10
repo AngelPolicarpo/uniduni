@@ -9027,7 +9027,7 @@ Chave primária de toda tabela de conteúdo de DM é `(conversation_id, id)`.
 
 | `kind` | # | Payload (plaintext, antes do AEAD) | Própria | Notas |
 |---|---:|---|---|---|
-| `dm.hello` | 1 | `key peerKey · sig coreProof · str displayName · u8 avatarColor` | — | **Obrigatoriamente o índice 0** de todo core de DM (RD-1) |
+| `dm.hello` | 1 | `key peerKey · sig coreProof · str displayName · u8 avatarColor` | — | **Obrigatoriamente o índice 0** de todo core de DM (RD-1). **Emenda de 2026-12-10:** `displayName` e `avatarColor` são os da identidade (`Identity.displayName`, §6.3); o `handle` de §6.1 é só o piso de §31.7.5 para uma identidade sem nome válido. A composição não entregava o perfil ao runtime da conversa, e toda gênese saía com o `handle` no lugar do nome — o pedido chegava como "@abcd-efgh @abcd-efgh" |
 | `dm.profile` | 2 | `opt<str> displayName · opt<u8> avatarColor · opt<u32> avatarRgb · opt<bytes> avatarImage` | sim | Perfil **por conversa**, como §6.3 já faz por comunidade. **Emenda de 2026-12-08:** `avatarRgb · avatarImage` são extensão (§7.2 regra 1, `DM_PAYLOAD_EXTENSIONS`) com as regras de §6.4.2; o registro só com extensão continua recusado, porque quem escreve manda sempre `avatarColor` |
 | `dm.message` | 3 | `str content · opt<blobref+meta> attachment · opt<id> replyToId` | — | `attachment` completo: `blobref · str name · u64 sizeBytes · u8 kind · key hash` |
 | `dm.edit` | 4 | `id messageId · str content` | sim | — |
@@ -10134,6 +10134,32 @@ type DmMessageDto = {
 | `query.dmMessages` | `{conversationId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: DmMessageDto[], nextCursor?, hasMore, sync: DmSync, lastReadOrdSum, lastReadAuthorKey }` |
 | `query.dmMessage` | `{conversationId, messageId}` | `DmMessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto } \| null` |
 | `query.dmPrefs` | `{}` | `{ contactPolicy: 'anyone' \| 'shared-community' }` |
+| `query.sharedCommunities` — **emenda de 2026-12-10** | `{identityKeys: Key[]}`, de 1 a 500 chaves | `{ [key]: SharedCommunity[] }` — toda chave pedida aparece, com `[]` quando não há comunidade em comum |
+
+**Emenda de 2026-12-10 — `query.sharedCommunities`, quem é a pessoa do outro lado.**
+
+```ts
+type SharedCommunity = { communityId: Id, name: string,
+                         displayName: string, nickname?: string }
+```
+
+Para cada chave, as comunidades **abertas nesta conta** em que aquela chave é membro
+**ativo**, com o nome que ela usa em cada uma (`displayName` e `nickname` do `Member` de §8.1).
+O predicado é **o mesmo** de §31.9 regra 5, e não um parecido: a composição decide os dois
+pelo mesmo predicado, de modo que "vocês têm X em comum" na tela e a política
+`shared-community` nunca discordam. Ordem: a de entrada (`joined_at`, §23.2), a mesma do rail em
+`query.communities`.
+
+Ela existe porque a conversa direta não tinha como dizer **quem** é o par além do nome que
+ele mesmo escolheu: o pedido de alguém sem `dm.profile` chegava como oito caracteres hex, e a
+lista de membros que o renderer guarda é só das comunidades que ele abriu nesta sessão. A
+chave do par **é** a chave de membro (§31.2, §8.1), e o dado exato mora no `fold` de cada
+comunidade — a consulta só o cruza.
+
+Só leitura, `open` (§15.3), sem evento próprio: a tela reconsulta em `members.changed`,
+`community.joined`/`left` e `dm.conversationChanged`. Chave fora de hex64, lista vazia ou
+acima de 500 → `E_VALIDATION`. Não vaza nada que a UI já não pudesse ver: são membros de
+comunidades que eu abri, com os nomes que o `fold` já mostra em `query.members`.
 
 **Cursor:** `base64url({ordSum, authorKey, id})`, opaco. Inválido ou de outra conversa →
 `E_BAD_CURSOR`, e a UI recomeça do início. Nunca resultado errado em silêncio (§15.6.1).

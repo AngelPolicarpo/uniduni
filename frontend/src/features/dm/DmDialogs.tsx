@@ -14,11 +14,15 @@ import {
   TEXTO_ESQUECER_CONVERSA,
   TEXTO_NOVA_CONVERSA,
   TEXTO_POLITICA_RESTRITA,
+  TEXTO_RECUSAR_PEDIDO,
   aparenciaDoPar,
   corDoPar,
   lerChaveDeIdentidade,
   lerNomeDoContato,
+  nomeDoContato,
+  temNomeProprio,
 } from "./dmRegras";
+import { useEmComum } from "./useNomeDoContato";
 import type { DmPeerRef } from "../../ipc/dto";
 
 /**
@@ -53,6 +57,33 @@ export function DmEsquecerModal({ open, nomeDoPar, onClose, onConfirm }: DmConfi
           }}
         >
           Esquecer conversa
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Recusar um pedido (emenda de 2026-12-10). É o mesmo `dm.forget` de esquecer, com a mesma
+ * consequência nomeada (**L-25**) — mas na língua de quem recusa um pedido, e não na de quem
+ * apaga uma conversa que nunca começou.
+ */
+export function DmRecusarModal({ open, nomeDoPar, onClose, onConfirm }: DmConfirmProps) {
+  return (
+    <Modal open={open} onClose={onClose} title={`Recusar o pedido de ${nomeDoPar}?`} size="sm">
+      <p className="text-body text-text-secondary">{TEXTO_RECUSAR_PEDIDO}</p>
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Cancelar
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            onConfirm();
+            onClose();
+          }}
+        >
+          Recusar pedido
         </Button>
       </div>
     </Modal>
@@ -286,6 +317,16 @@ export function DmNomeDoContatoModal({
   const definirNome = useSettingsStore((s) => s.setDmNomeDoContato);
   const [texto, setTexto] = useState(nomeLocal ?? "");
   const [erro, setErro] = useState<string | null>(null);
+  // Emenda de 2026-12-10 — sem nome escolhido na conversa, quem é renomeado é apresentado
+  // pelo nome que usa na primeira comunidade em comum; os 8 caracteres da chave não são
+  // "o nome que a pessoa usa".
+  const emComum = useEmComum(peer.key);
+  const nomeDaPessoa = nomeDoContato(peer, undefined, emComum);
+  const origem = temNomeProprio(peer)
+    ? "Nome que a pessoa usa"
+    : emComum?.[0] !== undefined
+      ? `Nome que a pessoa usa em ${emComum[0].name}`
+      : "Ainda sem nome nesta conversa";
 
   function fechar() {
     setTexto(nomeLocal ?? "");
@@ -317,11 +358,11 @@ export function DmNomeDoContatoModal({
     <Modal open={open} onClose={fechar} title="Renomear contato" size="md">
       <form onSubmit={submeter}>
         <div className="flex items-center gap-3 rounded-md border border-border-default bg-surface-primary p-3">
-          <Avatar name={peer.displayName} color={corDoPar(peer.avatarColor)} {...aparenciaDoPar(peer)} size="md" />
+          <Avatar name={nomeDaPessoa} color={corDoPar(peer.avatarColor)} {...aparenciaDoPar(peer)} size="md" />
           <div className="min-w-0">
-            <p className="truncate text-body-emphasis text-text-primary">{peer.displayName}</p>
+            <p className="truncate text-body-emphasis text-text-primary">{nomeDaPessoa}</p>
             <p className="truncate text-meta text-text-tertiary">
-              Nome que a pessoa usa · {peer.handle}
+              {origem} · {peer.handle}
             </p>
           </div>
         </div>
@@ -336,7 +377,7 @@ export function DmNomeDoContatoModal({
           }}
           {...(erro !== null ? { error: erro } : {})}
           hint="Só você vê este nome, e só neste aparelho. A pessoa não é avisada."
-          placeholder={peer.displayName}
+          placeholder={nomeDaPessoa}
           limiteCp={LIMITE_NOME_DO_CONTATO}
           showCounter
           counterWarningAt={LIMITE_NOME_DO_CONTATO - 4}

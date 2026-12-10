@@ -4,7 +4,7 @@ import { Phone, PhoneOff } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { acoesDeChamada, aparenciaDoPar, corDoPar, nomeDoContato } from "./dmRegras";
-import { useNomeLocalDoContato } from "./useNomeDoContato";
+import { useEmComum, useNomeLocalDoContato } from "./useNomeDoContato";
 import { abrirConversa } from "../../live/dm";
 import { chamar, desligar } from "../../live/dmVoz";
 import { useDmCallStore } from "../../store/dmCallStore";
@@ -47,6 +47,7 @@ export function DmChamadaRecebida() {
 function Cartao({ conversationId }: { conversationId: string }) {
   const conversa = useDmStore((s) => s.conversas.find((c) => c.conversationId === conversationId));
   const nomeLocal = useNomeLocalDoContato(conversationId);
+  const emComum = useEmComum(conversa?.peer.key);
   const [ocupado, setOcupado] = useState<"atender" | "recusar" | null>(null);
   const ref = useRef<HTMLDialogElement>(null);
   const tituloId = useId();
@@ -103,7 +104,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
     };
   }, []);
 
-  const nome = conversa ? nomeDoContato(conversa.peer, nomeLocal) : "Conversa direta";
+  const nome = conversa ? nomeDoContato(conversa.peer, nomeLocal, emComum) : "Conversa direta";
   // A mesma regra do cabeçalho: sem a conversa no espelho, ou fora de `accepted`, não há
   // para onde levar a chamada — e recusar continua existindo nos dois casos.
   const podeAtender =
