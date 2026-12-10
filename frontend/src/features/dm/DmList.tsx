@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { Check, Shield, UserPlus } from "lucide-react";
+import { Check, Clock, Shield, UserPlus } from "lucide-react";
 
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
-import { StatusBanner } from "../../components/ui/StatusBanner";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { useContextMenu } from "../../components/shell/useContextMenu";
 import { cn } from "../../lib/cn";
@@ -93,12 +92,29 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
             Tombstone (`excerpt: null`) tem frase própria, a mesma de `DmMessageRow`: mostrar a
             linha vazia devolveria o silêncio no lugar do fato (A26).
           */}
-          {item.lastMessage && (
-            // `pl-10` = a largura do avatar `md` (32px) mais o gap de 8px do `DmPeerLabel`:
-            // o trecho alinha com o nome, não com a foto.
-            <span className="truncate pl-10 text-caption text-text-tertiary">
-              {item.lastMessage.excerpt ?? "Mensagem apagada"}
+          {/*
+            U-33 (emenda de 2026-12-10) — o pedido que eu mandei e ninguém respondeu diz isso
+            na própria linha, com ícone e texto (§5.4: cor nunca é pista única). Nunca
+            "recusado": recusa, bloqueio e ausência são indistinguíveis (L-28).
+          */}
+          {item.state === "pending-out" ? (
+            // "Pedido enviado · aguardando resposta" não cabe nos 240px ao lado da hora (sobram
+            // ~110px), e o corte comia a parte que importa. A frase inteira vai no título.
+            <span
+              title="Pedido enviado · aguardando resposta"
+              className="flex items-center gap-1 truncate pl-10 text-caption text-text-tertiary"
+            >
+              <Clock size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />
+              <span className="truncate">Pedido pendente</span>
             </span>
+          ) : (
+            item.lastMessage && (
+              // `pl-10` = a largura do avatar `md` (32px) mais o gap de 8px do `DmPeerLabel`:
+              // o trecho alinha com o nome, não com a foto.
+              <span className="truncate pl-10 text-caption text-text-tertiary">
+                {item.lastMessage.excerpt ?? "Mensagem apagada"}
+              </span>
+            )
           )}
         </span>
         <span className="flex shrink-0 flex-col items-end gap-0.5">
@@ -205,7 +221,6 @@ export function DmList({ className }: { className?: string }) {
   const onNovaConversa = useUiStore((s) => s.abrirNovaConversa);
   const conversas = useDmStore((s) => s.conversas);
   const ativa = useDmStore((s) => s.ativa);
-  const noTeto = useDmStore((s) => s.pendentesNoTeto);
 
   const pedidos = selecionarPedidos(conversas);
   const abertas = selecionarConversas(conversas);
@@ -243,16 +258,10 @@ export function DmList({ className }: { className?: string }) {
       </header>
 
       {/*
-        §31.9 regra 4 — o teto de pendentes **não** descarta o mais antigo em silêncio, e
-        por isso ele precisa aparecer: um pedido recusado por teto que ninguém vê é o
-        mesmo que o descarte silencioso que a regra recusa.
+        §31.9 regra 4 — o teto de pedidos recebidos precisa aparecer aqui, e o núcleo ainda
+        não diz quando ele recusou um (B92). A faixa que havia acendia com o teto de
+        conversas de `dm.open`/`dm.accept` (§31.18), que é outro limite, e vira toast.
       */}
-      {noTeto && (
-        <StatusBanner tone="degraded">
-          A fila de pedidos está cheia. Novos pedidos são recusados até você aceitar,
-          recusar ou bloquear algum.
-        </StatusBanner>
-      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {pedidos.length > 0 && (

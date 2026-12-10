@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ProfilePopover } from "../members/ProfilePopover";
+import { MemberContextMenu } from "../members/MemberContextMenu";
+import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 import { FilaKaraokê } from "./FilaKaraoke";
 import { MusicaQuickControls } from "./MusicaQuickControls";
 import { ScreenShareStage } from "./ScreenShareStage";
@@ -79,6 +81,14 @@ export function VoiceOverlay() {
     channelId ? selectCanTransmitIn(state, channelId, fila?.turn?.keyHex ?? null) : true,
   );
 
+  // O alvo fica depois de o menu fechar: o modal de moderação que ele abre (timeout,
+  // expulsar, banir) mora dentro do `MemberContextMenu` e precisa sobreviver ao menu.
+  const [menu, setMenu] = useState<{
+    identityId: string;
+    ponto: PontoDeMenu;
+    anchor: DOMRect;
+    aberto: boolean;
+  } | null>(null);
   const [profile, setProfile] = useState<{
     identityId: string;
     anchor: DOMRect;
@@ -143,6 +153,9 @@ export function VoiceOverlay() {
           widescreen={algumaCamera}
           onOpenProfile={(identityId, anchor) =>
             setProfile({ identityId, anchor })
+          }
+          onOpenMenu={(identityId, ponto, anchor) =>
+            setMenu({ identityId, ponto, anchor, aberto: true })
           }
         />
       ));
@@ -250,6 +263,9 @@ export function VoiceOverlay() {
                   onOpenProfile={(identityId, anchor) =>
                     setProfile({ identityId, anchor })
                   }
+                  onOpenMenu={(identityId, ponto, anchor) =>
+                    setMenu({ identityId, ponto, anchor, aberto: true })
+                  }
                 />
               </ul>
             )}
@@ -297,6 +313,21 @@ export function VoiceOverlay() {
       )}
 
       <MusicaQuickControls />
+
+      {/* U-33 (emenda de 2026-12-10) — o menu de membro no tile, como na linha de
+          participante da lista de canais: dentro da chamada, com "silenciar nesta chamada". */}
+      {menu && (
+        <MemberContextMenu
+          key={menu.identityId}
+          communityId={communityId}
+          identityId={menu.identityId}
+          open={menu.aberto}
+          ponto={menu.ponto}
+          onClose={() => setMenu((m) => m && { ...m, aberto: false })}
+          inCall
+          onOpenProfile={() => setProfile({ identityId: menu.identityId, anchor: menu.anchor })}
+        />
+      )}
 
       {profile && (
         <ProfilePopover

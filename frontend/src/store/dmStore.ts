@@ -73,8 +73,6 @@ interface DmState {
    * cada par, por chave de identidade. Ausente = ainda não perguntado; `[]` = nenhuma.
    */
   emComum: Record<string, SharedCommunity[]>;
-  /** §31.9 regra 4 — o teto foi atingido e um pedido novo foi recusado. */
-  pendentesNoTeto: boolean;
   /** §31.16.1 `dm.typing`, TTL de 5 s — por conversa. */
   digitando: Record<string, boolean>;
   /**
@@ -93,7 +91,6 @@ interface DmState {
   setAtiva: (conversationId: string | null) => void;
   setContactPolicy: (policy: "anyone" | "shared-community") => void;
   setEmComum: (emComum: Record<string, SharedCommunity[]>) => void;
-  setPendentesNoTeto: (noTeto: boolean) => void;
   setDigitando: (conversationId: string, on: boolean) => void;
   /** `null` = a consulta não devolveu anexo; o cartão para de pulsar e oferece tentar de novo. */
   setAnexo: (messageId: string, anexo: DmAnexo | null) => void;
@@ -116,7 +113,6 @@ export const useDmStore = create<DmState>()((set) => ({
   porConversa: {},
   contactPolicy: "anyone",
   emComum: {},
-  pendentesNoTeto: false,
   digitando: {},
   anexos: {},
   cortes: {},
@@ -139,7 +135,6 @@ export const useDmStore = create<DmState>()((set) => ({
 
   setContactPolicy: (contactPolicy) => set({ contactPolicy }),
   setEmComum: (emComum) => set({ emComum }),
-  setPendentesNoTeto: (pendentesNoTeto) => set({ pendentesNoTeto }),
 
   setDigitando: (conversationId, on) =>
     set((s) => ({ digitando: { ...s.digitando, [conversationId]: on } })),

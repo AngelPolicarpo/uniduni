@@ -9,6 +9,8 @@ import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore, useFindMember } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { VoiceParticipant } from "../../domain/types";
+import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
+import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 
 export interface VoiceTileProps {
   communityId: string;
@@ -28,6 +30,11 @@ export interface VoiceTileProps {
    */
   widescreen?: boolean;
   onOpenProfile: (identityId: string, anchor: DOMRect) => void;
+  /**
+   * Botão direito / long-press no tile: o menu de membro no ponto do gesto (§6), o mesmo da
+   * linha de participante na lista de canais (U-33, emenda de 2026-12-10).
+   */
+  onOpenMenu?: (identityId: string, ponto: PontoDeMenu, anchor: DOMRect) => void;
 }
 
 /**
@@ -46,7 +53,18 @@ export function VoiceTile({
   destaque = false,
   widescreen = false,
   onOpenProfile,
+  onOpenMenu,
 }: VoiceTileProps) {
+  const botao = useRef<HTMLButtonElement>(null);
+  const gesto = useGestoDeContexto(
+    (ponto) =>
+      onOpenMenu?.(
+        participant.identityId,
+        ponto,
+        botao.current?.getBoundingClientRect() ?? new DOMRect(ponto.x, ponto.y, 0, 0),
+      ),
+    onOpenMenu !== undefined,
+  );
   const findMember = useFindMember();
   const member = findMember(communityId, participant.identityId);
   const role = useCommunityStore((state) =>
@@ -178,6 +196,7 @@ export function VoiceTile({
   return (
     <li className={cn(destaque && "flex min-h-0 flex-1")}>
       <button
+        ref={botao}
         type="button"
         onClick={(event) =>
           onOpenProfile(
@@ -185,6 +204,7 @@ export function VoiceTile({
             event.currentTarget.getBoundingClientRect(),
           )
         }
+        {...gesto}
         /*
           §9, 2.3.2 — "fixar um tile como principal (clique duplo — desfaz com outro
           clique duplo)". É o que dá ao espectador o controle sobre o que ocupa a área

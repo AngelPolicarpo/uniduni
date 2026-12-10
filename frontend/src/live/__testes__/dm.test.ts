@@ -48,6 +48,7 @@ vi.mock("../../store/toastStore", () => ({
 import {
   abrirConversa,
   abrirConversaCom,
+  TEXTO_TETO_DE_CONVERSAS,
   aceitarConversa,
   anexarArquivo,
   assinarDm,
@@ -95,7 +96,6 @@ beforeEach(() => {
     ativa: null,
     porConversa: {},
     contactPolicy: "anyone",
-    pendentesNoTeto: false,
     digitando: {},
   });
   api.dmConversations.mockResolvedValue({ conversations: [] });
@@ -203,10 +203,12 @@ describe("§31.16.1 `dm.open` — a porta de entrada, que faltava", () => {
     expect(useDmStore.getState().ativa).toBe("c9");
   });
 
-  it("`E_LIMIT_EXCEEDED` continua indo para a superfície do teto, não para um toast que some", async () => {
+  it("`E_LIMIT_EXCEEDED` de `dm.open` é o teto de conversas (§31.18), e diz isso", async () => {
+    // Acendia a faixa de "fila de pedidos cheia", que é outro teto (§31.9 regra 4) e não
+    // chega a comando nenhum (B92).
     api.dmOpen.mockRejectedValue(Object.assign(new Error("x"), { code: "E_LIMIT_EXCEEDED" }));
     expect(await abrirConversaCom("bb".repeat(32))).toBeNull();
-    expect(useDmStore.getState().pendentesNoTeto).toBe(true);
+    expect(toast.showToast).toHaveBeenCalledWith(TEXTO_TETO_DE_CONVERSAS, "error");
     expect(useDmStore.getState().ativa).toBeNull();
   });
 
@@ -258,25 +260,13 @@ describe("§31.13 — `dm.reordered` é o evento que a UI não pode ignorar", ()
   });
 });
 
-describe("§31.9 regra 4 — o teto de pendentes precisa aparecer", () => {
-  it("`E_LIMIT_EXCEEDED` liga a superfície do teto, e não vira toast que some", async () => {
-    // Não há descarte silencioso do mais antigo: um pedido recusado que ninguém vê é o
-    // mesmo que o descarte que a regra recusa.
+describe("§31.18 — o teto de conversas no aceite", () => {
+  it("`E_LIMIT_EXCEEDED` de `dm.accept` vira o aviso do teto de conversas, que não some calado", async () => {
     api.dmAccept.mockRejectedValue(Object.assign(new Error("cheio"), { code: "E_LIMIT_EXCEEDED" }));
 
     await aceitarConversa("c1");
 
-    expect(useDmStore.getState().pendentesNoTeto).toBe(true);
-    expect(toast.showToast).not.toHaveBeenCalled();
-  });
-
-  it("aceitar com sucesso desliga o teto — a fila abriu uma vaga", async () => {
-    useDmStore.setState({ pendentesNoTeto: true });
-    api.dmAccept.mockResolvedValue({ state: "accepted" });
-
-    await aceitarConversa("c1");
-
-    expect(useDmStore.getState().pendentesNoTeto).toBe(false);
+    expect(toast.showToast).toHaveBeenCalledWith(TEXTO_TETO_DE_CONVERSAS, "error");
   });
 });
 

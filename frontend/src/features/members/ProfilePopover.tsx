@@ -24,6 +24,7 @@ import { useUiStore } from "../../store/uiStore";
 import { ponteDeContas } from "../contas/contasDoComputador";
 import { useDmStore } from "../../store/dmStore";
 import { useNomeLocalDoContato } from "../dm/useNomeDoContato";
+import { executarAcaoDeConversa, useAcaoDeConversaCom } from "../dm/conversaComPessoa";
 import { useState } from "react";
 import type { Role } from "../../domain/types";
 
@@ -86,6 +87,7 @@ export function ProfilePopover({
     (s) => s.conversas.find((c) => c.peer.key === identityId)?.conversationId,
   );
   const nomeDoContato = useNomeLocalDoContato(conversaComEla);
+  const conversa = useAcaoDeConversaCom(identityId);
 
   const [recusa, setRecusa] = useState<string | null>(null);
 
@@ -189,6 +191,31 @@ export function ProfilePopover({
             Entrou em {joinedFormat.format(new Date(member.joinedAt))}
           </p>
         </div>
+
+        {/*
+          U-33 (emenda de 2026-12-10) — a conversa direta a partir da comunidade. É a única
+          ação do popover que leva a outra tela, e a exceção é do próprio ato: falar com a
+          pessoa é ir até a conversa (§8 1.4, emenda da mesma data). Pedir passa por
+          confirmação; o que já existe só abre.
+        */}
+        {conversa !== null && (
+          <div className="flex flex-col gap-1 border-t border-border-subtle pt-4">
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              onClick={() => {
+                onClose();
+                executarAcaoDeConversa(conversa, { peerKey: identityId, communityId });
+              }}
+            >
+              {conversa.rotulo}
+            </Button>
+            {conversa.tipo === "abrir" && conversa.descricao !== undefined && (
+              <p className="text-center text-meta text-text-tertiary">{conversa.descricao}</p>
+            )}
+          </div>
+        )}
 
         {isOwnProfile && (
           <ProfileOwnSettings

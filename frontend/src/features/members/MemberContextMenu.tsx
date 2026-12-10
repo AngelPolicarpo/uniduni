@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Ban, Mic, MicOff, Timer, User, UserMinus } from "lucide-react";
+import { Ban, MessageCircle, Mic, MicOff, Timer, User, UserMinus } from "lucide-react";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuItem, MenuProps, PontoDeMenu } from "../../components/ui/Menu";
 import {
@@ -15,6 +15,10 @@ import {
   ModerationDialog,
   type ModerationKind,
 } from "../moderation/ModerationDialog";
+import {
+  executarAcaoDeConversa,
+  useAcaoDeConversaCom,
+} from "../dm/conversaComPessoa";
 
 const ICON = 16;
 
@@ -80,6 +84,8 @@ export function MemberContextMenu({
   );
 
   const [moderation, setModeration] = useState<ModerationKind | null>(null);
+  // U-33 (emenda de 2026-12-10) — falar com a pessoa, pelo estado da conversa com ela.
+  const conversa = useAcaoDeConversaCom(identityId);
 
   const items: MenuItem[] = [
     {
@@ -89,6 +95,17 @@ export function MemberContextMenu({
       onSelect: onOpenProfile,
     },
   ];
+
+  if (conversa !== null)
+    items.push({
+      id: "conversa",
+      label: conversa.rotulo,
+      ...(conversa.tipo === "abrir" && conversa.descricao !== undefined
+        ? { description: conversa.descricao }
+        : {}),
+      icon: <MessageCircle size={ICON} strokeWidth={2} />,
+      onSelect: () => executarAcaoDeConversa(conversa, { peerKey: identityId, communityId }),
+    });
 
   if (inCall && !isSelf && canMuteOthers)
     items.push({

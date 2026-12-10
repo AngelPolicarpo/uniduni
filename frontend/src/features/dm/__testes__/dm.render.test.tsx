@@ -263,6 +263,31 @@ describe("trecho da última mensagem na lista (U-33)", () => {
   });
 });
 
+describe("o pedido enviado aparece aguardando (U-33, emenda de 2026-12-10)", () => {
+  it("a linha pending-out diz que aguarda, com ícone, no lugar do trecho — e nunca \"recusado\"", () => {
+    useDmStore.setState({
+      conversas: [
+        conversa({
+          state: "pending-out",
+          lastMessage: { ordSum: 1, ts: 1_700_000_000_000, excerpt: "oi, tudo bem?", author: eu },
+        }),
+      ],
+    });
+    render(<DmList />);
+    const marca = screen.getByText("Pedido pendente");
+    expect(marca.parentElement?.querySelector("svg")).not.toBeNull();
+    expect(marca.parentElement?.getAttribute("title")).toBe("Pedido enviado · aguardando resposta");
+    expect(screen.queryByText("oi, tudo bem?")).toBeNull();
+    expect(document.body.textContent?.toLowerCase()).not.toContain("recusad");
+  });
+
+  it("conversa aceita não leva a marca", () => {
+    useDmStore.setState({ conversas: [conversa()] });
+    render(<DmList />);
+    expect(screen.queryByText(/pedido pendente|aguardando resposta/i)).toBeNull();
+  });
+});
+
 describe("quem é a pessoa (emenda de 2026-12-10)", () => {
   const clã = { communityId: "k1", name: "Clã Teste", displayName: "Bia Lima", nickname: "Bia" };
   const vale = { communityId: "k2", name: "Vale do Código", displayName: "Beatriz" };

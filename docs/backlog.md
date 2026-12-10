@@ -643,6 +643,7 @@ comportamento sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | # | Item | O que só o humano tem | Referência |
 |---|---|---|---|
 | B91 | **Lista de threads do canal.** O botão "Threads" do cabeçalho do canal ficou inerte desde a primeira versão porque a spec não diz o que a lista mostra (ordem, não lidas, threads arquivadas, filtro). Saiu do cabeçalho em 2026-12-10 (§15: o que não funciona não aparece); as threads continuam abertas pela mensagem-raiz (§9, 2.2) | O conteúdo e a ordem da lista, e se ela é painel direito (como fixados) ou aba | `frontend.md` §9 2.1 cabeçalho, registro em `frontend.md:1734` |
+| B92 | **O teto de pedidos recebidos não chega à tela.** Com `P2P_DM_PENDING_MAX` pedidos em `pending-in`, o núcleo recusa o `dm.hello` novo com `E_LIMIT_EXCEEDED` do lado de quem recebe (`service.ts`, §31.9 regra 4), e nenhum evento de §31.16.2 nem campo de `query.dmConversations` diz isso à UI. `deltas-ux-v2.md` U-33 exige que a seção de pedidos o mostre. A faixa que havia acendia com outro teto (o de conversas, §31.18) e saiu em 2026-12-10 | A forma do sinal: um evento novo em §31.16.2 (com ou sem a chave recusada, que é dado de quem não aceitei) ou um campo no resultado da consulta, e se ele zera ao abrir vaga | `deltas-ux-v2.md` U-33 (emenda de 2026-12-10, "Os dois tetos"), `backend-v2.md` §31.9 regra 4 |
 
 ### Máquina, rede ou sessão que não existe aqui
 

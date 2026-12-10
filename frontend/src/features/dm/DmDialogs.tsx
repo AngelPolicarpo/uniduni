@@ -21,9 +21,12 @@ import {
   lerNomeDoContato,
   nomeDoContato,
   temNomeProprio,
+  textoDeRetomarConversa,
+  textoDoPedidoDeConversa,
 } from "./dmRegras";
 import { useEmComum } from "./useNomeDoContato";
 import type { DmPeerRef } from "../../ipc/dto";
+import type { AvatarColor } from "../../domain/types";
 
 /**
  * As duas confirmações que §31.24 torna **obrigatórias**, e cujos textos são normativos
@@ -218,6 +221,88 @@ export function DmNovaConversaModal({
           <Button type="submit">Abrir conversa</Button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+/**
+ * U-33 (emenda de 2026-12-10) — a confirmação de pedir conversa a um membro da comunidade.
+ *
+ * Confirmar é obrigatório aqui e não no modal de colar a chave: lá, colar 64 caracteres já é
+ * a intenção; aqui é um item de menu ao lado de "Ver perfil", e um clique errado mandaria o
+ * `dm.hello` a alguém que só se queria ver. Não é modal de perigo pelo mesmo motivo do de
+ * colar: `pending-out` é local, e esquecer o desfaz (§31.9).
+ */
+export function DmPedirConversaModal({
+  open,
+  retomar,
+  pessoa,
+  contactPolicy,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  /** Conversa esquecida (`left`): `dm.open` a retoma em vez de criar um pedido novo. */
+  retomar: boolean;
+  pessoa: {
+    readonly nome: string;
+    readonly handle: string;
+    readonly avatar: {
+      readonly color: AvatarColor;
+      readonly rgb?: string;
+      readonly imageId?: string;
+    };
+  };
+  contactPolicy: "anyone" | "shared-community";
+  onClose: () => void;
+  onConfirm: () => Promise<unknown>;
+}) {
+  const [enviando, setEnviando] = useState(false);
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={retomar ? `Voltar a conversar com ${pessoa.nome}?` : `Enviar pedido de conversa a ${pessoa.nome}?`}
+      size="sm"
+    >
+      <div className="flex items-center gap-3">
+        <Avatar
+          name={pessoa.nome}
+          color={pessoa.avatar.color}
+          rgb={pessoa.avatar.rgb}
+          imageId={pessoa.avatar.imageId}
+          size="md"
+        />
+        <div className="min-w-0">
+          <p className="truncate text-body-emphasis text-text-primary">{pessoa.nome}</p>
+          <p className="truncate text-meta text-text-tertiary">{pessoa.handle}</p>
+        </div>
+      </div>
+      <p className="mt-4 text-body text-text-secondary">
+        {retomar ? textoDeRetomarConversa(pessoa.nome) : textoDoPedidoDeConversa(pessoa.nome)}
+      </p>
+      <p className="mt-2 text-meta text-text-tertiary">{TEXTO_ENTREGA_QUANDO_ONLINE}</p>
+      {/* §31.9 regra 5 — só a política DESTA conta: a do outro lado este nó não conhece. */}
+      {contactPolicy === "shared-community" && (
+        <p className="mt-2 text-meta text-text-tertiary">{TEXTO_POLITICA_RESTRITA}</p>
+      )}
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Cancelar
+        </Button>
+        <Button
+          disabled={enviando}
+          onClick={() => {
+            setEnviando(true);
+            void onConfirm().finally(() => {
+              setEnviando(false);
+              onClose();
+            });
+          }}
+        >
+          {retomar ? "Voltar a conversar" : "Mandar pedido"}
+        </Button>
+      </div>
     </Modal>
   );
 }

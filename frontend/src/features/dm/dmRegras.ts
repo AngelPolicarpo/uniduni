@@ -874,3 +874,86 @@ export function palcoDeVideo(a: {
   if (a.telaLigada) return { tela: "eu", comSom: false };
   return { tela: null, comSom: false };
 }
+
+/* ─── Conversa a partir da comunidade (U-33, emenda de 2026-12-10) ─────────── */
+
+/**
+ * O que a superfície de uma pessoa (menu de membro, popover de perfil) oferece para falar com
+ * ela, pelo estado da conversa que já existe. A chave do membro **é** a chave da conversa
+ * (`Member.identityId` é a identidade, e `dm.open` deriva a conversa dela, §31.2 regra 1).
+ *
+ * - `pedir` e `retomar` passam por confirmação e chamam `dm.open`.
+ * - `abrir` só leva à conversa. Em `pending-in` isso é obrigatório, e não comodidade:
+ *   `dm.open` sobre um pedido recebido **aceita** (§31.9 regra 1), e aceitar é o ato que a
+ *   seção de pedidos existe para não deixar acontecer por engano. Em `blocked`, `dm.open`
+ *   recusa (`E_DM_BLOCKED`), e o histórico legível com "desbloquear" está na conversa.
+ * - Eu mesmo: nada (§31.2 regra 5, `lo = hi` não é conversa).
+ *
+ * O texto nunca diz "recusado": recusa, bloqueio e ausência são indistinguíveis (L-28).
+ */
+export type AcaoComPessoa =
+  | { readonly tipo: "pedir"; readonly rotulo: string }
+  | { readonly tipo: "retomar"; readonly rotulo: string }
+  | {
+      readonly tipo: "abrir";
+      readonly rotulo: string;
+      readonly conversationId: string;
+      readonly descricao?: string;
+    };
+
+export function acaoDeConversaCom(
+  peerKey: string,
+  contexto: {
+    readonly euHex: string | null;
+    readonly conversas: readonly {
+      readonly conversationId: string;
+      readonly state: DmConvState;
+      readonly peer: { readonly key: string };
+    }[];
+  },
+): AcaoComPessoa | null {
+  const chave = peerKey.toLowerCase();
+  if (contexto.euHex === null || euHexIgual(chave, contexto.euHex)) return null;
+  const conversa = contexto.conversas.find((c) => c.peer.key.toLowerCase() === chave);
+  if (conversa === undefined) return { tipo: "pedir", rotulo: "Enviar pedido de conversa" };
+  const id = conversa.conversationId;
+  switch (conversa.state) {
+    case "left":
+      return { tipo: "retomar", rotulo: "Voltar a conversar" };
+    case "pending-out":
+      return {
+        tipo: "abrir",
+        rotulo: "Ver pedido enviado",
+        conversationId: id,
+        descricao: "Aguardando resposta",
+      };
+    case "pending-in":
+      return { tipo: "abrir", rotulo: "Ver pedido recebido", conversationId: id };
+    case "blocked":
+      return { tipo: "abrir", rotulo: "Ver conversa bloqueada", conversationId: id };
+    case "accepted":
+      return { tipo: "abrir", rotulo: "Enviar mensagem", conversationId: id };
+  }
+}
+
+/** O texto da confirmação de pedir: o que acontece do outro lado, e até quando. */
+export function textoDoPedidoDeConversa(nome: string): string {
+  return (
+    `${nome} vai receber um pedido e decide se aceita. Até lá, o que você escrever ` +
+    "aparece como não entregue."
+  );
+}
+
+/**
+ * `dm.open` sobre uma conversa esquecida a **retoma** (§31.2 regra 4, emenda B78), e o estado
+ * de volta é derivado no núcleo: aceita, se já tinha sido aceita ou se o pedido esquecido era
+ * dela (abrir é o consentimento); pedido meu, no resto. A tela não sabe qual dos dois, e o
+ * texto diz os dois em vez de prometer um.
+ */
+export function textoDeRetomarConversa(nome: string): string {
+  return (
+    `Você esqueceu a conversa com ${nome}. Ela volta sem as mensagens apagadas: aceita, se ` +
+    "vocês já conversavam ou se o pedido tinha sido dela; senão, como um pedido seu, à espera " +
+    "de resposta."
+  );
+}

@@ -247,6 +247,22 @@ describe("menu da mensagem (§6, fatia de menus)", () => {
     }
   });
 
+  it("clique direito no nome do autor abre o menu da PESSOA, no ponto — não o da mensagem (U-33)", () => {
+    useMessageStore.setState({ remoteMessages: { [canal.id]: [mensagem(1, BIA, "bom dia")] } });
+    render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
+    const espiao = comRetangulos();
+    try {
+      const nome = screen.getByRole("button", { name: "Bia" });
+      expect(fireEvent.contextMenu(nome, { clientX: 120, clientY: 30 })).toBe(false);
+      const menu = screen.getByRole("menu", { name: "Ações de Bia" });
+      expect(menu.style.getPropertyValue("--menu-x")).toBe("120px");
+      expect(screen.queryByRole("menu", { name: "Ações da mensagem" })).toBeNull();
+      expect(screen.getByRole("menuitem", { name: "Enviar pedido de conversa" })).toBeTruthy();
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
   it("mensagem apagada não tem menu, e o clique direito segue para o sistema", () => {
     useMessageStore.setState({
       remoteMessages: { [canal.id]: [{ ...mensagem(1, BIA, ""), deleted: true }] },

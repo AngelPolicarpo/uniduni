@@ -8,6 +8,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  acaoDeConversaCom,
+  textoDeRetomarConversa,
+  textoDoPedidoDeConversa,
   TEXTO_BLOQUEAR_CONVERSA,
   TEXTO_ESQUECER_CONVERSA,
   TEXTO_NOVA_CONVERSA,
@@ -44,7 +47,7 @@ import {
   TEXTO_RECUSAR_PEDIDO,
 } from "../dmRegras";
 import { itensDoMenuDaConversa } from "../menuDaConversa";
-import type { DmMessageDto, DmSync } from "../../../ipc/dto";
+import type { DmConvState, DmMessageDto, DmSync } from "../../../ipc/dto";
 
 const AGORA = 1_800_000_000_000;
 const MIN = 60_000;
@@ -729,5 +732,66 @@ describe("§31.18 `P2P_DM_STORAGE_WARN_BYTES` — o aviso de armazenamento", () 
     expect(t).toContain("o app não apaga nada sozinho");
     expect(t).toContain("Esquecer a conversa libera esse espaço");
     expect(t).toContain("bloquear faz parar de receber");
+  });
+});
+
+describe("U-33 (emenda de 2026-12-10) — a conversa a partir da comunidade", () => {
+  const EU = "aa".repeat(32);
+  const BIA = "bb".repeat(32);
+  const com = (state: DmConvState) => ({
+    euHex: EU,
+    conversas: [{ conversationId: "c-bia", state, peer: { key: BIA } }],
+  });
+
+  it("o estado da conversa decide a ação — e só sem conversa ou esquecida se chama dm.open", () => {
+    expect(acaoDeConversaCom(BIA, { euHex: EU, conversas: [] })).toEqual({
+      tipo: "pedir",
+      rotulo: "Enviar pedido de conversa",
+    });
+    expect(acaoDeConversaCom(BIA, com("left"))).toEqual({ tipo: "retomar", rotulo: "Voltar a conversar" });
+    expect(acaoDeConversaCom(BIA, com("pending-out"))).toEqual({
+      tipo: "abrir",
+      rotulo: "Ver pedido enviado",
+      conversationId: "c-bia",
+      descricao: "Aguardando resposta",
+    });
+    // `dm.open` sobre um pedido recebido ACEITA (§31.9 regra 1): aqui só se lê.
+    expect(acaoDeConversaCom(BIA, com("pending-in"))).toMatchObject({
+      tipo: "abrir",
+      rotulo: "Ver pedido recebido",
+    });
+    expect(acaoDeConversaCom(BIA, com("blocked"))).toMatchObject({
+      tipo: "abrir",
+      rotulo: "Ver conversa bloqueada",
+    });
+    expect(acaoDeConversaCom(BIA, com("accepted"))).toMatchObject({
+      tipo: "abrir",
+      rotulo: "Enviar mensagem",
+    });
+  });
+
+  it("para mim mesma não há ação, e sem identidade carregada também não", () => {
+    expect(acaoDeConversaCom(EU, { euHex: EU, conversas: [] })).toBeNull();
+    expect(acaoDeConversaCom(EU.toUpperCase(), { euHex: EU, conversas: [] })).toBeNull();
+    expect(acaoDeConversaCom(BIA, { euHex: null, conversas: [] })).toBeNull();
+  });
+
+  it("a chave casa sem diferença de caixa", () => {
+    expect(acaoDeConversaCom(BIA.toUpperCase(), com("accepted"))).toMatchObject({ tipo: "abrir" });
+  });
+
+  it("nenhum texto diz recusado (L-28), e o de retomar diz os dois desfechos", () => {
+    const textos = [
+      textoDoPedidoDeConversa("Bia"),
+      textoDeRetomarConversa("Bia"),
+      ...(["pending-out", "pending-in", "blocked", "accepted", "left"] as const).map((e) => {
+        const a = acaoDeConversaCom(BIA, com(e));
+        return a === null ? "" : `${a.rotulo} ${"descricao" in a ? (a.descricao ?? "") : ""}`;
+      }),
+    ];
+    for (const t of textos) expect(t.toLowerCase()).not.toContain("recus");
+    expect(textoDoPedidoDeConversa("Bia")).toContain("Bia vai receber um pedido e decide se aceita");
+    expect(textoDeRetomarConversa("Bia")).toContain("aceita");
+    expect(textoDeRetomarConversa("Bia")).toContain("como um pedido seu");
   });
 });

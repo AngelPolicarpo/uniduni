@@ -278,11 +278,19 @@ const DESFECHO_INCERTO: Readonly<Record<string, string>> = {
   E_TIMEOUT: "A resposta demorou e não dá para saber se aconteceu. Confira na conversa antes de repetir.",
 };
 
+/**
+ * §31.18 — o teto de `P2P_DM_MAX_CONVERSATIONS` é o único `E_LIMIT_EXCEEDED` que `dm.open` e
+ * `dm.accept` devolvem. Ele acendia a faixa de "fila de pedidos cheia", que é outro teto: o
+ * de pedidos recebidos (§31.9 regra 4) é recusado do lado de quem recebe e não chega a
+ * comando nenhum, e a superfície dele espera um sinal do núcleo (B92).
+ */
+export const TEXTO_TETO_DE_CONVERSAS =
+  "Você chegou ao limite de conversas desta conta. Esqueça uma para começar ou aceitar outra.";
+
 function avisar(erro: unknown, quando: string): void {
   const code = (erro as { code?: string })?.code;
-  // §31.9 regra 4 — o teto de pendentes tem superfície própria; os demais viram toast.
   if (code === "E_LIMIT_EXCEEDED") {
-    useDmStore.getState().setPendentesNoTeto(true);
+    useToastStore.getState().showToast(TEXTO_TETO_DE_CONVERSAS, "error");
     return;
   }
   const incerto = code !== undefined ? DESFECHO_INCERTO[code] : undefined;
@@ -328,7 +336,6 @@ export async function aceitarConversa(conversationId: string): Promise<void> {
     await api.dmAccept(conversationId);
     // Aceitar é o que cria o meu core (§31.9 regra 1): a lista muda de forma, não só de
     // rótulo, e a entrega só passa a ser observável a partir daqui.
-    useDmStore.getState().setPendentesNoTeto(false);
     await sincronizarConversas();
   } catch (erro) {
     avisar(erro, "Não foi possível aceitar");
@@ -384,7 +391,6 @@ export async function esquecerConversa(conversationId: string): Promise<void> {
     // O nome que eu dei ao contato também: esquecer é apagar desta máquina (L-25), e um
     // nome que sobrevivesse voltaria sozinho se a pessoa escrevesse de novo.
     useSettingsStore.getState().setDmNomeDoContato(conversationId, null);
-    useDmStore.getState().setPendentesNoTeto(false);
     await sincronizarConversas();
   } catch (erro) {
     avisar(erro, "Não foi possível esquecer a conversa");

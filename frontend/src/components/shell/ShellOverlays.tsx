@@ -5,6 +5,7 @@ import { AccountSettings } from "../../features/settings/AccountSettings";
 import { CommunitySettings } from "../../features/settings/CommunitySettings";
 import { RelayConsentModal } from "../../features/voice/RelayConsentModal";
 import { useUiStore } from "../../store/uiStore";
+import { DmPedidoDeConversa } from "../../features/dm/DmPedidoDeConversa";
 import type { Community } from "../../domain/types";
 
 export interface ShellOverlaysProps {
@@ -43,6 +44,10 @@ export function ShellOverlays({ community }: ShellOverlaysProps) {
       {community && <ChannelDialogs community={community} />}
 
       <RelayConsentModal />
+
+      {/* U-33 (emenda de 2026-12-10) — pedir conversa a um membro, aberto pelo menu ou
+          pelo popover, que fecham ao escolher. */}
+      <DmPedidoDeConversa />
     </>
   );
 }

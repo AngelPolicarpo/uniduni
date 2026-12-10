@@ -100,6 +100,13 @@ interface UiState {
    * deep link `u/` (B64) o abre de fora dos dois.
    */
   dmNovaConversa: boolean;
+  /**
+   * U-33 (emenda de 2026-12-10) — a confirmação de pedir conversa a um membro. Mora aqui
+   * pelo mesmo motivo do modal acima: quem a abre (o menu de membro, o popover de perfil)
+   * fecha ao escolher, e o modal precisa continuar de pé. A comunidade é de onde veio o
+   * pedido, para o modal mostrar a pessoa pelo nome que ela usa lá.
+   */
+  pedidoDeConversa: { readonly peerKey: string; readonly communityId: string } | null;
   overlay: OverlayKind;
   joinSource: JoinSource;
   mobilePane: MobilePane;
@@ -110,6 +117,8 @@ interface UiState {
   abrirDm: () => void;
   abrirNovaConversa: () => void;
   fecharNovaConversa: () => void;
+  pedirConversa: (pedido: { peerKey: string; communityId: string }) => void;
+  fecharPedidoDeConversa: () => void;
   abrirComunidades: () => void;
   openJoinCommunity: (source?: JoinSource) => void;
   openCreateCommunity: () => void;
@@ -133,6 +142,7 @@ interface UiState {
 export const useUiStore = create<UiState>()((set) => ({
   destino: "comunidade",
   dmNovaConversa: false,
+  pedidoDeConversa: null,
   overlay: null,
   joinSource: "manual",
   mobilePane: "channels",
@@ -151,6 +161,8 @@ export const useUiStore = create<UiState>()((set) => ({
 
   abrirNovaConversa: () => set({ dmNovaConversa: true }),
   fecharNovaConversa: () => set({ dmNovaConversa: false }),
+  pedirConversa: (pedidoDeConversa) => set({ pedidoDeConversa }),
+  fecharPedidoDeConversa: () => set({ pedidoDeConversa: null }),
 
   openJoinCommunity: (source = "manual") =>
     set({ overlay: "join-community", joinSource: source }),

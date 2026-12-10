@@ -24,6 +24,7 @@ import { useIdentityStore } from "../../store/identityStore";
 import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
+import { MemberContextMenu } from "../members/MemberContextMenu";
 import { Tooltip } from "../../components/ui/Tooltip";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
@@ -231,6 +232,13 @@ export function MessageRow({
   const artigo = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  // O menu de MEMBRO, no botão direito do avatar ou do nome do autor (U-33, emenda de
+  // 2026-12-10): é a pessoa que se aponta ali, não a mensagem. O gatilho mais interno vence
+  // (`useGestoDeContexto` para a propagação), e o corpo continua com o menu da mensagem.
+  const [menuDoAutor, setMenuDoAutor] = useState<PontoDeMenu | null>(null);
+  // Montado no primeiro gesto e mantido: o modal de moderação que ele abre precisa
+  // sobreviver ao menu fechar, e uma lista longa não paga um menu de membro por linha.
+  const [autorMontado, setAutorMontado] = useState(false);
 
   const toggleReaction = useMessageStore((state) => state.toggleReaction);
   const editMessage = useMessageStore((state) => state.editMessage);
@@ -251,6 +259,11 @@ export function MessageRow({
     (ponto) => setMenu({ ponto, selecao: selecaoDentro(artigo.current) }),
     !semAcao && !editing && !hideActions,
   );
+  // A oculta por ban (§18.2) não mostra o autor: não há pessoa a apontar.
+  const gestoDoAutor = useGestoDeContexto((ponto) => {
+    setAutorMontado(true);
+    setMenuDoAutor(ponto);
+  }, !oculta);
 
   return (
     <article
@@ -292,6 +305,7 @@ export function MessageRow({
             onClick={(event) =>
               setProfileAnchor(event.currentTarget.getBoundingClientRect())
             }
+            {...gestoDoAutor}
             className="mt-0.5 rounded-full"
           >
             <Avatar
@@ -330,6 +344,7 @@ export function MessageRow({
               onClick={(event) =>
                 setProfileAnchor(event.currentTarget.getBoundingClientRect())
               }
+              {...gestoDoAutor}
               className={cn(
                 "text-body-emphasis hover:underline",
                 author.nameClass,
@@ -427,6 +442,20 @@ export function MessageRow({
 
         <DeliveryStatus message={message} communityId={communityId} />
       </div>
+
+      {autorMontado && (
+        <MemberContextMenu
+          communityId={communityId}
+          identityId={message.authorId}
+          open={menuDoAutor !== null}
+          ponto={menuDoAutor}
+          onClose={() => setMenuDoAutor(null)}
+          onOpenProfile={() =>
+            menuDoAutor !== null &&
+            setProfileAnchor(new DOMRect(menuDoAutor.x, menuDoAutor.y, 0, 0))
+          }
+        />
+      )}
 
       {profileAnchor && (
         <ProfilePopover
