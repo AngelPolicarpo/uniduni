@@ -33,7 +33,7 @@ export function CopiaDivergente({ community }: { community: Community }) {
     setOcupado(true);
     try {
       await api.communityKeepCopy(community.id);
-      showToast(textos.aposManter);
+      showToast(textos.aposManter, "success");
     } catch (e) {
       showToast(motivoDaRecusa((e as { code?: string }).code ?? "E_INTERNAL"), "error");
     } finally {
@@ -50,7 +50,7 @@ export function CopiaDivergente({ community }: { community: Community }) {
       // Não há evento de forget no fio: o rail é espelho, e sem reler a comunidade excluída
       // ficava na lista até o próximo boot (mesma razão de `ModoHistorico`).
       await sincronizarComunidades();
-      showToast(`Cópia local de ${community.name} excluída.`);
+      showToast(`Cópia local de ${community.name} excluída.`, "success");
     } catch (e) {
       const code = (e as { code?: string }).code ?? "E_INTERNAL";
       if (code !== "E_CANCELLED") showToast(motivoDaRecusa(code), "error");

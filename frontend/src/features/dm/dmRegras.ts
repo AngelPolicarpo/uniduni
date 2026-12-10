@@ -49,14 +49,6 @@ export const TEXTO_ESQUECER_CONVERSA =
 export const TEXTO_BLOQUEAR_CONVERSA =
   "A outra pessoa não é avisada. Para ela, você fica igual a alguém desligado.";
 
-/**
- * **L-29**, superfície obrigatória. O que este texto não pode conter é a oferta de relay:
- * numa dupla não há terceiro, então §17.7 não se aplica (§31.15). Oferecer o caminho de
- * recuperação que a comunidade tem seria pior do que declarar a falha.
- */
-export const TEXTO_CHAMADA_SEM_RELAY =
-  "A chamada precisa que pelo menos um dos dois esteja alcançável pela rede. " +
-  "Numa conversa direta não há terceiro para encaminhar.";
 
 /* ─── Entrega (§31.11) — o que a tela pode e não pode dizer ───────────────── */
 
@@ -477,20 +469,22 @@ export type FaixaDeChamada = {
   readonly tone: "reconnecting" | "degraded" | "failed";
   readonly texto: string;
   /**
-   * §17.7 **não se aplica** (§31.15, **L-29**). O campo existe para o teste poder afirmar a
-   * ausência: uma faixa de falha que trouxesse `podeOferecerRelay: true` desfaria L-29 na
-   * única superfície em que ela é visível.
+   * §17.7 **não se aplica** (§31.15): o relay da conversa passa pelo túnel que ela já tem
+   * (§17.3, emenda de 2026-12-06), e o voluntário está fora do v1. O campo existe para o
+   * teste poder afirmar a ausência: não há caminho de recuperação a oferecer nesta faixa.
    */
   readonly podeOferecerRelay: false;
 };
 
 /**
- * A faixa da chamada, incluindo o desfecho `conn-failed` de **L-29**.
+ * A faixa da chamada, incluindo o desfecho `conn-failed`.
  *
- * `motivo` é o diagnóstico de rede de §99, tal como a malha o produziu — o mesmo texto que
- * a comunidade mostra. O que muda numa DM é o que vem **depois** dele: na comunidade §17.7
- * oferece o relay voluntário, e aqui não há terceiro a quem recorrer. A frase de
- * `TEXTO_CHAMADA_SEM_RELAY` é o que ocupa esse lugar, e ela não oferece nada.
+ * `falha` é o diagnóstico de rede de §99, tal como a malha o produziu — o mesmo texto que
+ * a comunidade mostra, e só ele. Até 2026-12-06 vinha seguido da frase de **L-29** ("numa
+ * conversa direta não há terceiro para encaminhar"); a L-29 foi retirada (`backend-v2.md`
+ * §25.8): cada lado serve o relay ao outro pela conexão `p2p-dm/1` que a conversa já tem
+ * (§17.3, §31.15), e a frase passou a ser falsa. A faixa continua sem oferecer relay — o do
+ * túnel é automático, e o voluntário de §17.7 está fora do v1 —, então não há o que oferecer.
  */
 export function faixaDeChamada(
   chamada: DmCallState,
@@ -499,7 +493,7 @@ export function faixaDeChamada(
   if (falha !== null) {
     return {
       tone: "failed",
-      texto: `${falha} ${TEXTO_CHAMADA_SEM_RELAY}`,
+      texto: falha,
       podeOferecerRelay: false,
     };
   }
@@ -759,10 +753,10 @@ export type FaixaDeCamera = {
 /**
  * A faixa de uma câmera que não ligou ou que caiu.
  *
- * Ela é **separada de `faixaDeChamada`** de propósito. `faixaDeChamada` cola
- * `TEXTO_CHAMADA_SEM_RELAY` em toda falha, porque ali a falha é de conectividade e **L-29** é
- * a consequência exata; uma câmera negada pelo sistema operacional não tem nada com relay
- * nenhum, e emendar a frase a ela mandaria a pessoa procurar defeito na rede. O motivo vem de
+ * Ela é **separada de `faixaDeChamada`** de propósito. A falha da chamada é de
+ * conectividade, com o diagnóstico de rede de §99; uma câmera negada pelo sistema
+ * operacional não tem nada com a rede, e misturar as duas mandaria a pessoa procurar
+ * defeito no lugar errado. O motivo vem de
  * `motivoDoErroDeCamera` (§20.1), que já distingue autorizar, trocar de dispositivo e fechar
  * o outro aplicativo.
  */
@@ -772,8 +766,8 @@ export function faixaDeCamera(erro: string | null): FaixaDeCamera | null {
 
 /**
  * A faixa de uma captura de tela que não aconteceu. Separada de `faixaDeChamada` pela mesma
- * razão que `faixaDeCamera`: uma captura recusada não tem nada com **L-29**, e emendar a
- * frase do relay a ela mandaria a pessoa procurar defeito na rede.
+ * razão que `faixaDeCamera`: uma captura recusada não tem nada com a rede, e misturá-la ao
+ * diagnóstico da chamada mandaria a pessoa procurar defeito no lugar errado.
  */
 export function faixaDeTela(erro: string | null): FaixaDeCamera | null {
   return erro === null ? null : { tone: "degraded", texto: erro };

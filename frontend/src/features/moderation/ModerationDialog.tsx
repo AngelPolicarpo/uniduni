@@ -98,10 +98,10 @@ export function ModerationDialog({
     try {
       if (kind === "ban") {
         await api.modBan({ communityId, targetKey: targetId, ...(motivo !== undefined ? { reason: motivo } : {}) });
-        showToast(`${targetLabel} foi banido`);
+        showToast(`${targetLabel} foi banido`, "success");
       } else if (kind === "kick") {
         await api.modKick({ communityId, targetKey: targetId, ...(motivo !== undefined ? { reason: motivo } : {}) });
-        showToast(`${targetLabel} foi expulso`);
+        showToast(`${targetLabel} foi expulso`, "success");
       } else {
         await api.modTimeout({
           communityId,
@@ -109,7 +109,7 @@ export function ModerationDialog({
           until: Date.now() + Number(duration) * 60_000,
           ...(motivo !== undefined ? { reason: motivo } : {}),
         });
-        showToast(`Timeout aplicado em ${targetLabel}`);
+        showToast(`Timeout aplicado em ${targetLabel}`, "success");
       }
       // A auditoria, os bans e o roster vêm do núcleo por evento; a reconsulta
       // aqui só antecipa o espelho para a tela que disparou a ação.

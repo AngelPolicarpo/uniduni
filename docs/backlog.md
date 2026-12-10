@@ -637,9 +637,12 @@ Classificar por suposição sobre o ambiente é como esta divisão apodrece.
 
 ### Decisão de produto ou texto normativo
 
-**Vazio.** O B37 fechou em 2026-12-07 (cabeçalho desta lista). Um item vem para cá quando a
-**spec não responde**: não é implementação parada, e escrever comportamento sem decisão seria
-inventá-lo, que é o que `CLAUDE.md` proíbe.
+Um item vem para cá quando a **spec não responde**: não é implementação parada, e escrever
+comportamento sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
+
+| # | Item | O que só o humano tem | Referência |
+|---|---|---|---|
+| B91 | **Lista de threads do canal.** O botão "Threads" do cabeçalho do canal ficou inerte desde a primeira versão porque a spec não diz o que a lista mostra (ordem, não lidas, threads arquivadas, filtro). Saiu do cabeçalho em 2026-12-10 (§15: o que não funciona não aparece); as threads continuam abertas pela mensagem-raiz (§9, 2.2) | O conteúdo e a ordem da lista, e se ela é painel direito (como fixados) ou aba | `frontend.md` §9 2.1 cabeçalho, registro em `frontend.md:1734` |
 
 ### Máquina, rede ou sessão que não existe aqui
 

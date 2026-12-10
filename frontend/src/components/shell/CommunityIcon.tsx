@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Settings } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { mencoesPendentes } from "../../lib/format";
 import { AVATAR_BG_CLASS, initialsFrom } from "../../lib/avatar";
 import { Badge } from "../ui/Badge";
 import { Menu } from "../ui/Menu";
@@ -69,7 +70,7 @@ export function CommunityIcon({
               : offline
                 ? `${community.name} — host offline`
                 : mentions > 0
-                  ? `${community.name} — ${mentions} menção pendente`
+                  ? `${community.name} — ${mencoesPendentes(mentions)}`
                   : community.name
         }
       >
@@ -114,7 +115,7 @@ export function CommunityIcon({
         <span className="pointer-events-none absolute right-2 bottom-0">
           <Badge
             count={mentions}
-            srLabel={`${mentions} menção pendente em ${community.name}`}
+            srLabel={`${mencoesPendentes(mentions)} em ${community.name}`}
           />
         </span>
       )}

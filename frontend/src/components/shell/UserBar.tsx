@@ -123,9 +123,15 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
       */}
       <button
         type="button"
-        onClick={(event) =>
-          setProfile(event.currentTarget.getBoundingClientRect())
-        }
+        onClick={(event) => {
+          // Sem comunidade (Hub vazio) não há popover de membro para abrir, e o clique não
+          // fazia nada: vai direto para 3.1, o mesmo destino que o popover ofereceria.
+          if (!activeCommunityId) {
+            openAccountSettings();
+            return;
+          }
+          setProfile(event.currentTarget.getBoundingClientRect());
+        }}
         aria-haspopup="dialog"
         className={cn(
           "flex items-center rounded-md p-1 text-left",
@@ -189,7 +195,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
       <Control
         label="Configurações de conta"
         pressed={false}
-        onClick={openAccountSettings}
+        onClick={() => openAccountSettings()}
         icon={<Settings size={20} strokeWidth={2} aria-hidden="true" />}
       />
 

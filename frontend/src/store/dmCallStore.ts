@@ -23,7 +23,7 @@ export interface DmCallStore {
   estadoDoPar: "connecting" | "connected" | "failed" | null;
   /**
    * O motivo de §99 quando a chamada não fechou. Quem o transforma em texto é
-   * `faixaDeChamada`, e é lá que **L-29** proíbe oferecer relay.
+   * `faixaDeChamada`, que mostra o diagnóstico e não oferece relay (§17.3, §17.7).
    */
   falha: string | null;
   /**

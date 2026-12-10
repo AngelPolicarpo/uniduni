@@ -40,7 +40,7 @@ export function BackupDaIdentidadeModal({ onClose }: { onClose: () => void }) {
     setSalvando(true);
     try {
       await api.identityExport(frase);
-      showToast("Backup da identidade salvo");
+      showToast("Backup da identidade salvo", "success");
       onClose();
     } catch (e) {
       const code = codigoDoErro(e);

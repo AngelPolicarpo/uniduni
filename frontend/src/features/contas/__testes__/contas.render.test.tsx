@@ -37,13 +37,13 @@ import { AccountIdentityTab } from "../../settings/AccountIdentityTab";
 
 const ANA: ContaNoComputador = {
   id: "padrao",
-  resumo: { publicKey: "a".repeat(64), handle: "k3f9-2mqa", displayName: "Ana", avatarColor: 3 },
+  resumo: { publicKey: "a".repeat(64), handle: "@k3f9-2mqa", displayName: "Ana", avatarColor: 3 },
   ultimoUsoEm: 2,
   ativa: true,
 };
 const BIA: ContaNoComputador = {
   id: "0123456789abcdef",
-  resumo: { publicKey: "b".repeat(64), handle: "bbbb-cccc", displayName: "Bia", avatarColor: 5 },
+  resumo: { publicKey: "b".repeat(64), handle: "@bbbb-cccc", displayName: "Bia", avatarColor: 5 },
   ultimoUsoEm: 1,
   ativa: false,
 };

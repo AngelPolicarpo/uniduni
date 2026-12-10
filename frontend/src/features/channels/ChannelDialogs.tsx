@@ -509,7 +509,7 @@ function DeleteChannelDialog({
         dropped > 0
           ? `${label} foi excluído · ${dropped} ${dropped === 1 ? "mensagem não foi enviada" : "mensagens não foram enviadas"}`
           : `${label} foi excluído`,
-        dropped > 0 ? "error" : undefined,
+        dropped > 0 ? "error" : "success",
       );
       close();
     } catch (e) {

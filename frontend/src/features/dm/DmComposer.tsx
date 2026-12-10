@@ -4,6 +4,7 @@ import { Paperclip, SendHorizontal, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { cn } from "../../lib/cn";
+import { useReservaInferior } from "../../lib/reservaInferior";
 import { anexarArquivo, avisarDigitacao, enviarMensagem } from "../../live/dm";
 import { formatFileSize } from "../../lib/format";
 import type { DmMessageDto, StagedAttachmentDto } from "../../ipc/dto";
@@ -42,6 +43,9 @@ export function DmComposer({
   respondendoA,
   onCancelarResposta,
 }: DmComposerProps) {
+  // A pilha de toasts sobe acima deste compositor (§6).
+  const raiz = useRef<HTMLDivElement>(null);
+  useReservaInferior(raiz);
   const [texto, setTexto] = useState("");
   const [ocupado, setOcupado] = useState(false);
   /**
@@ -117,7 +121,7 @@ export function DmComposer({
   }
 
   return (
-    <div className="shrink-0 px-4 pb-4">
+    <div ref={raiz} className="shrink-0 px-4 pb-4">
       {desabilitado && motivo && (
         <p className="mb-1.5 text-caption text-text-tertiary">{motivo}</p>
       )}
@@ -160,6 +164,9 @@ export function DmComposer({
       <div
         className={cn(
           "flex items-end gap-2 rounded-lg border border-border-default bg-surface-elevated p-2",
+          // O textarea leva `outline-none`, e a caixa não tinha estado de foco nenhum (§6):
+          // a borda de destaque é a mesma do compositor do canal.
+          "transition-colors duration-(--duration-fast) ease-out focus-within:border-accent-default",
           desabilitado && "opacity-60",
         )}
       >

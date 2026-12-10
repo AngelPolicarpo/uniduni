@@ -103,10 +103,3 @@ export function nextAvatarColor(current: AvatarColor): AvatarColor {
   const options = AVATAR_COLORS.filter((color) => color !== current);
   return options[Math.floor(Math.random() * options.length)];
 }
-
-/** "Ana Torres" → "@ana" (identificador local exibido em 3.1). */
-export function handleFromDisplayName(displayName: string): string {
-  const firstWord = stripDiacritics(displayName.trim()).split(/\s+/)[0] ?? "";
-  const slug = firstWord.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return `@${slug || "usuario"}`;
-}

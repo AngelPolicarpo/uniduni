@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import type { AvatarColor, Identity, PresenceStatus } from "../domain/types";
-import { handleFromDisplayName } from "../lib/avatar";
 import { useToastStore } from "./toastStore";
 
 /**
@@ -106,8 +105,8 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
         useToastStore.getState().showToast("Sem núcleo: a alteração não foi salva", "error");
         return state;
       }
-      // §15.4 `identity.update` aceita os dois campos juntos; o `handle` é derivado do nome
-      // e não viaja — quem o recalcula do outro lado é o fold (§6.1).
+      // §15.4 `identity.update` aceita os dois campos juntos. O `handle` sai da **chave**
+      // (§6.1, L-5), não do nome: renomear não o muda, e a tela não o toca.
       void porta
         .atualizar({
           ...(displayName !== undefined && displayName !== "" ? { displayName } : {}),
@@ -119,10 +118,9 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
       // Otimismo: nome e cor mudam já. A foto não — o id dela é o hash que o núcleo calcula, e
       // quem o traz de volta é o `query.identity` que o sincronizador relê depois de salvar.
       const proxima: Identity = { ...anterior };
-      if (displayName) {
-        proxima.displayName = displayName;
-        proxima.handle = handleFromDisplayName(displayName);
-      }
+      // Antes o otimismo recalculava o handle do primeiro nome ("Ana Teste" → "@ana"), e o
+      // identificador mostrado em Minha conta deixava de ser o da chave até recarregar.
+      if (displayName) proxima.displayName = displayName;
       if (patch.avatarColor !== undefined) {
         proxima.avatarColor = patch.avatarColor;
         // A curada sozinha limpa a cor livre (§6.4.2 regra 2).

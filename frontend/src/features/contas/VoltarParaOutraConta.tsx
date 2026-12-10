@@ -33,7 +33,7 @@ export function VoltarParaOutraConta({ desabilitado = false }: { desabilitado?: 
     // Com `ok`, o main recarrega o documento na outra conta.
     if (!r.ok) {
       setVoltando(false);
-      showToast(r.code === "E_BUSY" ? "A conta ainda está abrindo. Tente de novo em um instante." : "Não foi possível voltar agora.");
+      showToast(r.code === "E_BUSY" ? "A conta ainda está abrindo. Tente de novo em um instante." : "Não foi possível voltar agora.", "error");
     }
   }
 

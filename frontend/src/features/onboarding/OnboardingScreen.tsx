@@ -9,7 +9,7 @@ import { cn } from "../../lib/cn";
 import { avatarColorFromSeed, nextAvatarColor } from "../../lib/avatar";
 import { mensagemDeErro, useSessao } from "../../live/sessao";
 import { numeroDaCor } from "../../ipc/cores";
-import { codePointsNormalizados } from "../../lib/texto";
+import { NOME_AVISO_EM, NOME_MAX, validarNomeDeExibicao } from "../../lib/nomeDeExibicao";
 import type { AvatarColor } from "../../domain/types";
 import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
@@ -21,35 +21,12 @@ import {
   TEXTO_BACKUP_SEM_RECUPERACAO,
 } from "../settings/fraseDoBackup";
 
-/**
- * §8.6 — `displayName`: 2 a 32 **code points**, medidos DEPOIS de `trim`, colapso de
- * espaço interno e NFKC. É a mesma conta de `checkDisplayName` no núcleo, e a tela
- * precisa fazê-la igual: contando `String.length` (UTF-16) ela aceitava um emoji
- * sozinho — 2 unidades, 1 code point — que o núcleo devolvia como `E_VALIDATION`,
- * e recusava vinte emojis, que o núcleo aceitaria.
- */
-const NAME_MIN = 2;
-const NAME_MAX = 32;
-/** Acima disto o contador vira `feedback-warning` (§7, 0.1). */
-const NAME_WARNING_AT = 28;
-
 /** Casado com `--duration-slow` (§5.9) — transição de tela cheia. */
 const SUCCESS_TRANSITION_MS = 320;
 
 type Phase = "editing" | "submitting" | "gate" | "success";
 
-function validate(rawName: string): string | undefined {
-  const n = codePointsNormalizados(rawName);
-  if (n === 0) return "Digite um nome de exibição.";
-  if (n < NAME_MIN)
-    return `O nome precisa ter pelo menos ${NAME_MIN} caracteres.`;
-  // O campo já clampa em `NAME_MAX` code points, mas o colapso de espaço e o NFKC
-  // rodam depois: o ramo existe porque o núcleo mede o texto normalizado, e sem ele
-  // a tela não tinha o que dizer quando essa conta discordasse.
-  if (n > NAME_MAX)
-    return `O nome pode ter no máximo ${NAME_MAX} caracteres.`;
-  return undefined;
-}
+const validate = validarNomeDeExibicao;
 
 /**
  * 0.1 Onboarding / criar identidade — fluxo A1 sobre a IPC-R.
@@ -71,6 +48,11 @@ export function OnboardingScreen() {
     avatarColorFromSeed(crypto.randomUUID()),
   );
   const [error, setError] = useState<string | undefined>();
+  /**
+   * O que deu errado ao criar — a recusa do núcleo, não a validação do nome. Antes as duas
+   * dividiam um estado só, e o erro de nome aparecia duas vezes: no campo e embaixo do avatar.
+   */
+  const [erroDoEnvio, setErroDoEnvio] = useState<string | undefined>();
   const [phase, setPhase] = useState<Phase>("editing");
   /** L-2 — o aceite do modo inseguro; o botão só abre com a caixa marcada. */
   const [aceite, setAceite] = useState(false);
@@ -106,10 +88,11 @@ export function OnboardingScreen() {
     // protocolo só no limite da fronteira.
     const cor = numeroDaCor(avatarColor);
     if (cor === null) {
-      setError("Cor fora do catálogo do protocolo.");
+      setErroDoEnvio("Cor fora do catálogo do protocolo.");
       setPhase("editing");
       return;
     }
+    setErroDoEnvio(undefined);
     setPhase("submitting");
     try {
       await useSessao.getState().criarIdentidade({
@@ -129,7 +112,7 @@ export function OnboardingScreen() {
         setPhase("gate");
         return;
       }
-      setError(mensagemDeErro(e));
+      setErroDoEnvio(mensagemDeErro(e));
       setPhase("editing");
     }
   }
@@ -148,7 +131,7 @@ export function OnboardingScreen() {
     setRestaurando(true);
     try {
       const r = await useSessao.getState().importarIdentidade(frase);
-      showToast(avisoDeRestauracao(r.communities));
+      showToast(avisoDeRestauracao(r.communities), "success");
       setPhase("success");
     } catch (e) {
       const code = codigoDoErro(e);
@@ -175,7 +158,7 @@ export function OnboardingScreen() {
       if (aposAceite === "restaurar") await restaurar();
       else await criar();
     } catch (e) {
-      setError(mensagemDeErro(e));
+      setErroDoEnvio(mensagemDeErro(e));
       setPhase("editing");
     } finally {
       setAceitando(false);
@@ -276,7 +259,7 @@ export function OnboardingScreen() {
                 size="sm"
                 onClick={() => {
                   setAceite(false);
-                  setError(undefined);
+                  setErroDoEnvio(undefined);
                   setPhase("editing");
                 }}
               >
@@ -350,8 +333,8 @@ export function OnboardingScreen() {
                 onBlur={() => setError(validate(name))}
                 error={error}
                 placeholder="Como as pessoas vão te ver"
-                limiteCp={NAME_MAX}
-                counterWarningAt={NAME_WARNING_AT}
+                limiteCp={NOME_MAX}
+                counterWarningAt={NOME_AVISO_EM}
                 showCounter
                 autoFocus
                 autoComplete="off"
@@ -368,9 +351,10 @@ export function OnboardingScreen() {
                 />
                 <div className="flex min-w-0 flex-col items-start gap-2">
                   <p className="text-body-emphasis text-text-primary">Seu avatar</p>
+                  {/* §7 0.1, emenda de 2026-12-08 (U-36): foto e cor livre ficam em 3.1. */}
                   <p className="text-meta text-text-tertiary">
-                    As iniciais do seu nome sobre uma cor sorteada. Sem upload de
-                    imagem nesta versão.
+                    As iniciais do seu nome sobre uma cor sorteada. Foto e outras
+                    cores ficam em Minha conta, depois de criar.
                   </p>
                   <Button
                     variant="secondary"
@@ -384,8 +368,10 @@ export function OnboardingScreen() {
                 </div>
               </div>
 
-              {error !== undefined && (
-                <p className="-mt-4 text-meta text-feedback-danger">{error}</p>
+              {erroDoEnvio !== undefined && (
+                <p className="-mt-4 text-meta text-feedback-danger" role="alert">
+                  {erroDoEnvio}
+                </p>
               )}
 
               <Button
@@ -407,6 +393,7 @@ export function OnboardingScreen() {
               onClick={() => {
                 setModo("restaurar");
                 setError(undefined);
+                setErroDoEnvio(undefined);
               }}
             >
               Restaurar a partir de um backup

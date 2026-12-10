@@ -37,6 +37,7 @@ import { parseDeepLink, type DeepLink } from './deeplink';
 import { permissaoConcedida } from './permissoes';
 import { inicializarAtualizacao, definirJanelaAtualizacao } from './atualizacao';
 import { ligarMenuDeEdicao } from './menuDeEdicao';
+import { MINIMO, tamanhoInicialNaTela } from './janela';
 import { ambienteDoNucleo, argumentosDoNucleo } from './ambienteDoNucleo';
 import { CAIXA_POR_COMANDO } from './caixas';
 import {
@@ -824,10 +825,9 @@ let prazoDeSaida: ReturnType<typeof setTimeout> | null = null;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 800,
-    minHeight: 600,
+    ...tamanhoInicialNaTela(),
+    minWidth: MINIMO.width,
+    minHeight: MINIMO.height,
     frame: false,
     transparent: true,
     autoHideMenuBar: true,

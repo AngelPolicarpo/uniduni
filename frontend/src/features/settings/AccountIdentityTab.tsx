@@ -26,6 +26,7 @@ import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
 import type { AvatarColor, Identity, PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
+import { NOME_AVISO_EM, NOME_MAX, validarNomeDeExibicao } from "../../lib/nomeDeExibicao";
 import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
 import { TEXTO_BACKUP_SEM_RECUPERACAO } from "./fraseDoBackup";
 import { ContasNesteComputador } from "../contas/ContasNesteComputador";
@@ -80,7 +81,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
       }
     } catch (e) {
       if (codigoDoErro(e) !== "E_CANCELLED") {
-        showToast(motivoDaRecusa(codigoDoErro(e)));
+        showToast(motivoDaRecusa(codigoDoErro(e)), "error");
       }
     } finally {
       setSaindo(false);
@@ -136,13 +137,9 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           rotuloAplicar="Usar esta cor"
         />
 
-        <TextField
-          label="Nome de exibição"
-          value={identity.displayName}
-          onChange={(value) => updateIdentity({ displayName: value })}
-          limiteCp={32}
-          showCounter
-          counterWarningAt={28}
+        <CampoDoNome
+          atual={identity.displayName}
+          salvar={(displayName) => updateIdentity({ displayName })}
         />
 
         {/*
@@ -315,5 +312,54 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
         </Modal>
       )}
     </>
+  );
+}
+
+/**
+ * Nome de exibição (§10, 3.1) — rascunho local, gravado ao sair do campo ou no Enter.
+ *
+ * O campo gravava a cada tecla: cada letra era um `identity.update` em toda comunidade e
+ * conversa, e o `trim` do caminho comia o espaço recém-digitado — "Ana" + " X" virava
+ * "AnaX", porque o espaço sozinho no fim era cortado antes da próxima letra chegar.
+ * Inválido (vazio, curto demais) não grava: mostra o erro no campo, como na criação (0.1).
+ */
+function CampoDoNome({ atual, salvar }: { atual: string; salvar: (nome: string) => void }) {
+  // `null` = sem edição em curso: o campo mostra o nome gravado, que pode mudar por fora.
+  const [rascunho, setRascunho] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | undefined>();
+
+  function gravar() {
+    if (rascunho === null) return;
+    const invalido = validarNomeDeExibicao(rascunho);
+    if (invalido !== undefined) {
+      setErro(invalido);
+      return;
+    }
+    if (rascunho.trim() !== atual) salvar(rascunho);
+    setRascunho(null);
+    setErro(undefined);
+  }
+
+  return (
+    <TextField
+      label="Nome de exibição"
+      value={rascunho ?? atual}
+      onChange={(valor) => {
+        setRascunho(valor);
+        if (erro !== undefined && validarNomeDeExibicao(valor) === undefined) setErro(undefined);
+      }}
+      onBlur={gravar}
+      onKeyDown={(evento) => {
+        if (evento.key !== "Enter") return;
+        evento.preventDefault();
+        gravar();
+      }}
+      error={erro}
+      limiteCp={NOME_MAX}
+      showCounter
+      counterWarningAt={NOME_AVISO_EM}
+      autoComplete="off"
+      spellCheck={false}
+    />
   );
 }

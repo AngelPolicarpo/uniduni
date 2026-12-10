@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { BellOff, Hash, MoreHorizontal, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { mencoesPendentes } from "../../lib/format";
 import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
 import { ChannelContextMenu } from "./ChannelContextMenu";
@@ -76,9 +77,7 @@ export function ChannelListItem({
     anchor: DOMRect;
     ponto: PontoDeMenu;
   } | null>(null);
-  const toggleChannelMuted = useCommunityStore(
-    (state) => state.toggleChannelMuted,
-  );
+  const markChannelRead = useCommunityStore((state) => state.markChannelRead);
   const isVoice = channel.type === "voice";
   // A ocupação vem do núcleo; a chamada em curso sobrepõe, senão a lista não
   // mostraria a identidade local depois que ela entra.
@@ -155,7 +154,7 @@ export function ChannelListItem({
         {channel.pendingMentions > 0 && (
           <Badge
             count={channel.pendingMentions}
-            srLabel={`${channel.pendingMentions} menção pendente`}
+            srLabel={mencoesPendentes(channel.pendingMentions)}
           />
         )}
       </span>
@@ -197,10 +196,12 @@ export function ChannelListItem({
         <button
           type="button"
           onClick={(event) => {
-            // docs/frontend.md:536 — Atalho: Shift + clique no canal na lista.
-            if (event.shiftKey) {
+            // §8 1.1.1 — Shift+clique é "Marcar como lido", o caminho sem menu (§19.4). Ele
+            // silenciava o canal, que já tem o sino no cabeçalho, e no canal de voz impedia
+            // entrar. Voz não tem o que ler: o Shift+clique entra, como o clique.
+            if (event.shiftKey && !isVoice) {
               event.preventDefault();
-              toggleChannelMuted(channel.id);
+              markChannelRead(channel.id);
               return;
             }
             if (isVoice) {

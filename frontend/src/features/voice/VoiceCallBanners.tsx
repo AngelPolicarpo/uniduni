@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { useVoiceStore } from "../../store/voiceStore";
+import { useUiStore } from "../../store/uiStore";
 
 /**
  * Os banners da chamada (§9, 2.3 · §11 B7) moram dentro da área de conteúdo,
@@ -22,6 +23,7 @@ export function VoiceCallBanners({
   // `degraded` de propósito — `failed` é para o que encerra, e isto não encerra.
   const erroDeMicrofone = useVoiceStore((state) => state.erroDeMicrofone);
   const retryJoin = useVoiceStore((state) => state.retryJoin);
+  const openAccountSettings = useUiStore((state) => state.openAccountSettings);
 
   return (
     <>
@@ -52,7 +54,16 @@ export function VoiceCallBanners({
 
       {erroDeMicrofone !== null && (
         <StatusBanner tone="degraded" inset>
-          {erroDeMicrofone} Troque de microfone nas configurações para voltar a falar.
+          {erroDeMicrofone} Troque de microfone para voltar a falar.
+          {/* O aviso mandava "às configurações" sem caminho até elas. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-1 h-6 px-1.5"
+            onClick={() => openAccountSettings("devices")}
+          >
+            Escolher microfone
+          </Button>
         </StatusBanner>
       )}
 

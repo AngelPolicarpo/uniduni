@@ -224,8 +224,8 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
 
         {/*
           §31.15 — chamar, atender, desligar e a câmera de §17.2. §15: item aparece só quando
-          a ação existe naquele estado, e não há **nada** que ofereça relay: §17.7 pressupõe
-          um terceiro, e numa dupla não existe (**L-29**).
+          a ação existe naquele estado, e não há **nada** que ofereça relay: o da conversa
+          passa pelo túnel que ela já tem (§17.3), sem ninguém precisar pedir.
 
           A tela entrou em §31.15 (emenda de 2026-09-03): numa dupla a estrela de §17.5 É a
           malha de dois. O que ela NÃO traz é o resto de §17.5 — não há contador de
@@ -446,9 +446,9 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
       {faixa && <StatusBanner tone={faixa.tone}>{faixa.texto}</StatusBanner>}
 
       {/*
-        §31.15 / **L-29** — o desfecho da chamada. O texto vem de `faixaDeChamada`, e o que
-        ele **não** traz é a oferta de relay: o teste afirma a ausência, porque oferecer o
-        caminho que §17.7 dá na comunidade seria prometer um terceiro que não existe.
+        §31.15 — o desfecho da chamada. O texto vem de `faixaDeChamada`: o diagnóstico de
+        §99, sem oferta de relay — o teste afirma a ausência, porque não há caminho de
+        recuperação a oferecer (o relay do túnel já é automático, §17.3).
       */}
       {bannerChamada && (
         <StatusBanner tone={bannerChamada.tone}>{bannerChamada.texto}</StatusBanner>
@@ -456,7 +456,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
 
       {/*
         §20.1 — a câmera que o sistema recusou, em faixa PRÓPRIA. Emendá-la a
-        `faixaDeChamada` colaria `TEXTO_CHAMADA_SEM_RELAY` num defeito de dispositivo e
+        `faixaDeChamada` poria um defeito de dispositivo ao lado do diagnóstico de rede e
         mandaria a pessoa procurar problema na rede.
       */}
       {bannerCamera && <StatusBanner tone={bannerCamera.tone}>{bannerCamera.texto}</StatusBanner>}

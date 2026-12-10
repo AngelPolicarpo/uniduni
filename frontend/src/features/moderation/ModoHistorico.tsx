@@ -76,7 +76,7 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
       // renderer: sem resincronizar, a comunidade excluída continuava na lista até o
       // próximo boot — não existe evento de forget no fio.
       await sincronizarComunidades();
-      showToast(`Cópia local de ${community.name} apagada.`);
+      showToast(`Cópia local de ${community.name} apagada.`, "success");
     } catch (e) {
       // §15.3 — cancelar o diálogo nativo é desfecho normal, não falha (mesma forma de
       // sincronizacao.ts/Composer).

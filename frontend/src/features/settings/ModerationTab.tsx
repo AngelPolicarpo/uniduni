@@ -179,21 +179,21 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
   async function revogar(identityId: string, label: string): Promise<void> {
     try {
       await api.modRevokeBan({ communityId: community.id, targetKey: identityId });
-      showToast(`Banimento de ${label} revogado`);
+      showToast(`Banimento de ${label} revogado`, "success");
       void sincronizarMembros(community.id);
       recarregar();
     } catch (e) {
-      showToast(`Não foi possível revogar: ${motivoDaRecusa(codigoDoErro(e))}`);
+      showToast(`Não foi possível revogar: ${motivoDaRecusa(codigoDoErro(e))}`, "error");
     }
   }
 
   async function removerTimeout(identityId: string, label: string): Promise<void> {
     try {
       await api.modRemoveTimeout({ communityId: community.id, targetKey: identityId });
-      showToast(`Timeout de ${label} removido`);
+      showToast(`Timeout de ${label} removido`, "success");
       recarregar();
     } catch (e) {
-      showToast(`Não foi possível remover: ${motivoDaRecusa(codigoDoErro(e))}`);
+      showToast(`Não foi possível remover: ${motivoDaRecusa(codigoDoErro(e))}`, "error");
     }
   }
 

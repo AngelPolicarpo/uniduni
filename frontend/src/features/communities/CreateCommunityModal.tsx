@@ -89,7 +89,7 @@ export function CreateCommunityModal() {
       // O `recarregar()` dentro de `criarComunidade` trouxe o rail e a
       // estrutura do núcleo; o canal padrão vem da própria resposta.
       setActiveChannel(r.communityId, r.defaultChannelId);
-      showToast(`${name.trim()} criada — você é o host`);
+      showToast(`${name.trim()} criada — você é o host`, "success");
       closeOverlay();
     } catch (e) {
       setError(mensagemDeErro(e));

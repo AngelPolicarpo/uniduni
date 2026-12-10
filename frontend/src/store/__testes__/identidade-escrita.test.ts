@@ -45,11 +45,14 @@ beforeEach(() => {
 });
 
 describe("identidade — a edição sai pela IPC-R", () => {
-  it("trocar o nome chama `identity.update` e recalcula o handle na tela", () => {
+  it("trocar o nome chama `identity.update` e NÃO mexe no handle, que vem da chave (§6.1)", () => {
     const canal = porta();
     useIdentityStore.getState().updateIdentity({ displayName: "  Ana Paula  " });
     expect(canal.atualizar).toHaveBeenCalledWith({ displayName: "Ana Paula" });
     expect(useIdentityStore.getState().identity?.displayName).toBe("Ana Paula");
+    // O otimismo recalculava "@ana" do primeiro nome, e Minha conta mostrava um handle que
+    // não é o da chave até a próxima leitura do núcleo.
+    expect(useIdentityStore.getState().identity?.handle).toBe("ana");
   });
 
   it("trocar a cor manda o TOKEN — quem traduz para o `u8` de §6.4.2 é o sincronizador", () => {

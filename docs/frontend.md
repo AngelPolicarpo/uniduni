@@ -433,7 +433,7 @@ Cada componente tem estados explícitos — nenhum é "estático" por padrão. L
 | **Dropdown menu** | Seleção de opção única (ex.: dispositivo de microfone em Configurações). |
 | **Modal / Dialog** | Confirmação (ação destrutiva sempre passa por aqui) e formulário (criar comunidade, criar convite, criar cargo). Fecha com `Esc`, clique no scrim, ou botão explícito — nunca só clique-fora silencioso em formulários com dado não salvo (pede confirmação de descarte). |
 | **Painel deslizante** | Membros, busca, thread, configurações — desliza da direita, `duration-base`, um de cada vez (abrir um fecha outro que estava aberto no mesmo slot). |
-| **Toast** | Canto inferior direito, empilha até 3, some sozinho em 4s (exceto erro, que fica até dispensado manualmente). |
+| **Toast** | Canto inferior direito, empilha até 3, some sozinho em 4s (exceto erro, que fica até dispensado manualmente). **Emenda de 2026-12-10:** com um compositor na tela, a pilha sobe para logo acima dele — continua no canto inferior direito, sem cobrir enviar e emoji. |
 | **Tabs** | Usado em Configurações (Geral / Cargos / Moderação), no painel do canal (Fixados / Arquivos / Links — §9, 2.1.2) e nas sub-abas de moderação (3.3). |
 | **Barra de progresso** | Upload/download de arquivo (determinística, %), saúde de árvore de multicast (indeterminística quando "reparando"). |
 | **Dot de status** | Ver §5.4 — presença e saúde de conexão reaproveitam o mesmo componente base, cores diferentes, nunca no mesmo lugar da UI (não colidem visualmente). |
@@ -1374,7 +1374,7 @@ Validação inline, em tempo real onde é barato (contadores de caractere) e no 
 - **Ações destrutivas reversíveis dentro da própria sessão** (remover timeout, revogar convite) não pedem confirmação — baixo custo de engano, fáceis de refazer/entender.
 - **Emenda de 2026-11-30 (B75):** deletar a própria mensagem saiu da segunda lista e entrou na primeira. Ela estava ali por ser "reversível dentro da sessão", o que era verdade no mock — deletar era uma lista de ids — e não é no produto: a op entra no log e não se desfaz (A26). O modal é o mesmo para a própria mensagem e para a de outro autor, e carrega a nota de U-20 (emenda de 2026-11-30).
 - **Menu de contexto:** item aparece só se a permissão permite — nunca desabilitado-mas-visível para ações de moderação (ver D12). Itens sempre agrupados: ações de conteúdo primeiro, ações destrutivas por último, separadas por divisor.
-- **Toast:** canto inferior direito, empilha até 3 (o 4º substitui o mais antigo), 4s de duração exceto erro (fica até dispensado manualmente ou substituído). Nunca usado para erro de validação de formulário — isso é inline (§12).
+- **Toast:** canto inferior direito, empilha até 3 (o 4º substitui o mais antigo), 4s de duração exceto erro (fica até dispensado manualmente ou substituído). Nunca usado para erro de validação de formulário — isso é inline (§12). **Emenda de 2026-12-10:** o 4º substitui o mais antigo **que não é erro**; um erro só é substituído quando a pilha inteira é de erros. Antes um toast de sucesso derrubava a recusa que acabara de aparecer, sem ninguém a ter lido. E toda chamada diz a variante: com "sucesso" por padrão, falhas saíam verdes e sumiam em 4s.
 - **Painéis deslizantes** (membros/busca/thread/configurações) ocupam sempre o mesmo slot à direita — abrir um fecha o outro que estava aberto ali, nunca empilham.
 
 ## 16. Responsividade

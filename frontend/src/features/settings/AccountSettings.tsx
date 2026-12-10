@@ -8,6 +8,7 @@ import { AccountIdentityTab } from "./AccountIdentityTab";
 import { AccountNetworkTab } from "./AccountNetworkTab";
 import { AccountNotificationsTab } from "./AccountNotificationsTab";
 import { useIdentityStore } from "../../store/identityStore";
+import { useUiStore } from "../../store/uiStore";
 
 const TABS = [
   { id: "account", label: "Minha conta", icon: <User size={16} strokeWidth={2} /> },
@@ -30,7 +31,8 @@ export interface AccountSettingsProps {
  * frente, e nada mais.
  */
 export function AccountSettings({ onClose }: AccountSettingsProps) {
-  const [tab, setTab] = useState("account");
+  // A aba pedida por quem abriu (`openAccountSettings(aba)`); depois, a pessoa navega.
+  const [tab, setTab] = useState<string>(() => useUiStore.getState().abaDaConta);
   const identity = useIdentityStore((state) => state.identity);
 
   if (!identity) return null;

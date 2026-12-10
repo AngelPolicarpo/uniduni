@@ -1,4 +1,4 @@
-import { Bell, BellOff, ChevronLeft, Hash, MessagesSquare, Pin, Search, Users, Volume2 } from "lucide-react";
+import { Bell, BellOff, ChevronLeft, Hash, Pin, Search, Users, Volume2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
@@ -112,7 +112,10 @@ export function ChannelHeader({ channel, onBack }: ChannelHeaderProps) {
           onSelect={() => toggleChannelMuted(channel.id)}
           active={channel.muted}
         />
-        <HeaderAction label="Threads" icon={MessagesSquare} />
+        {/*
+          "Threads" saiu daqui (2026-12-10): era inerte desde sempre, porque a lista de threads
+          do canal não está especificada (B91). As threads abrem pela mensagem-raiz (2.2).
+        */}
         {/* §9, 2.1.2 — o alfinete abre o acervo do canal, no slot direito. */}
         <HeaderAction
           label="Fixados, arquivos e links"

@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   TEXTO_BLOQUEAR_CONVERSA,
-  TEXTO_CHAMADA_SEM_RELAY,
   TEXTO_ESQUECER_CONVERSA,
   TEXTO_NOVA_CONVERSA,
   TEXTO_POLITICA_RESTRITA,
@@ -241,10 +240,6 @@ describe("§31.24 — os textos obrigatórios", () => {
     expect(TEXTO_BLOQUEAR_CONVERSA).toContain("alguém desligado");
   });
 
-  it("L-29 — a chamada que falha não oferece relay, porque não existe", () => {
-    expect(TEXTO_CHAMADA_SEM_RELAY.toLowerCase()).not.toContain("relay");
-    expect(TEXTO_CHAMADA_SEM_RELAY).toContain("não há terceiro");
-  });
 });
 
 describe("§31.16.3 — o par sem `collision`", () => {
@@ -253,7 +248,7 @@ describe("§31.16.3 — o par sem `collision`", () => {
   });
 });
 
-// ─── §31.15 / L-29 — a chamada de dois ────────────────────────────────────────────────
+// ─── §31.15 — a chamada de dois ───────────────────────────────────────────────────────
 
 describe("§31.15 — as ações de chamada, e onde elas NÃO existem", () => {
   it("só há chamada numa conversa aceita: antes do aceite o canal de sinalização é recusado", () => {
@@ -276,21 +271,25 @@ describe("§31.15 — as ações de chamada, e onde elas NÃO existem", () => {
   });
 });
 
-describe("§31.15 / L-29 — a falha da chamada não pode oferecer relay", () => {
+describe("§31.15 — a falha da chamada: o diagnóstico, sem oferta de relay", () => {
   const falha = faixaDeChamada("chamando", "Nenhum dos dois lados tem endereço público.");
 
-  it("o desfecho traz o diagnóstico de §99 E a frase que declara a ausência de terceiro", () => {
-    expect(falha?.texto).toContain("Nenhum dos dois lados tem endereço público.");
-    expect(falha?.texto).toContain(TEXTO_CHAMADA_SEM_RELAY);
+  it("o desfecho é o diagnóstico de §99, e só ele", () => {
+    expect(falha?.texto).toBe("Nenhum dos dois lados tem endereço público.");
     expect(falha?.tone).toBe("failed");
   });
 
-  it("a faixa NUNCA oferece relay — §17.7 pressupõe um terceiro, e numa dupla não há", () => {
+  it("L-29 retirada (2026-12-06): a faixa não diz mais que numa dupla não há terceiro", () => {
+    // Cada lado serve o relay ao outro pelo `p2p-dm/1` (§17.3, §31.15). A frase antiga
+    // afirmava o contrário e passou a ser falsa.
+    expect(falha?.texto).not.toContain("terceiro");
+    expect(falha?.texto).not.toMatch(/alcançável/i);
+  });
+
+  it("a faixa NUNCA oferece relay — o do túnel é automático, e o voluntário está fora do v1", () => {
     expect(falha?.podeOferecerRelay).toBe(false);
-    // "não há terceiro para encaminhar" é a **declaração da ausência**; o que a faixa não
-    // pode ter é a palavra `relay` ou o convite a recorrer a alguém. Trocar o texto por
-    // "peça a alguém da comunidade para encaminhar" derruba este caso — que é o ponto:
-    // seria oferecer o caminho de §17.7 numa dupla, onde ele não existe.
+    // Trocar o texto por "peça a alguém da comunidade para encaminhar" derruba este caso:
+    // seria oferecer o caminho de §17.7, que não existe aqui.
     for (const proibido of ["relay", "voluntári", "outro membro", "peça a"]) {
       expect(falha?.texto.toLowerCase()).not.toContain(proibido);
     }
@@ -493,12 +492,12 @@ describe("§17.2/§31.15 numa DM — câmera e tela, as duas na malha de dois", 
   });
 });
 
-describe("§20.1 — a câmera recusada NÃO herda L-29", () => {
-  it("a faixa de câmera traz o motivo do dispositivo e não a frase de relay", () => {
+describe("§20.1 — a câmera recusada não se mistura à falha de rede", () => {
+  it("a faixa de câmera traz o motivo do dispositivo e nada sobre a rede", () => {
     const faixa = faixaDeCamera("O sistema não autorizou o acesso à câmera.");
     expect(faixa?.texto).toBe("O sistema não autorizou o acesso à câmera.");
-    // Emendar `TEXTO_CHAMADA_SEM_RELAY` aqui mandaria procurar defeito na rede quando quem
-    // recusou foi o sistema operacional. As duas faixas são separadas por isto.
+    // Falar de rede aqui mandaria procurar defeito na rede quando quem recusou foi o
+    // sistema operacional. As duas faixas são separadas por isto.
     expect(faixa?.texto).not.toContain("terceiro");
     expect(faixa?.texto).not.toMatch(/rede|alcanç/i);
   });
@@ -509,7 +508,7 @@ describe("§20.1 — a câmera recusada NÃO herda L-29", () => {
 });
 
 describe("microfone ausente — aviso, nunca saída", () => {
-  it("a faixa pede a troca e não herda a frase de relay", () => {
+  it("a faixa pede a troca e não fala de rede", () => {
     const faixa = faixaDeMicrofone("O microfone foi desconectado.");
     expect(faixa?.tone).toBe("degraded");
     expect(faixa?.texto).toContain("O microfone foi desconectado.");

@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { useReservaInferior } from "../../lib/reservaInferior";
 import { EmojiPicker } from "./EmojiPicker";
 import { MentionAutocomplete } from "./MentionAutocomplete";
 import { useComposerMentions } from "./composerMentions";
@@ -110,6 +111,9 @@ export function Composer({
   placeholder,
   compact = false,
 }: ComposerProps) {
+  // A pilha de toasts sobe acima deste compositor (§6).
+  const raiz = useRef<HTMLDivElement>(null);
+  useReservaInferior(raiz);
   const send = useMessageStore((state) => state.send);
 
   const [value, setValue] = useState("");
@@ -208,7 +212,7 @@ export function Composer({
   const canSend = value.trim() !== "";
 
   return (
-    <div className="px-4 pb-4">
+    <div ref={raiz} className="px-4 pb-4">
       <TypingIndicator channelId={channel.id} communityId={channel.communityId} />
 
       {anexo !== null && (

@@ -164,16 +164,19 @@ export function useSearchShortcut() {
     (state) => state.activeCommunityId,
   );
   const openSearch = useUiStore((state) => state.openSearch);
+  // A busca é da comunidade. Nas conversas diretas o atalho não mostrava nada e deixava a
+  // busca aberta à espera: ela aparecia depois, do nada, ao voltar para a comunidade.
+  const naComunidade = useUiStore((state) => state.destino === "comunidade");
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey))
         return;
-      if (!activeCommunityId) return;
+      if (!activeCommunityId || !naComunidade) return;
       event.preventDefault();
       openSearch("community");
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [activeCommunityId, openSearch]);
+  }, [activeCommunityId, naComunidade, openSearch]);
 }

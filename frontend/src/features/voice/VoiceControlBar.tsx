@@ -24,6 +24,7 @@ import {
   pararGravacao,
 } from "../../live/gravacao";
 import { useVoiceStore } from "../../store/voiceStore";
+import { useUiStore } from "../../store/uiStore";
 import type { Channel, VoiceParticipant } from "../../domain/types";
 
 interface ControlProps {
@@ -98,6 +99,7 @@ export function VoiceControlBar({
   onLeave,
 }: VoiceControlBarProps) {
   const toggleMute = useVoiceStore((state) => state.toggleMute);
+  const openAccountSettings = useUiStore((state) => state.openAccountSettings);
   const toggleDeafen = useVoiceStore((state) => state.toggleDeafen);
   const toggleCamera = useVoiceStore((state) => state.toggleCamera);
   const cameraPendente = useVoiceStore((state) => state.cameraPendente);
@@ -215,9 +217,10 @@ export function VoiceControlBar({
       }
     />
   )}
+  {/* Era `inert` e não fazia nada; a aba de Dispositivos (3.1) é onde se troca microfone e câmera. */}
   <Control
     label="Configurações de dispositivo"
-    inert
+    onClick={() => openAccountSettings("devices")}
     icon={<Settings size={24} strokeWidth={2} aria-hidden="true" />}
   />
   {gravacaoSuportada() && (

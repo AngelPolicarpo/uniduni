@@ -110,3 +110,42 @@ describe("aba de identidade", () => {
     expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarImage: null });
   });
 });
+
+describe("nome de exibição (§10, 3.1) — rascunho, gravado ao sair do campo", () => {
+  function campo() {
+    return screen.getByLabelText("Nome de exibição") as HTMLInputElement;
+  }
+
+  it("digitar não grava, e o espaço digitado fica; sair do campo grava uma vez", () => {
+    const canal = porta();
+    render(<AccountIdentityTab identity={EU} />);
+    fireEvent.change(campo(), { target: { value: "Ana Clara " } });
+    fireEvent.change(campo(), { target: { value: "Ana Clara X" } });
+    // Antes, cada tecla era um `identity.update` e o `trim` comia o espaço: "Ana ClaraX".
+    expect(canal.atualizar).not.toHaveBeenCalled();
+    expect(campo().value).toBe("Ana Clara X");
+    fireEvent.blur(campo());
+    expect(canal.atualizar).toHaveBeenCalledTimes(1);
+    expect(canal.atualizar).toHaveBeenCalledWith({ displayName: "Ana Clara X" });
+  });
+
+  it("Enter grava; o mesmo nome não grava de novo", () => {
+    const canal = porta();
+    render(<AccountIdentityTab identity={EU} />);
+    fireEvent.change(campo(), { target: { value: "Ana Clara  " } });
+    fireEvent.keyDown(campo(), { key: "Enter" });
+    expect(canal.atualizar).not.toHaveBeenCalled();
+    fireEvent.change(campo(), { target: { value: "Ana" } });
+    fireEvent.keyDown(campo(), { key: "Enter" });
+    expect(canal.atualizar).toHaveBeenCalledWith({ displayName: "Ana" });
+  });
+
+  it("vazio não grava: o erro aparece no campo, uma vez", () => {
+    const canal = porta();
+    render(<AccountIdentityTab identity={EU} />);
+    fireEvent.change(campo(), { target: { value: "   " } });
+    fireEvent.blur(campo());
+    expect(canal.atualizar).not.toHaveBeenCalled();
+    expect(screen.getAllByText("Digite um nome de exibição.")).toHaveLength(1);
+  });
+});

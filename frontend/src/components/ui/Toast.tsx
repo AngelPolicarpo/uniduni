@@ -88,7 +88,9 @@ export function ToastViewport() {
 
   return (
     <div
-      className="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col items-end gap-2"
+      className="pointer-events-none fixed right-4 z-50 flex flex-col items-end gap-2"
+      // Acima do compositor, quando há um (`useReservaInferior`); senão, a 16px da base.
+      style={{ bottom: "calc(var(--reserva-inferior, 0px) + 1rem)" }}
       aria-live="polite"
     >
       {toasts.map((toast) => (

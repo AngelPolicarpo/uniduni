@@ -87,7 +87,7 @@ export function CommunityInvitesSection({
         ...(limite > 0 ? { maxUses: limite } : {}),
       });
       setCreatingInvite(false);
-      showToast(`Convite ${r.code} criado`);
+      showToast(`Convite ${r.code} criado`, "success");
       await sincronizarConvites(community.id);
     } catch (e) {
       showToast(mensagemDeErro(e), "error");

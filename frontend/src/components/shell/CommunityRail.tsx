@@ -14,8 +14,11 @@ import {
 
 /**
  * Rail de comunidades (§8, 1.1) — 72px fixos, `surface-app`.
- * Topo→base: ícones das comunidades na ordem de entrada, separador, botão
- * "+" (criar/entrar) e espaço flexível.
+ * Topo→base: conversas, separador, ícones das comunidades na ordem de entrada, separador e
+ * botão "+" (criar/entrar).
+ *
+ * Só a lista de comunidades rola; conversas e "+" ficam no lugar. Antes o rail inteiro era
+ * uma coluna sem rolagem, e com umas dez comunidades o "+" saía da janela.
  *
  * O avatar da identidade local ficava aqui no rodapé e era a porta de 3.1;
  * quem faz os dois papéis agora é a barra de usuário (`UserBar`), que
@@ -36,6 +39,9 @@ export function CommunityRail() {
     (state) => state.openCommunitySettings,
   );
   const abrirComunidades = useUiStore((state) => state.abrirComunidades);
+  // No destino de conversas nenhuma comunidade está na tela: a última aberta ficava com a
+  // barra de ativo ao lado do botão de conversas, e o rail mostrava dois "ativos".
+  const naComunidade = useUiStore((state) => state.destino === "comunidade");
 
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -56,7 +62,7 @@ export function CommunityRail() {
   return (
     <nav
       aria-label="Comunidades e conversas"
-      className="flex w-18 shrink-0 flex-col items-center gap-2 bg-surface-app py-3"
+      className="flex min-h-0 w-18 shrink-0 flex-col items-center gap-2 bg-surface-app py-3"
     >
       {/*
         U-33 / B63(a) — a conversa direta no TOPO do rail, antes das comunidades: ela não
@@ -66,24 +72,30 @@ export function CommunityRail() {
 
       <hr className="my-1 w-8 border-t border-border-default" aria-hidden />
 
-      {communities.map((community) => (
-        <CommunityIcon
-          key={community.id}
-          community={community}
-          active={community.id === activeCommunityId}
-          onSelect={() => handleSelect(community.id)}
-          onOpenSettings={() => {
-            handleSelect(community.id);
-            openCommunitySettings();
-          }}
-        />
-      ))}
+      {/*
+        Sem barra de rolagem visível: num rail de 72px ela comeria a coluna. Roda do mouse,
+        toque e Tab (que rola até o ícone focado) chegam a todas.
+      */}
+      <div className="flex min-h-0 w-full shrink flex-col items-center gap-2 overflow-y-auto [scrollbar-width:none]">
+        {communities.map((community) => (
+          <CommunityIcon
+            key={community.id}
+            community={community}
+            active={naComunidade && community.id === activeCommunityId}
+            onSelect={() => handleSelect(community.id)}
+            onOpenSettings={() => {
+              handleSelect(community.id);
+              openCommunitySettings();
+            }}
+          />
+        ))}
+      </div>
 
       {communities.length > 0 && (
         <hr className="my-1 w-8 border-t border-border-default" aria-hidden />
       )}
 
-      <div className="relative flex w-full justify-center">
+      <div className="relative flex w-full shrink-0 justify-center">
         <Tooltip label="Criar ou entrar numa comunidade">
           <button
             type="button"

@@ -179,3 +179,8 @@ export function formatTimeUntil(iso: string, now = new Date()): string | null {
   if (months < 12) return `em ${months} ${months === 1 ? "mês" : "meses"}`;
   return `em ${longDate.format(new Date(iso))}`;
 }
+
+/** "1 menção pendente" / "3 menções pendentes" — o badge de menção (§6) dito em voz e no tooltip. */
+export function mencoesPendentes(n: number): string {
+  return n === 1 ? "1 menção pendente" : `${n} menções pendentes`;
+}

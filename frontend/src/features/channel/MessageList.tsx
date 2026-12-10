@@ -150,6 +150,7 @@ export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
     avisadoFora.current = highlightedId;
     showToast(
       "Esta mensagem está fora do trecho carregado deste canal — role para cima para chegar nela",
+      "warning",
     );
   }, [highlightedId, channel.id, messages, showToast]);
 

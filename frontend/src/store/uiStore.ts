@@ -28,6 +28,13 @@ export type OverlayKind =
 export type JoinSource = "manual" | "link";
 
 /**
+ * Aba de 3.1 em que as configurações de conta abrem. Quem chega de um aviso específico — o
+ * microfone que sumiu, a atualização disponível — cai na aba que resolve o aviso, não em
+ * "Minha conta" para procurar.
+ */
+export type AbaDaConta = "account" | "devices" | "appearance" | "notifications" | "network" | "about";
+
+/**
  * O que a área principal está mostrando: a comunidade ativa ou a conversa direta (U-33).
  *
  * É a proposta declarada de **B63(a)** — a DM como entrada no topo do rail, trocando a
@@ -106,7 +113,8 @@ interface UiState {
   abrirComunidades: () => void;
   openJoinCommunity: (source?: JoinSource) => void;
   openCreateCommunity: () => void;
-  openAccountSettings: () => void;
+  abaDaConta: AbaDaConta;
+  openAccountSettings: (aba?: AbaDaConta) => void;
   openCommunitySettings: () => void;
   closeOverlay: () => void;
   setMobilePane: (pane: MobilePane) => void;
@@ -135,7 +143,10 @@ export const useUiStore = create<UiState>()((set) => ({
 
   // Trocar de destino volta o Mobile para a coluna da lista: a navegação sequencial de
   // §16 começa pela esquerda, e cair direto no conteúdo esconderia a lista recém-aberta.
-  abrirDm: () => set({ destino: "dm", mobilePane: "channels", rightPanel: null }),
+  // A busca aberta na comunidade não segue para as conversas: ela não aparece lá, e
+  // reaparecia ao voltar, sem ninguém ter pedido.
+  abrirDm: () =>
+    set({ destino: "dm", mobilePane: "channels", rightPanel: null, searchScope: null }),
   abrirComunidades: () => set({ destino: "comunidade" }),
 
   abrirNovaConversa: () => set({ dmNovaConversa: true }),
@@ -146,7 +157,8 @@ export const useUiStore = create<UiState>()((set) => ({
 
   openCreateCommunity: () => set({ overlay: "create-community" }),
 
-  openAccountSettings: () => set({ overlay: "account-settings" }),
+  abaDaConta: "account",
+  openAccountSettings: (aba = "account") => set({ overlay: "account-settings", abaDaConta: aba }),
 
   openCommunitySettings: () => set({ overlay: "community-settings" }),
 

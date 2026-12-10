@@ -109,12 +109,12 @@ export function MessageActions({
     // §3.5 — o MSGREF é do núcleo: `communityId ‖ opId`, sem nome de canal nem conteúdo, e só
     // quem é membro o resolve (§15.6, `not-member` não revela nada).
     const link = linkDeMensagem(ref);
-    if (await copiarTexto(link)) showToast("Link copiado");
+    if (await copiarTexto(link)) showToast("Link copiado", "success");
     else showToast("Não foi possível copiar o link", "error");
   }
 
   async function handleCopyText(texto: string) {
-    if (await copiarTexto(texto)) showToast("Texto copiado");
+    if (await copiarTexto(texto)) showToast("Texto copiado", "success");
     else showToast("Não foi possível copiar o texto", "error");
   }
 

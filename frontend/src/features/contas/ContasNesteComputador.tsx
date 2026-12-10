@@ -76,7 +76,7 @@ export function ContasNesteComputador() {
     if (!r.ok) {
       setEmCurso(false);
       if (pedido.tipo === "adicionar") esquecerHerancaDaContaNova();
-      showToast(motivoDaTroca(r.code, pedido));
+      showToast(motivoDaTroca(r.code, pedido), "error");
     }
   }
 
@@ -119,7 +119,10 @@ export function ContasNesteComputador() {
                 <div className="min-w-0">
                   <p className="truncate text-body-emphasis text-text-primary">{nomeDaConta(c)}</p>
                   {c.resumo !== null && (
-                    <p className="truncate font-mono text-meta text-text-secondary">@{c.resumo.handle}</p>
+                    <p className="truncate font-mono text-meta text-text-secondary">
+                      {/* O handle do núcleo já vem com "@" (`app/src/main/contas.ts:312`). */}
+                      {c.resumo.handle.replace(/^@?/, "@")}
+                    </p>
                   )}
                 </div>
               </div>

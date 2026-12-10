@@ -111,7 +111,8 @@ export function DmMessageRow({
                 }
               }}
               rows={2}
-              className="w-full rounded-sm border border-border-subtle bg-surface-app p-2 text-body text-text-primary focus:outline-none"
+              // Sem estado de foco com `outline-none` (§6); a borda do editor do canal.
+              className="w-full rounded-sm border border-border-subtle bg-surface-app p-2 text-body text-text-primary focus:border-border-strong focus:outline-none"
             />
             <div className="mt-1 flex gap-2 text-meta">
               <button

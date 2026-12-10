@@ -69,7 +69,8 @@ export function UpdateNotificationBanner() {
             </button>
             <button
               type="button"
-              onClick={() => openAccountSettings()}
+              // "Detalhes" da atualização: a aba Sobre, onde estão versão e notas — não Minha conta.
+              onClick={() => openAccountSettings("about")}
               className="rounded-sm px-2 py-1 text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
             >
               Detalhes

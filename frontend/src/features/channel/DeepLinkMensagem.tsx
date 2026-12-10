@@ -81,7 +81,7 @@ export function DeepLinkMensagem() {
     if (resultado === null || resultado.status !== "not-synced") return;
     abrirComunidades();
     setActiveCommunity(resultado.communityId);
-    showToast("Esta mensagem ainda não chegou neste dispositivo");
+    showToast("Esta mensagem ainda não chegou neste dispositivo", "warning");
     fechar();
   }, [resultado, abrirComunidades, setActiveCommunity, showToast, fechar]);
 

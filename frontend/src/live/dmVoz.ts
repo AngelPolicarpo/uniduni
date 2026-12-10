@@ -34,9 +34,9 @@ import { useVoiceStore } from "../store/voiceStore";
  *   - **Nenhum roster.** A única pergunta que o roster respondia numa dupla é "o outro está
  *     aqui?", e ela é `dm.callState{on}`.
  *   - **Nenhuma ocupação, fila ou revogação.** §17.6/§16.4/§17.4 não têm análogo aqui.
- *   - **Nenhum relay a oferecer** (**L-29**). Quando a chamada falha, o desfecho é
- *     `conn-failed` com o diagnóstico de §99 e a frase de `TEXTO_CHAMADA_SEM_RELAY` — e o
- *     texto mora em `dmRegras.ts`, onde o teste o alcança.
+ *   - **Nenhum relay a oferecer.** Quando a chamada falha, o desfecho é
+ *     `conn-failed` com o diagnóstico de §99 (`faixaDeChamada`, em `dmRegras.ts`). A L-29 foi
+ *     retirada em 2026-12-06: o relay de cada lado passa pela conexão da conversa (§17.3).
  *
  * **"Voz é uma só" (§15.4) continua valendo.** A instalação tem no máximo uma chamada, e a
  * store guarda uma conversa, não um mapa. Uma chamada de DM e uma de comunidade ao mesmo
@@ -217,8 +217,8 @@ const malha = new MalhaDeVoz(
     aoChegarAudio: (_peerHex, stream) => tocar(stream),
     aoChegarVideo: (peerHex, stream, _track, origem) => videoDoParChegou(peerHex, stream, origem),
     aoSumirVideo: (peerHex, origem) => videoDoParSumiu(peerHex, origem),
-    // §99 — o motivo nomeado. O que a tela faz com ele é `faixaDeChamada`, e é lá que L-29
-    // proíbe oferecer o relay que a comunidade oferece.
+    // §99 — o motivo nomeado. O que a tela faz com ele é `faixaDeChamada`, que não oferece
+    // relay: o do túnel da conversa é automático (§17.3), e o voluntário está fora do v1.
     aoFalhar: (motivo) => useDmCallStore.getState().falhou(motivo),
     aoSair: () => pararAudio(),
     // O mic morreu e a chamada segue em somente-escuta — a mesma política da
@@ -294,8 +294,8 @@ const camera = new CameraDaChamada(
  *
  * O erro **nunca sobe**: uma câmera negada pelo sistema é desfecho previsto, e o que fica é
  * o motivo em português (§20.1). Ele vai para `erroDeCamera`, e não para `falha`: a faixa de
- * falha da chamada carrega `TEXTO_CHAMADA_SEM_RELAY`, que não tem nada a ver com um
- * dispositivo que o SO recusou.
+ * falha da chamada é o diagnóstico de rede, que não tem nada a ver com um dispositivo que o
+ * SO recusou.
  */
 export async function ligarCamera(): Promise<void> {
   if (useDmCallStore.getState().estado !== "na-chamada") return;
