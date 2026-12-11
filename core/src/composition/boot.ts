@@ -167,6 +167,7 @@ import type { DiagnosticsMetricsPort, MetricsSnapshot } from '../l2/diagnostics/
 import {
   categoryCreate,
   categoryDelete,
+  categoryMove,
   categoryRename,
   channelCreate,
   channelDelete,
@@ -3632,6 +3633,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       channelDelete: async (a) => await channelDelete(depsEstrutura, a),
       categoryCreate: async (a) => await categoryCreate(depsEstrutura, a),
       categoryRename: async (a) => await categoryRename(depsEstrutura, a),
+      categoryMove: async (a) => await categoryMove(depsEstrutura, a),
       categoryDelete: async (a) => await categoryDelete(depsEstrutura, a),
       communityUpdate: async (a) => await communityUpdate(depsEstrutura, a),
     },

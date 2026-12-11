@@ -559,6 +559,13 @@ export const api = {
   categoryRename: (arg: { communityId: string; categoryId: string; name: string }) =>
     req<{ seq: number }>("category.rename", arg, TIMEOUT_HOST_MS),
 
+  /**
+   * §15.4 (emenda de 2026-12-11) — reordenar categoria pelo vizinho de cima; sem ele, o topo.
+   * Host num binário anterior recusa com `E_UNKNOWN_KIND` (§7.4).
+   */
+  categoryMove: (arg: { communityId: string; categoryId: string; afterCategoryId?: string }) =>
+    req<{ seq: number; rank?: string }>("category.move", arg, TIMEOUT_HOST_MS),
+
   /** §15.4 — exatamente DUAS formas; pedir as duas na mesma chamada é `E_VALIDATION`. */
   categoryDelete: (
     arg:

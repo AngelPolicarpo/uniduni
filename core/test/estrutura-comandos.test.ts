@@ -229,6 +229,40 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
     }
   });
 
+  it('category.move reordena categorias pelo vizinho de cima, e os canais vão junto (emenda de 2026-12-11)', async () => {
+    const r = await rig('estrutura-move-categoria');
+    try {
+      const { communityId, defaultChannelId } = (await r.ok('community.create', { name: 'Raiz', iconColor: 1 })) as unknown as {
+        communityId: string;
+        defaultChannelId: string;
+      };
+      const geral = (await r.estrutura(communityId)).categories[0]!;
+      const b = (await r.ok('category.create', { communityId, name: 'B', afterCategoryId: geral.id })) as { categoryId: string };
+      const c = (await r.ok('category.create', { communityId, name: 'C', afterCategoryId: b.categoryId })) as { categoryId: string };
+      const nomes = async () => (await r.estrutura(communityId)).categories.map((x) => x.name);
+      assert.deepEqual(await nomes(), ['GERAL', 'B', 'C']);
+
+      // "Depois de GERAL": cai entre GERAL e B, e a resposta traz o `rank` que o fold decidiu.
+      const movida = (await r.ok('category.move', { communityId, categoryId: c.categoryId, afterCategoryId: geral.id })) as {
+        seq: number;
+        rank?: string;
+      };
+      assert.equal(typeof movida.rank, 'string');
+      assert.deepEqual(await nomes(), ['GERAL', 'C', 'B']);
+
+      // Sem vizinho: o topo (§6.4.1). O canal da gênese segue dentro da GERAL.
+      await r.ok('category.move', { communityId, categoryId: b.categoryId });
+      const depois = await r.estrutura(communityId);
+      assert.deepEqual(depois.categories.map((x) => x.name), ['B', 'GERAL', 'C']);
+      assert.deepEqual(depois.categories.find((x) => x.id === geral.id)!.channels.map((x) => x.id), [defaultChannelId]);
+
+      const inexistente = await r.request('category.move', { communityId, categoryId: 'ca-naoexiste' });
+      assert.equal(inexistente.code, 'E_CATEGORY_NOT_FOUND');
+    } finally {
+      await r.close();
+    }
+  });
+
   it('apagar canal derruba a fila dele (§11.7) e o último canal de texto é intocável (R-7)', async () => {
     const r = await rig('estrutura-apaga');
     try {

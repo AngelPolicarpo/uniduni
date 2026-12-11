@@ -284,6 +284,34 @@ export async function categoryCreate(
   return { ok: true, categoryId, seq: r.seq, ...(criada !== undefined ? { rank: criada.rank } : {}) };
 }
 
+/**
+ * `category.move` (emenda de 2026-12-11, §15.4) — "depois de X" vira o par de `rank`s no
+ * escopo de categorias **sem a própria**, como `channelMove` faz no escopo de canais. Sem
+ * `afterCategoryId` não há dica, e o `fold` põe a categoria no topo (§6.4.1).
+ */
+export async function categoryMove(
+  deps: StructureDeps,
+  a: { communityId: string; categoryId: string; afterCategoryId?: string },
+): Promise<{ ok: true; seq: number; rank?: string } | StructureError> {
+  const aberta = abrir(deps, a.communityId, 'manage_channels');
+  if (ehErro(aberta)) return aberta;
+  const { c } = aberta;
+  const cat = c.projector.ds.categories.get(a.categoryId);
+  if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
+  const payload: Record<string, unknown> = {
+    categoryId: a.categoryId,
+    ...dicasDeRank(
+      categoriasAtivas(c).filter((x) => x.id !== a.categoryId),
+      a.afterCategoryId,
+    ),
+  };
+  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'category.move', payload });
+  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
+  await esperarProjecao(deps, c, r.seq);
+  const movida = c.projector.ds.categories.get(a.categoryId);
+  return { ok: true, seq: r.seq, ...(movida !== undefined ? { rank: movida.rank } : {}) };
+}
+
 export async function categoryRename(
   deps: StructureDeps,
   a: { communityId: string; categoryId: string; name: string },

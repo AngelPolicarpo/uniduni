@@ -1187,6 +1187,26 @@ const categoryCreate: Handler<'category.create'> = (ctx, p) => {
   return null;
 };
 
+/**
+ * R-20 (emenda de 2026-12-11) — o espelho de `channelMove` no escopo de categorias: o `rank`
+ * sai dos vizinhos **reais** do `DS`, sem a própria categoria, e a renormalização de §6.4.1
+ * vale igual. Os canais vão junto sem op nenhuma: o `rank` deles é dentro da categoria.
+ */
+const categoryMove: Handler<'category.move'> = (ctx, p) => {
+  const cat = ctx.draft.state.categories.get(p.categoryId);
+  if (cat === undefined || cat.deletedAt !== undefined) return rj('E_CATEGORY_NOT_FOUND');
+  const escopo = categoryScope(ctx).filter((e) => e.id !== p.categoryId);
+  const rank = rankFor(ctx, 'categories', escopo, p.afterRank, p.beforeRank);
+  if (rank === null) return rj('E_LIMIT_EXCEEDED', undefined, MAX_CATEGORIES);
+
+  const c = ctx.draft.mutCategory(p.categoryId);
+  if (c === undefined) return rj('E_CATEGORY_NOT_FOUND');
+  c.rank = rank;
+  ctx.effects.push({ t: 'patch', table: 'categories', key: [p.categoryId], fields: { rank } });
+  structureChanged(ctx);
+  return null;
+};
+
 const categoryRename: Handler<'category.rename'> = (ctx, p) => {
   const name = checkCategoryName(p.name);
   if (!name.ok) return VAL(name.field);
@@ -2399,6 +2419,7 @@ const HANDLERS: Handlers = {
   'channel.delete': channelDelete,
   'category.create': categoryCreate,
   'category.rename': categoryRename,
+  'category.move': categoryMove,
   'category.delete': categoryDelete,
 
   'role.create': roleCreate,

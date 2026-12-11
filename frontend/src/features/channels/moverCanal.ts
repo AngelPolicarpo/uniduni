@@ -3,7 +3,19 @@ import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useToastStore } from "../../store/toastStore";
-import type { DicaDePosicao } from "./ordemDosCanais";
+import type { DicaDeCategoria, DicaDePosicao } from "./ordemDosCanais";
+
+/** A recusa vira toast de erro com o motivo; quem chamou recebe `false`. */
+async function comRecusa(acao: () => Promise<unknown>, communityId: string): Promise<boolean> {
+  try {
+    await acao();
+    await sincronizarComunidade(communityId);
+    return true;
+  } catch (e) {
+    useToastStore.getState().showToast(motivoDaRecusa(codigoDoErro(e)), "error");
+    return false;
+  }
+}
 
 /**
  * Um `channel.move` (`backend-v2.md` §15.4) e a reconsulta. Estrutura é confirma-depois-
@@ -17,12 +29,17 @@ export async function moverCanal(
   categoryId: string,
   dica: DicaDePosicao,
 ): Promise<boolean> {
-  try {
-    await api.channelMove({ communityId, channelId, categoryId, ...dica });
-    await sincronizarComunidade(communityId);
-    return true;
-  } catch (e) {
-    useToastStore.getState().showToast(motivoDaRecusa(codigoDoErro(e)), "error");
-    return false;
-  }
+  return await comRecusa(
+    () => api.channelMove({ communityId, channelId, categoryId, ...dica }),
+    communityId,
+  );
+}
+
+/** `category.move` (§15.4, emenda de 2026-12-11) — o mesmo contrato, para categoria. */
+export async function moverCategoria(
+  communityId: string,
+  categoryId: string,
+  dica: DicaDeCategoria,
+): Promise<boolean> {
+  return await comRecusa(() => api.categoryMove({ communityId, categoryId, ...dica }), communityId);
 }

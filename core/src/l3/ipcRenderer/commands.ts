@@ -209,6 +209,11 @@ export type CoreCommandDeps = {
       afterCategoryId?: string;
     }): Promise<{ ok: true; categoryId: string; seq: number; rank?: string } | { ok: false; code: string; field?: string }>;
     categoryRename(a: { communityId: string; categoryId: string; name: string }): Promise<{ ok: true; seq: number } | { ok: false; code: string; field?: string }>;
+    categoryMove(a: {
+      communityId: string;
+      categoryId: string;
+      afterCategoryId?: string;
+    }): Promise<{ ok: true; seq: number; rank?: string } | { ok: false; code: string; field?: string }>;
     categoryDelete(a: {
       communityId: string;
       categoryId: string;
@@ -1174,6 +1179,19 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const arg = (rawArg ?? {}) as Arg;
     return await entregar(
       estrutura().categoryRename({ communityId: str(arg, 'communityId'), categoryId: str(arg, 'categoryId'), name: str(arg, 'name') }),
+    );
+  });
+
+  // Emenda de 2026-12-11 (§15.4) — reordenar categoria; mesmo endereço por id de `channel.move`.
+  server.register('category.move', 'standard', async (rawArg) => {
+    const arg = (rawArg ?? {}) as Arg;
+    const afterCategoryId = opcional(arg, 'afterCategoryId');
+    return await entregar(
+      estrutura().categoryMove({
+        communityId: str(arg, 'communityId'),
+        categoryId: str(arg, 'categoryId'),
+        ...(afterCategoryId !== undefined ? { afterCategoryId } : {}),
+      }),
     );
   });
 

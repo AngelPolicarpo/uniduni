@@ -17,6 +17,9 @@ const FRASES: Record<string, string> = {
   E_CATEGORY_NOT_FOUND: "Essa categoria não existe mais.",
   E_LAST_CHANNEL: "A comunidade precisa de pelo menos um canal.",
   E_LIMIT_EXCEEDED: "Limite da comunidade atingido.",
+  // §7.4 (emenda de 2026-12-11) — uma op nova dentro do `v = 3` (`category.move`) chega a um
+  // host num binário anterior, que não a conhece e a recusa. Do lado de cá nada está errado.
+  E_UNKNOWN_KIND: "O host desta comunidade ainda usa uma versão anterior do Uniduni, que não aceita esta mudança.",
 
   // Cargos (§15.4, role.* / member.set*)
   E_PERMISSION_ESCALATION: "Você não pode dar a um cargo permissão que você mesmo não tem.",

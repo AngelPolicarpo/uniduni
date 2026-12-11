@@ -1,18 +1,22 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, FolderPlus, MoreHorizontal, Plus, Settings } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, FolderPlus, MoreHorizontal, Plus, Settings } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ChannelListItem } from "./ChannelListItem";
 import { useArrastarParaOrdenar } from "../ui/useArrastarParaOrdenar";
 import {
   destinoNoPonto,
+  dicaParaDescerCategoria,
   dicaParaMover,
+  dicaParaMoverCategoria,
+  dicaParaSubirCategoria,
+  posicaoDaCategoriaNoPonto,
   type DestinoDoCanal,
   type DicaDePosicao,
 } from "../../features/channels/ordemDosCanais";
-import { moverCanal } from "../../features/channels/moverCanal";
+import { moverCanal, moverCategoria } from "../../features/channels/moverCanal";
 import { useContextMenu } from "./useContextMenu";
-import { Menu } from "../ui/Menu";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useGestoDeContexto } from "../ui/useGestoDeContexto";
 import {
@@ -38,6 +42,18 @@ interface ArrastoDaLista {
   iniciar: (evento: ReactPointerEvent<HTMLElement>, channelId: string) => void;
 }
 
+/**
+ * §8 1.1 (emenda de 2026-12-11) — o arrasto de uma categoria pelo cabeçalho. A marca é o
+ * traço na fresta acima dela ("antes") ou, na última, abaixo dela ("depois").
+ */
+interface ArrastoDaCategoria {
+  indice: number;
+  iniciar: (evento: ReactPointerEvent<HTMLElement>) => void;
+  levantada: boolean;
+  movendo: boolean;
+  marca: "antes" | "depois" | null;
+}
+
 interface CategorySectionProps {
   category: Category;
   collapsed: boolean;
@@ -51,6 +67,11 @@ interface CategorySectionProps {
   onJoinVoice: (channelId: string) => void;
   /** Só com `gerenciar canais`; sem isso as linhas não arrastam nem recebem a marca. */
   arrasto: ArrastoDaLista | null;
+  /** Idem, para o cabeçalho da categoria. */
+  arrastoDaCategoria: ArrastoDaCategoria | undefined;
+  /** "Mover para cima" e "Mover para baixo" do menu (3.4); ausentes quando não há para onde. */
+  aoSubir: (() => void) | undefined;
+  aoDescer: (() => void) | undefined;
 }
 
 function CategorySection({
@@ -64,6 +85,9 @@ function CategorySection({
   onSelectChannel,
   onJoinVoice,
   arrasto,
+  arrastoDaCategoria,
+  aoSubir,
+  aoDescer,
 }: CategorySectionProps) {
   const channels = useChannels(category.channelIds);
   // O traço desta categoria. Sem linha à vista para colar nele — recolhida ou vazia —, quem
@@ -75,14 +99,73 @@ function CategorySection({
   // Só o cabeçalho abre o menu da categoria; os canais têm o deles.
   const gesto = useGestoDeContexto(menu.abrirNoPonto, canManage && hostOnline);
 
+  const itensDoMenu: MenuItem[] = [
+    {
+      id: "create",
+      label: "Criar canal aqui",
+      icon: <Plus size={16} strokeWidth={2} />,
+      onSelect: () =>
+        openChannelDialog({
+          kind: "create-channel",
+          categoryId: category.id,
+        }),
+    },
+    {
+      id: "rename",
+      label: "Renomear categoria",
+      icon: <FolderPlus size={16} strokeWidth={2} />,
+      onSelect: () =>
+        openChannelDialog({
+          kind: "rename-category",
+          categoryId: category.id,
+        }),
+    },
+  ];
+  if (aoSubir)
+    itensDoMenu.push({ id: "up", label: "Mover para cima", icon: <ArrowUp size={16} strokeWidth={2} />, onSelect: aoSubir });
+  if (aoDescer)
+    itensDoMenu.push({ id: "down", label: "Mover para baixo", icon: <ArrowDown size={16} strokeWidth={2} />, onSelect: aoDescer });
+  itensDoMenu.push({
+    id: "delete",
+    label: "Excluir categoria",
+    danger: true,
+    onSelect: () =>
+      openChannelDialog({
+        kind: "delete-category",
+        categoryId: category.id,
+      }),
+  });
+
   return (
-    <section className="group/category mb-4 last:mb-0">
+    <section
+      className="group/category relative mb-4 last:mb-0"
+      data-alvo-secao={arrastoDaCategoria ? "" : undefined}
+      data-indice-categoria={arrastoDaCategoria?.indice}
+      aria-busy={arrastoDaCategoria?.movendo || undefined}
+    >
+      {arrastoDaCategoria?.marca && (
+        <span
+          aria-hidden="true"
+          data-marca-de-categoria={arrastoDaCategoria.marca}
+          className={cn(
+            "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-default",
+            arrastoDaCategoria.marca === "antes" ? "-top-[9px]" : "-bottom-[9px]",
+          )}
+        />
+      )}
+      {arrastoDaCategoria?.movendo && <span className="sr-only">Movendo {category.name}</span>}
       <div
         className={cn(
           "relative flex items-center gap-1 rounded-md pr-1",
           marcaNoCabecalho && "bg-accent-muted-bg ring-1 ring-accent-default",
+          arrastoDaCategoria?.levantada && "bg-surface-elevated shadow-elevated ring-1 ring-border-strong",
+          arrastoDaCategoria?.movendo && "opacity-60",
         )}
         {...gesto}
+        onPointerDown={(evento) => {
+          gesto.onPointerDown(evento);
+          arrastoDaCategoria?.iniciar(evento);
+        }}
         data-alvo-categoria={arrasto ? category.id : undefined}
         data-recolhida={arrasto ? String(collapsed) : undefined}
         data-total={arrasto ? category.channelIds.length : undefined}
@@ -127,6 +210,7 @@ function CategorySection({
           >
             <button
               type="button"
+              data-sem-arrasto
               disabled={!hostOnline}
               onClick={() =>
                 openChannelDialog({
@@ -167,6 +251,7 @@ function CategorySection({
         {canManage && hostOnline && (
           <button
             type="button"
+            data-sem-arrasto
             onClick={menu.toggle}
             aria-label={`Opções da categoria ${category.name}`}
             aria-haspopup="menu"
@@ -190,38 +275,7 @@ function CategorySection({
             side="bottom"
             ponto={menu.ponto}
             label={`Ações da categoria ${category.name}`}
-            items={[
-              {
-                id: "create",
-                label: "Criar canal aqui",
-                icon: <Plus size={16} strokeWidth={2} />,
-                onSelect: () =>
-                  openChannelDialog({
-                    kind: "create-channel",
-                    categoryId: category.id,
-                  }),
-              },
-              {
-                id: "rename",
-                label: "Renomear categoria",
-                icon: <FolderPlus size={16} strokeWidth={2} />,
-                onSelect: () =>
-                  openChannelDialog({
-                    kind: "rename-category",
-                    categoryId: category.id,
-                  }),
-              },
-              {
-                id: "delete",
-                label: "Excluir categoria",
-                danger: true,
-                onSelect: () =>
-                  openChannelDialog({
-                    kind: "delete-category",
-                    categoryId: category.id,
-                  }),
-              },
-            ]}
+            items={itensDoMenu}
           />
         )}
       </div>
@@ -331,8 +385,49 @@ export function ChannelList({
     return null;
   }
 
+  // A categoria arrastada pelo cabeçalho (emenda de 2026-12-11): mesma regra, uma op só.
+  const [categoriaMovendo, setCategoriaMovendo] = useState<{ categoryId: string; posicao: number } | null>(null);
+  const idsDasCategorias = categories.map((c) => c.id);
+  const nadaEmCurso = movendo === null && categoriaMovendo === null;
+
+  const { arrasto: arrastoDeCategoria, iniciar: iniciarCategoria } = useArrastarParaOrdenar<number>({
+    ativo: canManage && hostOnline && nadaEmCurso,
+    rolagem: lista,
+    destinoEm: (_x, y, categoryId) => {
+      const posicao = lista.current ? posicaoDaCategoriaNoPonto(lista.current, y) : null;
+      return posicao !== null && dicaParaMoverCategoria(idsDasCategorias, categoryId, posicao) !== null
+        ? posicao
+        : null;
+    },
+    aoSoltar: (categoryId, posicao) => {
+      const dica = dicaParaMoverCategoria(idsDasCategorias, categoryId, posicao);
+      if (dica === null) return;
+      setCategoriaMovendo({ categoryId, posicao });
+      void moverCategoria(community.id, categoryId, dica).finally(() => setCategoriaMovendo(null));
+    },
+  });
+
+  function arrastoDaCategoria(category: Category, indice: number): ArrastoDaCategoria | undefined {
+    if (!canManage) return undefined;
+    const posicao = arrastoDeCategoria?.destino ?? categoriaMovendo?.posicao ?? null;
+    const ultima = indice === categories.length - 1;
+    return {
+      indice,
+      iniciar: (evento) => iniciarCategoria(evento, category.id),
+      levantada: (arrastoDeCategoria?.id ?? categoriaMovendo?.categoryId) === category.id,
+      movendo: categoriaMovendo?.categoryId === category.id,
+      marca:
+        posicao === indice ? "antes" : ultima && posicao === categories.length ? "depois" : null,
+    };
+  }
+
+  function moverPeloMenu(categoryId: string, dica: ReturnType<typeof dicaParaSubirCategoria>) {
+    if (dica === null || !hostOnline) return undefined;
+    return () => void moverCategoria(community.id, categoryId, dica);
+  }
+
   const { arrasto, iniciar } = useArrastarParaOrdenar<DestinoDoCanal>({
-    ativo: canManage && hostOnline && movendo === null,
+    ativo: canManage && hostOnline && nadaEmCurso && arrastoDeCategoria === null,
     rolagem: lista,
     // Destino que não muda nada (as frestas coladas no próprio canal) não ganha traço.
     destinoEm: (_x, y, channelId) => {
@@ -438,7 +533,7 @@ export function ChannelList({
         aria-label="Canais"
         className="group/list flex-1 overflow-y-auto px-2 py-3"
       >
-        {categories.map((category) => (
+        {categories.map((category, indice) => (
           <CategorySection
             key={category.id}
             category={category}
@@ -453,6 +548,9 @@ export function ChannelList({
             onSelectChannel={onSelectChannel}
             onJoinVoice={onJoinVoice}
             arrasto={arrastoDaLista}
+            arrastoDaCategoria={arrastoDaCategoria(category, indice)}
+            aoSubir={moverPeloMenu(category.id, dicaParaSubirCategoria(idsDasCategorias, category.id))}
+            aoDescer={moverPeloMenu(category.id, dicaParaDescerCategoria(idsDasCategorias, category.id))}
           />
         ))}
 

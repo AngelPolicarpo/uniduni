@@ -639,7 +639,7 @@ describe('§8.2 — o bookkeeping do estágio final', () => {
     const r = g.world.submit(envio(g, ana, { kindNumber: 4242 }));
     assert.equal(r.reason, 'E_UNKNOWN_KIND');
     // E todo `kind` do catálogo **tem** linha — provado em fold-policy.test.ts.
-    assert.equal(Object.keys(KINDS).length, 38);
+    assert.equal(Object.keys(KINDS).length, 39); // 39 desde a emenda de 2026-12-11 (`category.move`)
   });
 });
 

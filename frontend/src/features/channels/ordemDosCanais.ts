@@ -105,3 +105,55 @@ export function destinoNoPonto(caixa: HTMLElement, y: number): DestinoDoCanal | 
   const antes = y < r.top + r.height / 2;
   return { categoryId, posicao: antes ? indice : indice + 1, recolhida: false };
 }
+
+// ─── Categorias (`category.move`, emenda de 2026-12-11) ─────────────────────────────────
+
+/** O que `category.move` recebe além da categoria (`backend-v2.md` §15.4). */
+export type DicaDeCategoria = { afterCategoryId?: string };
+
+function comoCategoria(dica: DicaDePosicao | null): DicaDeCategoria | null {
+  if (dica === null) return null;
+  return dica.afterChannelId === undefined ? {} : { afterCategoryId: dica.afterChannelId };
+}
+
+/**
+ * A mesma regra de `dicaParaMover`, numa lista só: `posicao` é a fresta entre categorias
+ * como estão na tela, com a arrastada ainda nela. `null` quando soltar não muda nada.
+ */
+export function dicaParaMoverCategoria(
+  ids: readonly string[],
+  categoryId: string,
+  posicao: number,
+): DicaDeCategoria | null {
+  const indice = ids.indexOf(categoryId);
+  if (indice < 0) return null;
+  return comoCategoria(dicaParaMover({ categoryId: "", indice }, ids, { categoryId: "", posicao }, categoryId));
+}
+
+/** "Mover para cima" no menu da categoria (3.4). */
+export function dicaParaSubirCategoria(ids: readonly string[], categoryId: string): DicaDeCategoria | null {
+  return comoCategoria(dicaParaSubir(ids, categoryId));
+}
+
+/** "Mover para baixo" no menu da categoria (3.4). */
+export function dicaParaDescerCategoria(ids: readonly string[], categoryId: string): DicaDeCategoria | null {
+  return comoCategoria(dicaParaDescer(ids, categoryId));
+}
+
+/**
+ * A fresta entre categorias sob o ponteiro, pelos retângulos das seções inteiras
+ * (`[data-alvo-secao]`, cabeçalho e canais): vence a mais perto na vertical; a metade de
+ * cima é a fresta antes dela, a de baixo, a fresta depois.
+ */
+export function posicaoDaCategoriaNoPonto(caixa: HTMLElement, y: number): number | null {
+  let melhor: { indice: number; r: DOMRect; distancia: number } | null = null;
+  for (const el of caixa.querySelectorAll<HTMLElement>("[data-alvo-secao]")) {
+    const indice = Number(el.dataset["indiceCategoria"]);
+    if (Number.isNaN(indice)) continue;
+    const r = el.getBoundingClientRect();
+    const distancia = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    if (melhor === null || distancia < melhor.distancia) melhor = { indice, r, distancia };
+  }
+  if (melhor === null) return null;
+  return y < melhor.r.top + melhor.r.height / 2 ? melhor.indice : melhor.indice + 1;
+}

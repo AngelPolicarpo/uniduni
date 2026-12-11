@@ -4,11 +4,12 @@
 //
 // §7.2: `kind` é um `uint16` de enum fechado — **nunca uma string no fio**.
 // §7.4: "Total: 38 kinds. O número é normativo e fechado para opVersion = 3" — o bump de
-// 2026-09-04 não acrescentou nem removeu kind nenhum.
+// 2026-09-04 não acrescentou nem removeu kind nenhum. Emenda de 2026-12-11: 39, com
+// `category.move` (17) dentro do mesmo `v` — um binário anterior o lê como `IGNORED`.
 // §7.2.1, regra que fecha DR-10: nenhum `kind` pode ser implementado sem sua linha de
 // payload aqui. Um `kind` sem layout é `E_UNKNOWN_KIND` na escrita e `IGNORED` na leitura.
 
-/** Os 38 `kind`s de §7.4, com o número normativo. */
+/** Os 39 `kind`s de §7.4, com o número normativo. */
 export const KINDS = {
   // §7.4.1 Mensagem — domínio enfileirável
   'message.send': 1,
@@ -26,6 +27,8 @@ export const KINDS = {
   'category.create': 14,
   'category.rename': 15,
   'category.delete': 16,
+  // Emenda de 2026-12-11 — reordenar categoria (R-20).
+  'category.move': 17,
 
   // §7.4.3 Cargos e membros — síncrona
   'role.create': 20,
@@ -90,6 +93,7 @@ export const PAYLOAD_LAYOUT = {
   'category.create': 'str name · opt<rank> afterRank · opt<rank> beforeRank',
   'category.rename': 'id categoryId · str name',
   'category.delete': 'id categoryId · opt<id> moveChannelsTo · bool deleteChannels',
+  'category.move': 'id categoryId · opt<rank> afterRank · opt<rank> beforeRank',
 
   'role.create':
     'str name · u8 color · arr<u8> permissions · bool mentionable · opt<rank> afterRank · opt<rank> beforeRank · opt<u32> colorRgb',

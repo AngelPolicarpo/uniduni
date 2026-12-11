@@ -76,6 +76,7 @@ export const KIND_POLICY = {
   'category.create': { perm: P('manage_channels'), hier: false, audit: 'createCategory', fila: false },
   'category.rename': { perm: P('manage_channels'), hier: false, audit: 'renameCategory', fila: false },
   'category.delete': { perm: P('manage_channels'), hier: false, audit: 'deleteCategory', fila: false },
+  'category.move': { perm: P('manage_channels'), hier: false, audit: null, fila: false },
 
   // ── §7.4.3 Cargos e membros — síncrona ────────────────────────────────────────────────
   'role.create': { perm: P('manage_roles'), hier: false, audit: 'createRole', fila: false },

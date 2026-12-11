@@ -81,14 +81,15 @@ function permsCitadas(texto: string): string[] {
 }
 
 describe('§7.4 — a leitura da spec bate com o catálogo do código', () => {
-  it('a tabela tem exatamente os 38 `kind`s', () => {
-    assert.equal(CATALOGO.size, 38);
-    assert.equal(Object.keys(KINDS).length, 38);
+  // Emenda de 2026-12-11: 39, com `category.move` (17).
+  it('a tabela tem exatamente os 39 `kind`s', () => {
+    assert.equal(CATALOGO.size, 39);
+    assert.equal(Object.keys(KINDS).length, 39);
     assert.deepEqual([...CATALOGO.keys()].sort(), Object.keys(KINDS).sort());
   });
 
   it('§7.4 declara o total, e o número é normativo', () => {
-    assert.match(SPEC, /\*\*Total: 38 `kind`s\.\*\*/);
+    assert.match(SPEC, /O\s+total passa a \*\*39\*\*/);
   });
 });
 

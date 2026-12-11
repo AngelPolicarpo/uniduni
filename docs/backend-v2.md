@@ -1713,6 +1713,7 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 | `category.create` | 14 | `str name · opt<rank> afterRank · opt<rank> beforeRank` | `manage_channels` | sim |
 | `category.rename` | 15 | `id categoryId · str name` | `manage_channels` | sim |
 | `category.delete` | 16 | `id categoryId · opt<id> moveChannelsTo · bool deleteChannels` | `manage_channels` | sim |
+| `category.move` | 17 | `id categoryId · opt<rank> afterRank · opt<rank> beforeRank` | `manage_channels` | — |
 
 #### 7.4.3 Cargos e membros — síncrona
 
@@ -1756,6 +1757,17 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 
 **Total: 38 `kind`s.** O número é normativo e fechado para `opVersion = 3` — o bump de
 2026-09-04 não acrescenta nem remove `kind` nenhum. Fecha `F-23`.
+
+**Emenda de 2026-12-11 — `category.move` (17), e um `kind` novo sem trocar de versão.** O
+total passa a **39**. O conjunto deixa de ser fechado: um `kind` acrescentado dentro do
+`v = 3` é a forma mais estreita de evoluir o catálogo, porque §7.2 regra 4 já diz o que um
+binário anterior faz com ele — o registro é `IGNORED` (`E_UNKNOWN_KIND`), liga
+`partialInterpretation` e trava a escrita local **só na comunidade em que a op apareceu**
+(regra 5). Trocar `opVersion` teria o efeito da regra 5 em toda comunidade e a cada registro
+escrito pelo binário novo, porque `isSupportedVersion` exige a versão exata. Um host num
+binário anterior recusa a submissão com `E_UNKNOWN_KIND` (o `fold` dele dá `IGNORED`, e o
+host só grava o que aplica). O número de um `kind` nunca é reaproveitado, e um `kind` novo
+nunca muda o desfecho de um registro de `kind` já existente.
 
 Para os `kind`s com `Fila = sim`, `sequenceScope` é o canal referido pela operação. Os
 `kind`s sem canal usam `sequenceScope = community`; isso inclui as operações síncronas e o
@@ -2050,7 +2062,7 @@ configuração ou banco fora do `MessageLookup` de §8.1.
 | R-17 | Só o `hostKey` corrente pode `community.end`, `community.setSuccessors`, `community.escrow` | — | `E_NOT_HOST` |
 | R-18 | `community.assumeHost` tem **duas camadas de verificação**. **(a) Universal**, feita por toda réplica sem precisar da comunidade de origem: `proof` verifica com `originCommunityId` (que é a chave pública do core antigo, e está no payload da gênese) sobre `BLAKE2b('assume/1' ‖ newCommunityId ‖ originFinalSeq)`. Falhou → `REJECTED`. **(b) Condicional**, feita só por quem tem a comunidade de origem replicada: o autor está em `successorKeys` da origem; `hostTs − lastHostTs(origem) ≥ HOST_INACTIVITY_MS`; e nenhum sucessor de prioridade maior apresentou prova válida. Falhou → o cliente **não migra** e marca a continuação como `disputed`, sem rejeitar o registro (ele não tem base para isso na comunidade nova) | `community.assumeHost` | `E_SUCCESSION_DENIED` (camada a) |
 | R-19 | `relay.volunteer`: `possession` verifica sobre `BLAKE2b('relay-possession/1' ‖ relayPublicKey)` com a chave de identidade do autor (§5.2); `expiresAt ≤ hostTs + RELAY_TTL_MS` | `relay.volunteer` | `E_VALIDATION` |
-| R-20 | `role.move`, `channel.move`, `role.create`, `channel.create` e `category.create`: `rank` é recalculado pelo `fold` a partir dos vizinhos **no `DS`**, ignorando os enviados quando desatualizados (§6.4.1). **Não existe `category.move`**: a ordem de categoria é definida na criação e não é reordenável no v1 | ops de ordenação | — (efeito) |
+| R-20 | `role.move`, `channel.move`, `role.create`, `channel.create` e `category.create`: `rank` é recalculado pelo `fold` a partir dos vizinhos **no `DS`**, ignorando os enviados quando desatualizados (§6.4.1). **Não existe `category.move`**: a ordem de categoria é definida na criação e não é reordenável no v1. **Emenda de 2026-12-11:** existe — `category.move` (17, §7.4.2) recalcula o `rank` da categoria no escopo de categorias, sem ela mesma, pela mesma regra | ops de ordenação | — (efeito) |
 | R-21 | `readOnlyForRoleIds` precisa deixar ≥ 1 cargo não deletado de fora, e todos os ids precisam existir | `channel.create`, `channel.update` | `E_VALIDATION.readOnlyForRoleIds` |
 | R-22 | `message.send` num canal em que **todos** os cargos do autor estão em `readOnlyForRoleIds` é recusada | `message.send` | `E_CHANNEL_READ_ONLY` |
 | R-23 | Máx. 20 emojis distintos por mensagem; `reaction.set{present:true}` que estoure é recusada; `present:false` nunca é recusada | `reaction.set` | `E_REACTION_LIMIT` |
@@ -4478,6 +4490,7 @@ chamada é `E_VALIDATION`, não uma terceira forma.
 | `channel.delete` | `{communityId, channelId}` | `{seq, droppedQueued}` | `E_LAST_CHANNEL` |
 | `category.create` | `{communityId, name, afterCategoryId?}` | `{categoryId, seq, rank}` | `E_VALIDATION`, `E_LIMIT_EXCEEDED` |
 | `category.rename` | `{communityId, categoryId, name}` | `{seq}` | — |
+| `category.move` (emenda de 2026-12-11) | `{communityId, categoryId, afterCategoryId?}` | `{seq, rank}` | `E_CATEGORY_NOT_FOUND`; com host num binário anterior, `E_UNKNOWN_KIND` (§7.4) |
 | `category.delete` | `{communityId, categoryId, moveChannelsTo?} \| {..., deleteChannels:true}` | `{seq, movedChannels, deletedChannels}` | `E_VALIDATION`, `E_LAST_CHANNEL` |
 
 #### Preferências locais (sem host, sem fila)

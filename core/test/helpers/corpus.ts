@@ -1,7 +1,7 @@
 /**
  * Corpus determinístico para os testes de §28.4 — o "core de referência".
  *
- * §28.4 exige: ≥ 5 000 registros cobrindo os **38 `kind`s** **e** ≥ 200 registros
+ * §28.4 exige: ≥ 5 000 registros cobrindo os **39 `kind`s** (38 até a emenda de 2026-12-11) **e** ≥ 200 registros
  * deliberadamente inválidos. Tudo determinístico: seeds fixas, nada de aleatoriedade nem de
  * relógio de parede — o mesmo gerador produz os mesmos bytes em toda máquina.
  *
@@ -121,6 +121,8 @@ export function buildCorpus(): Corpus {
   const chVoz = w.id('channel', g.founder, seqChVoz);
   b.submitSeq('channel.create', g.founder, seqChVoz, { categoryId: cat2, type: 1, name: 'Voz da área', readOnlyForRoleIds: [] });
   b.submit('channel.move', g.founder, { channelId: chVoz, categoryId: cat3 });
+  // Emenda de 2026-12-11 — `category.move` (17): sem dica, a ÁREA 3 vai para o topo (§6.4.1).
+  b.submit('category.move', g.founder, { categoryId: cat3 });
   b.submit('channel.update', g.founder, { channelId: ch2, topic: 'Tópico novo' });
   const seqCh3 = w.next(g.founder);
   const ch3 = w.id('channel', g.founder, seqCh3);

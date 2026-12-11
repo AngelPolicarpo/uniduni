@@ -315,6 +315,7 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["channel.delete", () => api.channelDelete({ communityId: COMUNIDADE, channelId: "ch" })],
   ["category.create", () => api.categoryCreate({ communityId: COMUNIDADE, name: "Geral", afterCategoryId: "cat0" })],
   ["category.rename", () => api.categoryRename({ communityId: COMUNIDADE, categoryId: "cat", name: "Geral" })],
+  ["category.move", () => api.categoryMove({ communityId: COMUNIDADE, categoryId: "cat", afterCategoryId: "cat0" })],
   ["category.delete", () => api.categoryDelete({ communityId: COMUNIDADE, categoryId: "cat", deleteChannels: true })],
   ["category.delete (mover)", () => api.categoryDelete({ communityId: COMUNIDADE, categoryId: "cat", moveChannelsTo: "cat2" })],
   [
