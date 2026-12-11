@@ -18,7 +18,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
 vi.mock("../../../ipc/api", () => ({
-  api: { identityWipe: vi.fn(), identityExport: vi.fn() },
+  api: {
+    identityWipe: vi.fn(),
+    identityExport: vi.fn(),
+    // Minha conta tem a política de contato (fatia 7), que lê a preferência ao montar.
+    dmPrefs: vi.fn(() => Promise.resolve({ contactPolicy: "anyone" })),
+  },
   cliente: { subscribe: vi.fn() },
 }));
 
@@ -161,7 +166,9 @@ describe("Contas neste computador", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Trocar para Bia" }));
     expect(await screen.findByText("Trocar de conta desconecta 2 pessoas")).toBeTruthy();
     expect(p.trocar).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    // O título entra no DOM antes do `showModal()` (efeito do Modal); o botão só é acessível
+    // com o diálogo aberto, e sob carga o `getByRole` chegava antes dele.
+    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
     expect(p.trocar).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Trocar para Bia" }));

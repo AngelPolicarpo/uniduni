@@ -374,6 +374,28 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     expect(screen.getByLabelText("Nome do contato")).toBeTruthy();
   });
 
+  it("o nome abre e fecha o cartão quantas vezes for, sem ler o evento depois que ele acabou", () => {
+    // O updater do setState roda na renderização quando o componente já tem atualização
+    // pendente, e aí o `currentTarget` do evento do React já voltou a null.
+    useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA, emComum: { [PAR]: [clã] } });
+    render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
+    const nome = screen.getByRole("button", { name: "Sobre Bia" });
+    // O clique de verdade vem depois de um pointerdown, que o cartão aberto trata como
+    // "clique fora" a menos que venha do próprio gatilho.
+    const clicar = () => {
+      fireEvent.pointerDown(nome);
+      fireEvent.click(nome);
+    };
+    for (let i = 0; i < 3; i++) {
+      clicar();
+      expect(screen.getByRole("dialog", { name: "Sobre Bia" })).toBeTruthy();
+      expect(nome.getAttribute("aria-expanded")).toBe("true");
+      clicar();
+      expect(screen.queryByRole("dialog", { name: "Sobre Bia" })).toBeNull();
+      expect(nome.getAttribute("aria-expanded")).toBe("false");
+    }
+  });
+
   it("com nome de contato, o cartão diz qual é o meu e qual é o da pessoa", () => {
     useSettingsStore.getState().setDmNomeDoContato(CONVERSA, "Prima");
     useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA, emComum: { [PAR]: [] } });

@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
 vi.mock("../../../ipc/api", () => ({
-  api: { avatarImage: vi.fn(), identityWipe: vi.fn(), identityExport: vi.fn() },
+  api: {
+    avatarImage: vi.fn(),
+    identityWipe: vi.fn(),
+    identityExport: vi.fn(),
+    // Minha conta tem a política de contato (fatia 7), que lê a preferência ao montar.
+    dmPrefs: vi.fn(() => Promise.resolve({ contactPolicy: "anyone" })),
+  },
   cliente: { subscribe: vi.fn() },
 }));
 

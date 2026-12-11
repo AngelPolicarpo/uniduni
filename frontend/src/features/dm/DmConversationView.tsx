@@ -219,9 +219,12 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
         */}
         <button
           type="button"
-          onClick={(event) =>
-            setCartao((aberto) => (aberto ? null : event.currentTarget.getBoundingClientRect()))
-          }
+          onClick={(event) => {
+            // Medido aqui, e não dentro do updater: com atualização pendente no componente, o
+            // updater roda na renderização, quando o `currentTarget` do evento já é null.
+            const ancora = event.currentTarget.getBoundingClientRect();
+            setCartao((aberto) => (aberto ? null : ancora));
+          }}
           aria-haspopup="dialog"
           aria-expanded={cartao !== null}
           aria-label={`Sobre ${nome}`}

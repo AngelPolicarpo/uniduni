@@ -45,7 +45,12 @@ export function Popover({
       if (event.key === "Escape") onClose();
     }
     function handlePointerDown(event: PointerEvent) {
-      if (!ref.current?.contains(event.target as Node)) onClose();
+      const alvo = event.target instanceof Element ? event.target : null;
+      if (alvo && ref.current?.contains(alvo)) return;
+      // O gatilho aberto decide no próprio clique, como no Menu: fechar aqui fazia o clique
+      // seguinte reabrir, e o nome da conversa nunca fechava o cartão que tinha aberto.
+      if (alvo?.closest('[aria-haspopup="dialog"][aria-expanded="true"]')) return;
+      onClose();
     }
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("pointerdown", handlePointerDown, true);
