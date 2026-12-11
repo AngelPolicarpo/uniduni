@@ -191,6 +191,14 @@ export function ModerationDialog({
           </div>
         )}
 
+        {/* U-23 — o botão desligado diz o porquê também fora do `title`, que o teclado e o
+            toque não mostram (emenda de 2026-12-11). */}
+        {semHost && (
+          <p role="status" className="text-meta text-text-tertiary">
+            A moderação {dicaSemHost(hostStatus)}.
+          </p>
+        )}
+
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Cancelar

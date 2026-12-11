@@ -11,6 +11,7 @@ import {
   useCommunityStore,
   useHasPermission,
 } from "../../store/communityStore";
+import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
 interface WideButtonProps {
@@ -71,6 +72,8 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const toggleCamera = useVoiceStore((state) => state.toggleCamera);
   const cameraPendente = useVoiceStore((state) => state.cameraPendente);
   const erroDeCamera = useVoiceStore((state) => state.erroDeCamera);
+  const erroDeMicrofone = useVoiceStore((state) => state.erroDeMicrofone);
+  const openAccountSettings = useUiStore((state) => state.openAccountSettings);
   const startShare = useVoiceStore((state) => state.startShare);
   const stopShare = useVoiceStore((state) => state.stopShare);
   // §17.5 (emenda de 2026-08-28) — o painel recolhido carrega o mesmo botão da grade.
@@ -202,6 +205,20 @@ export function VoicePanel({ className }: VoicePanelProps) {
         */}
         {erroDeCamera !== null && (
           <p className="text-meta text-feedback-danger">{erroDeCamera}</p>
+        )}
+        {/* O mesmo vale para o microfone que sumiu: com a grade recolhida, o aviso dela não
+            aparece, e a pessoa fala para ninguém sem saber (§17.2, emenda de 2026-12-11). */}
+        {erroDeMicrofone !== null && (
+          <p role="status" className="text-meta text-feedback-warning">
+            {erroDeMicrofone}{" "}
+            <button
+              type="button"
+              onClick={() => openAccountSettings("devices")}
+              className="underline underline-offset-2 hover:text-text-primary"
+            >
+              Escolher microfone
+            </button>
+          </p>
         )}
       </div>
 

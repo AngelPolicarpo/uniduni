@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -31,6 +31,7 @@ export function SettingsLayout({
   children,
 }: SettingsLayoutProps) {
   const [mobileShowContent, setMobileShowContent] = useState(false);
+  const idBase = useId();
   const active = items.find((item) => item.id === activeId);
 
   return (
@@ -76,9 +77,11 @@ export function SettingsLayout({
           <Tabs
             items={items}
             activeId={activeId}
-            onSelect={(id) => {
+            idBase={idBase}
+            onSelect={(id, origem) => {
               onSelect(id);
-              setMobileShowContent(true);
+              // A seta só troca a aba; trocar de tela no Mobile tiraria o foco da lista.
+              if (origem === "clique") setMobileShowContent(true);
             }}
           />
         </div>
@@ -123,7 +126,14 @@ export function SettingsLayout({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">{children}</div>
+        <div
+          role="tabpanel"
+          id={`${idBase}-painel`}
+          aria-labelledby={`${idBase}-aba-${activeId}`}
+          className="min-h-0 flex-1 overflow-y-auto p-6"
+        >
+          {children}
+        </div>
       </div>
     </Modal>
   );

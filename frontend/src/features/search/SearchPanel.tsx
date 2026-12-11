@@ -166,6 +166,27 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
   }
 
   function handleKeyDown(event: ReactKeyboardEvent) {
+    // `show()` não prende o foco como `showModal()`: o Tab saía do painel para o canal atrás
+    // do scrim, onde nada se via. Ele dá a volta aqui dentro (emenda de 2026-12-11, §19.4).
+    if (event.key === "Tab" && containerRef.current) {
+      const focaveis = Array.from(
+        containerRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getClientRects().length > 0 || el === document.activeElement);
+      const primeiro = focaveis[0];
+      const ultimo = focaveis[focaveis.length - 1];
+      if (primeiro && ultimo) {
+        if (event.shiftKey && document.activeElement === primeiro) {
+          event.preventDefault();
+          ultimo.focus();
+        } else if (!event.shiftKey && document.activeElement === ultimo) {
+          event.preventDefault();
+          primeiro.focus();
+        }
+      }
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       // Lista vazia não tem "próximo": sem a guarda, o clamp devolvia -1.

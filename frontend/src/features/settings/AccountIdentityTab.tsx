@@ -31,6 +31,7 @@ import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
 import { TEXTO_BACKUP_SEM_RECUPERACAO } from "./fraseDoBackup";
 import { ContasNesteComputador } from "../contas/ContasNesteComputador";
 import { ponteDeContas, textoDaRemocaoQueHospeda } from "../contas/contasDoComputador";
+import { DmContactPolicySection } from "../dm/DmContactPolicySection";
 import { contaDoDocumento, esquecerConta } from "../../store/persistenciaPorConta";
 
 /**
@@ -57,6 +58,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [fazendoBackup, setFazendoBackup] = useState(false);
   const [escolhendoFoto, setEscolhendoFoto] = useState(false);
+  const [removendoFoto, setRemovendoFoto] = useState(false);
   const [saindo, setSaindo] = useState(false);
   // U-35 — quantas comunidades deixam de existir para todos se esta conta sair.
   const hospedadas = useCommunityStore((s) => selectJoinedCommunities(s).filter((c) => c.isHostedByMe).length);
@@ -109,7 +111,9 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
               {identity.avatarImageId !== undefined ? "Trocar foto" : "Escolher foto"}
             </Button>
             {identity.avatarImageId !== undefined && (
-              <Button variant="ghost" size="sm" onClick={() => updateIdentity({ avatarImage: null })}>
+              // Remover era um clique sem volta: a foto vai para todas as comunidades e
+              // conversas, e trazê-la de novo pede o arquivo (emenda de 2026-12-11).
+              <Button variant="ghost" size="sm" onClick={() => setRemovendoFoto(true)}>
                 Remover foto
               </Button>
             )}
@@ -223,6 +227,10 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
         </div>
       </SettingsSection>
 
+      {/* §31.9 regra 5 — quem pode me abrir conversa é sobre a chave logo acima, não sobre
+          notificação: morava na aba de Notificações (emenda de 2026-12-11 a U-33). */}
+      <DmContactPolicySection />
+
       {/* U-01 — a recuperação que a zona de perigo negava até 2026-12-08 (§5.5). */}
       <SettingsSection title="Backup da identidade">
         <p className="text-body text-text-secondary">
@@ -267,6 +275,32 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           Remover esta conta deste computador
         </Button>
       </DangerZone>
+
+      {removendoFoto && (
+        <Modal open onClose={() => setRemovendoFoto(false)} title="Remover a foto de perfil?" size="sm">
+          <div className="flex flex-col gap-4">
+            <p className="text-body text-text-secondary">
+              A foto sai do seu perfil em todas as comunidades e conversas, e o avatar volta a
+              mostrar a cor. Quem já a recebeu continua com ela no histórico. Para usá-la de
+              novo, você escolhe o arquivo outra vez.
+            </p>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setRemovendoFoto(false)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setRemovendoFoto(false);
+                  updateIdentity({ avatarImage: null });
+                }}
+              >
+                Remover foto
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {confirmingSignOut && (
         <Modal

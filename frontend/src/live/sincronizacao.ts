@@ -33,7 +33,7 @@ import type {
   PreferencesDto,
   TimeoutItem,
 } from "../ipc/dto";
-import { useCommunityStore } from "../store/communityStore";
+import { selectCategories, selectChannel, useCommunityStore } from "../store/communityStore";
 import { useIdentityStore } from "../store/identityStore";
 import { useVoiceStore, cancelarTimeoutDeInicio, limparTodosTimeoutsDeTela } from "../store/voiceStore";
 import { MalhaDeVoz, motivoDoErroDeMicrofone } from "./voz";
@@ -552,6 +552,22 @@ async function resolverRaizesDeThreads(communityId: string, threadIds: readonly 
 export function marcarCanalLido(communityId: string, channelId: string): void {
   useCommunityStore.getState().markChannelRead(channelId);
   void api.channelMarkRead({ communityId, channelId }).catch(() => {});
+}
+
+/**
+ * "Marcar como lida" no menu do ícone do rail (§8 1.1, emenda de 2026-12-11): o mesmo
+ * `channel.markRead` em cada canal com não-lida ou menção. Silenciado entra — a menção dele
+ * conta no badge do rail, e marcar a comunidade como lida tem de apagá-lo.
+ */
+export function marcarComunidadeLida(communityId: string): void {
+  const state = useCommunityStore.getState();
+  for (const category of selectCategories(state, communityId)) {
+    for (const channelId of category.channelIds) {
+      const channel = selectChannel(state, channelId);
+      if (channel && (channel.unreadCount > 0 || channel.pendingMentions > 0))
+        marcarCanalLido(communityId, channelId);
+    }
+  }
 }
 
 /** Tamanho da página de `query.messages` (§23.3). */

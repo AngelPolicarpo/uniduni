@@ -136,6 +136,17 @@ export const VERSION_HINT = "só muda quando este aplicativo e o de quem hospeda
  */
 export const FORK_HINT = "só muda depois da escolha da cópia que fica";
 
+/**
+ * §11, B4 (exceções) — voz precisa do host de pé. O canal de voz fica visível e desligado com
+ * este motivo (emenda de 2026-12-11 a §8 1.1); antes o clique virava um toast de erro.
+ */
+export function motivoSemVoz(hostStatus: HostStatus): string {
+  if (hostStatus === "incompatible")
+    return "Voz indisponível: este aplicativo e o de quem hospeda usam versões diferentes";
+  if (hostStatus === "forked") return "Voz indisponível até a escolha da cópia que fica";
+  return "Voz precisa do host conectado";
+}
+
 /** O porquê do gatilho desligado, dito pelo estado do host que o desligou. */
 export function dicaSemHost(hostStatus: HostStatus): string {
   if (hostStatus === "forked") return FORK_HINT;

@@ -7,6 +7,7 @@ import { CommunityInvitesSection } from "./CommunityInvitesSection";
 import { ModerationTab } from "./ModerationTab";
 import { RolesTab } from "./RolesTab";
 import { useHasPermission } from "../../store/communityStore";
+import { useUiStore } from "../../store/uiStore";
 import { useHostStatus } from "../../store/connectionStore";
 import type { Community } from "../../domain/types";
 
@@ -38,6 +39,8 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
   const canModerationTab = canViewAudit || canBan || canTimeout;
 
   const [tab, setTab] = useState("general");
+  // Lido uma vez, na abertura: "Convidar pessoas" no rail abre já no formulário.
+  const [conviteAoAbrir] = useState(() => useUiStore.getState().conviteAoAbrir);
   const hostStatus = useHostStatus(community);
   const semHost = hostStatus !== "online";
 
@@ -73,7 +76,11 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
             <CommunityIdentitySection community={community} semHost={semHost} />
           )}
           {canInvite && (
-            <CommunityInvitesSection community={community} semHost={semHost} />
+            <CommunityInvitesSection
+              community={community}
+              semHost={semHost}
+              criandoAoAbrir={conviteAoAbrir}
+            />
           )}
           <CommunityDangerZone
             community={community}

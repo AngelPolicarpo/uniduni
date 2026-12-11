@@ -685,6 +685,8 @@ a conversa dela (§31.2 regra 1) —, e nenhuma superfície de pessoa oferecia f
 
 **Emenda de 2026-12-10 a U-33 — a mensagem da conversa direta tem a anatomia inteira do canal.** "Responder, editar, apagar e reagir são ações obrigatórias em toda mensagem válida", e a linha as tinha só no hover: a barra era `display:none` fora dele, e pelo teclado nenhuma existia. Fica: a barra aparece também no foco (§19.4); botão direito e long-press abrem o menu da mensagem no ponto (Responder, Adicionar reação, Copiar texto e, nas próprias, Editar e Apagar), como no canal; **apagar pede confirmação**, com o texto do canal e a nota de A26 ("Os bytes continuam no registro da conversa"), porque o tombstone não se desfaz; o rótulo de edição é "(editado)", o de §6; e o avatar e o nome do par abrem o cartão da pessoa, o mesmo do cabeçalho.
 
+**Emenda de 2026-12-11 a U-33 e U-35 — onde mora a política de contato, e a chamada na troca de conta.** A política de contato ("Conversas diretas") continua em 3.1, mas na aba Minha conta, junto da chave pública de que ela trata, e não em Notificações; o texto diz "desta conta", porque cada conta é um diretório de dados inteiro (U-35). E **trocar ou adicionar conta com uma chamada em curso pergunta antes**: o impacto de U-35 contava só a chamada da comunidade que eu hospedo, e a de comunidade alheia ou de conversa direta caía sem aviso. Sem outro impacto, o modal diz "Você está na chamada de {canal}. A outra conta abre fora dela, e esta sai da chamada agora.", com "Sair e trocar" (ou "Sair e adicionar conta"); com impacto de host, vale o modal de U-35.
+
 **U-37 — A mesma pessoa em toda tela (emenda de 2026-12-10; `backend-v2.md` §6.1, L-5)**
 
 | | |

@@ -25,6 +25,7 @@ import {
 } from "../../live/gravacao";
 import { useVoiceStore } from "../../store/voiceStore";
 import { useUiStore } from "../../store/uiStore";
+import { useToastStore } from "../../store/toastStore";
 import type { Channel, VoiceParticipant } from "../../domain/types";
 
 interface ControlProps {
@@ -119,6 +120,9 @@ export function VoiceControlBar({
   useEffect(() => {
     setGravando(gravacaoEmCurso());
   }, []);
+  // A gravação não dava retorno nenhum: começar sem ninguém com áudio, parar sem arquivo e
+  // parar com arquivo eram o mesmo silêncio (emenda de 2026-12-11 a 2.3).
+  const showToast = useToastStore((state) => state.showToast);
 
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border-subtle p-3">
@@ -233,7 +237,10 @@ export function VoiceControlBar({
         if (gravando) {
           void pararGravacao().then((blob) => {
             setGravando(false);
-            if (blob === null) return;
+            if (blob === null || blob.size === 0) {
+              showToast("A gravação não gerou arquivo", "error");
+              return;
+            }
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
@@ -244,12 +251,19 @@ export function VoiceControlBar({
             // erro de rede. Um tique de folga é o bastante — e não revogar seria o
             // vazamento equivalente do lado do blob.
             setTimeout(() => URL.revokeObjectURL(url), 60_000);
+            showToast("Gravação baixada", "success");
           });
           return;
         }
         const fluxos = store.consultarFluxos();
-        if (fluxos === null) return;
-        setGravando(iniciarGravacao(fluxos));
+        const comecou = fluxos !== null && iniciarGravacao(fluxos);
+        setGravando(comecou);
+        showToast(
+          comecou
+            ? "Gravando o áudio do canal neste computador"
+            : "Não foi possível gravar (ainda não há áudio da chamada para gravar)",
+          comecou ? "info" : "error",
+        );
       }}
       icon={
         gravando ? (

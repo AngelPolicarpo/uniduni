@@ -83,9 +83,9 @@ export function CommunityRail() {
             community={community}
             active={naComunidade && community.id === activeCommunityId}
             onSelect={() => handleSelect(community.id)}
-            onOpenSettings={() => {
+            onOpenSettings={(destino) => {
               handleSelect(community.id);
-              openCommunitySettings();
+              openCommunitySettings(destino);
             }}
           />
         ))}

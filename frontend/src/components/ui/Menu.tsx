@@ -10,6 +10,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
 } from "react";
+import { Check } from "lucide-react";
 import { cn } from "../../lib/cn";
 import {
   posicaoNaAncora,
@@ -27,8 +28,17 @@ export interface MenuItem {
   icon?: ReactNode;
   /** Ação destrutiva: vai por último, separada por divisor (§15). */
   danger?: boolean;
+  /**
+   * Item de escolha única (`menuitemradio`): `true` no escolhido, `false` nos outros do grupo.
+   * Ausente, o item é ação comum.
+   */
+  marcado?: boolean;
+  /** Divisor antes deste item, para separar um grupo de escolha das ações. */
+  divisorAntes?: boolean;
   onSelect: () => void;
 }
+
+const ITENS = '[role="menuitem"], [role="menuitemradio"]';
 
 export interface MenuProps {
   open: boolean;
@@ -187,13 +197,13 @@ export function Menu({
     if (!visivel) return;
     if (ref.current?.contains(document.activeElement)) return;
     ref.current
-      ?.querySelector<HTMLElement>('[role="menuitem"]')
+      ?.querySelector<HTMLElement>(ITENS)
       ?.focus({ preventScroll: true });
   }, [visivel]);
 
   function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const itens = Array.from(
-      ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+      ref.current?.querySelectorAll<HTMLElement>(ITENS) ?? [],
     );
     if (itens.length === 0) return;
     const atual = itens.indexOf(document.activeElement as HTMLElement);
@@ -253,12 +263,13 @@ export function Menu({
       {items.map((item, index) => (
         <div key={item.id} role="none">
           {/* Divisor antes do primeiro item destrutivo (§15). */}
-          {item.danger && !items[index - 1]?.danger && index > 0 && (
+          {index > 0 && (item.divisorAntes || (item.danger && !items[index - 1]?.danger)) && (
             <hr className="my-1 border-t border-border-subtle" />
           )}
           <button
             type="button"
-            role="menuitem"
+            role={item.marcado === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={item.marcado}
             tabIndex={-1}
             onClick={() => {
               devolverFoco();
@@ -299,6 +310,9 @@ export function Menu({
                 </span>
               )}
             </span>
+            {item.marcado === true && (
+              <Check size={16} strokeWidth={2} className="mt-0.5 ml-auto shrink-0 text-accent-default" aria-hidden="true" />
+            )}
           </button>
         </div>
       ))}

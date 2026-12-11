@@ -1,9 +1,17 @@
 import { useState } from "react";
+import { gravacaoEmCurso } from "../../live/gravacao";
 import { useVoiceStore } from "../../store/voiceStore";
+
+/** O que sair da chamada perde, e por isso pede confirmação. */
+export interface PerdaAoSair {
+  compartilhamento: boolean;
+  gravacao: boolean;
+}
 
 export interface LeaveVoiceGuard {
   requestLeave: () => void;
   confirming: boolean;
+  perde: PerdaAoSair | null;
   cancel: () => void;
   confirm: () => void;
 }
@@ -22,6 +30,11 @@ export interface LeaveVoiceGuard {
  * `starting` — entre escolher a fonte e a captura voltar — não tem `sharingScreen` nenhum.
  * Nos dois casos a sessão JÁ existe no host e sair a mata: `shares` é quem sabe disso na
  * hora, em qualquer fase.
+ *
+ * **A gravação local também (emenda de 2026-12-11).** Ela é do canal e não sobrevive à chamada
+ * (`backend-v2.md` §17.2 regra 5): sair joga fora o que foi gravado, e a pessoa só descobria
+ * depois, sem arquivo nenhum. O estado mora fora do React (`live/gravacao.ts`) e é lido no
+ * gesto, que é quando importa.
  */
 export function useLeaveVoiceGuard(): LeaveVoiceGuard {
   const sharing = useVoiceStore((state) => {
@@ -33,14 +46,19 @@ export function useLeaveVoiceGuard(): LeaveVoiceGuard {
     );
   });
   const leave = useVoiceStore((state) => state.leave);
-  const [confirming, setConfirming] = useState(false);
+  const [perde, setPerde] = useState<PerdaAoSair | null>(null);
 
   return {
-    requestLeave: () => (sharing ? setConfirming(true) : leave()),
-    confirming,
-    cancel: () => setConfirming(false),
+    requestLeave: () => {
+      const gravacao = gravacaoEmCurso();
+      if (sharing || gravacao) setPerde({ compartilhamento: sharing, gravacao });
+      else leave();
+    },
+    confirming: perde !== null,
+    perde,
+    cancel: () => setPerde(null),
     confirm: () => {
-      setConfirming(false);
+      setPerde(null);
       leave();
     },
   };

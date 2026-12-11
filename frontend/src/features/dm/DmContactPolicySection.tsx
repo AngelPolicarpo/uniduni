@@ -6,7 +6,7 @@ import { definirPoliticaDeContato, sincronizarPrefsDm } from "../../live/dm";
 import { useDmStore } from "../../store/dmStore";
 
 /**
- * §31.9 regra 5 — a política local de contato, em §10 3.1.
+ * §31.9 regra 5 — a política local de contato, em §10 3.1 (aba Minha conta, junto da chave).
  *
  * O custo aparece **junto da opção**, e é requisito, não cortesia: com
  * `shared-community` ligada, ninguém de fora consegue falar com você pela primeira vez.
@@ -29,7 +29,7 @@ const OPCOES = [
     titulo: "Só quem tem comunidade em comum",
     detalhe:
       "Ninguém de fora consegue falar com você pela primeira vez — nem alguém que você " +
-      "queira encontrar. A escolha é sua, e vale só nesta máquina.",
+      "queira encontrar. A escolha é sua, e vale só para esta conta.",
   },
 ];
 
@@ -43,7 +43,9 @@ export function DmContactPolicySection() {
   return (
     <SettingsSection
       title="Conversas diretas"
-      description="Quem pode abrir uma conversa com você. Preferência desta instalação."
+      // Cada conta é um diretório de dados inteiro (ADR de várias contas): a escolha é dela,
+      // não do computador.
+      description="Quem pode abrir uma conversa com você. Preferência desta conta."
     >
       <div className="flex flex-col gap-2">
         {OPCOES.map((opcao) => (

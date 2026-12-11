@@ -4,6 +4,7 @@ import { ImageUp } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Slider } from "../../components/ui/Slider";
+import { cn } from "../../lib/cn";
 import {
   LADO_DA_FOTO,
   TIPOS_ACEITOS,
@@ -17,6 +18,14 @@ import {
 
 /** O lado da prévia na tela; a foto salva tem `LADO_DA_FOTO`. */
 const LADO_DA_PREVIA = 192;
+/** Quanto uma seta move o enquadramento: um décimo do que se vê. */
+const PASSO_DA_SETA = 0.1;
+const SETAS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
 
 const TEXTO_FORMATO = "Este computador não conseguiu gerar a foto em WebP. Tente outra imagem.";
 const TEXTO_GRANDE = "Esta imagem tem detalhe demais para caber em 16 KB, mesmo reduzida. Tente aproximar ou outra imagem.";
@@ -81,6 +90,18 @@ export function FotoDePerfilModal({
     setCentro(centroLimitado(imagem.width, imagem.height, zoom, cx, cy));
   }
 
+  // O enquadramento só existia no arrasto: pelo teclado, a foto ia sempre centrada. As setas
+  // andam como o arrasto — a imagem vai para o lado da seta (emenda de 2026-12-11).
+  function moverPelaSeta(event: React.KeyboardEvent<HTMLCanvasElement>) {
+    const seta = SETAS[event.key];
+    if (seta === undefined || imagem === null) return;
+    event.preventDefault();
+    const { lado } = recorteQuadrado(imagem.width, imagem.height, zoom, centro.cx, centro.cy);
+    const cx = centro.cx - (seta[0] * lado * PASSO_DA_SETA) / imagem.width;
+    const cy = centro.cy - (seta[1] * lado * PASSO_DA_SETA) / imagem.height;
+    setCentro(centroLimitado(imagem.width, imagem.height, zoom, cx, cy));
+  }
+
   async function salvar() {
     if (imagem === null || salvando) return;
     setSalvando(true);
@@ -136,8 +157,13 @@ export function FotoDePerfilModal({
               width={LADO_DA_PREVIA}
               height={LADO_DA_PREVIA}
               role="img"
-              aria-label="Prévia da foto. Arraste para ajustar o enquadramento."
-              className="size-48 cursor-grab touch-none self-center rounded-full bg-surface-app active:cursor-grabbing"
+              tabIndex={0}
+              aria-label="Prévia da foto. Arraste ou use as setas para ajustar o enquadramento."
+              onKeyDown={moverPelaSeta}
+              className={cn(
+                "size-48 cursor-grab touch-none self-center rounded-full bg-surface-app active:cursor-grabbing",
+                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-default",
+              )}
               onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId);
                 arrasto.current = { x: event.clientX, y: event.clientY, ...centro };
@@ -167,7 +193,8 @@ export function FotoDePerfilModal({
           <button
             type="button"
             onClick={() => entrada.current?.click()}
-            className="flex size-48 flex-col items-center justify-center gap-2 self-center rounded-full border border-dashed border-border-strong text-meta text-text-secondary hover:bg-surface-primary"
+            // Borda contínua: a tracejada dizia "solte o arquivo aqui", e soltar não fazia nada.
+            className="flex size-48 flex-col items-center justify-center gap-2 self-center rounded-full border border-border-default bg-surface-primary text-meta text-text-secondary hover:border-border-strong hover:text-text-primary"
           >
             <ImageUp size={24} strokeWidth={2} aria-hidden="true" />
             Escolher imagem

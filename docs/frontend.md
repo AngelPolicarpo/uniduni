@@ -452,6 +452,8 @@ Cada componente tem estados explícitos — nenhum é "estático" por padrão. L
 | **Divisor de mensagens** | Linha "Novas mensagens" (ao reabrir canal com não-lidas) e separador de data (ao mudar o dia). |
 | **Composer** | Textarea + toolbar (anexar, emoji, formatação) + botão enviar. Estado: vazio (placeholder "Conversar em #geral"), com texto, enviando anexo (barra de progresso inline), bloqueado (canal somente-leitura para o cargo atual — ver `#avisos`), fila offline (ver premissa 5). |
 
+**Emenda de 2026-12-11 — o teclado nos componentes (§19.4).** **Tabs:** uma parada de Tab na lista inteira (a aba ativa); as setas da orientação andam e ativam, Home e End vão às pontas; nas Configurações a aba controla um `tabpanel` ligado a ela. No Mobile, só o clique troca para a tela do conteúdo — a seta só troca a aba. **Command palette:** o Tab dá a volta dentro do painel; antes saía para o canal atrás do scrim. **Painel deslizante:** ao abrir, o foco vai para o painel (a menos que algo dentro dele já o tenha), e ao fechar volta ao gatilho. **Menu:** ganha item de escolha única (`menuitemradio`, com a marca da escolhida) e divisor entre grupos.
+
 Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §16): **Desktop** ≥1280px · **Tablet** 640–1279px · **Mobile** <640px.
 
 ## 7. Especificação por tela — Camada 0 (entrada e identidade)
@@ -531,6 +533,13 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 **Feedback visual:** troca de canal tem fade rápido (`duration-fast`) pra evitar flash vazio.
 **Navegação:** ponto central — quase tudo nesta spec é alcançável a partir daqui.
 **Responsividade:** **Desktop** 4 colunas completas. **Tablet** painel de membros/thread vira overlay flutuante (não ocupa coluna fixa), acionado por botão no cabeçalho do canal. **Mobile** uma coluna por vez, navegação sequencial rail → lista de canais → conteúdo com botão "voltar" (comportamento completo em §16).
+
+**Emenda de 2026-12-11 (fatia de shell do plano de interface) — o ícone do rail, o canal de voz sem host e o microfone que caiu.**
+
+1. **Menu do ícone da comunidade** (botão direito ou long-press), na ordem de §15: "Marcar como lida" (só com não-lida ou menção; é o `channel.markRead` de §9 2.1 em cada canal com não-lida ou menção, silenciado incluído, porque a menção dele conta no badge) · divisor · "Notificar todas as mensagens", "Notificar só menções" e "Não notificar" — o nível por comunidade de 3.1, como escolha única com a marcada à vista; o grupo some com as notificações desligadas em 3.1, onde o nível não faz nada · divisor · "Convidar pessoas" (com `create_invite`; abre 3.1b já no formulário de convite) · "Configurações da comunidade" · divisor · "Sair da comunidade", com o modal de 3.1b. Quem hospeda não vê "Sair": host encerra, e encerrar fica em 3.1b com a dupla confirmação. A comunidade histórica (U-17) fica só com "Configurações". A permissão de convidar é a do último roster conhecido da comunidade; 3.1b confere de novo ao abrir. Antes o menu tinha só "Configurações", e sair estava a três passos.
+2. **O nome acessível do ícone diz o que o desenho diz:** o nome, o estado ("encerrada", "somente leitura" ou "host offline") e as menções pendentes ou "mensagens não lidas". O ponto e o traço eram `aria-hidden`, e o badge ficava fora do botão — no Tab pelo rail, ouvia-se só o nome. O badge passa a `aria-hidden`, para a contagem não ser dita duas vezes.
+3. **Canal de voz sem host.** Voz precisa do host de pé (§11, B4). O canal de voz fica visível e desligado (`aria-disabled`), com o motivo no tooltip e no nome acessível: "Voz precisa do host conectado", "Voz indisponível: este aplicativo e o de quem hospeda usam versões diferentes" ou "Voz indisponível até a escolha da cópia que fica". Antes o clique virava um toast de erro. Quem já está na chamada continua podendo trazer a grade de volta.
+4. **Microfone que caiu.** O aviso da grade (2.3) aparece também no painel recolhido (2.3.1), com "Escolher microfone", e o botão de microfone da barra de usuário ganha um ponto de aviso no canto, com o motivo no rótulo — com a grade recolhida, a pessoa falava para ninguém sem saber.
 
 #### 1.1.1 Menu de contexto do canal (todos os membros)
 
@@ -764,6 +773,8 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 **Navegação:** o painel da chamada (detalhado em 2.3.1) permite voltar a navegar canais de texto sem sair da chamada.
 **Responsividade:** **Mobile** grade vira lista vertical compacta com carrossel horizontal se >4 participantes.
 
+**Emenda de 2026-12-11 — a gravação local diz o que fez.** Começar, falhar e terminar eram o mesmo silêncio. Começar mostra "Gravando o áudio do canal neste computador"; sem áudio da chamada para gravar, "Não foi possível gravar (ainda não há áudio da chamada para gravar)"; parar com arquivo, "Gravação baixada"; parar sem arquivo, "A gravação não gerou arquivo". A gravação continua sem sinalizar a ninguém (`backend-v2.md` §17.2 regra 5). Como ela não sobrevive à chamada, **sair da chamada gravando pede confirmação**, como sair compartilhando a tela (C11): "Você está gravando o áudio do canal. Sair descarta a gravação: o arquivo só é salvo quando você para de gravar.", com "Sair e descartar".
+
 #### 2.3.1 Painel da chamada (estado recolhido)
 
 É a representação compacta da mesma sessão de voz de 2.3 — existe sempre que Ana está conectada a um canal de voz e não está olhando a grade expandida (por exemplo, navegando um canal de texto, ou até numa comunidade diferente da que hospeda a chamada, per fluxo C11). Layout muda por breakpoint porque o espaço disponível é fundamentalmente diferente (312px da coluna da esquerda no Desktop/Tablet vs. largura total no Mobile) — não é só uma versão "espremida" do mesmo painel.
@@ -888,6 +899,14 @@ Só o apresentador vê isso — nunca espectadores, nem os que estão retransmit
 **Navegação:** aberta pela engrenagem da barra de usuário (§8, 1.1), e também pelo "Editar perfil" do popover do próprio perfil (1.4); fecha voltando pro shell na comunidade que estava ativa antes.
 **Responsividade:** Mobile → tabs viram lista própria (tela cheia), selecionar uma navega pra tela cheia do conteúdo com botão "voltar" pras tabs.
 
+**Emenda de 2026-12-11 — Minha conta, Notificações e o teclado nas configurações.**
+
+1. **"Conversas diretas" (quem pode abrir conversa, U-33) mora em Minha conta**, logo abaixo da chave pública de que ela trata; estava em Notificações. Cada conta é um diretório de dados inteiro (U-35), então a escolha é da conta: "Preferência desta conta" e "vale só para esta conta", no lugar de "desta instalação" e "nesta máquina".
+2. **Remover a foto pede confirmação**: "A foto sai do seu perfil em todas as comunidades e conversas, e o avatar volta a mostrar a cor. Quem já a recebeu continua com ela no histórico. Para usá-la de novo, você escolhe o arquivo outra vez." (U-36: a UI não promete que ela some de quem já a viu.)
+3. **O enquadramento da foto anda pelas setas**, um décimo do que se vê por toque, na mesma direção do arrasto; antes, pelo teclado, a foto ia sempre centrada. O círculo de "Escolher imagem" perde a borda tracejada, que dizia "solte o arquivo aqui" sem aceitar arquivo solto.
+4. **Seletor de cor (§6):** a área de saturação e brilho anuncia "Saturação N%, brilho N%" — o hex não dizia para onde a seta leva —, e o hex inválido diz "Use seis dígitos hexadecimais, como #3A7BD5." além da borda vermelha (§5.4).
+5. **Notificações por comunidade:** cada grupo "Tudo / Só menções / Nada" tem o nome da comunidade como rótulo de grupo.
+
 ### 3.1a Retorno sonoro (emenda de 2026-09-09, §136)
 
 **Objetivo:** o produto avisa com som, e esta seção é o que ele toca, quando toca e — a metade
@@ -972,6 +991,7 @@ embutido sem erro visível.
 - **O toast diz o que aconteceu.** "Link copiado" só depois de a escrita na área de transferência resolver; se rejeitar, "Não foi possível copiar o link", em variante de erro. Vale para todo botão de copiar da spec (link de canal em §15, link de mensagem em 2.1, chave pública em 3.1) — ver `backend-v2.md` §25.4 regra 7 para a permissão que faltava e para a regra geral.
 **Estados:** salvo automaticamente com toast "Alterações salvas" (debounce ~800ms após parar de digitar) — sem botão "Salvar" separado, consistente com a natureza local-first (não há "enviar pro servidor").
 **Navegação:** aberta pelo nome da comunidade no cabeçalho da lista de canais → "Configurações da comunidade", ou pelo menu de contexto do ícone da comunidade no rail.
+**Emenda de 2026-12-11.** A recusa de sair ou encerrar aparece **dentro** do modal de confirmação, que continua aberto; antes ela era escrita na zona de perigo, atrás dele. "Convidar pessoas", no menu do ícone do rail (§8 1.1), abre esta aba já no formulário "Criar convite". No modal de moderação (3.3, D12) com o host fora do ar, o motivo do botão desligado aparece também como texto ("A moderação só muda com o host conectado."), e não só no `title`, que teclado e toque não mostram (U-23).
 **Responsividade:** mesma regra de 3.1.
 
 ### 3.2 Gestão de cargos e permissões

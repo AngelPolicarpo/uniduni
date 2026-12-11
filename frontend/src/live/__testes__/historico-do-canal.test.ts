@@ -23,7 +23,14 @@ vi.mock("../../ipc/api", () => ({
 
 import { useCommunityStore } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
-import { assinarSincronizacao, carregarMensagensAnteriores, marcarCanalLido, sincronizarMensagens } from "../sincronizacao";
+import {
+  assinarSincronizacao,
+  carregarMensagensAnteriores,
+  marcarCanalLido,
+  marcarComunidadeLida,
+  sincronizarMensagens,
+} from "../sincronizacao";
+import { ESPELHO_VAZIO } from "../../store/communityStore";
 
 const C = "c1";
 const CH = "ch1";
@@ -165,5 +172,29 @@ describe("§11.7 — o descarte a pedido não é falha", () => {
     expect(marcarFalha).not.toHaveBeenCalled();
     ouvintes.get("message.dropped")!({ opId: "op-2", clientRef: "b-2", reason: "expired" });
     expect(marcarFalha).toHaveBeenCalledWith("b-2", "descartada (expired)");
+  });
+});
+
+describe("§8 1.1 — marcar a comunidade como lida (emenda de 2026-12-11)", () => {
+  it("chama channel.markRead em cada canal com não-lida ou menção, silenciado incluído", () => {
+    const canal = (id: string, extra: Record<string, unknown>) => ({
+      id, communityId: C, categoryId: "cat1", type: "text", name: id, unreadCount: 0, pendingMentions: 0, muted: false, ...extra,
+    });
+    useCommunityStore.setState({
+      remote: {
+        ...ESPELHO_VAZIO,
+        communities: { [C]: { id: C, name: "X", categoryIds: ["cat1"] } as never },
+        categories: { cat1: { id: "cat1", communityId: C, name: "G", channelIds: ["a", "b", "c", "d"] } as never },
+        channels: {
+          a: canal("a", { unreadCount: 2 }) as never,
+          b: canal("b", { pendingMentions: 1, muted: true }) as never,
+          c: canal("c", {}) as never,
+          d: canal("d", { unreadCount: 5, muted: true }) as never,
+        },
+      },
+    });
+    marcarComunidadeLida(C);
+    const lidos = api.channelMarkRead.mock.calls.map((c) => (c as unknown as [{ channelId: string }])[0].channelId);
+    expect(lidos.sort()).toEqual(["a", "b", "d"]);
   });
 });

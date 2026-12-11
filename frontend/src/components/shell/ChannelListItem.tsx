@@ -18,7 +18,10 @@ import {
 import type { Channel, Member } from "../../domain/types";
 import { NomeDeMembro } from "../../features/members/NomeDeMembro";
 import { marcarCanalLido } from "../../live/sincronizacao";
-import { useFindMember, rotuloDoMembro } from "../../store/communityStore";
+import { motivoSemVoz } from "../../live/recusas";
+import { selectCommunity, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
+import { useHostStatus } from "../../store/connectionStore";
+import { Tooltip } from "../ui/Tooltip";
 
 export interface ChannelListItemProps {
   channel: Channel;
@@ -88,6 +91,11 @@ export function ChannelListItem({
   const alemDaLista = isVoice ? Math.max(0, ocupacao - participantIds.length) : 0;
   const limite = isVoice ? channel.maxParticipants : undefined;
   const inThisCall = useIsInVoiceChannel(channel.id);
+  const community = useCommunityStore((state) => selectCommunity(state, channel.communityId));
+  const hostStatus = useHostStatus(community);
+  // Voz precisa do host de pé: o canal fica visível e desligado, com o motivo (§8 1.1). Quem
+  // já está na chamada continua podendo trazer a grade de volta.
+  const semVoz = isVoice && !inThisCall && hostStatus !== "online" ? motivoSemVoz(hostStatus) : null;
   // Silenciado perde o destaque de não-lido, nunca a menção (§6).
   const unread = channel.unreadCount > 0 && !channel.muted;
 
@@ -103,6 +111,7 @@ export function ChannelListItem({
       />
 
       <span className="min-w-0 flex-1 truncate text-left">{channel.name}</span>
+      {semVoz !== null && <span className="sr-only">, {semVoz}</span>}
 
       {unread && <span className="sr-only">Mensagens não lidas</span>}
 
@@ -173,7 +182,35 @@ export function ChannelListItem({
           ? "text-text-tertiary"
           : "text-text-secondary",
     unread && !active && "text-body-emphasis",
-    !active && "hover:bg-surface-primary hover:text-text-primary",
+    semVoz !== null
+      ? "cursor-not-allowed text-text-disabled"
+      : !active && "hover:bg-surface-primary hover:text-text-primary",
+  );
+
+  const linha = (
+    <button
+      type="button"
+      onClick={(event) => {
+        // §8 1.1.1 — Shift+clique é "Marcar como lido", o caminho sem menu (§19.4). Ele
+        // silenciava o canal, que já tem o sino no cabeçalho, e no canal de voz impedia
+        // entrar. Voz não tem o que ler: o Shift+clique entra, como o clique.
+        if (event.shiftKey && !isVoice) {
+          event.preventDefault();
+          marcarCanalLido(channel.communityId, channel.id);
+          return;
+        }
+        if (isVoice) {
+          if (semVoz === null) onJoinVoice?.();
+        } else {
+          onSelect?.();
+        }
+      }}
+      aria-current={active ? "true" : undefined}
+      aria-disabled={semVoz !== null || undefined}
+      className={rowClass}
+    >
+      {content}
+    </button>
   );
 
   return (
@@ -194,28 +231,13 @@ export function ChannelListItem({
           />
         )}
 
-        <button
-          type="button"
-          onClick={(event) => {
-            // §8 1.1.1 — Shift+clique é "Marcar como lido", o caminho sem menu (§19.4). Ele
-            // silenciava o canal, que já tem o sino no cabeçalho, e no canal de voz impedia
-            // entrar. Voz não tem o que ler: o Shift+clique entra, como o clique.
-            if (event.shiftKey && !isVoice) {
-              event.preventDefault();
-              marcarCanalLido(channel.communityId, channel.id);
-              return;
-            }
-            if (isVoice) {
-              onJoinVoice?.();
-            } else {
-              onSelect?.();
-            }
-          }}
-          aria-current={active ? "true" : undefined}
-          className={rowClass}
-        >
-          {content}
-        </button>
+        {semVoz !== null ? (
+          <Tooltip label={semVoz} side="right">
+            {linha}
+          </Tooltip>
+        ) : (
+          linha
+        )}
 
         {/*
           Caminho equivalente ao botão direito (§19.4): teclado e toque chegam

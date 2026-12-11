@@ -17,13 +17,15 @@ interface ControlProps {
   pressed: boolean;
   /** Visível e inativo: o modo de fala do canal em chamada não libera o microfone. */
   inert?: boolean;
+  /** O dispositivo deste controle caiu (microfone perdido). */
+  alerta?: boolean;
 }
 
 /**
  * Mudo, ensurdecer e configurações. O estado ligado é vermelho **e** troca o
  * ícone para a versão cortada: §5.4 não aceita cor como pista única.
  */
-function Control({ label, icon, onClick, pressed, inert = false }: ControlProps) {
+function Control({ label, icon, onClick, pressed, inert = false, alerta = false }: ControlProps) {
   return (
     <Tooltip label={label} side="top">
       <button
@@ -40,9 +42,17 @@ function Control({ label, icon, onClick, pressed, inert = false }: ControlProps)
             ? "bg-feedback-danger/15 text-feedback-danger hover:bg-feedback-danger/25"
             : "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
           inert && "cursor-not-allowed text-text-disabled hover:bg-transparent",
+          alerta && "relative",
         )}
       >
         {icon}
+        {/* O alerta é forma, não só cor (§5.4): um ponto no canto, e o rótulo diz o porquê. */}
+        {alerta && (
+          <span
+            aria-hidden="true"
+            className="absolute top-1 right-1 size-2 rounded-full bg-feedback-warning ring-2 ring-surface-app"
+          />
+        )}
       </button>
     </Tooltip>
   );
@@ -85,6 +95,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
   );
   const { muted, deafened } = useSelfAudio();
   const toggleMute = useVoiceStore((state) => state.toggleMute);
+  const erroDeMicrofone = useVoiceStore((state) => state.erroDeMicrofone);
   const toggleDeafen = useVoiceStore((state) => state.toggleDeafen);
   const inVoice = useVoiceStore((state) => state.channelId !== null);
   const voiceChannelId = useVoiceStore((state) => state.channelId);
@@ -163,12 +174,14 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
 
       <Control
         label={
-          desmutarBloqueado
+          (desmutarBloqueado
             ? "Aguardando vez ou sem permissão de fala neste canal"
             : muted
               ? "Ativar microfone"
-              : "Silenciar microfone"
+              : "Silenciar microfone") +
+          (erroDeMicrofone !== null ? ` — ${erroDeMicrofone}` : "")
         }
+        alerta={erroDeMicrofone !== null}
         pressed={muted}
         inert={desmutarBloqueado}
         onClick={toggleMute}

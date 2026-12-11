@@ -182,7 +182,9 @@ export function ColorPicker({
               role="slider"
               tabIndex={0}
               aria-label="Saturação e brilho"
-              aria-valuetext={rascunho}
+              // O leitor de tela ouvia o hex, que não diz para onde a seta leva; o slider é de
+              // duas dimensões, e o texto diz as duas (emenda de 2026-12-11).
+              aria-valuetext={`Saturação ${Math.round(hsv.s * 100)}%, brilho ${Math.round(hsv.v * 100)}%`}
               aria-valuenow={Math.round(hsv.s * 100)}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -224,6 +226,7 @@ export function ColorPicker({
                   autoComplete="off"
                   maxLength={7}
                   aria-invalid={campoValido === null}
+                  aria-describedby={campoValido === null ? `${id}-hex-erro` : undefined}
                   onChange={(e) => {
                     setCampo(e.target.value);
                     const hex = normalizarHex(e.target.value);
@@ -240,6 +243,12 @@ export function ColorPicker({
                     campoValido === null ? "border-feedback-danger" : "border-border-default",
                   )}
                 />
+                {/* A borda vermelha sozinha era cor como única pista (§5.4). */}
+                {campoValido === null && (
+                  <span id={`${id}-hex-erro`} className="text-meta text-feedback-danger">
+                    Use seis dígitos hexadecimais, como #3A7BD5.
+                  </span>
+                )}
               </label>
             </div>
           </div>

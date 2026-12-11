@@ -127,7 +127,9 @@ interface UiState {
   openCreateCommunity: () => void;
   abaDaConta: AbaDaConta;
   openAccountSettings: (aba?: AbaDaConta) => void;
-  openCommunitySettings: () => void;
+  /** `"convite"` abre já no formulário de convite (menu do ícone do rail, §8 1.1). */
+  openCommunitySettings: (destino?: "convite") => void;
+  conviteAoAbrir: boolean;
   closeOverlay: () => void;
   setMobilePane: (pane: MobilePane) => void;
   toggleMembersPanel: () => void;
@@ -177,7 +179,9 @@ export const useUiStore = create<UiState>()((set) => ({
   abaDaConta: "account",
   openAccountSettings: (aba = "account") => set({ overlay: "account-settings", abaDaConta: aba }),
 
-  openCommunitySettings: () => set({ overlay: "community-settings" }),
+  conviteAoAbrir: false,
+  openCommunitySettings: (destino) =>
+    set({ overlay: "community-settings", conviteAoAbrir: destino === "convite" }),
 
   closeOverlay: () => set({ overlay: null }),
 

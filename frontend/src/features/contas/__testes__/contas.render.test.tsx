@@ -29,6 +29,7 @@ import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore"
 import { useImpactoDoNucleo } from "../../host/hostExit";
 import { useSettingsStore } from "../../../store/settingsStore";
 import { useToastStore } from "../../../store/toastStore";
+import { useVoiceStore } from "../../../store/voiceStore";
 import { lerHerancaDaContaNova } from "../../../store/persistenciaPorConta";
 import { ContasNesteComputador } from "../ContasNesteComputador";
 import { VoltarParaOutraConta } from "../VoltarParaOutraConta";
@@ -86,6 +87,7 @@ function nucleoResponde(online: number) {
 const inicial = {
   comunidade: useCommunityStore.getState(),
   impacto: useImpactoDoNucleo.getState(),
+  voz: useVoiceStore.getState(),
 };
 
 beforeEach(() => {
@@ -93,6 +95,7 @@ beforeEach(() => {
   useContasDoComputador.setState({ lista: null });
   useCommunityStore.setState(inicial.comunidade, true);
   useImpactoDoNucleo.setState(inicial.impacto, true);
+  useVoiceStore.setState(inicial.voz, true);
   useCommunityStore.setState({
     remote: { ...ESPELHO_VAZIO, communities: { c1: comunidade }, order: ["c1"], euId: "eu" },
     joinedCommunityIds: ["c1"],
@@ -130,6 +133,25 @@ describe("Contas neste computador", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Trocar para Bia" }));
     await waitFor(() => expect(p.trocar).toHaveBeenCalledWith(BIA.id));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("trocar numa chamada de comunidade alheia pergunta antes (emenda de 2026-12-11)", async () => {
+    const p = ponte([ANA, BIA]);
+    nucleoResponde(0);
+    useCommunityStore.setState({
+      remote: {
+        ...useCommunityStore.getState().remote,
+        channels: { v1: { id: "v1", communityId: "c1", categoryId: "x", type: "voice", name: "sala", unreadCount: 0, pendingMentions: 0, muted: false } as never },
+      },
+    });
+    useVoiceStore.setState({ channelId: "v1", communityId: "c1" });
+    render(<ContasNesteComputador />);
+    fireEvent.click(await screen.findByRole("button", { name: "Trocar para Bia" }));
+    const modal = await screen.findByRole("dialog", { name: "Trocar de conta sai da chamada" });
+    expect(modal.textContent).toContain("na chamada de sala");
+    expect(p.trocar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Sair e trocar" }));
+    await waitFor(() => expect(p.trocar).toHaveBeenCalledWith(BIA.id));
   });
 
   it("trocar com gente conectada passa pelo modal de U-06, com o verbo da troca", async () => {

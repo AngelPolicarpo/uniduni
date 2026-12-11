@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { cn } from "../../lib/cn";
 
 export interface TabItem {
@@ -12,7 +12,13 @@ export interface TabItem {
 export interface TabsProps {
   items: TabItem[];
   activeId: string;
-  onSelect: (id: string) => void;
+  /** `origem` separa a seta do clique: no Mobile, só o clique troca para a tela do conteúdo. */
+  onSelect: (id: string, origem: "clique" | "teclado") => void;
+  /**
+   * Base dos ids: cada aba vira `${idBase}-aba-${id}` e controla `${idBase}-painel`, que o
+   * chamador põe no `role="tabpanel"` com `aria-labelledby` na aba ativa.
+   */
+  idBase?: string;
   /**
    * `vertical` é a coluna de ~180px das telas de configuração (§10, 3.1);
    * `horizontal` são as sub-abas de moderação (§10, 3.3).
@@ -26,6 +32,10 @@ export interface TabsProps {
  *
  * `role="tablist"` com `aria-selected` de verdade: o item ativo não se
  * distingue só pelo fundo, que é a única pista visual.
+ *
+ * **Teclado (emenda de 2026-12-11, §19.4).** Uma parada de Tab na lista inteira (a aba ativa),
+ * e as setas da orientação andam entre as abas e as ativam; Home e End vão às pontas. Antes
+ * cada aba era uma parada de Tab e as setas não faziam nada.
  */
 export function Tabs({
   items,
@@ -33,11 +43,33 @@ export function Tabs({
   onSelect,
   orientation = "vertical",
   className,
+  idBase,
 }: TabsProps) {
+  const temAtiva = items.some((item) => item.id === activeId);
+  const [antes, depois] = orientation === "vertical" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+
+  function teclado(event: KeyboardEvent<HTMLDivElement>) {
+    const atual = items.findIndex((item) => item.id === activeId);
+    let proximo: number;
+    if (event.key === depois) proximo = (atual + 1) % items.length;
+    else if (event.key === antes) proximo = atual <= 0 ? items.length - 1 : atual - 1;
+    else if (event.key === "Home") proximo = 0;
+    else if (event.key === "End") proximo = items.length - 1;
+    else return;
+    event.preventDefault();
+    const alvo = items[proximo];
+    if (alvo === undefined) return;
+    onSelect(alvo.id, "teclado");
+    event.currentTarget
+      .querySelectorAll<HTMLElement>('[role="tab"]')
+      [proximo]?.focus();
+  }
+
   return (
     <div
       role="tablist"
       aria-orientation={orientation}
+      onKeyDown={teclado}
       className={cn(
         orientation === "vertical"
           ? "flex flex-col gap-0.5"
@@ -45,7 +77,7 @@ export function Tabs({
         className,
       )}
     >
-      {items.map((item) => {
+      {items.map((item, index) => {
         const active = item.id === activeId;
         return (
           <button
@@ -53,7 +85,11 @@ export function Tabs({
             type="button"
             role="tab"
             aria-selected={active}
-            onClick={() => onSelect(item.id)}
+            tabIndex={active || (!temAtiva && index === 0) ? 0 : -1}
+            {...(idBase !== undefined
+              ? { id: `${idBase}-aba-${item.id}`, "aria-controls": `${idBase}-painel` }
+              : {})}
+            onClick={() => onSelect(item.id, "clique")}
             className={cn(
               "flex items-center gap-2 text-left",
               "transition-colors duration-(--duration-fast) ease-out",

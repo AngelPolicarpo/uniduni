@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -35,6 +35,22 @@ export function SlidePanel({
   headerAction,
   children,
 }: SlidePanelProps) {
+  const ref = useRef<HTMLElement>(null);
+
+  // O painel abria e o foco ficava no gatilho: pelo teclado, o conteúdo dele estava a dezenas
+  // de Tabs. Ele vai para o painel — a menos que algo lá dentro já o tenha pegado (o composer
+  // da thread) — e volta ao gatilho no fechamento (emenda de 2026-12-11, §19.4).
+  useLayoutEffect(() => {
+    const painel = ref.current;
+    const gatilho = document.activeElement;
+    if (painel && !painel.contains(document.activeElement)) painel.focus({ preventScroll: true });
+    return () => {
+      const foco = document.activeElement;
+      const perdido = foco === null || foco === document.body || painel?.contains(foco) === true;
+      if (perdido && gatilho instanceof HTMLElement && gatilho.isConnected) gatilho.focus({ preventScroll: true });
+    };
+  }, []);
+
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -62,10 +78,12 @@ export function SlidePanel({
       />
 
       <aside
+        ref={ref}
+        tabIndex={-1}
         aria-label={title}
         style={{ ["--panel-w" as string]: `${width}px` }}
         className={cn(
-          "flex flex-col bg-surface-sidebar animate-panel-in",
+          "flex flex-col bg-surface-sidebar animate-panel-in focus:outline-none",
           // Mobile: tela cheia por cima da pilha de §16.
           "fixed inset-0 z-40",
           // Tablet: overlay flutuante à direita.

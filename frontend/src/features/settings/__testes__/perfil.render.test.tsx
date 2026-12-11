@@ -6,7 +6,7 @@
  * a cor livre pinta o fundo; a aba de identidade manda a curada na hora, a personalizada só
  * no botão, e a foto sai e é removida pela mesma porta de `identity.update`.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../../testes/dialogoJsdom";
@@ -95,7 +95,7 @@ describe("aba de identidade", () => {
     expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarRgb: "#12ab34" });
   });
 
-  it("sem foto oferece escolher; com foto, trocar e remover", () => {
+  it("sem foto oferece escolher; com foto, trocar e remover — remover pede confirmação", () => {
     const canal = porta();
     const { rerender } = render(<AccountIdentityTab identity={EU} />);
     expect(screen.queryByRole("button", { name: "Remover foto" })).toBeNull();
@@ -107,6 +107,10 @@ describe("aba de identidade", () => {
     rerender(<AccountIdentityTab identity={{ ...EU, avatarImageId: ID_DA_FOTO }} />);
     expect(screen.getByRole("button", { name: "Trocar foto" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remover foto" }));
+    // Emenda de 2026-12-11: o clique abre a confirmação; só o botão dela remove.
+    expect(canal.atualizar).not.toHaveBeenCalledWith({ avatarImage: null });
+    const modal = screen.getByRole("dialog", { name: "Remover a foto de perfil?" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Remover foto" }));
     expect(canal.atualizar).toHaveBeenLastCalledWith({ avatarImage: null });
   });
 });

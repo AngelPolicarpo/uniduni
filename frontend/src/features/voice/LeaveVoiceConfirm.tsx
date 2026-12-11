@@ -8,21 +8,30 @@ import type { LeaveVoiceGuard } from "./leaveGuard";
  * que nomeia a consequência exata em vez de perguntar "tem certeza?" (§15).
  */
 export function LeaveVoiceConfirm({ guard }: { guard: LeaveVoiceGuard }) {
-  if (!guard.confirming) return null;
+  const perde = guard.perde;
+  if (!guard.confirming || perde === null) return null;
+  const frases: string[] = [];
+  if (perde.compartilhamento)
+    frases.push("Você está compartilhando sua tela. Sair também encerra o compartilhamento.");
+  if (perde.gravacao)
+    frases.push(
+      "Você está gravando o áudio do canal. Sair descarta a gravação: o arquivo só é salvo quando você para de gravar.",
+    );
 
   return (
     <Modal open onClose={guard.cancel} title="Sair da chamada?" size="sm">
       <div className="flex flex-col gap-4">
-        <p className="text-body text-text-secondary">
-          Você está compartilhando sua tela. Sair também encerra o
-          compartilhamento.
-        </p>
+        {frases.map((frase) => (
+          <p key={frase} className="text-body text-text-secondary">
+            {frase}
+          </p>
+        ))}
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="secondary" onClick={guard.cancel}>
             Cancelar
           </Button>
           <Button variant="danger" onClick={guard.confirm}>
-            Sair e encerrar
+            {perde.compartilhamento ? "Sair e encerrar" : "Sair e descartar"}
           </Button>
         </div>
       </div>

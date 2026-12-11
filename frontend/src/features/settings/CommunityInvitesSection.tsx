@@ -56,16 +56,19 @@ const TEXTO_U05 =
 export function CommunityInvitesSection({
   community,
   semHost = false,
+  criandoAoAbrir = false,
 }: {
   community: Community;
   semHost?: boolean;
+  /** Abre com o formulário de convite à mostra ("Convidar pessoas" no rail). */
+  criandoAoAbrir?: boolean;
 }) {
   const dicaHost = dicaSemHost(useHostStatus(community));
   const findMember = useFindMember();
   const invites = useInvites(community.id);
   const showToast = useToastStore((state) => state.showToast);
 
-  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [creatingInvite, setCreatingInvite] = useState(criandoAoAbrir);
   const [criandoConvite, setCriandoConvite] = useState(false);
   const [revogando, setRevogando] = useState<string | null>(null);
   const criandoConviteRef = useRef(false);

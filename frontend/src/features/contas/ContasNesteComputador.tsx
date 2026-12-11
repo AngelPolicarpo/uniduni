@@ -2,11 +2,15 @@ import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
+import { Modal } from "../../components/ui/Modal";
 import { SettingsRow, SettingsSection } from "../settings/SettingsLayout";
 import { HostExitDialog } from "../host/HostExitGuard";
 import { medirImpactoAgora, useImpactoDoNucleo, type HostedImpact } from "../host/hostExit";
 import { corDeAvatar } from "../../live/adaptadores";
+import { selectChannel, useCommunityStore } from "../../store/communityStore";
+import { useDmCallStore } from "../../store/dmCallStore";
 import { useSettingsStore } from "../../store/settingsStore";
+import { useVoiceStore } from "../../store/voiceStore";
 import { useToastStore } from "../../store/toastStore";
 import { esquecerHerancaDaContaNova, guardarHerancaDaContaNova } from "../../store/persistenciaPorConta";
 import type { RespostaDeConta } from "../../ipc/bridge";
@@ -41,6 +45,22 @@ function motivoDaTroca(code: string, pedido: Pedido): string {
  *
  * Nada de não lidas nem de notificação das contas fechadas: estão offline, e não há dado.
  */
+/**
+ * A chamada em que ESTA conta está agora, dita como lugar. O impacto de U-35 só conta a
+ * chamada da comunidade que hospedo; a de comunidade alheia e a de conversa direta caíam na
+ * troca sem pergunta nenhuma (emenda de 2026-12-11).
+ */
+function chamadaEmCurso(): string | null {
+  const voz = useVoiceStore.getState();
+  if (voz.channelId !== null) {
+    const canal = selectChannel(useCommunityStore.getState(), voz.channelId);
+    return canal ? `na chamada de ${canal.name}` : "numa chamada";
+  }
+  const dm = useDmCallStore.getState();
+  if (dm.conversationId !== null && dm.estado !== "fora") return "numa chamada de conversa direta";
+  return null;
+}
+
 export function ContasNesteComputador() {
   const lista = useContasDoComputador((s) => s.lista);
   const carregar = useContasDoComputador((s) => s.carregar);
@@ -48,6 +68,7 @@ export function ContasNesteComputador() {
   const showToast = useToastStore((s) => s.showToast);
   const [impacto, setImpacto] = useState<{ pedido: Pedido; itens: HostedImpact[]; semMedicao: boolean } | null>(null);
   const [emCurso, setEmCurso] = useState(false);
+  const [saiDaChamada, setSaiDaChamada] = useState<{ pedido: Pedido; onde: string } | null>(null);
 
   useEffect(() => {
     void carregar();
@@ -84,8 +105,13 @@ export function ContasNesteComputador() {
     if (emCurso) return;
     setEmCurso(true);
     const { impacto: itens, medido } = await medirImpactoAgora(ler);
-    // Ninguém cai e nada fica para trás, medido: não há o que perguntar.
+    // Ninguém cai e nada fica para trás, medido: só a minha chamada ainda pede pergunta.
     if (itens.length === 0 && medido) {
+      const onde = chamadaEmCurso();
+      if (onde !== null) {
+        setSaiDaChamada({ pedido, onde });
+        return;
+      }
       await executar(pedido);
       return;
     }
@@ -142,6 +168,46 @@ export function ContasNesteComputador() {
       </Button>
       <p className="text-meta text-text-secondary">{TEXTO_UMA_CONTA_ABERTA}</p>
       <p className="text-meta text-text-tertiary">{TEXTO_MESMO_ENDERECO}</p>
+
+      {saiDaChamada !== null && (
+        <Modal
+          open
+          onClose={() => {
+            setSaiDaChamada(null);
+            setEmCurso(false);
+          }}
+          title="Trocar de conta sai da chamada"
+          size="sm"
+        >
+          <div className="flex flex-col gap-4">
+            <p className="text-body text-text-secondary">
+              Você está {saiDaChamada.onde}. A outra conta abre fora dela, e esta sai da chamada
+              agora.
+            </p>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setSaiDaChamada(null);
+                  setEmCurso(false);
+                }}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const pedido = saiDaChamada.pedido;
+                  setSaiDaChamada(null);
+                  void executar(pedido);
+                }}
+              >
+                {saiDaChamada.pedido.tipo === "adicionar" ? "Sair e adicionar conta" : "Sair e trocar"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {impacto !== null && (
         <HostExitDialog

@@ -323,7 +323,7 @@ export function ChannelList({
 
         <button
           type="button"
-          onClick={openCommunitySettings}
+          onClick={() => openCommunitySettings()}
           aria-label="Configurações da comunidade"
           className={cn(
             "grid size-8 shrink-0 place-items-center rounded-md",
