@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { BellOff, Hash, MoreHorizontal, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { mencoesPendentes } from "../../lib/format";
@@ -33,6 +34,26 @@ export interface ChannelListItemProps {
   /** §10, 3.4 — habilita os itens de gestão no menu de contexto. */
   canManage?: boolean;
   hostOnline?: boolean;
+  /**
+   * §8 1.1 (emenda de 2026-12-11) — a linha como alvo e origem do arrasto. Sem isto a
+   * linha não arrasta nem recebe a marca de destino (o item renderizado fora da lista).
+   */
+  arrasto?: ArrastoDaLinha;
+}
+
+/** O que a lista de canais passa a cada linha durante (e para) o arrasto. */
+export interface ArrastoDaLinha {
+  categoryId: string;
+  /** Índice na categoria como está na tela — é o que `destinoNoPonto` lê de volta. */
+  indice: number;
+  /** `pointerdown` na linha; a lista decide se vira arrasto (permissão, host, limiar). */
+  iniciar: (evento: ReactPointerEvent<HTMLElement>) => void;
+  /** Esta linha está sendo arrastada, ou foi solta e espera o núcleo (U-02). */
+  levantada: boolean;
+  /** Solta e esperando a resposta do `channel.move`. */
+  movendo: boolean;
+  /** O traço de destino colado nesta linha, em cima ou embaixo. */
+  marca: "antes" | "depois" | null;
 }
 
 /**
@@ -64,6 +85,7 @@ export function ChannelListItem({
   onJoinVoice,
   canManage = false,
   hostOnline = true,
+  arrasto,
 }: ChannelListItemProps) {
   const findMember = useFindMember();
   const menu = useContextMenu();
@@ -214,14 +236,47 @@ export function ChannelListItem({
   );
 
   return (
-    <li {...gesto}>
+    <li
+      {...gesto}
+      // `destinoNoPonto` mede o `li` inteiro: a sala de voz leva junto a lista de quem
+      // está nela, e soltar sobre essa lista é soltar perto daquele canal.
+      data-alvo-canal={arrasto ? channel.id : undefined}
+      data-categoria={arrasto?.categoryId}
+      data-indice={arrasto?.indice}
+      aria-busy={arrasto?.movendo || undefined}
+      className={arrasto ? "relative" : undefined}
+    >
+      {/*
+        §17 (emenda de 2026-12-11) — o traço de destino. Absoluto, sobre a fresta entre
+        duas linhas: ocupar altura empurraria as linhas, e o destino sob o ponteiro
+        mudaria com o próprio traço.
+      */}
+      {arrasto?.marca && (
+        <span
+          aria-hidden="true"
+          data-marca-de-destino={arrasto.marca}
+          className={cn(
+            "pointer-events-none absolute right-1 left-1 z-10 h-0.5 rounded-full bg-accent-default",
+            arrasto.marca === "antes" ? "-top-0.5" : "-bottom-0.5",
+          )}
+        />
+      )}
+      {arrasto?.movendo && <span className="sr-only">Movendo {channel.name}</span>}
       {/*
         A linha do canal é o seu próprio bloco, separada da lista de gente
         embaixo: o "⋯", o dot e o menu de contexto se ancoram nela, e não no
         `li` inteiro. Enquanto o `li` era a âncora, três participantes
         empurravam o menu do canal 80px para baixo do canal que ele governa.
       */}
-      <div className="group relative">
+      <div
+        className={cn(
+          "group relative rounded-md",
+          // §17 — a linha arrastada levanta, como o cargo na lista de cargos.
+          arrasto?.levantada && "bg-surface-elevated shadow-elevated ring-1 ring-border-strong",
+          arrasto?.movendo && "opacity-60",
+        )}
+        onPointerDown={arrasto?.iniciar}
+      >
         {/* Dot de não-lido na borda da lista, fora do retângulo do item ativo
             para os dois estados nunca se sobreporem (§6). */}
         {unread && (
@@ -247,6 +302,7 @@ export function ChannelListItem({
         <button
           type="button"
           onClick={menu.toggle}
+          data-sem-arrasto
           aria-label={`Opções de ${channel.name}`}
           aria-haspopup="menu"
           aria-expanded={menu.open}

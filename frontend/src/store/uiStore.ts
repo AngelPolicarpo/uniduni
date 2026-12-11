@@ -82,6 +82,8 @@ export type SearchScope = "channel" | "community";
 export type ChannelDialog =
   | { kind: "create-channel"; categoryId?: string }
   | { kind: "edit-channel"; channelId: string }
+  /** §10 3.4 (emenda de 2026-12-11) — "Mover para outra categoria…". */
+  | { kind: "move-channel"; channelId: string }
   | { kind: "delete-channel"; channelId: string }
   | { kind: "create-category" }
   | { kind: "rename-category"; categoryId: string }

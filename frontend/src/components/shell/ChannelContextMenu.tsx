@@ -1,9 +1,10 @@
-import { Bell, BellOff, Check, Link2, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Bell, BellOff, Check, FolderInput, Link2, Pencil, Trash2 } from "lucide-react";
 import { Menu } from "../ui/Menu";
 import type { MenuItem, PontoDeMenu } from "../ui/Menu";
 import { copiarTexto } from "../../lib/copiar";
 import { alvoDoLinkDoCanal, linkDeMensagem } from "../../lib/messageLink";
 import {
+  useCategories,
   useChannelCount,
   useCommunityStore,
 } from "../../store/communityStore";
@@ -11,6 +12,8 @@ import { useChannelMessages } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import { marcarCanalLido } from "../../live/sincronizacao";
+import { dicaParaDescer, dicaParaSubir } from "../../features/channels/ordemDosCanais";
+import { moverCanal } from "../../features/channels/moverCanal";
 import type { Channel } from "../../domain/types";
 
 const ICON = 16;
@@ -49,6 +52,7 @@ export function ChannelContextMenu({
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const showToast = useToastStore((state) => state.showToast);
   const channelCount = useChannelCount(channel.communityId);
+  const categories = useCategories(channel.communityId);
   const messages = useChannelMessages(channel.id);
 
   const isText = channel.type === "text";
@@ -98,6 +102,33 @@ export function ChannelContextMenu({
   }
 
   if (canManage && hostOnline) {
+    // §10 3.4 (emenda de 2026-12-11) — o caminho de teclado e de toque para o arrasto de
+    // §8 1.1. Cada item só existe quando há para onde ir.
+    const ids = categories.find((c) => c.id === channel.categoryId)?.channelIds ?? [];
+    const subir = dicaParaSubir(ids, channel.id);
+    const descer = dicaParaDescer(ids, channel.id);
+    if (subir !== null)
+      items.push({
+        id: "move-up",
+        label: "Mover para cima",
+        icon: <ArrowUp size={ICON} strokeWidth={2} />,
+        onSelect: () => void moverCanal(channel.communityId, channel.id, channel.categoryId, subir),
+      });
+    if (descer !== null)
+      items.push({
+        id: "move-down",
+        label: "Mover para baixo",
+        icon: <ArrowDown size={ICON} strokeWidth={2} />,
+        onSelect: () => void moverCanal(channel.communityId, channel.id, channel.categoryId, descer),
+      });
+    if (categories.length > 1)
+      items.push({
+        id: "move-category",
+        label: "Mover para outra categoria…",
+        icon: <FolderInput size={ICON} strokeWidth={2} />,
+        onSelect: () => openChannelDialog({ kind: "move-channel", channelId: channel.id }),
+      });
+
     items.push({
       id: "edit",
       label: "Editar canal",

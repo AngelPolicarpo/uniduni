@@ -1083,6 +1083,14 @@ Regras normativas:
   representação que o usuário não tem como perceber nem corrigir.
 - A ordem exibida é `rank DESC` (topo primeiro). `position` inteiro **não existe mais** em
   contrato nenhum.
+- **Emenda de 2026-12-11 — o "fim do escopo" em canais e categorias.** O item sem dica
+  utilizável cai entre `RANK_BOTTOM` e o menor `rank` vivo (`rankBetween`): o piso da escala.
+  Em cargos, exibidos em `rank DESC`, isso é o fundo da lista. Canais e categorias são
+  exibidos em `rank ASC` (§23.2), e ali o piso é a **primeira** posição — é o que o `fold`
+  faz e o que o teste de estrutura fixa. `frontend.md` §14 promete o canal novo, o canal
+  movido de categoria e a categoria nova **no fim**: quem cumpre isso é o cliente, mandando
+  como vizinho o último item do destino (`afterChannelId`, `afterCategoryId`). Nenhuma regra
+  do `fold` muda.
 
 **Restrições:** Fundador tem sempre o `rank` máximo e é imutável (`E_FOUNDER_IMMUTABLE`,
 `E_FOUNDER_TOP`). Cargo base não é deletável nem tem seu `rank` modificado (`E_BASE_ROLE_REQUIRED`) mas suas permissões

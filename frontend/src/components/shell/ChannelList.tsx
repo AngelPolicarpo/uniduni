@@ -1,6 +1,16 @@
+import { useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, FolderPlus, MoreHorizontal, Plus, Settings } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ChannelListItem } from "./ChannelListItem";
+import { useArrastarParaOrdenar } from "../ui/useArrastarParaOrdenar";
+import {
+  destinoNoPonto,
+  dicaParaMover,
+  type DestinoDoCanal,
+  type DicaDePosicao,
+} from "../../features/channels/ordemDosCanais";
+import { moverCanal } from "../../features/channels/moverCanal";
 import { useContextMenu } from "./useContextMenu";
 import { Menu } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
@@ -17,7 +27,16 @@ import { useUiStore } from "../../store/uiStore";
 import { dicaSemHost } from "../../live/recusas";
 import type { Category, Community } from "../../domain/types";
 
-
+/**
+ * §8 1.1 (emenda de 2026-12-11) — o arrasto de canais, visto de uma categoria: onde está o
+ * traço de destino, que linha está levantada e como uma linha começa a arrastar.
+ */
+interface ArrastoDaLista {
+  marca: DestinoDoCanal | null;
+  levantadaId: string | null;
+  movendoId: string | null;
+  iniciar: (evento: ReactPointerEvent<HTMLElement>, channelId: string) => void;
+}
 
 interface CategorySectionProps {
   category: Category;
@@ -30,6 +49,8 @@ interface CategorySectionProps {
   onToggle: () => void;
   onSelectChannel: (channelId: string) => void;
   onJoinVoice: (channelId: string) => void;
+  /** Só com `gerenciar canais`; sem isso as linhas não arrastam nem recebem a marca. */
+  arrasto: ArrastoDaLista | null;
 }
 
 function CategorySection({
@@ -42,8 +63,13 @@ function CategorySection({
   onToggle,
   onSelectChannel,
   onJoinVoice,
+  arrasto,
 }: CategorySectionProps) {
   const channels = useChannels(category.channelIds);
+  // O traço desta categoria. Sem linha à vista para colar nele — recolhida ou vazia —, quem
+  // marca o destino é o próprio cabeçalho.
+  const marca = arrasto?.marca?.categoryId === category.id ? arrasto.marca : null;
+  const marcaNoCabecalho = marca !== null && (marca.recolhida || collapsed || channels.length === 0);
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const menu = useContextMenu();
   // Só o cabeçalho abre o menu da categoria; os canais têm o deles.
@@ -51,7 +77,16 @@ function CategorySection({
 
   return (
     <section className="group/category mb-4 last:mb-0">
-      <div className="relative flex items-center gap-1 pr-1" {...gesto}>
+      <div
+        className={cn(
+          "relative flex items-center gap-1 rounded-md pr-1",
+          marcaNoCabecalho && "bg-accent-muted-bg ring-1 ring-accent-default",
+        )}
+        {...gesto}
+        data-alvo-categoria={arrasto ? category.id : undefined}
+        data-recolhida={arrasto ? String(collapsed) : undefined}
+        data-total={arrasto ? category.channelIds.length : undefined}
+      >
         <h3 className="min-w-0 flex-1">
         <button
           type="button"
@@ -193,7 +228,7 @@ function CategorySection({
 
       {!collapsed && (
         <ul className="mt-0.5 flex flex-col gap-0.5">
-          {channels.map((channel) => (
+          {channels.map((channel, indice) => (
             <ChannelListItem
               key={channel.id}
               channel={channel}
@@ -202,6 +237,25 @@ function CategorySection({
               hostOnline={hostOnline}
               onSelect={() => onSelectChannel(channel.id)}
               onJoinVoice={() => onJoinVoice(channel.id)}
+              arrasto={
+                arrasto
+                  ? {
+                      categoryId: category.id,
+                      indice,
+                      iniciar: (evento) => arrasto.iniciar(evento, channel.id),
+                      levantada: arrasto.levantadaId === channel.id,
+                      movendo: arrasto.movendoId === channel.id,
+                      marca:
+                        marca === null || marcaNoCabecalho
+                          ? null
+                          : marca.posicao === indice
+                            ? "antes"
+                            : marca.posicao === channels.length && indice === channels.length - 1
+                              ? "depois"
+                              : null,
+                    }
+                  : undefined
+              }
             />
           ))}
         </ul>
@@ -226,7 +280,8 @@ export interface ChannelListProps {
 /**
  * Lista de canais do shell (§8, 1.1) — 240px fixos, `surface-sidebar`.
  * Nome da comunidade no topo, categorias colapsáveis (estado lembrado por
- * comunidade) e os canais na ordem de criação (§14).
+ * comunidade) e os canais na ordem do log (§14), que quem gerencia canais muda
+ * arrastando (emenda de 2026-12-11).
  */
 export function ChannelList({
   community,
@@ -259,6 +314,49 @@ export function ChannelList({
     hostStatus === "incompatible" || hostStatus === "forked"
       ? `${community.name}: a estrutura de canais ${dicaSemHost(hostStatus)}`
       : `${community.name} está offline — a estrutura de canais ${dicaSemHost(hostStatus)}`;
+
+  // §8 1.1 (emenda de 2026-12-11) — arrastar canal. A op é síncrona (3.4): só com o host
+  // conectado, e uma de cada vez — enquanto a anterior não volta, não começa outra.
+  const lista = useRef<HTMLElement>(null);
+  const [movendo, setMovendo] = useState<{ channelId: string; destino: DestinoDoCanal } | null>(null);
+
+  function dicaDo(channelId: string, destino: DestinoDoCanal): DicaDePosicao | null {
+    const alvo = categories.find((c) => c.id === destino.categoryId);
+    for (const c of categories) {
+      const indice = c.channelIds.indexOf(channelId);
+      if (indice >= 0 && alvo !== undefined) {
+        return dicaParaMover({ categoryId: c.id, indice }, alvo.channelIds, destino, channelId);
+      }
+    }
+    return null;
+  }
+
+  const { arrasto, iniciar } = useArrastarParaOrdenar<DestinoDoCanal>({
+    ativo: canManage && hostOnline && movendo === null,
+    rolagem: lista,
+    // Destino que não muda nada (as frestas coladas no próprio canal) não ganha traço.
+    destinoEm: (_x, y, channelId) => {
+      const destino = lista.current ? destinoNoPonto(lista.current, y) : null;
+      return destino !== null && dicaDo(channelId, destino) !== null ? destino : null;
+    },
+    aoSoltar: (channelId, destino) => {
+      const dica = dicaDo(channelId, destino);
+      if (dica === null) return;
+      setMovendo({ channelId, destino });
+      void moverCanal(community.id, channelId, destino.categoryId, dica).finally(() =>
+        setMovendo(null),
+      );
+    },
+  });
+
+  const arrastoDaLista: ArrastoDaLista | null = canManage
+    ? {
+        marca: arrasto?.destino ?? movendo?.destino ?? null,
+        levantadaId: arrasto?.id ?? movendo?.channelId ?? null,
+        movendoId: movendo?.channelId ?? null,
+        iniciar,
+      }
+    : null;
 
   return (
     <div
@@ -336,6 +434,7 @@ export function ChannelList({
       </header>
 
       <nav
+        ref={lista}
         aria-label="Canais"
         className="group/list flex-1 overflow-y-auto px-2 py-3"
       >
@@ -353,6 +452,7 @@ export function ChannelList({
             }
             onSelectChannel={onSelectChannel}
             onJoinVoice={onJoinVoice}
+            arrasto={arrastoDaLista}
           />
         ))}
 

@@ -10,6 +10,8 @@ import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
 import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
 import {
+  selectCategories,
+  selectCategory,
   useCategories,
   useCategory,
   useChannel,
@@ -24,6 +26,7 @@ import { useUiStore } from "../../store/uiStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useVoiceChannelParticipantIds, useVoiceStore } from "../../store/voiceStore";
 import { ChannelForm } from "./ChannelForm";
+import { dicaParaOFim } from "./ordemDosCanais";
 import {
   NAME_MAX,
   NEW_CATEGORY,
@@ -144,13 +147,20 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
       // São DUAS ops no log, não uma: se o canal for recusado, a categoria já
       // existe e aparece na tela — §15.4 não tem op de compensação, e inventar
       // um "desfazer" aqui seria escrever regra de domínio fora do fold.
+      // §14 (emenda de 2026-12-11) — o canal e a categoria novos entram **no fim**. Sem
+      // dica o núcleo os põe no topo (`backend-v2.md` §6.4.1), então a dica é o último.
+      const estado = useCommunityStore.getState();
       let targetCategoryId = value.categoryId;
+      let dica = dicaParaOFim(selectCategory(estado, targetCategoryId)?.channelIds ?? []);
       if (targetCategoryId === NEW_CATEGORY) {
+        const ultima = selectCategories(estado, community.id).at(-1);
         const criada = await api.categoryCreate({
           communityId: community.id,
           name: value.newCategoryName.trim(),
+          ...(ultima !== undefined ? { afterCategoryId: ultima.id } : {}),
         });
         targetCategoryId = criada.categoryId;
+        dica = {};
       }
 
       const topico = value.topic.trim();
@@ -160,6 +170,7 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
         // §7.2: `text = 0 · voice = 1`, constante de protocolo.
         type: value.type === "voice" ? 1 : 0,
         name: channelName(value.type, value.name),
+        ...dica,
         ...(topico !== "" ? { topic: topico } : {}),
         ...(value.readOnly
           ? {
@@ -389,10 +400,13 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
         });
       }
       if (mudouCategoria) {
+        // §14 — canal movido de categoria entra no fim da de destino.
+        const destino = selectCategory(useCommunityStore.getState(), value.categoryId);
         await api.channelMove({
           communityId: community.id,
           channelId: channel.id,
           categoryId: value.categoryId,
+          ...dicaParaOFim(destino?.channelIds ?? [], channel.id),
         });
       }
       await sincronizarComunidade(community.id);
@@ -596,7 +610,13 @@ function CategoryNameModal({
       if (category) {
         await api.categoryRename({ communityId: community.id, categoryId: category.id, name: limpo });
       } else {
-        await api.categoryCreate({ communityId: community.id, name: limpo });
+        // §14 (emenda de 2026-12-11) — categoria nova no fim da lista: a última é a dica.
+        const ultima = selectCategories(useCommunityStore.getState(), community.id).at(-1);
+        await api.categoryCreate({
+          communityId: community.id,
+          name: limpo,
+          ...(ultima !== undefined ? { afterCategoryId: ultima.id } : {}),
+        });
       }
       await sincronizarComunidade(community.id);
       close();
@@ -761,10 +781,80 @@ function DeleteCategoryDialog({
   );
 }
 
+/* ─── Mover para outra categoria ──────────────────────────────────── */
+
+/**
+ * §10 3.4 (emenda de 2026-12-11) — o caminho sem arrasto para levar um canal a outra
+ * categoria. Ele cai no fim dela (§14), e só troca de lugar na tela quando volta do log.
+ */
+function MoveChannelModal({ community, channel }: { community: Community; channel: Channel }) {
+  const close = useUiStore((state) => state.closeChannelDialog);
+  const categories = useCategories(community.id);
+  const hostStatus = useHostStatus(community);
+  const outras = categories.filter((item) => item.id !== channel.categoryId);
+  const [destino, setDestino] = useState(outras[0]?.id ?? "");
+  const [movendo, setMovendo] = useState(false);
+  const [recusa, setRecusa] = useState<string | null>(null);
+  const semHost = hostStatus !== "online";
+  const nome = channel.type === "text" ? `#${channel.name}` : channel.name;
+
+  async function mover(event: FormEvent) {
+    event.preventDefault();
+    const alvo = categories.find((item) => item.id === destino);
+    if (movendo || alvo === undefined) return;
+    setMovendo(true);
+    setRecusa(null);
+    try {
+      await api.channelMove({
+        communityId: community.id,
+        channelId: channel.id,
+        categoryId: alvo.id,
+        ...dicaParaOFim(alvo.channelIds, channel.id),
+      });
+      await sincronizarComunidade(community.id);
+      close();
+    } catch (e) {
+      setRecusa(motivoDaRecusa(codigoDoErro(e)));
+    } finally {
+      setMovendo(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={close} title={`Mover ${nome}`} size="sm">
+      <form onSubmit={(event) => void mover(event)} className="flex flex-col gap-6">
+        <Select
+          label="Para a categoria"
+          value={destino}
+          onChange={setDestino}
+          options={outras.map((item) => ({ value: item.id, label: item.name }))}
+        />
+        <p className="text-meta text-text-tertiary">O canal entra no fim da categoria.</p>
+
+        <Recusa texto={recusa} />
+
+        <div className="flex justify-end gap-3">
+          <Button variant="secondary" onClick={close}>
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            loading={movendo}
+            disabled={semHost || destino === ""}
+            title={semHost ? dicaSemHost(hostStatus) : undefined}
+          >
+            Mover
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /* ─── Router ──────────────────────────────────────────────────────── */
 
 /**
- * §10, 3.4 — os seis diálogos de gestão de canal e categoria. Ficam num
+ * §10, 3.4 — os sete diálogos de gestão de canal e categoria. Ficam num
  * componente só porque compartilham o mesmo slot de estado (`channelDialog`)
  * e nunca aparecem dois ao mesmo tempo.
  */
@@ -792,6 +882,8 @@ export function ChannelDialogs({ community }: { community: Community }) {
       return channel ? (
         <DeleteChannelDialog community={community} channel={channel} />
       ) : null;
+    case "move-channel":
+      return channel ? <MoveChannelModal community={community} channel={channel} /> : null;
     case "create-category":
       return <CategoryNameModal community={community} />;
     case "rename-category":

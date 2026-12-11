@@ -528,6 +528,8 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 
 **Ações:** trocar comunidade, trocar canal, colapsar/expandir categoria, abrir busca, abrir configurações, abrir painel de membros, entrar/sair de voz, e — com `gerenciar canais` — criar/editar/excluir canal e categoria (3.4).
 **Interações:** hover no ícone de comunidade mostra tooltip com o nome; clique em canal de voz entra direto sem confirmação (sair pode ter aviso — ver flow C11); botão direito num canal ou no header de uma categoria abre o menu de contexto de 3.4 (só com permissão). Reordenar canal/categoria por drag-and-drop fica **fora do v1** (não mencionado no CLAUDE.md — ordem é fixa por ordem de criação).
+
+**Emenda de 2026-12-11 — arrastar canais.** Quem tem `gerenciar canais` arrasta o canal na lista, com o host conectado (a op é síncrona, 3.4). O arrasto começa quando o mouse anda 4px com o botão pressionado sobre a linha — o clique continua abrindo o canal. A linha levanta (§17) e um traço de 2px em `accent` marca onde ela vai cair, na mesma categoria ou em outra; soltar sobre o cabeçalho de uma categoria aberta põe o canal no topo dela, e sobre uma recolhida, no fim. Perto das bordas a lista rola sozinha; `Esc` cancela. Soltar manda **um** `channel.move` (`backend-v2.md` §15.4), e nada troca de lugar antes de o núcleo aceitar (confirma-depois-desenha, A25/U-02): até a resposta o traço fica onde foi solto e a linha é anunciada "movendo"; a recusa vira toast de erro com o motivo. No toque o long-press continua sendo o menu, porque arrastar com o dedo é rolar a lista. O caminho sem arrasto (§19.4) está no menu do canal (3.4). Categorias continuam na ordem de criação (Apêndice A).
 **Estados:** comunidade com host offline → ícone com opacidade 60% + dot `conn-offline` sobreposto; comunidade/canal ativo vs. inativo; canal não-lido (negrito + dot) vs. lido; categoria colapsada/expandida (lembrado por comunidade, client-side).
 **Não-lidas no rail** (sem isso, não-lida e menção só existem dentro da comunidade que já está aberta — e a premissa 7 põe as duas no v1): ícone de comunidade com qualquer canal não-lido ganha um **traço branco curto** à esquerda, mais curto que a barra `accent-default` de 4px do estado ativo (mesma gramática do gênero: comprimento = ativo > não-lido > nada); comunidade com **menção pendente** ganha badge numérico `feedback-danger` no canto inferior direito do ícone, truncando em "99+" (§6). Canal silenciado (1.1.1) não conta pro traço de não-lida, mas **menção direta continua contando** — silenciar reduz ruído, não esconde alguém te chamando pelo nome. Comunidade inteira silenciada em 3.1 (Notificações → "Nada") não mostra nem traço nem badge.
 **Feedback visual:** troca de canal tem fade rápido (`duration-fast`) pra evitar flash vazio.
@@ -1039,7 +1041,7 @@ embutido sem erro visível.
 **Gatilhos (todos na lista de canais, 1.1 — nenhum aparece sem `gerenciar canais`):**
 - **"+" no cabeçalho da lista**, ao lado da engrenagem que abre 3.1b → modal "Criar canal" sem categoria pré-selecionada.
 - **"+" no header da categoria**, revelado no hover (Desktop/Tablet) ou sempre visível (Mobile, onde não há hover) → modal "Criar canal" com aquela categoria já escolhida.
-- **Menu de contexto do item de canal** — botão direito, "⋯" no hover, ou long-press em Mobile → "Editar canal", divisor, "Excluir canal" (destrutiva por último, §15).
+- **Menu de contexto do item de canal** — botão direito, "⋯" no hover, ou long-press em Mobile → "Editar canal", divisor, "Excluir canal" (destrutiva por último, §15). **Emenda de 2026-12-11:** antes de "Editar canal" vêm "Mover para cima" e "Mover para baixo", cada um só quando há para onde dentro da categoria, e "Mover para outra categoria…", só quando há outra: abre um modal com a lista das categorias e põe o canal no fim da escolhida. É o caminho de teclado e de toque para o arrasto de §8 1.1.
 - **Menu de contexto do header da categoria** → "Criar canal aqui", "Renomear categoria", divisor, "Excluir categoria" — pelo botão direito ou pelo "⋯" do cabeçalho (emenda de 2026-12-10: antes só o botão direito chegava aqui).
 - **"+ Nova categoria"** no fim da lista, em `text-tertiary`, revelado no hover da lista.
 
@@ -1053,7 +1055,7 @@ embutido sem erro visível.
   - **Modo de fala** — select "Fala livre" / "Fila (karaokê)" / "Apenas administradores" (`backend-v2.md` §6.6, R-29); na fila, a duração do turno (30–3600 s).
   - **Limite de participantes** (B38) — campo numérico **vazio por padrão**, e vazio é "sem limite". Não há valor sugerido nem placeholder com número: a capacidade da malha não foi medida (`backend-v2.md` §17.6), e um número ali leria como recomendação. Aceita inteiros a partir de 1; fora disso, "Use um número inteiro a partir de 1, ou deixe vazio para não ter limite." A dica do campo diz as duas regras que a pessoa precisa saber antes de mexer: "Baixar o limite não tira ninguém da chamada, e quem gerencia canais entra mesmo com a sala cheia." Na edição, apagar o número tira o limite.
 
-**Estrutura — modal "Editar canal":** os mesmos campos exceto Tipo, com **salvamento automático** (debounce ~800ms + toast "Alterações salvas", §13 — mesmo padrão de 3.1b e 3.2) e uma zona de perigo no fim com "Excluir canal", igual à de 3.1b. Trocar a categoria aqui é como um canal se move entre categorias, já que não há arrasto (Apêndice A).
+**Estrutura — modal "Editar canal":** os mesmos campos exceto Tipo, com **salvamento automático** (debounce ~800ms + toast "Alterações salvas", §13 — mesmo padrão de 3.1b e 3.2) e uma zona de perigo no fim com "Excluir canal", igual à de 3.1b. Trocar a categoria aqui é como um canal se move entre categorias, já que não há arrasto (Apêndice A). **Emenda de 2026-12-11:** agora há arrasto (§8 1.1) e "Mover para outra categoria…" no menu do canal; trocar a categoria aqui continua valendo e põe o canal no fim da categoria de destino.
 
 **Estrutura — "Renomear categoria":** modal mínimo de um campo (1-32 caracteres) com botão explícito. Categoria não tem nada além do nome no modelo (§2).
 
@@ -1402,7 +1404,7 @@ Validação inline, em tempo real onde é barato (contadores de caractere) e no 
 - **Lista de membros (1.3):** sem paginação — agrupada por cargo, grupo "Offline" colapsado por padrão. Acima de ~200 membros num grupo expandido, a lista deve ser virtualizada (renderizar só linhas visíveis) — detalhe de implementação, não visível ao usuário.
 - **Log de auditoria (3.3):** paginação por botão "Carregar mais" (lotes de 25), mais recente primeiro — nunca paginação numerada, é um feed, não uma tabela de referência. **"Carregar mais" busca o lote seguinte na fonte** (`nextCursor` de `query.auditLog`, §15.6 de `backend-v2.md`), não revela mais linhas de um array já carregado: o botão some quando a consulta responde sem `nextCursor`, e não antes (emenda de 2026-09-06). Os filtros de tipo/responsável continuam sendo aplicados sobre o que já veio; um filtro que não acha nada na página carregada não é "nada encontrado" enquanto houver mais páginas, e a tela diz isso.
 - **Lista de banidos / timeouts (3.3):** mesma regra do log de auditoria.
-- **Ordenação:** rail de comunidades = ordem de entrada/criação (não alfabética, não reordenável no v1). Canais dentro de categoria = ordem de criação — canal novo (3.4) entra **no fim** da sua categoria, e canal movido para outra categoria entra no fim da categoria de destino. Categorias = ordem de criação, categoria nova no fim da lista. Membros = agrupado por cargo/hierarquia, depois alfabético dentro do grupo.
+- **Ordenação:** rail de comunidades = ordem de entrada/criação (não alfabética, não reordenável no v1). Canais dentro de categoria = ordem de criação — canal novo (3.4) entra **no fim** da sua categoria, e canal movido para outra categoria entra no fim da categoria de destino. Categorias = ordem de criação, categoria nova no fim da lista. Membros = agrupado por cargo/hierarquia, depois alfabético dentro do grupo. **Emenda de 2026-12-11:** o "no fim" é o cliente que garante — sem dica de posição o núcleo põe o item **no topo** (`backend-v2.md` §6.4.1, emenda de 2026-12-11), e até aqui a interface nunca mandava dica, então canal e categoria novos nasciam em primeiro. Criar canal, trocar a categoria no "Editar canal" e criar categoria mandam como vizinho o último item do destino. Canais deixam de ter ordem fixa: arrastar escolhe a posição (§8 1.1).
 - **Filtros:** busca (autor/canal/data/tipo, chips combináveis) e log de auditoria (tipo de ação/responsável/data) são os dois únicos pontos de filtro desta spec — ambos client-side sobre o dataset já carregado (o mock não simula filtro server-side).
 
 ## 15. Modais, menus de contexto e feedback
@@ -1448,6 +1450,7 @@ Painéis (membros, busca, thread, configurações) e modais abrem **por cima** d
 | Toast | Entra com slide-up + fade, sai com fade puro |
 | Badge de não-lido | Aparece com pop (scale 0→1) ao incrementar |
 | Arrastar pra reordenar cargo | Item levanta levemente (sombra), os demais deslizam pra abrir espaço |
+| Arrastar canal (emenda de 2026-12-11) | A linha levanta (sombra) e um traço de 2px em `accent` marca o destino; os demais não deslizam, porque nada troca de lugar antes de o núcleo aceitar (U-02) |
 | Hover no header da categoria | "+" de criar canal (3.4) aparece com fade, `duration-fast`, sem deslocar o nome da categoria |
 | Canal criado | Entra na lista com o mesmo pop de badge (scale 0.96→1) e já nasce selecionado — o destaque é a seleção, sem highlight extra por cima |
 | Canal excluído | Item sai com fade + colapso de altura, `duration-fast`, pra lista não "pular" |
@@ -1492,7 +1495,7 @@ Painéis (membros, busca, thread, configurações) e modais abrem **por cima** d
 
 Consolidação de todo corte de escopo feito durante a especificação (além dos listados em §0), pra quem for implementar não reintroduzir por engano:
 
-- Sem drag-and-drop de canais/categorias — ordem fixa por criação (§8, 1.1).
+- Sem drag-and-drop de canais/categorias — ordem fixa por criação (§8, 1.1). **Emenda de 2026-12-11:** canais passam a ser arrastáveis (§8 1.1); categorias seguem na ordem de criação.
 - Sem tema claro — dark-only (confirmado com o usuário, §0).
 - Sem transferência de host entre dispositivos (§0, edge case em §18).
 - Sem aprovação manual de entrada em convite — só convite válido/revogado/banido (§18).
