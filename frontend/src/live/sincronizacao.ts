@@ -543,22 +543,73 @@ async function resolverRaizesDeThreads(communityId: string, threadIds: readonly 
   atual.aplicarRemoto({ remoteThreads: { ...atual.remoteThreads, ...novas } });
 }
 
-/** `query.messages` → histórico do canal. */
-export async function sincronizarMensagens(communityId: string, channelId: string): Promise<void> {
+/**
+ * §6.15 — "`lastReadSeq` avança com o canal aberto e rolado até o fim, ou por
+ * `channel.markRead`". Quem sabe que o canal está aberto e no fim é a tela, e ela não
+ * chamava o comando nunca: "Marcar como lido" zerava só o contador desenhado, e a próxima
+ * releitura trazia as não-lidas de volta. A resposta do núcleo chega por `unread.changed`.
+ */
+export function marcarCanalLido(communityId: string, channelId: string): void {
+  useCommunityStore.getState().markChannelRead(channelId);
+  void api.channelMarkRead({ communityId, channelId }).catch(() => {});
+}
+
+/** Tamanho da página de `query.messages` (§23.3). */
+const PAGINA_DO_CANAL = 50;
+
+/**
+ * `query.messages` → histórico do canal: a página MAIS NOVA, relida a cada evento.
+ *
+ * As páginas anteriores que a pessoa já carregou rolando para cima (§9 2.1, "infinite
+ * scroll") ficam: a releitura troca só o trecho que a página nova cobre. `soAPaginaNova`
+ * as descarta — o ban oculta mensagens antigas sem `message.updated` (§18.2), e o trecho
+ * velho guardado as mostraria.
+ */
+export async function sincronizarMensagens(
+  communityId: string,
+  channelId: string,
+  opcoes: { soAPaginaNova?: boolean } = {},
+): Promise<void> {
   await comExclusao(`msg:${channelId}`, async () => {
     let pagina = await api
-      .messages({ communityId, channelId, limit: 50, direction: "before" })
+      .messages({ communityId, channelId, limit: PAGINA_DO_CANAL, direction: "before" })
       .catch(() => null);
     if (pagina === null) {
       await new Promise((r) => setTimeout(r, 600));
       pagina = await api
-        .messages({ communityId, channelId, limit: 50, direction: "before" })
+        .messages({ communityId, channelId, limit: PAGINA_DO_CANAL, direction: "before" })
         .catch(() => null);
     }
-    if (pagina === null) return;
+    if (pagina === null) {
+      // §9 2.1 — sem página nenhuma, a lista diz que falhou e oferece de novo. Com uma
+      // página na tela, a releitura que falhou não apaga o que já se lê.
+      const s = useMessageStore.getState();
+      if (s.remoteMessages[channelId] === undefined) s.marcarPagina(channelId, { estado: "erro" });
+      return;
+    }
     const eu = useCommunityStore.getState().remote.euId;
     const store = useMessageStore.getState();
-    const mensagens: Message[] = pagina.messages.map((m) => adaptarMensagem(m, eu));
+    const nova: Message[] = pagina.messages.map((m) => adaptarMensagem(m, eu));
+    const menorSeq = nova.reduce((min, m) => Math.min(min, m.seq ?? Infinity), Infinity);
+    const anteriores =
+      opcoes.soAPaginaNova === true || nova.length === 0
+        ? []
+        : (store.remoteMessages[channelId] ?? []).filter((m) => m.seq !== undefined && m.seq < menorSeq);
+    const mensagens = [...anteriores, ...nova];
+    // O cursor é o do trecho mais antigo na tela: com páginas anteriores carregadas, ele é o
+    // delas, não o desta.
+    const atual = store.paginaPorCanal[channelId];
+    const inicio = Number.isFinite(menorSeq) ? { inicioDaPaginaNova: menorSeq } : {};
+    if (anteriores.length === 0 || atual?.estado !== "ok") {
+      store.marcarPagina(channelId, {
+        estado: "ok",
+        temMais: pagina.hasMore,
+        ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
+        ...inicio,
+      });
+    } else {
+      store.marcarPagina(channelId, { ...atual, ...inicio });
+    }
     // Threads de OUTRAS instalações que a página revelou (§61.4): sem isto o chip
     // "N respostas" não renderiza e o painel não abre para quem não criou a thread.
     const conhecidas = new Set([...Object.keys(store.remoteThreads), ...Object.keys(store.createdThreads)]);
@@ -575,6 +626,76 @@ export async function sincronizarMensagens(communityId: string, channelId: strin
     // §9 2.2 — os badges de thread vivem nos MESMOS gatilhos da página: carregar o
     // canal, resposta que chega (`messages.appended`) e resync passam por aqui.
     await sincronizarThreadsNaoLidas(communityId, channelId);
+  });
+}
+
+/**
+ * §9 2.1 — "rolar histórico pra cima (infinite scroll)": a página anterior ao trecho mais
+ * antigo na tela. Chave própria de exclusão: a releitura da página nova não a engole, e as
+ * duas mesclam sobre o estado que encontram ao chegar.
+ */
+export async function carregarMensagensAnteriores(communityId: string, channelId: string): Promise<void> {
+  const inicio = useMessageStore.getState().paginaPorCanal[channelId];
+  if (inicio?.estado !== "ok" || !inicio.temMais || inicio.anteriores === "carregando") return;
+  await comExclusao(`ant:${channelId}`, async () => {
+    const antes = useMessageStore.getState().paginaPorCanal[channelId];
+    if (antes?.estado !== "ok" || !antes.temMais) return;
+    useMessageStore.getState().marcarPagina(channelId, { ...antes, anteriores: "carregando" });
+    const pagina = await api
+      .messages({
+        communityId,
+        channelId,
+        limit: PAGINA_DO_CANAL,
+        direction: "before",
+        ...(antes.cursorAnterior !== undefined ? { cursor: antes.cursorAnterior } : {}),
+      })
+      .catch(() => null);
+    const store = useMessageStore.getState();
+    const agora = store.paginaPorCanal[channelId];
+    if (agora?.estado !== "ok") return;
+    if (pagina === null) {
+      store.marcarPagina(channelId, { ...agora, anteriores: "falhou" });
+      return;
+    }
+    const eu = useCommunityStore.getState().remote.euId;
+    const atuais = store.remoteMessages[channelId] ?? [];
+    const presentes = new Set(atuais.map((m) => m.id));
+    const antigas = pagina.messages.map((m) => adaptarMensagem(m, eu)).filter((m) => !presentes.has(m.id));
+    store.aplicarRemoto({ remoteMessages: { ...store.remoteMessages, [channelId]: [...antigas, ...atuais] } });
+    store.marcarPagina(channelId, {
+      estado: "ok",
+      temMais: pagina.hasMore,
+      ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
+      ...(agora.inicioDaPaginaNova !== undefined ? { inicioDaPaginaNova: agora.inicioDaPaginaNova } : {}),
+    });
+    const conhecidas = new Set([...Object.keys(store.remoteThreads), ...Object.keys(store.createdThreads)]);
+    const novas = threadsDaPagina(pagina.messages, conhecidas);
+    if (novas.length > 0) void resolverRaizesDeThreads(communityId, novas);
+  });
+}
+
+/**
+ * `message.updated` de uma mensagem do trecho antigo: a releitura da página nova não a
+ * alcança, então ela é relida sozinha (`query.message`) e trocada no lugar.
+ */
+async function relerMensagemAntiga(communityId: string, channelId: string, messageId: string): Promise<void> {
+  const s = useMessageStore.getState();
+  const pagina = s.paginaPorCanal[channelId];
+  const naTela = s.remoteMessages[channelId]?.find((m) => m.id === messageId);
+  if (naTela?.seq === undefined || pagina?.estado !== "ok" || pagina.inicioDaPaginaNova === undefined) return;
+  if (naTela.seq >= pagina.inicioDaPaginaNova) return;
+  const dto = await api.message({ communityId, messageId }).catch(() => null);
+  if (dto === null) return;
+  const eu = useCommunityStore.getState().remote.euId;
+  const nova = adaptarMensagem(dto, eu);
+  const store = useMessageStore.getState();
+  const lista = store.remoteMessages[channelId];
+  if (lista === undefined) return;
+  store.aplicarRemoto({
+    remoteMessages: {
+      ...store.remoteMessages,
+      [channelId]: lista.map((m) => (m.id === messageId ? nova : m)),
+    },
   });
 }
 
@@ -603,7 +724,7 @@ function lerThread(communityId: string, threadId: string): void {
 export function relerMensagensDaComunidade(communityId: string): void {
   const comunidades = useCommunityStore.getState();
   const canal = comunidades.activeChannelByCommunity[communityId];
-  if (canal !== undefined) void sincronizarMensagens(communityId, canal);
+  if (canal !== undefined) void sincronizarMensagens(communityId, canal, { soAPaginaNova: true });
   for (const [threadId, leitura] of Object.entries(useMessageStore.getState().threadLeituras)) {
     const channelId = leitura.root?.channelId;
     if (channelId === undefined) continue;
@@ -707,6 +828,7 @@ function configurarEscritaDeMensagem(): void {
       }
     },
     reenviar: (opId) => api.messageRetry(opId).then(() => undefined),
+    cancelar: (opId) => api.messageCancelQueued(opId).then(() => undefined),
     async editar(entrada) {
       const r = await api.messageEdit({
         communityId: comunidadeDoCanal(entrada.channelId),
@@ -934,9 +1056,13 @@ export function assinarSincronizacao(): void {
     }
   });
   cliente.subscribe("message.updated", (d) => {
-    const ev = d as { communityId?: string; channelId?: string };
+    const ev = d as { communityId?: string; channelId?: string; messageId?: string };
     if (ev.communityId !== undefined && ev.channelId !== undefined) {
-      void sincronizarMensagens(ev.communityId, ev.channelId);
+      const { communityId, channelId, messageId } = ev;
+      void sincronizarMensagens(communityId, channelId).then(() => {
+        // Fora da página nova (o trecho que se carregou rolando), a mensagem é relida só.
+        if (messageId !== undefined) void relerMensagemAntiga(communityId, channelId, messageId);
+      });
     }
   });
 
@@ -959,7 +1085,9 @@ export function assinarSincronizacao(): void {
   });
   cliente.subscribe("message.dropped", (d) => {
     const ev = d as { opId: string; clientRef?: string; reason: string };
-    useMessageStore.getState().marcarFalha(refDo(ev), `descartada (${ev.reason})`);
+    // Descartada a pedido de quem escreveu: a bolha sai da tela, não vira falha.
+    if (ev.reason === "cancelled") useMessageStore.getState().tirarBolha(refDo(ev));
+    else useMessageStore.getState().marcarFalha(refDo(ev), `descartada (${ev.reason})`);
   });
   cliente.subscribe("outbox.changed", (d) => {
     const communityId = (d as { communityId?: string }).communityId;

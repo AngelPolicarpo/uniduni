@@ -1,9 +1,16 @@
 import { useState } from "react";
-import { Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 
 import { Avatar } from "../../components/ui/Avatar";
+import { Button } from "../../components/ui/Button";
+import { Menu } from "../../components/ui/Menu";
+import type { MenuItem, PontoDeMenu } from "../../components/ui/Menu";
+import { Modal } from "../../components/ui/Modal";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { cn } from "../../lib/cn";
+import { copiarTexto } from "../../lib/copiar";
+import { useToastStore } from "../../store/toastStore";
 import { formatClock } from "../../lib/format";
 import { EmojiPicker } from "../channel/EmojiPicker";
 import { apagarMensagem, editarMensagem, reagir } from "../../live/dm";
@@ -33,7 +40,11 @@ export interface DmMessageRowProps {
    */
   nomeDe?: (autor: DmMessageDto["author"]) => string;
   onResponder?: (mensagem: DmMessageDto) => void;
+  /** O avatar e o nome do PAR abrem o cartão da pessoa (emenda de 2026-12-10 a U-33). */
+  onAbrirAutor?: (ancora: DOMRect) => void;
 }
+
+const ICONE = 16;
 
 export function DmMessageRow({
   mensagem,
@@ -42,30 +53,101 @@ export function DmMessageRow({
   propria = false,
   nomeDe = (autor) => autor.displayName,
   onResponder,
+  onAbrirAutor,
 }: DmMessageRowProps) {
   const [editando, setEditando] = useState(false);
   const [textoEdicao, setTextoEdicao] = useState(mensagem.content ?? "");
   const [pickerAberto, setPickerAberto] = useState(false);
+  // §9 2.1 — a mesma anatomia do canal: menu no botão direito e no long-press, e apagar
+  // passa por confirmação (o tombstone não se desfaz, A26).
+  const [menu, setMenu] = useState<PontoDeMenu | null>(null);
+  const [confirmandoApagar, setConfirmandoApagar] = useState(false);
+  const showToast = useToastStore((st) => st.showToast);
+  const apagada = mensagem.deleted || mensagem.content === null;
+  const gesto = useGestoDeContexto((ponto) => setMenu(ponto), !apagada && !editando);
+
+  function comecarEdicao() {
+    setTextoEdicao(mensagem.content ?? "");
+    setEditando(true);
+  }
+
+  const itens: MenuItem[] = [];
+  if (onResponder)
+    itens.push({
+      id: "reply",
+      label: "Responder",
+      icon: <Reply size={ICONE} strokeWidth={2} />,
+      onSelect: () => onResponder(mensagem),
+    });
+  itens.push({
+    id: "react",
+    label: "Adicionar reação",
+    icon: <SmilePlus size={ICONE} strokeWidth={2} />,
+    onSelect: () => setPickerAberto(true),
+  });
+  const texto = (mensagem.content ?? "").trim();
+  if (texto !== "")
+    itens.push({
+      id: "copy-text",
+      label: "Copiar texto",
+      icon: <Copy size={ICONE} strokeWidth={2} />,
+      onSelect: () =>
+        void copiarTexto(texto).then((ok) =>
+          showToast(ok ? "Texto copiado" : "Não foi possível copiar o texto", ok ? "success" : "error"),
+        ),
+    });
+  if (propria) {
+    itens.push({
+      id: "edit",
+      label: "Editar mensagem",
+      icon: <Pencil size={ICONE} strokeWidth={2} />,
+      onSelect: comecarEdicao,
+    });
+    itens.push({
+      id: "delete",
+      label: "Apagar mensagem",
+      icon: <Trash2 size={ICONE} strokeWidth={2} />,
+      danger: true,
+      onSelect: () => setConfirmandoApagar(true),
+    });
+  }
+  const barraPresa = pickerAberto || menu !== null;
 
   const entrega = rotuloDeEntrega(mensagem, agora);
   const marcas = marcasDaMensagem(mensagem);
 
   return (
     <article
+      {...gesto}
       className={cn(
         "group relative flex gap-2 px-4 hover:bg-surface-elevated/30",
         agrupada ? "py-0.5" : "pt-3 pb-0.5",
       )}
     >
       <div className="w-8 shrink-0">
-        {!agrupada && (
-          <Avatar
-            name={nomeDe(mensagem.author)}
-            color={corDoPar(mensagem.author.avatarColor)}
-            {...aparenciaDoPar(mensagem.author)}
-            size="md"
-          />
-        )}
+        {!agrupada &&
+          (onAbrirAutor ? (
+            <button
+              type="button"
+              onClick={(e) => onAbrirAutor(e.currentTarget.getBoundingClientRect())}
+              className="rounded-full"
+              aria-label={`Sobre ${nomeDe(mensagem.author)}`}
+            >
+              <Avatar
+                name={nomeDe(mensagem.author)}
+                color={corDoPar(mensagem.author.avatarColor)}
+                {...aparenciaDoPar(mensagem.author)}
+                size="md"
+              />
+            </button>
+          ) : (
+            <Avatar
+              name={nomeDe(mensagem.author)}
+              color={corDoPar(mensagem.author.avatarColor)}
+              {...aparenciaDoPar(mensagem.author)}
+              size="md"
+            />
+          ))}
       </div>
 
       <div className="min-w-0 flex-1">
@@ -84,9 +166,19 @@ export function DmMessageRow({
 
         {!agrupada && (
           <p className="flex items-baseline gap-1.5">
-            <span className="text-body-emphasis text-text-primary">
-              {nomeDe(mensagem.author)}
-            </span>
+            {onAbrirAutor ? (
+              <button
+                type="button"
+                onClick={(e) => onAbrirAutor(e.currentTarget.getBoundingClientRect())}
+                className="text-body-emphasis text-text-primary hover:underline"
+              >
+                {nomeDe(mensagem.author)}
+              </button>
+            ) : (
+              <span className="text-body-emphasis text-text-primary">
+                {nomeDe(mensagem.author)}
+              </span>
+            )}
             <span className="text-caption text-text-tertiary">{mensagem.author.handle}</span>
             <span className="text-caption text-text-tertiary tabular-nums">
               {formatClock(new Date(mensagem.ts))}
@@ -137,7 +229,7 @@ export function DmMessageRow({
               </button>
             </div>
           </div>
-        ) : mensagem.deleted || mensagem.content === null ? (
+        ) : apagada ? (
           // A26 — o tombstone apaga o conteúdo da projeção, não os bytes. "Apagada" é a
           // verdade da interface, e a spec é explícita em não prometer mais que isso.
           <p className="text-body text-text-tertiary italic">Mensagem apagada</p>
@@ -159,7 +251,8 @@ export function DmMessageRow({
 
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 empty:hidden">
           {mensagem.editedAt !== undefined && (
-            <span className="text-caption text-text-tertiary">(editada)</span>
+            // §6 — o mesmo rótulo do canal.
+            <span className="text-caption text-text-tertiary">(editado)</span>
           )}
 
           {/* L-27 — marcado, nunca corrigido e nunca escondido. */}
@@ -193,9 +286,18 @@ export function DmMessageRow({
         </p>
       </div>
 
-      {/* Barra de ações no hover (§9 2.1 e U-33: responder, editar, apagar, reagir) */}
+      {/* Barra de ações no hover e no foco (§9 2.1, §19.4 e U-33: responder, editar, apagar,
+          reagir). Era `hidden` fora do hover: pelo teclado, nenhuma ação existia. */}
       {!editando && !mensagem.deleted && (
-        <div className="absolute right-4 top-2 hidden items-center gap-0.5 rounded-md border border-border-subtle bg-surface-elevated px-1 py-0.5 shadow-sm group-hover:flex">
+        <div
+          className={cn(
+            "absolute top-2 right-4 flex items-center gap-0.5 rounded-md border border-border-subtle bg-surface-elevated px-1 py-0.5 shadow-sm",
+            "transition-opacity duration-(--duration-fast) ease-out",
+            barraPresa
+              ? "opacity-100"
+              : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+          )}
+        >
           {onResponder && (
             <button
               type="button"
@@ -232,10 +334,7 @@ export function DmMessageRow({
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setTextoEdicao(mensagem.content ?? "");
-                  setEditando(true);
-                }}
+                onClick={comecarEdicao}
                 title="Editar"
                 aria-label="Editar"
                 className="rounded-sm p-1 text-text-tertiary hover:bg-surface-primary hover:text-text-primary"
@@ -244,7 +343,7 @@ export function DmMessageRow({
               </button>
               <button
                 type="button"
-                onClick={() => void apagarMensagem(mensagem.conversationId, mensagem.id)}
+                onClick={() => setConfirmandoApagar(true)}
                 title="Apagar"
                 aria-label="Apagar"
                 className="rounded-sm p-1 text-text-tertiary hover:bg-surface-primary hover:text-feedback-danger"
@@ -253,7 +352,44 @@ export function DmMessageRow({
               </button>
             </>
           )}
+          <Menu
+            open={menu !== null}
+            onClose={() => setMenu(null)}
+            items={itens}
+            ponto={menu}
+            label="Ações da mensagem"
+          />
         </div>
+      )}
+
+      {confirmandoApagar && (
+        <Modal open onClose={() => setConfirmandoApagar(false)} title="Apagar mensagem" size="sm">
+          <div className="flex flex-col gap-4">
+            <p className="text-body text-text-secondary">
+              A mensagem some da conversa dos dois ao sincronizar — no lugar dela fica
+              "Mensagem apagada". Não pode ser desfeito.
+            </p>
+            {/* A26 — a nota de honestidade do canal vale aqui: o tombstone apaga a projeção. */}
+            <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
+              Os bytes continuam no registro da conversa: quem inspecionar uma cópia dele
+              ainda os encontra.
+            </p>
+          </div>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirmandoApagar(false)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmandoApagar(false);
+                void apagarMensagem(mensagem.conversationId, mensagem.id);
+              }}
+            >
+              Apagar mensagem
+            </Button>
+          </div>
+        </Modal>
       )}
     </article>
   );

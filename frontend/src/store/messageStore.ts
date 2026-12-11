@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { Attachment, AttachmentKind, Message, Reaction, Thread } from "../domain/types";
 import { codigoDoErro } from "../ipc/frames";
 import { useIdentityStore } from "./identityStore";
+import { explicarFalha } from "../live/recusas";
 import { useToastStore } from "./toastStore";
 
 /** Número do fio (§7.4.1) → token do domínio; a ordem É a de §13.6. */
@@ -78,6 +79,8 @@ export interface CanalDeEscrita {
   }): Promise<{ opId: string; cancelado?: boolean }>;
   /** §15.1 r. 7 / §11.3 — reenvia o MESMO envelope, mesmo `opId`. */
   reenviar(opId: string): Promise<void>;
+  /** §11.7 `message.cancelQueued` — descarta o item na fila ou que falhou. */
+  cancelar(opId: string): Promise<void>;
   editar(entrada: { channelId: string; messageId: string; content: string; clientRef: string }): Promise<{ opId: string }>;
   apagar(entrada: { channelId: string; messageId: string; clientRef: string }): Promise<{ opId: string }>;
   fixar(entrada: { channelId: string; messageId: string; pinned: boolean; clientRef: string }): Promise<{ opId: string }>;
@@ -120,9 +123,27 @@ export function chaveDoChip(messageId: string, emoji: string): string {
   return `${messageId}\u0000${emoji}`;
 }
 
+/**
+ * §9 2.1 — o que se sabe da página do canal além das mensagens: a primeira leitura falhou
+ * (`erro`), ou onde continua o histórico (`cursorAnterior`, `temMais`) e se a página anterior
+ * está a caminho. Sem entrada = a primeira leitura não voltou ainda (carregando).
+ */
+export type PaginaDoCanal =
+  | { estado: "erro" }
+  | {
+      estado: "ok";
+      cursorAnterior?: string;
+      temMais: boolean;
+      anteriores?: "carregando" | "falhou";
+      /** O `seq` mais antigo da página nova: abaixo dele, o trecho que se carregou rolando. */
+      inicioDaPaginaNova?: number;
+    };
+
 interface MessageState {
   /** Base vinda do núcleo, por canal (§15.6 `query.messages`). */
   remoteMessages: Record<string, Message[]>;
+  paginaPorCanal: Record<string, PaginaDoCanal>;
+  marcarPagina: (channelId: string, pagina: PaginaDoCanal) => void;
   /** Threads vindas de `query.thread`, por id. */
   remoteThreads: Record<string, Thread>;
   /** Leituras de `query.thread` hidratadas sob demanda — o painel aberto. */
@@ -229,6 +250,13 @@ interface MessageState {
   /** Abre thread numa mensagem que ainda não tem — devolve o id (temporário até a projeção). */
   createThread: (rootMessage: Message) => string;
   retrySend: (ref: string) => void;
+  /**
+   * §11.7 — descarta a própria mensagem que não saiu (`queued`/`failed`). Com `opId`, pede ao
+   * núcleo (`message.cancelQueued`); sem, a op nunca chegou à fila e só a bolha existe.
+   */
+  descartarEnvio: (ref: string) => void;
+  /** Tira a bolha de `ref` da tela e esquece o que ela segurava. Idempotente. */
+  tirarBolha: (ref: string) => void;
   toggleReaction: (message: Message, emoji: string, userId: string) => void;
   setPinned: (message: Message, pinned: boolean) => void;
   editMessage: (message: Message, content: string) => void;
@@ -365,7 +393,12 @@ const FALHA_NOMEADA: Readonly<Record<string, string>> = {
 };
 
 function motivoDaFalha(e: unknown): string {
-  return FALHA_NOMEADA[codigoDoErro(e)] ?? (e instanceof Error ? e.message : String(e));
+  const codigo = codigoDoErro(e);
+  if (FALHA_NOMEADA[codigo] !== undefined) return FALHA_NOMEADA[codigo];
+  // Recusa do núcleo guarda o código, que a tela traduz (`explicarFalha`); o texto inglês da
+  // exceção só sobra para o que não é recusa nomeada.
+  if (codigo !== "E_INTERNAL") return codigo;
+  return e instanceof Error ? e.message : String(e);
 }
 
 const DESFECHO_EM_ABERTO: Readonly<Record<string, string>> = {
@@ -545,6 +578,9 @@ export const useMessageStore = create<MessageState>()((set, get) => {
 
   return {
   remoteMessages: {},
+  paginaPorCanal: {},
+  marcarPagina: (channelId, pagina) =>
+    set((s) => ({ paginaPorCanal: { ...s.paginaPorCanal, [channelId]: pagina } })),
   remoteThreads: {},
   aplicarRemoto: (patch) => set(patch),
   threadLeituras: {},
@@ -687,9 +723,60 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       .catch((e: unknown) => {
         set((s) => ({
           ...withOverride(s, ref, { deliveryState: "failed" }),
-          errosPorRef: { ...s.errosPorRef, [ref]: e instanceof Error ? e.message : String(e) },
+          errosPorRef: { ...s.errosPorRef, [ref]: motivoDaFalha(e) },
         }));
       });
+  },
+
+  descartarEnvio: (ref) => {
+    const state = get();
+    const opId = state.opIdPorRef[ref];
+    if (opId === undefined) {
+      // B18 — em aberto, a op pode estar na fila sem `opId` aqui: descartar só a bolha
+      // deixaria a mensagem sair depois, sem ninguém na tela para dizer.
+      if (state.emAbertoPorRef[ref] !== undefined) return;
+      get().tirarBolha(ref);
+      return;
+    }
+    const canal = state.escrita;
+    if (canal === null) {
+      useToastStore.getState().showToast("Não foi possível descartar (o núcleo não está acessível)", "error");
+      return;
+    }
+    canal
+      .cancelar(opId)
+      .then(() => get().tirarBolha(ref))
+      .catch((e: unknown) => {
+        const codigo = codigoDoErro(e);
+        useToastStore
+          .getState()
+          .showToast(
+            codigo === "E_ALREADY_SENT"
+              ? "A mensagem já saiu daqui e não pode mais ser descartada."
+              : `Não foi possível descartar (${explicarFalha(motivoDaFalha(e))})`,
+            "error",
+          );
+      });
+  },
+
+  tirarBolha: (ref) => {
+    set((s) => {
+      const sentByChannel: Record<string, Message[]> = {};
+      for (const [canal, bolhas] of Object.entries(s.sentByChannel)) {
+        sentByChannel[canal] = bolhas.filter((m) => m.id !== ref);
+      }
+      const filaPorCanal: Record<string, Message[]> = {};
+      for (const [canal, bolhas] of Object.entries(s.filaPorCanal)) {
+        filaPorCanal[canal] = bolhas.filter((m) => m.id !== ref);
+      }
+      const envioPorRef = { ...s.envioPorRef };
+      delete envioPorRef[ref];
+      const opIdPorRef = { ...s.opIdPorRef };
+      delete opIdPorRef[ref];
+      const errosPorRef = { ...s.errosPorRef };
+      delete errosPorRef[ref];
+      return { sentByChannel, filaPorCanal, envioPorRef, opIdPorRef, errosPorRef };
+    });
   },
 
   toggleReaction: (message, emoji, userId) => {
@@ -844,7 +931,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       // Escrita sobre mensagem real (editar/apagar/fixar/reagir/thread): a recusa
       // desfaz o otimismo e avisa nomeado — nunca fica aplicada em silêncio.
       undo.desfazer();
-      useToastStore.getState().showToast(`Não foi possível ${undo.acao} (${motivo})`, "error");
+      useToastStore.getState().showToast(`Não foi possível ${undo.acao} (${explicarFalha(motivo)})`, "error");
       set((state) => {
         const undoPorRef = { ...state.undoPorRef };
         delete undoPorRef[ref];

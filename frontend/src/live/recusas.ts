@@ -59,6 +59,20 @@ const FRASES: Record<string, string> = {
   E_COMMUNITY_FORKED:
     "As cópias desta comunidade divergiram. Escrever fica suspenso até quem hospeda escolher a cópia que fica.",
 
+  // Mensagens (§15.4 message.*, §11.4; o catálogo de §20.2 em core/src/l1/errors/codes.ts)
+  E_MESSAGE_DELETED: "A mensagem foi apagada.",
+  E_CHANNEL_READ_ONLY: "Este canal é somente leitura para o seu cargo.",
+  E_TIMED_OUT: "Você está em timeout nesta comunidade.",
+  E_BANNED: "Você foi banido desta comunidade.",
+  E_NOT_MEMBER: "Você não é mais membro desta comunidade.",
+  E_REACTION_LIMIT: "Esta mensagem já tem 20 emojis diferentes.",
+  E_THREAD_EXISTS: "Esta mensagem já tem uma thread.",
+  E_QUOTA_EXCEEDED: "Mensagens demais em pouco tempo. Espere um instante.",
+  E_OUTBOX_FULL: "A fila de envio desta comunidade está cheia. Espere ela andar.",
+  E_ATTACHMENT_TOO_LARGE: "O arquivo passa do tamanho máximo de anexo.",
+  E_FILE_UNREADABLE: "Não foi possível ler o arquivo.",
+  E_BLOB_NOT_STAGED: "O anexo ainda não terminou de ser preparado.",
+
   // Identidade e backup (§15.4 "Identidade e app", §5.5; U-01 e U-35, emenda de 2026-12-08)
   E_BAD_PASSPHRASE: "A frase secreta não abre este backup. Confira a frase, ou se o arquivo é o certo.",
   E_MALFORMED: "Este arquivo não é um backup de identidade do Uniduni, ou está corrompido.",
@@ -70,6 +84,36 @@ const FRASES: Record<string, string> = {
 
 export function motivoDaRecusa(code: string): string {
   return FRASES[code] ?? `Não foi possível concluir (${code}).`;
+}
+
+/** §11.7 — os motivos nomeados de `message.dropped`, ditos a quem escreveu. */
+const DESCARTES: Record<string, string> = {
+  "channel-deleted": "o canal foi apagado",
+  "community-ended": "a comunidade foi encerrada",
+  "left-community": "você saiu da comunidade",
+  banned: "você foi banido desta comunidade",
+  kicked: "você foi expulso desta comunidade",
+  "permission-lost": "seu cargo perdeu a permissão para isso",
+  expired: "ficou tempo demais na fila sem chegar ao registro da comunidade",
+  "client-outdated": "este aplicativo e esta comunidade estão em versões diferentes do Uniduni",
+  cancelled: "o envio foi descartado",
+};
+
+/**
+ * O motivo guardado de uma escrita que falhou, no formato que §9 2.1 fixa para a linha e o
+ * aviso — "Não foi possível enviar (motivo)" (emendas B18 e B65): minúsculo, sem ponto final.
+ * A store guarda o que o fio disse — um código (`E_…`), um descarte (`descartada (motivo)`)
+ * ou uma frase já pronta — e a tela traduz aqui: antes o código ia cru para os parênteses.
+ */
+export function explicarFalha(motivo: string): string {
+  if (/^E_[A-Z0-9_]+$/.test(motivo)) {
+    const frase = FRASES[motivo];
+    if (frase === undefined) return `código ${motivo}`;
+    return (frase.charAt(0).toLowerCase() + frase.slice(1)).replace(/\.$/, "");
+  }
+  const descarte = /^descartada \((.+)\)$/.exec(motivo);
+  if (descarte !== null) return DESCARTES[descarte[1]!] ?? `descartada: ${descarte[1]}`;
+  return motivo.trim();
 }
 
 /**

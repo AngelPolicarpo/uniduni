@@ -113,6 +113,9 @@ interface UiState {
   rightPanel: RightPanel;
   searchScope: SearchScope | null;
   highlightedMessageId: string | null;
+  /** ↑ com o composer vazio (§9 2.1): a mensagem que a linha dela deve abrir em edição. */
+  edicaoPedida: string | null;
+  pedirEdicao: (messageId: string | null) => void;
   channelDialog: ChannelDialog;
   abrirDm: () => void;
   abrirNovaConversa: () => void;
@@ -149,6 +152,8 @@ export const useUiStore = create<UiState>()((set) => ({
   rightPanel: null,
   searchScope: null,
   highlightedMessageId: null,
+  edicaoPedida: null,
+  pedirEdicao: (messageId) => set({ edicaoPedida: messageId }),
   channelDialog: null,
 
   // Trocar de destino volta o Mobile para a coluna da lista: a navegação sequencial de

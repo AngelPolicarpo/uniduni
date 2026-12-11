@@ -17,7 +17,8 @@ import {
 } from "../../store/voiceStore";
 import type { Channel, Member } from "../../domain/types";
 import { NomeDeMembro } from "../../features/members/NomeDeMembro";
-import { useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
+import { marcarCanalLido } from "../../live/sincronizacao";
+import { useFindMember, rotuloDoMembro } from "../../store/communityStore";
 
 export interface ChannelListItemProps {
   channel: Channel;
@@ -78,7 +79,6 @@ export function ChannelListItem({
     anchor: DOMRect;
     ponto: PontoDeMenu;
   } | null>(null);
-  const markChannelRead = useCommunityStore((state) => state.markChannelRead);
   const isVoice = channel.type === "voice";
   // A ocupação vem do núcleo; a chamada em curso sobrepõe, senão a lista não
   // mostraria a identidade local depois que ela entra.
@@ -202,7 +202,7 @@ export function ChannelListItem({
             // entrar. Voz não tem o que ler: o Shift+clique entra, como o clique.
             if (event.shiftKey && !isVoice) {
               event.preventDefault();
-              markChannelRead(channel.id);
+              marcarCanalLido(channel.communityId, channel.id);
               return;
             }
             if (isVoice) {

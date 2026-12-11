@@ -13,7 +13,7 @@ export function AttachmentChip({
     <div className="mb-2 flex items-center gap-2 rounded-md border border-border-default bg-surface-sidebar px-3 py-2">
       <Paperclip size={14} strokeWidth={2} aria-hidden="true" className="shrink-0 text-text-tertiary" />
       <p className="min-w-0 flex-1 truncate text-meta text-text-secondary">
-        {anexo.nome} <span className="text-text-tertiary">· em staging (§13.2)</span>
+        {anexo.nome} <span className="text-text-tertiary">· pronto para enviar</span>
       </p>
       <button
         type="button"

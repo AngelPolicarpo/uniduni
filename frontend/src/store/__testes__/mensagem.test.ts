@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { compose, contaPendentes, THREAD_TEMPORARIA_PREFIXO, useMessageStore, type CanalDeEscrita } from "../messageStore";
 import { useIdentityStore } from "../identityStore";
 import type { Identity } from "../../domain/types";
+import { IpcCommandError } from "../../ipc/frames";
 
 const CANAL = "ch-1";
 const COMUNIDADE = "co-1";
@@ -33,6 +34,7 @@ function canalFalso(resposta?: Partial<{ opId: string; falha: Error }>) {
   return {
     enviar: vi.fn(falha),
     reenviar: vi.fn(() => Promise.resolve()),
+    cancelar: vi.fn(async () => undefined),
     editar: vi.fn(falha),
     apagar: vi.fn(falha),
     fixar: vi.fn(falha),
@@ -621,5 +623,46 @@ describe("send com anexo — a barreira de §13.7", () => {
     expect(canal.enviar).toHaveBeenCalledWith(
       expect.not.objectContaining({ attachment: expect.anything() }),
     );
+  });
+});
+
+describe("descartarEnvio — §11.7, a mensagem que ainda não saiu (emenda de 2026-12-10)", () => {
+  async function bolhaNaFila(canal: ReturnType<typeof canalFalso>) {
+    useMessageStore.getState().configurarEscrita(canal);
+    await useMessageStore.getState().send({ communityId: COMUNIDADE, channelId: CANAL, content: "olá", mentions: [] });
+    return (useMessageStore.getState().sentByChannel[CANAL] ?? [])[0].id;
+  }
+
+  it("cancela a op pelo opId e só então tira a bolha", async () => {
+    const canal = canalFalso({ opId: "op-9" });
+    const ref = await bolhaNaFila(canal);
+    useMessageStore.getState().descartarEnvio(ref);
+    expect(canal.cancelar).toHaveBeenCalledWith("op-9");
+    await Promise.resolve();
+    await Promise.resolve();
+    const s = useMessageStore.getState();
+    expect(s.sentByChannel[CANAL] ?? []).toHaveLength(0);
+    expect(s.opIdPorRef[ref]).toBeUndefined();
+  });
+
+  it("já enviando: a bolha fica, e o aviso diz por quê", async () => {
+    const { useToastStore } = await import("../toastStore");
+    const showToast = vi.fn();
+    useToastStore.setState({ showToast });
+    const canal = { ...canalFalso({ opId: "op-9" }), cancelar: vi.fn(() => Promise.reject(new IpcCommandError({ code: "E_ALREADY_SENT", message: "sending" }))) };
+    const ref = await bolhaNaFila(canal);
+    useMessageStore.getState().descartarEnvio(ref);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(useMessageStore.getState().sentByChannel[CANAL] ?? []).toHaveLength(1);
+    expect(showToast).toHaveBeenCalledWith("A mensagem já saiu daqui e não pode mais ser descartada.", "error");
+  });
+
+  it("bolha que nunca chegou à fila sai sem falar com o núcleo", async () => {
+    useMessageStore.getState().configurarEscrita(null);
+    await useMessageStore.getState().send({ communityId: COMUNIDADE, channelId: CANAL, content: "olá", mentions: [] });
+    const ref = (useMessageStore.getState().sentByChannel[CANAL] ?? [])[0].id;
+    useMessageStore.getState().descartarEnvio(ref);
+    expect(useMessageStore.getState().sentByChannel[CANAL] ?? []).toHaveLength(0);
   });
 });

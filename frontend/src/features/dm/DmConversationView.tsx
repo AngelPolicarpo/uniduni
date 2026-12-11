@@ -514,6 +514,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
                 propria={propria}
                 nomeDe={nomeDe}
                 onResponder={(alvo) => setRespondendoA(alvo)}
+                {...(propria ? {} : { onAbrirAutor: (ancora: DOMRect) => setCartao(ancora) })}
               />
             </Fragment>
           );

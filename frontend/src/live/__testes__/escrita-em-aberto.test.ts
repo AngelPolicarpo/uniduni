@@ -67,6 +67,7 @@ function canal(sobre: Record<string, unknown> = {}) {
   const c = {
     enviar: vi.fn(async () => ({ opId: "op-novo" })),
     reenviar: vi.fn(async () => undefined),
+    cancelar: vi.fn(async () => undefined),
     editar: vi.fn(async () => ({ opId: "op-e" })),
     apagar: vi.fn(async () => ({ opId: "op-a" })),
     fixar: vi.fn(async () => ({ opId: "op-f" })),
@@ -172,7 +173,7 @@ describe("B18 — reação em voo quando o núcleo reinicia", () => {
     useMessageStore.getState().toggleReaction(msg("m1"), "👍", EU);
     await assentar();
     expect(tela()[0]!.reactions).toEqual([]);
-    expect(avisos()).toEqual(["Não foi possível reagir à mensagem (E_PERMISSION_DENIED)"]);
+    expect(avisos()).toEqual(["Não foi possível reagir à mensagem (seu cargo não tem permissão para esta ação)"]);
   });
 });
 
@@ -258,7 +259,7 @@ describe("B18 — o prazo estourado e os vizinhos", () => {
       vivas: new Set(), desfeitas: [{ ref, motivo: "descartada (expired)" }], canais: CANAIS,
     });
     expect(tela()[0]!.deleted).not.toBe(true);
-    expect(avisos()).toEqual(["Não foi possível apagar a mensagem (descartada (expired))"]);
+    expect(avisos()).toEqual(["Não foi possível apagar a mensagem (ficou tempo demais na fila sem chegar ao registro da comunidade)"]);
   });
 
   it("as escritas de estrutura não mandam mais tentar de novo às cegas", () => {

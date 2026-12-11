@@ -93,6 +93,7 @@ describe("quem apagou vê a mesma linha marcada que os outros, na hora", () => {
     const canal = {
       enviar: vi.fn(),
       reenviar: vi.fn(),
+      cancelar: vi.fn(async () => undefined),
       editar: vi.fn(),
       apagar,
       fixar: vi.fn(),

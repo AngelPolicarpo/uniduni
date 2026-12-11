@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -38,6 +38,7 @@ import {
   TEXTO_MENSAGEM_OCULTA,
   type Citacao,
 } from "./citacao";
+import { explicarFalha } from "../../live/recusas";
 import { marcaDeHorario } from "./horario";
 
 
@@ -83,6 +84,17 @@ function DeliveryStatus({
   communityId: string;
 }) {
   const retrySend = useMessageStore((state) => state.retrySend);
+  const descartarEnvio = useMessageStore((state) => state.descartarEnvio);
+  // §11.7 (emenda de 2026-12-10) — o que não saiu também se descarta daqui, sem abrir menu.
+  const descartar = (
+    <button
+      type="button"
+      onClick={() => descartarEnvio(message.id)}
+      className="ml-1 text-text-tertiary underline underline-offset-2 hover:text-text-primary"
+    >
+      Descartar
+    </button>
+  );
   // O motivo nomeado de §11.3/§20 — recusa do fold ou descarte, não "erro".
   const erro = useMessageStore((state) => state.errosPorRef[message.id]);
   const communityName = useCommunityStore(
@@ -103,6 +115,7 @@ function DeliveryStatus({
         {hospedadaAqui
           ? "Pendente — o disco desta máquina está cheio"
           : `Pendente — ${communityName} está sem espaço em disco; será enviada quando houver espaço`}
+        {message.deliveryState === "queued" && descartar}
       </p>
     );
   }
@@ -112,6 +125,7 @@ function DeliveryStatus({
       <p className="mt-0.5 flex items-center gap-1 text-meta text-text-tertiary">
         <Clock size={12} strokeWidth={2} aria-hidden="true" />
         Pendente — será enviada quando {communityName} voltar
+        {descartar}
       </p>
     );
   }
@@ -122,7 +136,7 @@ function DeliveryStatus({
         <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" />
         Não foi possível enviar
         {erro !== undefined && (
-          <span className="text-text-tertiary">({erro})</span>
+          <span className="text-text-tertiary">({explicarFalha(erro)})</span>
         )}
         <button
           type="button"
@@ -131,6 +145,7 @@ function DeliveryStatus({
         >
           Tentar novamente
         </button>
+        {descartar}
       </p>
     );
   }
@@ -191,11 +206,12 @@ export interface MessageRowProps {
    */
   threadUnread?: number;
   /**
-   * Dentro do painel de thread (§9, 2.2) a linha é só leitura da
-   * sub-conversa: sem toolbar e sem indicador de thread, que abririam uma
+   * Dentro do painel de thread (§9, 2.2): a barra de ações e o menu existem — reagir é ação
+   * da thread, e editar, apagar e fixar valem para qualquer mensagem (§6) —, mas sem
+   * "Responder" e "Responder em thread", e sem o indicador de thread, que abririam uma
    * thread de dentro da própria thread.
    */
-  hideActions?: boolean;
+  naThread?: boolean;
 }
 
 /**
@@ -216,7 +232,7 @@ export function MessageRow({
   onReply,
   threadReplies = 0,
   threadUnread,
-  hideActions = false,
+  naThread = false,
 }: MessageRowProps) {
   const author = useAuthorLabel(communityId, message.authorId);
   const localMemberId = useLocalMemberId(communityId);
@@ -235,6 +251,15 @@ export function MessageRow({
   );
   const artigo = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState(false);
+  // ↑ no composer vazio pede a edição desta linha (§9 2.1, emenda de 2026-12-10).
+  const edicaoPedida = useUiStore((state) => state.edicaoPedida === message.id);
+  useEffect(() => {
+    if (!edicaoPedida) return;
+    useUiStore.getState().pedirEdicao(null);
+    if (message.deleted === true || message.hiddenByBan === true) return;
+    setEditing(true);
+    artigo.current?.scrollIntoView?.({ block: "nearest" });
+  }, [edicaoPedida, message.deleted, message.hiddenByBan]);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   // §8 1.4 — o perfil do autor oferece volume, silenciar e fixar quando os dois estão na mesma
   // chamada, como o da grade e o do painel de membros já ofereciam.
@@ -269,11 +294,11 @@ export function MessageRow({
   const citacao = citacaoDe(message, repliedTo);
   const marcaHorario = marcaDeHorario(message);
 
-  // Sem barra de ações não há menu para abrir: a linha apagada (R-8), a em edição — o
-  // menu só montaria ao sair dela, e abria do nada — e a da thread (2.2).
+  // Sem barra de ações não há menu para abrir: a linha apagada (R-8) e a em edição — o
+  // menu só montaria ao sair dela, e abria do nada.
   const gesto = useGestoDeContexto(
     (ponto) => setMenu({ ponto, selecao: selecaoDentro(artigo.current) }),
-    !semAcao && !editing && !hideActions,
+    !semAcao && !editing,
   );
   // A oculta por ban (§18.2) não mostra o autor: não há pessoa a apontar.
   const gestoDoAutor = useGestoDeContexto((ponto) => {
@@ -299,12 +324,13 @@ export function MessageRow({
         message.deliveryState === "sending" && "opacity-60",
       )}
     >
-      {!editing && !hideActions && !semAcao && (
+      {!editing && !semAcao && (
         <MessageActions
           message={message}
           communityId={communityId}
           localMemberId={localMemberId}
           readOnly={readOnly}
+          naThread={naThread}
           menuOpen={menu !== null}
           menuPonto={menu?.ponto ?? null}
           selecao={menu?.selecao ?? ""}
@@ -428,7 +454,7 @@ export function MessageRow({
         )}
 
         {/* Indicador de thread sob a raiz, no canal principal (§9, 2.2). */}
-        {!hideActions && threadReplies > 0 && (
+        {!naThread && threadReplies > 0 && (
           <button
             type="button"
             onClick={() => openThreadPanel(message.id)}

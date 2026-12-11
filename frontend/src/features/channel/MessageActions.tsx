@@ -36,6 +36,8 @@ export interface MessageActionsProps {
   localMemberId: string;
   /** Canal somente-leitura desliga responder e reagir. */
   readOnly: boolean;
+  /** No painel de thread (§9, 2.2): sem "Responder" nem "Responder em thread". */
+  naThread?: boolean;
   menuOpen: boolean;
   /** Botão direito / long-press: o menu abre no ponto do gesto; sem ponto, sob o "⋯". */
   menuPonto?: PontoDeMenu | null;
@@ -62,6 +64,7 @@ export function MessageActions({
   communityId,
   localMemberId,
   readOnly,
+  naThread = false,
   menuOpen,
   menuPonto = null,
   selecao = "",
@@ -76,6 +79,7 @@ export function MessageActions({
   const toggleReaction = useMessageStore((state) => state.toggleReaction);
   const setPinned = useMessageStore((state) => state.setPinned);
   const deleteMessage = useMessageStore((state) => state.deleteMessage);
+  const descartarEnvio = useMessageStore((state) => state.descartarEnvio);
   const createThread = useMessageStore((state) => state.createThread);
   // §15.6.1 — reações não viajam na lista; a barra hidrata por demanda.
   const hidratarReacoes = useMessageStore((state) => state.hidratarReacoes);
@@ -90,12 +94,17 @@ export function MessageActions({
   // Modo histórico ou versão mais nova (B72): o núcleo recusa toda escrita, de qualquer cargo.
   // Sobra no menu só o que não escreve — copiar o link.
   const suspensa = useCommunityStore((state) => selectEscritaSuspensa(state, communityId)) !== null;
-  const canReact = useHasPermission(communityId, "add_reactions") && !readOnly && !suspensa;
-  const canSend = useHasPermission(communityId, "send_messages") && !readOnly && !suspensa;
-  const canPin = useHasPermission(communityId, "pin_messages") && !suspensa;
-  const canManage = useHasPermission(communityId, "manage_messages") && !suspensa;
+  // A bolha que o log ainda não projetou (enviando, na fila, falhou) não tem `seq`: o id dela
+  // é o `clientRef`, que nenhuma op conhece. Reagir, responder, fixar, editar ou apagar
+  // nela era oferecer uma recusa certa (R-8). Sobra copiar o texto.
+  const projetada = message.seq !== undefined;
+  const escreve = !suspensa && projetada;
+  const canReact = useHasPermission(communityId, "add_reactions") && !readOnly && escreve;
+  const canSend = useHasPermission(communityId, "send_messages") && !readOnly && escreve;
+  const canPin = useHasPermission(communityId, "pin_messages") && escreve;
+  const canManage = useHasPermission(communityId, "manage_messages") && escreve;
   // §11, D12: banir do próprio menu da mensagem, com permissão e hierarquia.
-  const canBan = useHasPermission(communityId, "ban_members") && !suspensa;
+  const canBan = useHasPermission(communityId, "ban_members") && escreve;
   const canModerateAuthor = useCommunityStore((state) =>
     selectCanModerate(state, communityId, message.authorId),
   );
@@ -127,7 +136,7 @@ export function MessageActions({
       onSelect: () => setPickerOpen(true),
     });
   }
-  if (canSend) {
+  if (canSend && !naThread) {
     items.push({
       id: "reply",
       label: "Responder",
@@ -195,7 +204,24 @@ export function MessageActions({
       onSelect: () => setBanning(true),
     });
   }
-  if ((isOwn && !suspensa) || canManage) {
+  // §11.7 (emenda de 2026-12-10) — a própria mensagem que não saiu (na fila ou falhou) se
+  // descarta: `message.cancelQueued`. Nada chegou ao registro, então não há modal; "enviando"
+  // não se oferece, porque o núcleo responde `E_ALREADY_SENT`.
+  if (
+    isOwn &&
+    !projetada &&
+    (message.deliveryState === "queued" || message.deliveryState === "failed")
+  ) {
+    items.push({
+      id: "discard",
+      label: "Descartar mensagem",
+      description: "Ela ainda não saiu daqui",
+      icon: <Trash2 size={ICON} strokeWidth={2} />,
+      danger: true,
+      onSelect: () => descartarEnvio(message.id),
+    });
+  }
+  if ((isOwn && escreve) || canManage) {
     items.push({
       id: "delete",
       label: "Deletar mensagem",
@@ -233,7 +259,7 @@ export function MessageActions({
           </button>
         )}
 
-        {canSend && (
+        {canSend && !naThread && (
           <button
             type="button"
             onClick={onReply}

@@ -683,6 +683,8 @@ a conversa dela (§31.2 regra 1) —, e nenhuma superfície de pessoa oferecia f
 | **Por quê** | Pedido de produto. A foto vai no log (e não no core de blobs) porque o host nunca recebe bytes de blob (§13.1): pelo core de blobs ela sumiria com o dono offline. A cor livre viaja ao lado da curada mais próxima, que é o que um binário anterior desenha. |
 
 
+**Emenda de 2026-12-10 a U-33 — a mensagem da conversa direta tem a anatomia inteira do canal.** "Responder, editar, apagar e reagir são ações obrigatórias em toda mensagem válida", e a linha as tinha só no hover: a barra era `display:none` fora dele, e pelo teclado nenhuma existia. Fica: a barra aparece também no foco (§19.4); botão direito e long-press abrem o menu da mensagem no ponto (Responder, Adicionar reação, Copiar texto e, nas próprias, Editar e Apagar), como no canal; **apagar pede confirmação**, com o texto do canal e a nota de A26 ("Os bytes continuam no registro da conversa"), porque o tombstone não se desfaz; o rótulo de edição é "(editado)", o de §6; e o avatar e o nome do par abrem o cartão da pessoa, o mesmo do cabeçalho.
+
 **U-37 — A mesma pessoa em toda tela (emenda de 2026-12-10; `backend-v2.md` §6.1, L-5)**
 
 | | |

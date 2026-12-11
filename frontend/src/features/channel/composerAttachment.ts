@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { useToastStore } from "../../store/toastStore";
+import { explicarFalha } from "../../live/recusas";
 
 /**
  * Anexo em staging para a PRÓXIMA mensagem (§13.2): o `ticketId` vai ao fio no
@@ -43,7 +44,7 @@ export function useAttachmentStaging(communityId: string) {
       if (code === "E_STORAGE_FULL") {
         showToast("Sem espaço em disco para guardar este anexo.", "error");
       } else if (code !== "E_CANCELLED") {
-        showToast(`Não foi possível anexar (${code})`, "error");
+        showToast(`Não foi possível anexar (${explicarFalha(code)})`, "error");
       }
     } finally {
       setAnexando(false);

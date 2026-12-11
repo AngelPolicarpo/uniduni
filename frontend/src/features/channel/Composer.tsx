@@ -15,8 +15,9 @@ import { AttachmentChip } from "./AttachmentChip";
 import { useAttachmentStaging } from "./composerAttachment";
 import { ComposerFormatting } from "./ComposerFormatting";
 import { TypingIndicator } from "./TypingIndicator";
-import { useFindMember, rotuloDoMembro } from "../../store/communityStore";
-import { useMessageStore } from "../../store/messageStore";
+import { useFindMember, useLocalMemberId, rotuloDoMembro } from "../../store/communityStore";
+import { useChannelMessages, useMessageStore } from "../../store/messageStore";
+import { useUiStore } from "../../store/uiStore";
 import { avisarQueEstouDigitando } from "../../live/sincronizacao";
 import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore } from "../../store/communityStore";
@@ -140,6 +141,15 @@ export function Composer({
   const { anexo, anexando, anexar, limpar: limparAnexo } = useAttachmentStaging(
     channel.communityId,
   );
+  const mensagens = useChannelMessages(channel.id);
+  const euId = useLocalMemberId(channel.communityId).toLowerCase();
+  const pedirEdicao = useUiStore((state) => state.pedirEdicao);
+
+  // §9 2.1 — "Responder" leva ao campo: a barra "respondendo a" aparece e o cursor já está
+  // onde se escreve a resposta.
+  useEffect(() => {
+    if (replyTo) textareaRef.current?.focus();
+  }, [replyTo]);
 
   // Cresce com o conteúdo até o teto e só então rola (§6).
   useEffect(() => {
@@ -180,6 +190,9 @@ export function Composer({
   function handleSend() {
     const content = value.trim();
     if (content === "") return;
+    // O anexo só existe depois que o `blob.stage` resolve: enviar agora mandava a mensagem
+    // sem ele, e o arquivo ia parar na mensagem seguinte.
+    if (anexando) return;
 
     // A bolha otimista e o transporte são da store; quem decide entre envio
     // imediato e fila é a outbox do núcleo (§11.1), nunca a tela.
@@ -203,13 +216,50 @@ export function Composer({
     // O dropdown de menção tem prioridade sobre o envio (§9, 2.1.1).
     if (mention.handleKeyDown(event)) return;
 
+    // §9 2.1 (emenda de 2026-12-10) — `Esc` desfaz a resposta antes de qualquer outra camada.
+    if (event.key === "Escape" && replyTo && onCancelReply) {
+      event.preventDefault();
+      onCancelReply();
+      return;
+    }
+
+    // ↑ com o campo vazio edita a última mensagem própria do canal — a que o log já projetou
+    // (a bolha não tem o que editar) e que não foi apagada.
+    if (
+      event.key === "ArrowUp" &&
+      value === "" &&
+      threadId === undefined &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      const ultima = [...mensagens]
+        .reverse()
+        .find(
+          (m) =>
+            m.authorId.toLowerCase() === euId &&
+            m.seq !== undefined &&
+            m.deleted !== true &&
+            m.hiddenByBan !== true,
+        );
+      if (ultima) {
+        event.preventDefault();
+        pedirEdicao(ultima.id);
+        return;
+      }
+    }
+
     if (event.key === "Enter" && !event.shiftKey && !composing.current) {
       event.preventDefault();
       handleSend();
     }
   }
 
-  const canSend = value.trim() !== "";
+  const canSend = value.trim() !== "" && !anexando;
+  // §8.6 — no canal o texto é obrigatório (1–4000), com ou sem anexo; a conversa direta é
+  // que aceita anexo sozinho (§31.5). Sem esta linha o botão ficava apagado sem motivo.
+  const anexoSemTexto = anexo !== null && value.trim() === "";
 
   return (
     <div ref={raiz} className="px-4 pb-4">
@@ -217,6 +267,16 @@ export function Composer({
 
       {anexo !== null && (
         <AttachmentChip anexo={anexo} onRemove={limparAnexo} />
+      )}
+      {anexando && (
+        <p role="status" className="mb-1 text-caption text-text-tertiary">
+          Preparando o anexo…
+        </p>
+      )}
+      {anexoSemTexto && (
+        <p className="mb-1 text-caption text-text-tertiary">
+          Escreva uma mensagem para enviar o anexo.
+        </p>
       )}
 
       <div className="relative">

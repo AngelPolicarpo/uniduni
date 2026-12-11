@@ -85,7 +85,7 @@ export function ThreadPanel({
             groupStart
             readOnly={readOnly}
             onReply={() => undefined}
-            hideActions
+            naThread
           />
         </div>
 
@@ -112,7 +112,7 @@ export function ThreadPanel({
               }
               readOnly={readOnly}
               onReply={() => undefined}
-              hideActions
+              naThread
             />
           ))
         )}

@@ -10,6 +10,7 @@ import {
 import { useChannelMessages } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
+import { marcarCanalLido } from "../../live/sincronizacao";
 import type { Channel } from "../../domain/types";
 
 const ICON = 16;
@@ -45,7 +46,6 @@ export function ChannelContextMenu({
   const toggleChannelMuted = useCommunityStore(
     (state) => state.toggleChannelMuted,
   );
-  const markChannelRead = useCommunityStore((state) => state.markChannelRead);
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const showToast = useToastStore((state) => state.showToast);
   const channelCount = useChannelCount(channel.communityId);
@@ -63,7 +63,7 @@ export function ChannelContextMenu({
       id: "read",
       label: "Marcar como lido",
       icon: <Check size={ICON} strokeWidth={2} />,
-      onSelect: () => markChannelRead(channel.id),
+      onSelect: () => marcarCanalLido(channel.communityId, channel.id),
     });
 
   items.push({

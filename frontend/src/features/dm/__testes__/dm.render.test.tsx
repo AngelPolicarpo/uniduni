@@ -24,18 +24,20 @@ vi.mock("../../../live/dm", async (original) => ({
   aceitarConversa: vi.fn(async () => undefined),
   esquecerConversa: vi.fn(async () => undefined),
   carregarAnexo: vi.fn(async () => undefined),
+  apagarMensagem: vi.fn(async () => undefined),
 }));
 vi.mock("../../../live/dmVoz", async (original) => ({
   ...(await original<typeof import("../../../live/dmVoz")>()),
   desligar: vi.fn(async () => undefined),
 }));
 
-import { abrirConversa, aceitarConversa, carregarAnexo, esquecerConversa } from "../../../live/dm";
+import { abrirConversa, aceitarConversa, apagarMensagem, carregarAnexo, esquecerConversa } from "../../../live/dm";
 import { desligar } from "../../../live/dmVoz";
 import { DmAttachmentCard } from "../DmAttachmentCard";
 import { DmCallPanel } from "../DmCallPanel";
 import { DmConversationView } from "../DmConversationView";
 import { DmList } from "../DmList";
+import { DmMessageRow } from "../DmMessageRow";
 
 const EU = "aa".repeat(32);
 const PAR = "bb".repeat(32);
@@ -382,5 +384,50 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     expect(cartao.textContent).toContain("Nome que a pessoa usa: Bia");
     expect(cartao.textContent).toContain("Nenhuma. Vocês só se conhecem por esta conversa.");
     expect(within(cartao).getByRole("button", { name: "Mudar o nome do contato" })).toBeTruthy();
+  });
+});
+
+describe("a mensagem da conversa direta tem a anatomia do canal (emenda de 2026-12-10 a U-33)", () => {
+  it("apagar pede confirmação; só o botão do modal apaga", () => {
+    vi.mocked(apagarMensagem).mockClear();
+    render(<DmMessageRow agora={1_700_000_000_000} mensagem={mensagem("m1", 1, eu, "minha")} agrupada={false} propria />);
+    fireEvent.click(screen.getByRole("button", { name: "Apagar" }));
+    expect(apagarMensagem).not.toHaveBeenCalled();
+    const modal = screen.getByRole("dialog", { name: "Apagar mensagem" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Cancelar" }));
+    expect(apagarMensagem).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apagar" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Apagar mensagem" })).getByRole("button", { name: "Apagar mensagem" }));
+    expect(apagarMensagem).toHaveBeenCalledWith(CONVERSA, "m1");
+  });
+
+  it("a barra existe para o teclado — não é `hidden` fora do hover", () => {
+    render(<DmMessageRow agora={1_700_000_000_000} mensagem={mensagem("m1", 1, par, "dela")} agrupada={false} onResponder={() => {}} />);
+    const reagir = screen.getByRole("button", { name: "Reagir" });
+    expect(reagir.closest(".hidden")).toBeNull();
+    const barra = reagir.closest(".absolute.top-2");
+    expect(barra?.className).toContain("group-focus-within:opacity-100");
+  });
+
+  it("clique direito abre o menu da mensagem; na do par, sem editar nem apagar", () => {
+    render(<DmMessageRow agora={1_700_000_000_000} mensagem={mensagem("m1", 1, par, "dela")} agrupada={false} onResponder={() => {}} />);
+    fireEvent.contextMenu(screen.getByRole("article"), { clientX: 40, clientY: 20 });
+    const itens = screen.getAllByRole("menuitem").map((i) => i.textContent ?? "");
+    expect(itens.some((t) => t.includes("Responder"))).toBe(true);
+    expect(itens.some((t) => t.includes("Copiar texto"))).toBe(true);
+    expect(itens.some((t) => t.includes("Apagar"))).toBe(false);
+  });
+
+  it("\"(editado)\", o rótulo do canal", () => {
+    render(<DmMessageRow agora={1_700_000_000_000} mensagem={{ ...mensagem("m1", 1, par, "x"), editedAt: 1 } as DmMessageDto} agrupada={false} />);
+    expect(document.body.textContent).toContain("(editado)");
+  });
+
+  it("o nome do par abre o cartão da pessoa", () => {
+    const abrir = vi.fn();
+    render(<DmMessageRow agora={1_700_000_000_000} mensagem={mensagem("m1", 1, par, "dela")} agrupada={false} onAbrirAutor={abrir} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sobre Bia" }));
+    expect(abrir).toHaveBeenCalledTimes(1);
   });
 });
