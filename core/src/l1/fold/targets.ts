@@ -129,7 +129,13 @@ export function hierarchyTargetOf(
     return alvoMembro(state, authorTop, alvo.toString('hex'), authorHex, isMod);
   }
 
-  if (kind === KINDS['role.update'] || kind === KINDS['role.delete'] || kind === KINDS['role.move']) {
+  // §9.6 (emenda de 2026-12-11) — `overwrite.set` age sobre o cargo da entrada, como `role.update`.
+  if (
+    kind === KINDS['role.update'] ||
+    kind === KINDS['role.delete'] ||
+    kind === KINDS['role.move'] ||
+    kind === KINDS['overwrite.set']
+  ) {
     const id = payload['roleId'];
     if (typeof id !== 'string') return NAO_SE_APLICA;
     const alvo = alvoCargo(state, authorTop, id);

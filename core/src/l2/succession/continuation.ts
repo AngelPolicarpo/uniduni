@@ -266,6 +266,38 @@ export function planContinuation(input: ContinuationInput): ContinuationPlan {
     channelIdByKey.set(key, newId);
   }
 
+  // ── Sobrescritas por canal (§9.6, emenda de 2026-12-11) ───────────────────────────────
+  // Pela mesma razão de `readOnlyForRoleIds` acima: perder um "negar" na continuação abriria
+  // o canal a quem a comunidade tinha fechado. Entrada de cargo que não migrou cai.
+  const baseNova = entityId('role', newCoreKeyPair.publicKey, successor.publicKey, 3);
+  const migradas = (lista: readonly { roleId: string; allow: readonly number[]; deny: readonly number[] }[] | undefined) =>
+    (lista ?? []).flatMap((o) => {
+      const roleId = roleIdByOld.get(o.roleId);
+      return roleId === undefined ? [] : [{ roleId, allow: [...o.allow], deny: [...o.deny] }];
+    });
+  for (const [oldId, category] of origin.categories) {
+    if (category.deletedAt !== undefined) continue;
+    const scopeId = categoryIdByOld.get(oldId);
+    if (scopeId === undefined) continue;
+    for (const o of migradas(category.overwrites)) build('overwrite.set', { scope: 1, scopeId, ...o });
+  }
+  for (const [oldId, channel] of origin.channels) {
+    if (channel.deletedAt !== undefined || channel.permissionsSynced !== false) continue;
+    const scopeId = channelIdByOld.get(oldId);
+    if (scopeId === undefined) continue;
+    const propria = migradas(channel.overwrites);
+    // O primeiro `overwrite.set` copia a lista da categoria para o canal (§9.6): as entradas
+    // dela que o canal não tem saem com entrada vazia, e as próprias entram por cima.
+    const daCategoria = migradas(origin.categories.get(channel.categoryId)?.overwrites)
+      .filter((c) => !propria.some((o) => o.roleId === c.roleId))
+      .map((c) => ({ roleId: c.roleId, allow: [] as number[], deny: [] as number[] }));
+    const entradas = [...daCategoria, ...propria];
+    // Lista própria vazia numa categoria sem lista: uma entrada vazia no cargo base só
+    // dessincroniza, para o canal não passar a seguir o que a categoria ganhar depois.
+    if (entradas.length === 0) entradas.push({ roleId: baseNova, allow: [], deny: [] });
+    for (const o of entradas) build('overwrite.set', { scope: 0, scopeId, ...o });
+  }
+
   // ── Bans (§18.8.1, R-28) ─────────────────────────────────────────────────────────────
   // O roster não migra, mas a moderação sim: sem estes `mod.ban` o convite de reentrada de
   // L-23 devolveria o banido. Na continuação o alvo ainda não é membro, e é R-28 que faz o

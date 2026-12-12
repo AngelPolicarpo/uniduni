@@ -78,6 +78,10 @@ export const KIND_POLICY = {
   'category.delete': { perm: P('manage_channels'), hier: false, audit: 'deleteCategory', fila: false },
   'category.move': { perm: P('manage_channels'), hier: false, audit: null, fila: false },
 
+  // ── §7.4.6 Permissões por canal — síncrona (emenda de 2026-12-11) ─────────────────────
+  'overwrite.set': { perm: P('manage_roles'), hier: true, audit: 'setOverwrite', fila: false },
+  'channel.syncPermissions': { perm: P('manage_roles'), hier: false, audit: 'syncPermissions', fila: false },
+
   // ── §7.4.3 Cargos e membros — síncrona ────────────────────────────────────────────────
   'role.create': { perm: P('manage_roles'), hier: false, audit: 'createRole', fila: false },
   'role.update': { perm: P('manage_roles'), hier: true, audit: 'updateRole', fila: false },

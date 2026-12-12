@@ -14,7 +14,7 @@
 
 import type { ShareHostSessions, ShareQuality } from '../../l2/shareStar/index.ts';
 import { isShareQuality } from '../../l2/shareStar/index.ts';
-import { memberHasPermission } from '../../l2/voiceCoordinator/index.ts';
+import { memberHasChannelPermission, memberHasPermission } from '../../l2/voiceCoordinator/index.ts';
 import type { IceServer, MediaTicket, RosterEntry, VoiceHostSessions, VoiceStatePort } from '../../l2/voiceCoordinator/index.ts';
 import type { TurnCredential } from '../../l2/communityHost/stunTurn.ts';
 import type { RpcServer } from './index.ts';
@@ -197,7 +197,8 @@ export function registerHostMediaMethods(server: RpcServer, deps: HostMediaDeps)
     const channelId = str(a, 'channelId');
     const sessao = deps.voice.currentSessionOf(deps.peerKeyHex);
     if (sessao === null || sessao.channelId !== channelId) return { code: 'E_SESSION_GONE' };
-    if (!memberHasPermission(state, deps.peerKeyHex, 'voice_mute_others')) {
+    // §9.6 (emenda de 2026-12-11) — `voice_mute_others` da sala da sessão.
+    if (!memberHasChannelPermission(state, deps.peerKeyHex, channelId, 'voice_mute_others')) {
       return { code: 'E_PERMISSION_DENIED' };
     }
     const acaoBruta = a['action'];

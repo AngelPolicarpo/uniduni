@@ -16,6 +16,7 @@
 import { entityId } from '../l1/idgen/index.ts';
 import { CHANNEL_MAX_PARTICIPANTS_MAX, CHANNEL_MAX_PARTICIPANTS_MIN, CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE, checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isSpeechMode } from '../l1/fold/index.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
+import { CHANNEL_PERMISSIONS, PERMISSIONS, permissionNumber, type Permission } from '../l1/permissions/index.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { OpenCommunity } from './boot.ts';
 import type { InviteSurfaceDeps } from './community.ts';
@@ -310,6 +311,69 @@ export async function categoryMove(
   await esperarProjecao(deps, c, r.seq);
   const movida = c.projector.ds.categories.get(a.categoryId);
   return { ok: true, seq: r.seq, ...(movida !== undefined ? { rank: movida.rank } : {}) };
+}
+
+/**
+ * Nomes de permissão de canal → números de §9.1, para `overwrite.set`. Nome desconhecido ou
+ * de comunidade é recusa aqui, no campo, antes de assinar (§9.6): o `fold` recusaria igual.
+ */
+function permissoesDeCanal(nomes: readonly string[]): number[] | null {
+  const out: number[] = [];
+  for (const nome of nomes) {
+    if (!(nome in PERMISSIONS) || !CHANNEL_PERMISSIONS.has(nome as Permission)) return null;
+    out.push(permissionNumber(nome as Permission));
+  }
+  return out;
+}
+
+/**
+ * `overwrite.set` (§15.4, §9.6, emenda de 2026-12-11) — a entrada de um cargo num canal ou
+ * numa categoria; `allow` e `deny` vazios a removem.
+ */
+export async function overwriteSet(
+  deps: StructureDeps,
+  a: {
+    communityId: string;
+    scope: 'channel' | 'category';
+    scopeId: string;
+    roleId: string;
+    allow: readonly string[];
+    deny: readonly string[];
+  },
+): Promise<{ ok: true; seq: number } | StructureError> {
+  const aberta = abrir(deps, a.communityId, 'manage_roles');
+  if (ehErro(aberta)) return aberta;
+  const allow = permissoesDeCanal(a.allow);
+  if (allow === null) return { ok: false, code: 'E_VALIDATION', field: 'allow' };
+  const deny = permissoesDeCanal(a.deny);
+  if (deny === null) return { ok: false, code: 'E_VALIDATION', field: 'deny' };
+  const payload: Record<string, unknown> = {
+    scope: a.scope === 'channel' ? 0 : 1,
+    scopeId: a.scopeId,
+    roleId: a.roleId,
+    allow,
+    deny,
+  };
+  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'overwrite.set', payload });
+  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
+  await esperarProjecao(deps, aberta.c, r.seq);
+  return { ok: true, seq: r.seq };
+}
+
+/** `channel.syncPermissions` (§15.4, §9.6) — o canal volta a seguir a categoria. */
+export async function channelSyncPermissions(
+  deps: StructureDeps,
+  a: { communityId: string; channelId: string },
+): Promise<{ ok: true; seq: number } | StructureError> {
+  const aberta = abrir(deps, a.communityId, 'manage_roles');
+  if (ehErro(aberta)) return aberta;
+  const r = await deps.runtime.client.submitSync(a.communityId, {
+    kindName: 'channel.syncPermissions',
+    payload: { channelId: a.channelId },
+  });
+  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
+  await esperarProjecao(deps, aberta.c, r.seq);
+  return { ok: true, seq: r.seq };
 }
 
 export async function categoryRename(

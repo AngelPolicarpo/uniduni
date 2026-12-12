@@ -566,6 +566,24 @@ export const api = {
   categoryMove: (arg: { communityId: string; categoryId: string; afterCategoryId?: string }) =>
     req<{ seq: number; rank?: string }>("category.move", arg, TIMEOUT_HOST_MS),
 
+  /**
+   * §15.4 e §9.6 (emenda de 2026-12-11) — a entrada **inteira** de um cargo num canal ou numa
+   * categoria (só as nove permissões de canal); `allow` e `deny` vazios a removem. Num canal
+   * sincronizado, o núcleo copia a lista da categoria antes de aplicar.
+   */
+  overwriteSet: (arg: {
+    communityId: string;
+    scope: "channel" | "category";
+    scopeId: string;
+    roleId: string;
+    allow: string[];
+    deny: string[];
+  }) => req<{ seq: number }>("overwrite.set", arg, TIMEOUT_HOST_MS),
+
+  /** §15.4 e §9.6 — o canal descarta a lista própria e volta a seguir a categoria. */
+  channelSyncPermissions: (arg: { communityId: string; channelId: string }) =>
+    req<{ seq: number }>("channel.syncPermissions", arg, TIMEOUT_HOST_MS),
+
   /** §15.4 — exatamente DUAS formas; pedir as duas na mesma chamada é `E_VALIDATION`. */
   categoryDelete: (
     arg:

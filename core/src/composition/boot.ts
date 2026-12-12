@@ -52,6 +52,7 @@ import {
   FilaKaraoké,
   filaParaOFio,
   VoiceHostSessions,
+  memberHasChannelPermission,
   memberHasPermission,
   type IceServer,
   type RevokedTarget,
@@ -169,6 +170,8 @@ import {
   categoryDelete,
   categoryMove,
   categoryRename,
+  channelSyncPermissions,
+  overwriteSet,
   channelCreate,
   channelDelete,
   channelMove,
@@ -1846,7 +1849,8 @@ export class CoreRuntime {
           const canal = state.channels.get(channelId);
           if (canal === undefined) return true; // o join já recusou canal inexistente
           if (canal.speechMode === SPEECH_MODE.admins) {
-            return memberHasPermission(state, memberKeyHex, 'voice_mute_others');
+            // §9.6 (emenda de 2026-12-11) — "admins" é quem silencia outros **nesta sala**.
+            return memberHasChannelPermission(state, memberKeyHex, channelId, 'voice_mute_others');
           }
           if (canal.speechMode === SPEECH_MODE.queue) {
             return fila.titularDe(channelId) === memberKeyHex;
@@ -2145,9 +2149,14 @@ export class CoreRuntime {
         selfKeyHex,
         // §17.5 (emenda de 2026-08-28) — o gate do Modo Música é LOCAL nos dois modos: a
         // permissão `voice_share_screen` é lida na réplica, sem round-trip ao host.
-        musicAllowed: () => {
+        // §9.6 (emenda de 2026-12-11) — da sala da chamada, quando o dispatcher a conhece.
+        musicAllowed: (channelId) => {
           const eu = selfKeyHex();
-          return eu !== null && memberHasPermission(voiceStateOf(projector.ds), eu, 'voice_share_screen');
+          if (eu === null) return false;
+          const st = voiceStateOf(projector.ds);
+          return channelId === null
+            ? memberHasPermission(st, eu, 'voice_share_screen')
+            : memberHasChannelPermission(st, eu, channelId, 'voice_share_screen');
         },
         // §17.4 emendado — o host sumiu e a sessão local morreu com ele. Sem este aviso o
         // renderer seguia com a chamada na tela e a malha de pé, enquanto o núcleo já se
@@ -3634,6 +3643,8 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       categoryCreate: async (a) => await categoryCreate(depsEstrutura, a),
       categoryRename: async (a) => await categoryRename(depsEstrutura, a),
       categoryMove: async (a) => await categoryMove(depsEstrutura, a),
+      overwriteSet: async (a) => await overwriteSet(depsEstrutura, a),
+      channelSyncPermissions: async (a) => await channelSyncPermissions(depsEstrutura, a),
       categoryDelete: async (a) => await categoryDelete(depsEstrutura, a),
       communityUpdate: async (a) => await communityUpdate(depsEstrutura, a),
     },

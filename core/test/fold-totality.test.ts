@@ -127,7 +127,7 @@ describe('§8.5 — totalidade sobre entrada hostil', () => {
     assert.ok(depois - antes < 50 * 1024 * 1024, `heap cresceu ${depois - antes} B`);
   });
 
-  it('payload de um `kind` carimbado com o número de **outro** é total nos 39', () => {
+  it('payload de um `kind` carimbado com o número de **outro** é total nos 41', () => {
     // §28.1 pede exatamente este caso. Os bytes decodificam perfeitamente para o `kind` que os
     // gerou e são lixo estruturado para o `kind` anunciado — que é o formato de um host
     // adversário montando um registro à mão.

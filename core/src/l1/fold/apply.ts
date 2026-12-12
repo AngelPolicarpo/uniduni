@@ -20,16 +20,21 @@ import {
 import type { Op } from '../opCodec/index.ts';
 import type { ErrorCode } from '../errors/index.ts';
 import {
+  CHANNEL_PERMISSIONS,
   RANK_BOTTOM,
   RANK_TOP,
+  authorizeOverTarget,
   baseRoleViolation,
   effectivePermissions,
   escalation,
+  overwritesInEffect,
   permissionFromNumber,
   permissionNumber,
+  type OverwriteEntry,
   type Permission,
   type RoleLookup,
 } from '../permissions/index.ts';
+import { effectiveWith, overwritesOfChannel } from './channelPerms.ts';
 import {
   ATTACHMENT_MAX_BYTES,
   CHANNEL_TYPE,
@@ -1207,6 +1212,164 @@ const categoryMove: Handler<'category.move'> = (ctx, p) => {
   return null;
 };
 
+// ─── §9.6 Permissões por canal (emenda de 2026-12-11) ───────────────────────────────────
+
+/** `scope` de `overwrite.set` (§7.4.6). */
+const ESCOPO_CANAL = 0;
+const ESCOPO_CATEGORIA = 1;
+
+/**
+ * Números de `allow`/`deny`: cada um precisa ser uma das nove permissões de canal (§9.6).
+ * Devolve a forma canônica — ordenada, sem repetição — ou `null` para `E_VALIDATION`.
+ */
+function permsDeCanal(nums: readonly number[]): number[] | null {
+  const out = new Set<number>();
+  for (const n of nums) {
+    const p = permissionFromNumber(n);
+    if (p === null || !CHANNEL_PERMISSIONS.has(p)) return null;
+    out.add(n);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** A lista sem a entrada do cargo. */
+function semCargo(lista: readonly OverwriteEntry[] | undefined, roleId: string): OverwriteEntry[] {
+  return (lista ?? []).filter((o) => o.roleId !== roleId);
+}
+
+/** A lista com a entrada do cargo trocada — ou tirada, quando vazia —, ordenada por cargo. */
+function comEntrada(lista: readonly OverwriteEntry[], entrada: OverwriteEntry): OverwriteEntry[] {
+  const out = semCargo(lista, entrada.roleId);
+  if (entrada.allow.length > 0 || entrada.deny.length > 0) out.push(entrada);
+  return out.sort((a, b) => (a.roleId < b.roleId ? -1 : a.roleId > b.roleId ? 1 : 0));
+}
+
+/** Grava a lista na forma canônica do `DS`: lista vazia é campo ausente. */
+function gravarLista(alvo: { overwrites?: readonly OverwriteEntry[] }, lista: OverwriteEntry[]): void {
+  if (lista.length > 0) alvo.overwrites = lista;
+  else delete alvo.overwrites;
+}
+
+/** As permissões de canal cujo estado (permitir, herdar, negar) muda entre duas entradas. */
+function mudancas(
+  antes: Pick<OverwriteEntry, 'allow' | 'deny'> | undefined,
+  depois: Pick<OverwriteEntry, 'allow' | 'deny'> | undefined,
+): Permission[] {
+  const estado = (o: Pick<OverwriteEntry, 'allow' | 'deny'> | undefined, n: number): number =>
+    o?.allow.includes(n) === true ? 1 : o?.deny.includes(n) === true ? -1 : 0;
+  const out: Permission[] = [];
+  for (const p of CHANNEL_PERMISSIONS) {
+    const n = permissionNumber(p);
+    if (estado(antes, n) !== estado(depois, n)) out.push(p);
+  }
+  return out;
+}
+
+const cargosDoAutor = (ctx: KindCtx): string[] => (ctx.member === undefined ? [] : [...ctx.member.roleIds]);
+
+/**
+ * `overwrite.set` (§9.6). O estágio 12 já conferiu o cargo alvo contra o topo do autor; aqui
+ * ficam o escopo, a forma das listas, R-11 e o R-5 por canal — avaliado sobre o que **muda**
+ * na entrada, como em `role.update`, e contra o efetivo do autor **naquele escopo**.
+ */
+const overwriteSet: Handler<'overwrite.set'> = (ctx, p) => {
+  // 13
+  if (p.scope !== ESCOPO_CANAL && p.scope !== ESCOPO_CATEGORIA) return VAL('scope');
+  const allow = permsDeCanal(p.allow);
+  if (allow === null) return VAL('allow');
+  const deny = permsDeCanal(p.deny);
+  if (deny === null) return VAL('deny');
+  if (allow.some((n) => deny.includes(n))) return VAL('allow');
+
+  // 14
+  const st = ctx.draft.state;
+  const role = st.roles.get(p.roleId);
+  if (role === undefined || role.deletedAt !== undefined) return rj('E_NOT_FOUND');
+  // O estágio 12 recusa antes; isto cobre o alvo que sumiu entre os estágios.
+  if (role.isFounder) return rj('E_FOUNDER_IMMUTABLE');
+  // R-11 — negar ao cargo base é livre; permitir, só o que o cargo base pode ter.
+  const permitidas = allow.map((n) => permissionFromNumber(n)).filter((x): x is Permission => x !== null);
+  if (role.isDefault && baseRoleViolation(permitidas) !== null) return rj('E_BASE_ROLE_RESTRICTED');
+
+  let lista: readonly OverwriteEntry[];
+  let rotulo: string;
+  if (p.scope === ESCOPO_CANAL) {
+    const ch = st.channels.get(p.scopeId);
+    if (ch === undefined || ch.deletedAt !== undefined) return rj('E_CHANNEL_NOT_FOUND');
+    // Canal sincronizado: a lista de partida é a cópia da categoria (§9.6, "Herança").
+    lista = overwritesOfChannel(st, p.scopeId);
+    rotulo = ch.name;
+  } else {
+    const cat = st.categories.get(p.scopeId);
+    if (cat === undefined || cat.deletedAt !== undefined) return rj('E_CATEGORY_NOT_FOUND');
+    lista = cat.overwrites ?? [];
+    rotulo = cat.name;
+  }
+
+  const entrada: OverwriteEntry = { roleId: p.roleId, allow, deny };
+  const antes = lista.find((o) => o.roleId === p.roleId);
+  const efetivo = ctx.inGenesis ? ctx.eff : effectiveWith(st, cargosDoAutor(ctx), lista);
+  if (escalation(mudancas(antes, entrada), efetivo) !== null) return rj('E_PERMISSION_ESCALATION');
+
+  // 15
+  const nova = comEntrada(lista, entrada);
+  if (p.scope === ESCOPO_CANAL) {
+    const c = ctx.draft.mutChannel(p.scopeId);
+    if (c === undefined) return rj('E_CHANNEL_NOT_FOUND');
+    c.permissionsSynced = false;
+    gravarLista(c, nova);
+  } else {
+    const c = ctx.draft.mutCategory(p.scopeId);
+    if (c === undefined) return rj('E_CATEGORY_NOT_FOUND');
+    gravarLista(c, nova);
+  }
+  structureChanged(ctx);
+  audit(ctx, AUDIT.setOverwrite, p.scopeId, rotulo, null);
+  return null;
+};
+
+/**
+ * `channel.syncPermissions` (§9.6): descarta a lista própria e volta a seguir a categoria.
+ * Equivale a trocar cada entrada que muda, e cada uma passa pelo que `overwrite.set` exigiria.
+ */
+const channelSyncPermissions: Handler<'channel.syncPermissions'> = (ctx, p) => {
+  const st = ctx.draft.state;
+  const ch = st.channels.get(p.channelId);
+  if (ch === undefined || ch.deletedAt !== undefined) return rj('E_CHANNEL_NOT_FOUND');
+  // Já sincronizado: aceito, sem efeito nem auditoria.
+  if (ch.permissionsSynced !== false) return null;
+
+  const propria = ch.overwrites ?? [];
+  const daCategoria = overwritesInEffect({}, st.categories.get(ch.categoryId));
+  const efetivo = ctx.inGenesis ? ctx.eff : effectiveWith(st, cargosDoAutor(ctx), propria);
+  const cargos = new Set([...propria, ...daCategoria].map((o) => o.roleId));
+  for (const roleId of [...cargos].sort()) {
+    const mud = mudancas(
+      propria.find((o) => o.roleId === roleId),
+      daCategoria.find((o) => o.roleId === roleId),
+    );
+    if (mud.length === 0) continue;
+    const role = st.roles.get(roleId);
+    if (role !== undefined && role.deletedAt === undefined) {
+      const negado = authorizeOverTarget({
+        authorTopRank: ctx.authorTop,
+        targetTopRank: role.rank,
+        targetIsFounderRole: role.isFounder,
+      });
+      if (negado !== null) return rj(negado);
+    }
+    if (escalation(mud, efetivo) !== null) return rj('E_PERMISSION_ESCALATION');
+  }
+
+  const c = ctx.draft.mutChannel(p.channelId);
+  if (c === undefined) return rj('E_CHANNEL_NOT_FOUND');
+  delete c.permissionsSynced;
+  delete c.overwrites;
+  structureChanged(ctx);
+  audit(ctx, AUDIT.syncPermissions, p.channelId, c.name, null);
+  return null;
+};
+
 const categoryRename: Handler<'category.rename'> = (ctx, p) => {
   const name = checkCategoryName(p.name);
   if (!name.ok) return VAL(name.field);
@@ -1535,6 +1698,23 @@ const roleDelete: Handler<'role.delete'> = (ctx, p) => {
       fields: { read_only_role_ids: jsonIds(c.readOnlyForRoleIds) },
     });
   }
+  // §9.6 (emenda de 2026-12-11) — e a entrada do cargo em toda lista de sobrescritas.
+  let mexeuEmSobrescrita = false;
+  for (const [id, ch] of [...ctx.draft.state.channels]) {
+    if (ch.overwrites?.some((o) => o.roleId === p.roleId) !== true) continue;
+    const c = ctx.draft.mutChannel(id);
+    if (c === undefined) continue;
+    gravarLista(c, semCargo(c.overwrites, p.roleId));
+    mexeuEmSobrescrita = true;
+  }
+  for (const [id, cat] of [...ctx.draft.state.categories]) {
+    if (cat.overwrites?.some((o) => o.roleId === p.roleId) !== true) continue;
+    const c = ctx.draft.mutCategory(id);
+    if (c === undefined) continue;
+    gravarLista(c, semCargo(c.overwrites, p.roleId));
+    mexeuEmSobrescrita = true;
+  }
+  if (mexeuEmSobrescrita) structureChanged(ctx);
   rolesChanged(ctx, [p.roleId]);
   audit(ctx, AUDIT.deleteRole, p.roleId, role.name, null);
   return null;
@@ -2420,6 +2600,8 @@ const HANDLERS: Handlers = {
   'category.create': categoryCreate,
   'category.rename': categoryRename,
   'category.move': categoryMove,
+  'overwrite.set': overwriteSet,
+  'channel.syncPermissions': channelSyncPermissions,
   'category.delete': categoryDelete,
 
   'role.create': roleCreate,

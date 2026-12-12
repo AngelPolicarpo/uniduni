@@ -53,6 +53,7 @@ import type { Effect } from './effects.ts';
 import { policyOf, type KindPolicy, type PermRule } from './policy.ts';
 import { Draft, ringAdd, ringWouldExceed, type DecisionState } from './state.ts';
 import { hierarchyTargetOf } from './targets.ts';
+import { effectiveInChannel, roleLookupOf } from './channelPerms.ts';
 
 export * from './constants.ts';
 export * from './effects.ts';
@@ -344,19 +345,6 @@ function genesisViolation(
 
 // ─── O pipeline ─────────────────────────────────────────────────────────────────────────
 
-function roleLookupOf(state: DecisionState): RoleLookup {
-  return (id) => {
-    const r = state.roles.get(id);
-    if (r === undefined || r.deletedAt !== undefined) return undefined;
-    const perms: Permission[] = [];
-    for (const n of r.permissions) {
-      const p = permissionFromNumber(n);
-      if (p !== null) perms.push(p);
-    }
-    return { id, rank: r.rank, permissions: perms, isFounder: r.isFounder, isDefault: r.isDefault };
-  };
-}
-
 /** Estágio 11 — a permissão exigida pelo `kind`, com os casos condicionais de §7.4. */
 function permissionDenial(
   regra: PermRule,
@@ -600,10 +588,19 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
   const roles = roleLookupOf(prev);
   // R-27(a): na gênese o principal carrega as 17 permissões e o topo sentinela. `RANK_GENESIS`
   // vale **só** nos `seq` 0..5, não é gravado no `DS` nem em `view.db`, e nunca é `rank` de cargo.
+  // §9.6 (emenda de 2026-12-11) — as seis ops de mensagem decidem pelo efetivo **do canal**
+  // do `sequenceScope`, que o estágio 5 já conferiu contra o alvo. Isso vale para o estágio 11
+  // e para R-13 (`mention_everyone`), que lê o mesmo `eff` no estágio 14.
+  const canal =
+    nome !== null && CHANNEL_SCOPED_KINDS.has(nome) && op.sequenceScope.kind === 'channel'
+      ? op.sequenceScope.channelId
+      : undefined;
   const eff: ReadonlySet<Permission> = inGenesis
     ? new Set(ALL_PERMISSIONS)
     : member !== undefined
-      ? effectivePermissions([...member.roleIds], roles)
+      ? canal !== undefined
+        ? effectiveInChannel(prev, [...member.roleIds], canal)
+        : effectivePermissions([...member.roleIds], roles)
       : new Set<Permission>();
   const authorTop = inGenesis
     ? RANK_GENESIS
@@ -746,3 +743,5 @@ export let lastPanic: { seq: number; err: string } | null = null;
 export function clearPanic(): void {
   lastPanic = null;
 }
+
+export { effectiveInChannel, effectiveWith, overwritesOfChannel, roleLookupOf } from './channelPerms.ts';

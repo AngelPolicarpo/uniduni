@@ -1091,6 +1091,50 @@ Texto normativo: `backend-v2.md` §3.6.
 
 ---
 
+### A32 — Permissões por canal sem visibilidade, só por cargo, dentro do `v = 3` (emenda de 2026-12-11)
+
+**Contexto.** A permissão era a união dos cargos, sem negação e sem override por canal
+(`backend-v2.md` §9.2); a única exceção por canal era `readOnlyForRoleIds`. Quem organiza uma
+comunidade não tinha como dizer "neste canal de avisos só a moderação fala", "nesta sala
+ninguém compartilha tela" ou "este canal deixa todo mundo fixar mensagem" sem criar e
+distribuir cargos só para isso. O pedido foi trazer o modelo do Discord.
+
+**Decisão.** Sobrescritas por cargo em canal e categoria, com o algoritmo do Discord (base →
+cargo base → demais cargos juntos, negação antes de permissão em cada passo) restrito a nove
+permissões de canal, canal sincronizado herdando da categoria, e duas ops novas,
+`overwrite.set` (18) e `channel.syncPermissions` (19), autorizadas por `manage_roles` com a
+hierarquia e a anti-escalada de §9.3. Texto normativo: `backend-v2.md` §9.6 e §7.4.6.
+
+**Consequências.**
+- O efetivo de mensagem passa a depender do canal no estágio 11 do `fold`; o host da voz, a
+  pré-checagem do cliente e `query.structure` usam a mesma função pura de
+  `l1/permissions`. A varredura de revogação da voz já reavaliava `voice_speak` a cada
+  mudança do `DS`, então negar a fala numa sala tira quem está nela sem mecanismo novo.
+- As sobrescritas moram só no `DS` (e no snapshot); `view.db` não muda de esquema.
+- **Compatibilidade:** os dois `kind`s entram no `v = 3` (§7.4). Um host num binário
+  anterior recusa-os com `E_UNKNOWN_KIND`; uma réplica num binário anterior que receba um
+  deles liga `partialInterpretation` e passa a só ler aquela comunidade até atualizar. Por
+  isso as notas da versão dizem para o host atualizar primeiro.
+
+**Alternativas descartadas.**
+- *"Ver canal" e canal oculto:* o log da comunidade é um só, replicado inteiro e sem cifra
+  para todo membro (`T-44`). Esconder o canal na tela seria prometer um sigilo que o
+  protocolo não dá — qualquer cliente adulterado leria tudo. Canal privado de verdade exige
+  núcleo e chave por canal, como a DM e o compartilhamento de tela; foi para o backlog.
+- *Sobrescrita por pessoa:* o Discord tem, mas cada pessoa vira uma entrada a mais em cada
+  escopo e uma terceira etapa no cálculo. Decisão do operador (2026-12-11): só cargo agora,
+  por pessoa no backlog.
+- *Trocar `opVersion`:* `isSupportedVersion` exige a versão exata, então todo registro
+  escrito por um binário novo travaria a escrita das réplicas antigas em **toda**
+  comunidade, não só nas que usam sobrescrita.
+- *Só ampliar `readOnlyForRoleIds` para outras permissões:* resolve "negar", não resolve
+  "permitir só aqui", e não tem herança de categoria.
+
+**Status.** Aceita, sem dependência experimental.
+**Achados que fecha:** nenhum anterior — é requisito de produto novo.
+
+---
+
 ## 3. Decisões que **não** viraram ADR, e por quê
 
 | Assunto | Onde está | Por que não é ADR |

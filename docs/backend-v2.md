@@ -1163,6 +1163,11 @@ passa pelo protocolo.
 `deletedAt`. `collapsed` é **local**. Exatamente dois níveis: categoria contém canal.
 `category.delete` carrega exatamente um de `moveChannelsTo` / `deleteChannels`.
 
+**Emenda de 2026-12-11 — `overwrites`.** A categoria carrega as sobrescritas de permissão
+por cargo que os canais sincronizados dela herdam (§9.6): uma lista de
+`{roleId, allow[], deny[]}`, no máximo uma entrada por cargo, vazia por padrão. Só
+`overwrite.set` (§7.4.6) a muda; `role.delete` tira dela a entrada do cargo apagado.
+
 ### 6.6 Channel
 
 | Atributo | Tipo | Obrig. | Regra |
@@ -1177,6 +1182,8 @@ passa pelo protocolo.
 | `speechMode` | `enum` | opt | **Emenda de 2026-08-28 (modo karaokê).** `free = 0 · queue = 1 · admins = 2`, default `0` (ausente em `channel.create` = `0`). Regula **quem transmite áudio** num canal de voz — quem escuta continua sujeito só a `voice_speak` (§17.4). **Só existe em canal de voz**: `channel.create` de texto com o campo presente é `E_VALIDATION.speechMode`; idem `channel.update` sobre canal de texto. O número é constante de protocolo (§27.1): viaja como `u8` em `channel.create`/`channel.update` (§7.4.2), dentro de material assinado. Fora de `{0,1,2}` é `E_VALIDATION.speechMode` (R-29). `queue = 1` é o modo explicitamente desenhado para karaokê: a fila de turnos é efêmera (§16.4) e o `queueTurnSeconds` abaixo é seu default |
 | `maxParticipants` | `int` | opt | **Emenda de 2026-12-01 (B38).** Limite de participantes do canal de voz, escolhido por quem administra; ausente = sem limite. 1–65535 (§8.6) — o teto é de representação (`u16`), não recomendação: a capacidade da malha continua `BENCHMARK REQUIRED` (§17.6). Quem aplica é o host no `voiceJoin` (§17.4), e **só na entrada**: baixar o limite não tira ninguém. No `channel.update`, `0` remove o limite. É extensão de §7.2 regra 1, e por isso o `fold` **nunca recusa** por causa dele (R-31) |
 | `queueTurnSeconds` | `int` | opt | Duração do turno do modo fila: 30–3600, default **300** (§8.6, R-29). Só tem efeito com `speechMode = 1`; só pode estar presente num registro que **deixa o canal em modo fila** (`speechMode = 1` na própria op, ou o canal já em `1` com `speechMode` ausente) — `E_VALIDATION.queueTurnSeconds`. O valor persiste quando o modo muda para outro: trocar de volta para fila reusa o turno gravado |
+| `permissionsSynced` | `bool` | der | **Emenda de 2026-12-11.** `true` por padrão: o canal segue as sobrescritas da categoria (§9.6). Canal novo nasce sincronizado, e todo canal anterior à emenda é sincronizado com lista vazia. `overwrite.set` sobre o canal o leva a `false`; `channel.syncPermissions` o devolve a `true` |
+| `overwrites` | `{roleId, allow[], deny[]}[]` | der | **Emenda de 2026-12-11.** As sobrescritas próprias do canal; só valem com `permissionsSynced = false` (§9.6). No máximo uma entrada por cargo |
 | `deletedAt` | `ms` | der | — |
 | `unreadCount`, `pendingMentions`, `muted`, `firstUnreadSeq` | — | local | §6.15 |
 
@@ -1355,7 +1362,7 @@ contagem regressiva é local e cosmética, e o `fold` é a verdade.
 |---|---|
 | `id` | §7.3 |
 | `seq` | Do registro |
-| `type` | Enum fechado e **único** (fecha `RT-07`): `kick · ban · revokeBan · timeout · removeTimeout · deleteMessage · createRole · updateRole · deleteRole · createChannel · updateChannel · deleteChannel · createCategory · renameCategory · deleteCategory · updateCommunity · endCommunity · assumeHost · setSuccessors · revokeInvite` (**20**). Há exatamente um valor para cada linha marcada `Aud. = sim` em §7.4 — a correspondência é 1:1 e verificável por teste |
+| `type` | Enum fechado e **único** (fecha `RT-07`): `kick · ban · revokeBan · timeout · removeTimeout · deleteMessage · createRole · updateRole · deleteRole · createChannel · updateChannel · deleteChannel · createCategory · renameCategory · deleteCategory · updateCommunity · endCommunity · assumeHost · setSuccessors · revokeInvite` (**20**). Há exatamente um valor para cada linha marcada `Aud. = sim` em §7.4 — a correspondência é 1:1 e verificável por teste. **Emenda de 2026-12-11:** mais `setOverwrite · syncPermissions` (**22**), de `overwrite.set` e `channel.syncPermissions` (§7.4.6). Nos dois, `targetId` é o canal ou a categoria, e `targetLabel` é o nome dele |
 | `targetId` / `targetKey` | — |
 | `targetLabel` | **Congelado no momento da aplicação** |
 | `byKey` | — |
@@ -1755,6 +1762,17 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 | `relay.volunteer` | 60 | `key relayPublicKey · u64 expiresAt · sig possession` | — | — |
 | `relay.withdraw` | 61 | *(vazio)* | — | — |
 
+#### 7.4.6 Permissões por canal — síncrona (emenda de 2026-12-11)
+
+| `kind` | # | Payload | Perm. | Hier. | Aud. |
+|---|---:|---|---|---|---|
+| `overwrite.set` | 18 | `u8 scope · id scopeId · id roleId · arr<u8> allow · arr<u8> deny` | `manage_roles` | sim | sim |
+| `channel.syncPermissions` | 19 | `id channelId` | `manage_roles` | — | sim |
+
+`scope` é `channel = 0 · category = 1`, constante de protocolo como `type` em §6.6; fora de
+`{0,1}` é `E_VALIDATION.scope`. `allow` e `deny` são números de §9.1. As regras são as de
+§9.6; os números ficam no bloco de estrutura (10–19) porque o alvo é canal ou categoria.
+
 **Total: 38 `kind`s.** O número é normativo e fechado para `opVersion = 3` — o bump de
 2026-09-04 não acrescenta nem remove `kind` nenhum. Fecha `F-23`.
 
@@ -1768,6 +1786,13 @@ escrito pelo binário novo, porque `isSupportedVersion` exige a versão exata. U
 binário anterior recusa a submissão com `E_UNKNOWN_KIND` (o `fold` dele dá `IGNORED`, e o
 host só grava o que aplica). O número de um `kind` nunca é reaproveitado, e um `kind` novo
 nunca muda o desfecho de um registro de `kind` já existente.
+
+**Emenda de 2026-12-11 — `overwrite.set` (18) e `channel.syncPermissions` (19).** O total
+passa a **41**, pela mesma regra. Aqui ela tem uma exceção que precisa ser dita: uma
+sobrescrita **muda o desfecho** de registros de `kind`s existentes (§9.6 — o estágio 11 das
+ops de mensagem passa a ler o efetivo do canal). Na réplica num binário anterior isso não
+diverge em silêncio: o primeiro `overwrite.set` já liga `partialInterpretation` nela, e a
+partir dali ela não escreve mais naquela comunidade (§7.2 regra 5).
 
 Para os `kind`s com `Fila = sim`, `sequenceScope` é o canal referido pela operação. Os
 `kind`s sem canal usam `sequenceScope = community`; isso inclui as operações síncronas e o
@@ -2397,6 +2422,10 @@ membro perde `send_messages` naquele canal se **todos** os seus cargos estiverem
 
 O host é `Fundador` e o `Fundador` tem as 17. Não há superusuário fora do sistema de cargos.
 
+**Emenda de 2026-12-11.** Passa a haver override por canal e herança da categoria: §9.6. A
+fórmula acima continua sendo a permissão **na comunidade**, que é a que vale para tudo o que
+não é de canal; dentro de um canal vale §9.6, e `readOnlyForRoleIds` continua por cima.
+
 ### 9.3 Hierarquia
 
 `topRank(membro)` = maior `rank` entre os cargos ativos, na ordenação lexicográfica de
@@ -2456,10 +2485,90 @@ declarativamente. Um `kind` sem linha na tabela falha fechado com `E_UNKNOWN_KIN
 | **`fold` no host, antes do append** | Recusa a op | Preditivo |
 | **`fold` em toda réplica** | Decide o efeito | **Normativo** |
 | **Queries com escopo de permissão** (§15.6) | `view_audit_log`, `manage_community` e afins filtram a resposta | Confidencialidade local |
+| **Host da voz** (§17.4, emenda de 2026-12-11) | `voice_speak`, `voice_mute_others` e `voice_share_screen` pelo efetivo **do canal** da sessão (§9.6); a varredura de revogação reavalia `voice_speak` a cada mudança do `DS` | Preditivo, efêmero |
 | **UI** | Esconde o botão | Cosmético |
 
 A UI esconder nunca é enforcement. Um cliente adulterado que mostre todos os botões
 consegue exatamente nada.
+
+### 9.6 Permissões por canal (emenda de 2026-12-11)
+
+O modelo do Discord, sem "ver canal" e só por cargo. Categoria e canal carregam
+**sobrescritas por cargo** — `{roleId, allow[], deny[]}` — que ajustam, dentro daquele
+canal, a permissão de §9.2.
+
+**Só nove permissões são de canal:** `send_messages`, `attach_files`, `add_reactions`,
+`mention_everyone`, `pin_messages`, `manage_messages`, `voice_speak`, `voice_mute_others` e
+`voice_share_screen`. As outras oito são da comunidade e nunca mudam por canal; pedi-las numa
+sobrescrita é `E_VALIDATION.allow` / `E_VALIDATION.deny`.
+
+**O efetivo de um membro num canal** é função pura do `DS`, a mesma no `fold`, no host e nas
+leituras:
+
+1. membro com o cargo Fundador: as 17, e as sobrescritas não valem (como o dono no Discord);
+2. `p = efetiva(membro)` de §9.2;
+3. a lista que vale é a da **categoria** se o canal está sincronizado
+   (`permissionsSynced`), senão a **do canal**;
+4. a entrada do **cargo base** (o "todos" daqui; R-3 garante que todo membro o tem): tira de
+   `p` o `deny`, depois põe o `allow`;
+5. as entradas dos **outros cargos ativos** do membro, juntas: tira a união dos `deny`,
+   depois põe a união dos `allow`. Permitir num cargo vence negar noutro, e qualquer cargo
+   vence o cargo base;
+6. só as nove permissões de canal mudam;
+7. `readOnlyForRoleIds` (R-22) continua valendo por cima, igual.
+
+**Herança.** Canal sincronizado usa a lista da categoria **atual**: depois de `channel.move`,
+ou de `category.delete` com `moveChannelsTo`, passa a seguir a nova sozinho. Canal com lista
+própria a leva junto. `overwrite.set` sobre canal sincronizado primeiro **copia** a lista da
+categoria para o canal e marca `permissionsSynced = false`, e só então aplica a mudança —
+editar um canal nunca muda os outros da categoria. `channel.syncPermissions` descarta a lista
+do canal e volta a sincronizar; canal já sincronizado é aceito sem efeito nem auditoria.
+
+**`overwrite.set` (§7.4.6).** Troca a entrada de um cargo num escopo; `allow` e `deny` vazios
+a removem.
+
+- `manage_roles` no estágio 11. No estágio 12 o cargo alvo passa por §9.3 como em
+  `role.update`: cargo Fundador é `E_FOUNDER_IMMUTABLE`; cargo com `rank ≥` o topo do autor é
+  `E_HIERARCHY`.
+- Escopo apagado ou inexistente é `E_CHANNEL_NOT_FOUND` / `E_CATEGORY_NOT_FOUND`; cargo
+  apagado ou inexistente é `E_NOT_FOUND`.
+- `allow ∩ deny ≠ ∅` é `E_VALIDATION.allow`; número fora de §9.1, `E_VALIDATION` no campo.
+- **R-5 por canal:** toda permissão cujo estado muda na entrada (entra ou sai de `allow` ou
+  de `deny`) precisa estar no efetivo do autor **naquele escopo** antes da op — no canal, o
+  cálculo acima; na categoria, o mesmo cálculo com a lista da categoria. Senão,
+  `E_PERMISSION_ESCALATION`.
+- **R-11:** o `allow` do cargo base não leva permissão proibida ao cargo base
+  (`mention_everyone`, `manage_messages`, `voice_mute_others` entre as de canal) —
+  `E_BASE_ROLE_RESTRICTED`. Negar ao cargo base é livre.
+
+**`channel.syncPermissions` (§7.4.6).** `manage_roles`. Equivale a trocar cada entrada da
+lista própria pela da categoria: toda entrada que muda passa pelo estágio 12 e por R-5 como
+num `overwrite.set` (`E_FOUNDER_IMMUTABLE`, `E_HIERARCHY`, `E_PERMISSION_ESCALATION`).
+
+**Limpeza.** `role.delete` tira a entrada do cargo de todo canal e toda categoria, no mesmo
+registro, como já faz com `readOnlyForRoleIds` (`F-31`). Canal e categoria apagados levam a
+lista junto. No máximo uma entrada por cargo por escopo, então o teto é o de cargos (§27.1);
+não há constante nova.
+
+**Sucessão (§18.8 passo 6).** As listas fazem parte da estrutura que o lote de gênese estendido
+reconstrói, com os ids de cargo remapeados como em `readOnlyForRoleIds`: perdê-las abriria na
+continuação o que a comunidade tinha fechado. O lote manda um `overwrite.set` por entrada de
+categoria e, para cada canal com lista própria, primeiro uma entrada vazia para cada cargo que só
+a categoria tem (a cópia do primeiro `overwrite.set` não pode trazê-lo de volta) e depois as
+entradas do canal. Canal com lista própria vazia numa categoria sem lista recebe uma entrada vazia
+no cargo base, que só o dessincroniza. Entrada de cargo que não migrou cai.
+
+**Onde é cobrado.** No `fold`, o estágio 11 dos seis `kind`s de mensagem lê o efetivo do
+canal do `sequenceScope` (§7.5), e R-13 (`mention_everyone`) também. No host da voz, entrar e
+transmitir (`voice_speak`), silenciar outro (`voice_mute_others`) e compartilhar tela
+(`voice_share_screen`) leem o efetivo do canal da sessão (§9.5). A pré-checagem do cliente
+usa a mesma função; `query.structure` entrega o resultado como `myPermissions` (§15.6).
+
+**Não existe "ver canal".** O log da comunidade é um só, replicado inteiro e sem cifra para
+todo membro (`T-44`): um canal "oculto" continuaria legível por qualquer cliente, e a tela
+prometeria um sigilo que o protocolo não dá. Canal privado de verdade exige núcleo e chave
+próprios por canal, como a DM, e está no backlog. Pelo mesmo motivo não há sobrescrita por
+pessoa nesta emenda: só por cargo.
 
 ---
 
@@ -4491,6 +4600,8 @@ chamada é `E_VALIDATION`, não uma terceira forma.
 | `category.create` | `{communityId, name, afterCategoryId?}` | `{categoryId, seq, rank}` | `E_VALIDATION`, `E_LIMIT_EXCEEDED` |
 | `category.rename` | `{communityId, categoryId, name}` | `{seq}` | — |
 | `category.move` (emenda de 2026-12-11) | `{communityId, categoryId, afterCategoryId?}` | `{seq, rank}` | `E_CATEGORY_NOT_FOUND`; com host num binário anterior, `E_UNKNOWN_KIND` (§7.4) |
+| `overwrite.set` (emenda de 2026-12-11) | `{communityId, scope: 'channel' \| 'category', scopeId, roleId, allow: string[], deny: string[]}` | `{seq}` | `E_CHANNEL_NOT_FOUND`, `E_CATEGORY_NOT_FOUND`, `E_NOT_FOUND`, `E_FOUNDER_IMMUTABLE`, `E_HIERARCHY`, `E_PERMISSION_ESCALATION`, `E_BASE_ROLE_RESTRICTED`, `E_VALIDATION`; com host num binário anterior, `E_UNKNOWN_KIND` (§9.6) |
+| `channel.syncPermissions` (emenda de 2026-12-11) | `{communityId, channelId}` | `{seq}` | `E_CHANNEL_NOT_FOUND`, `E_FOUNDER_IMMUTABLE`, `E_HIERARCHY`, `E_PERMISSION_ESCALATION`; com host num binário anterior, `E_UNKNOWN_KIND` (§9.6) |
 | `category.delete` | `{communityId, categoryId, moveChannelsTo?} \| {..., deleteChannels:true}` | `{seq, movedChannels, deletedChannels}` | `E_VALIDATION`, `E_LAST_CHANNEL` |
 
 #### Preferências locais (sem host, sem fila)
@@ -4795,7 +4906,7 @@ type CoreStatus = {
 | `query.identity` | `{}` | `{key, displayName, handle, avatarColor, avatarRgb?, avatarImageId?, presence, createdAt} \| null` — `avatarRgb`/`avatarImageId` da emenda de 2026-12-08 (§6.4.2); a própria foto também vem por `query.avatarImage` |
 | `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation, clockSkewMs? }]` na ordem de entrada. **Emenda de 2026-12-01 (B82):** `clockSkewMs` é o atraso do relógio de §11.4, só em comunidade hospedada aqui e só em suspeita |
 | `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c). **Emenda de 2026-12-02 (B15):** `...community` é a ficha inteira de §6.2 — `description` e `iconEmoji` quando existem, `createdAt` e `memberCount` (membros `active`). A resposta trazia só parte: a descrição salva em Configurações voltava vazia ao formulário, e encerrar a comunidade pedia "Confirme mais uma vez: undefined pessoas perdem" |
-| `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite |
+| `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite. **Emenda de 2026-12-11 (§9.6):** a categoria ganha `overwrites: [{roleId, allow: string[], deny: string[]}]`; o canal ganha `permissionsSynced: boolean`, `overwrites` (a lista própria, vazia quando sincronizado) e `myPermissions: string[]`, o efetivo de quem pergunta **naquele canal** pelos passos 1–6 de §9.6 — `readOnly` continua à parte, como antes |
 | `query.messages` | `{communityId, channelId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: MessageDto[], nextCursor?, hasMore, replication: ReplicationState }` |
 | `query.message` | `{communityId, messageId}` | `MessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto, thread?: ThreadRefDto } \| null` |
 | `query.reactors` | `{communityId, messageId, emoji, limit=24}` | `{ total, users: UserRef[] }` — fecha `DR-47` |
@@ -7421,6 +7532,9 @@ isso produziria dois escritores e um fork. Em vez disso:
    canais e bans** (R-28). **Membros NÃO são reconstruídos** por este lote (L-23);
    mensagens NÃO são migradas (L-15)
 ```
+
+**Emenda de 2026-12-11:** as permissões por canal (§9.6) entram no passo 6 com as categorias e
+os canais; a forma do lote está em §9.6, "Sucessão".
 
 #### 18.8.1 Membros não são reconstrutíveis — decisão de 2026-08-22 (`ACHADO-G12-01`)
 

@@ -316,6 +316,19 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["category.create", () => api.categoryCreate({ communityId: COMUNIDADE, name: "Geral", afterCategoryId: "cat0" })],
   ["category.rename", () => api.categoryRename({ communityId: COMUNIDADE, categoryId: "cat", name: "Geral" })],
   ["category.move", () => api.categoryMove({ communityId: COMUNIDADE, categoryId: "cat", afterCategoryId: "cat0" })],
+  [
+    "overwrite.set",
+    () =>
+      api.overwriteSet({
+        communityId: COMUNIDADE,
+        scope: "channel",
+        scopeId: "ch",
+        roleId: "r1",
+        allow: ["pin_messages"],
+        deny: ["send_messages"],
+      }),
+  ],
+  ["channel.syncPermissions", () => api.channelSyncPermissions({ communityId: COMUNIDADE, channelId: "ch" })],
   ["category.delete", () => api.categoryDelete({ communityId: COMUNIDADE, categoryId: "cat", deleteChannels: true })],
   ["category.delete (mover)", () => api.categoryDelete({ communityId: COMUNIDADE, categoryId: "cat", moveChannelsTo: "cat2" })],
   [

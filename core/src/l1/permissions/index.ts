@@ -270,3 +270,96 @@ export function isReadOnlyFor(
   const bloqueados = new Set(readOnlyForRoleIds);
   return roleIds.every((id) => bloqueados.has(id));
 }
+
+// ─── Permissões por canal (§9.6, emenda de 2026-12-11) ─────────────────────────────────
+
+/**
+ * §9.6 — as nove permissões que uma sobrescrita de canal ou categoria pode mudar. As outras
+ * oito são da comunidade: pedi-las numa sobrescrita é `E_VALIDATION`.
+ */
+export const CHANNEL_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  'send_messages',
+  'attach_files',
+  'add_reactions',
+  'mention_everyone',
+  'pin_messages',
+  'manage_messages',
+  'voice_speak',
+  'voice_mute_others',
+  'voice_share_screen',
+]);
+
+/**
+ * Uma sobrescrita: o que o cargo ganha (`allow`) e perde (`deny`) naquele escopo, em números
+ * de §9.1, ordenados e sem repetição. No `DS` a lista é ordenada por `roleId`, com no máximo
+ * uma entrada por cargo — forma canônica, para snapshot e reprojeção darem os mesmos bytes.
+ */
+export type OverwriteEntry = {
+  readonly roleId: string;
+  readonly allow: readonly number[];
+  readonly deny: readonly number[];
+};
+
+/**
+ * §9.6 passo 3 — a lista que vale no canal: a da categoria enquanto o canal estiver
+ * sincronizado (`permissionsSynced` ausente ou `true`), senão a própria.
+ */
+export function overwritesInEffect(
+  channel: { readonly permissionsSynced?: boolean; readonly overwrites?: readonly OverwriteEntry[] },
+  category: { readonly overwrites?: readonly OverwriteEntry[]; readonly deletedAt?: number } | undefined,
+): readonly OverwriteEntry[] {
+  if (channel.permissionsSynced === false) return channel.overwrites ?? [];
+  if (category === undefined || category.deletedAt !== undefined) return [];
+  return category.overwrites ?? [];
+}
+
+/**
+ * §9.6 — o efetivo de um membro num canal, dada a lista que vale ali. Função pura: o `fold`,
+ * o host da voz, a pré-checagem do cliente e `query.structure` decidem pela mesma.
+ *
+ * 1. cargo Fundador: as 17, sem sobrescrita;
+ * 2. a união de §9.2;
+ * 3. a entrada do cargo base: tira o `deny`, põe o `allow`;
+ * 4. as entradas dos outros cargos, juntas: tira a união dos `deny`, põe a dos `allow`.
+ *
+ * Só as nove de `CHANNEL_PERMISSIONS` mudam; R-22 (`readOnlyForRoleIds`) fica com quem chama.
+ */
+export function channelPermissions(
+  roleIds: readonly string[],
+  roles: RoleLookup,
+  overwrites: readonly OverwriteEntry[],
+): ReadonlySet<Permission> {
+  const base = effectivePermissions(roleIds, roles);
+  if (overwrites.length === 0) return base;
+  const ativos = roleIds.filter((id) => roles(id) !== undefined);
+  if (ativos.some((id) => roles(id)?.isFounder === true)) return base;
+
+  const porCargo = new Map(overwrites.map((o) => [o.roleId, o]));
+  const out = new Set(base);
+  const aplicar = (allow: Iterable<number>, deny: Iterable<number>): void => {
+    for (const n of deny) {
+      const p = permissionFromNumber(n);
+      if (p !== null && CHANNEL_PERMISSIONS.has(p)) out.delete(p);
+    }
+    for (const n of allow) {
+      const p = permissionFromNumber(n);
+      if (p !== null && CHANNEL_PERMISSIONS.has(p)) out.add(p);
+    }
+  };
+
+  const cargoBase = ativos.find((id) => roles(id)?.isDefault === true);
+  const doBase = cargoBase === undefined ? undefined : porCargo.get(cargoBase);
+  if (doBase !== undefined) aplicar(doBase.allow, doBase.deny);
+
+  const allow = new Set<number>();
+  const deny = new Set<number>();
+  for (const id of ativos) {
+    if (id === cargoBase) continue;
+    const o = porCargo.get(id);
+    if (o === undefined) continue;
+    for (const n of o.allow) allow.add(n);
+    for (const n of o.deny) deny.add(n);
+  }
+  aplicar(allow, deny);
+  return out;
+}

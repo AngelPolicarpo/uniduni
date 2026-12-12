@@ -1,7 +1,7 @@
 /**
  * §28.4 — determinismo do `fold`/`projector`, em CI.
  *
- * Três testes, todos contra um core de referência com ≥ 5 000 registros cobrindo os 39
+ * Três testes, todos contra um core de referência com ≥ 5 000 registros cobrindo os 41
  * `kind`s **e** ≥ 200 registros deliberadamente inválidos:
  *
  *   1. **Reprojeção idêntica:** apagar `view.db` e reprojetar do `seq` 0 produz o mesmo hash
@@ -72,9 +72,9 @@ async function projectClean(
 describe('§28.4 — determinismo do projector', () => {
   const corpus = buildCorpus();
 
-  it('o core de referência tem ≥ 5 000 registros, cobre os 39 kinds e ≥ 200 inválidos', () => {
+  it('o core de referência tem ≥ 5 000 registros, cobre os 41 kinds e ≥ 200 inválidos', () => {
     assert.ok(corpus.size >= 5_000, `corpus de ${corpus.size} registros`);
-    assert.equal(corpus.kindsCovered.size, 39, '39 kinds de §7.4 (emenda de 2026-12-11)');
+    assert.equal(corpus.kindsCovered.size, 41, '41 kinds de §7.4 (emendas de 2026-12-11)');
     assert.ok(corpus.invalidCount >= 200, `${corpus.invalidCount} registros inválidos`);
     assert.ok(corpus.applied > 3_000, 'o corpus tem tráfego aplicado de verdade');
   });

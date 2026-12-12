@@ -27,7 +27,7 @@
 import crypto from 'node:crypto';
 
 import { issueSessionTicket, ticketIdOf, type MediaTicket } from '../voiceCoordinator/tickets.ts';
-import { memberHasPermission, type VoiceStatePort } from '../voiceCoordinator/host.ts';
+import { memberHasChannelPermission, memberHasPermission, type VoiceStatePort } from '../voiceCoordinator/host.ts';
 
 export const SHARE_SCREEN = 'voice_share_screen' as const;
 
@@ -310,7 +310,8 @@ export class ShareHostSessions {
     const eligibility = this.#memberEligible(state, args.presenterKeyHex, now);
     if (!eligibility.ok) return eligibility;
 
-    if (!memberHasPermission(state, args.presenterKeyHex, SHARE_SCREEN)) {
+    // §9.6 (emenda de 2026-12-11) — `voice_share_screen` é de canal: vale o da sala.
+    if (!memberHasChannelPermission(state, args.presenterKeyHex, args.channelId, SHARE_SCREEN)) {
       return { ok: false, code: 'E_PERMISSION_DENIED' };
     }
 
@@ -523,7 +524,7 @@ export class ShareHostSessions {
         call === null ||
         !call.has(session.presenterKeyHex) ||
         !this.#memberEligible(state, session.presenterKeyHex, now).ok ||
-        !memberHasPermission(state, session.presenterKeyHex, SHARE_SCREEN)
+        !memberHasChannelPermission(state, session.presenterKeyHex, session.channelId, SHARE_SCREEN)
       ) {
         this.#end(session, emitted);
         continue;

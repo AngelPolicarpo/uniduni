@@ -13,7 +13,7 @@
 import type { Diagnostics } from '../../l2/diagnostics/index.ts';
 import type { RelayConsentPort, RelayVolunteer } from '../../l2/relay/index.ts';
 import type { InvitePreview } from '../../l2/invites/index.ts';
-import { memberHasPermission } from '../../l2/voiceCoordinator/host.ts';
+import { memberHasChannelPermission, memberHasPermission } from '../../l2/voiceCoordinator/host.ts';
 import type {
   SubmissionInput,
   QueuedSubmissionResult,
@@ -214,6 +214,18 @@ export type CoreCommandDeps = {
       categoryId: string;
       afterCategoryId?: string;
     }): Promise<{ ok: true; seq: number; rank?: string } | { ok: false; code: string; field?: string }>;
+    overwriteSet(a: {
+      communityId: string;
+      scope: 'channel' | 'category';
+      scopeId: string;
+      roleId: string;
+      allow: readonly string[];
+      deny: readonly string[];
+    }): Promise<{ ok: true; seq: number } | { ok: false; code: string; field?: string }>;
+    channelSyncPermissions(a: {
+      communityId: string;
+      channelId: string;
+    }): Promise<{ ok: true; seq: number } | { ok: false; code: string; field?: string }>;
     categoryDelete(a: {
       communityId: string;
       categoryId: string;
@@ -749,6 +761,29 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     return { communityId: str(arg, 'communityId'), clientRef: textoOpcional(arg, 'clientRef') };
   }
 
+  /** §9.6 (emenda de 2026-12-11) — o canal de uma op de mensagem: o do payload ou o do alvo. */
+  function canalDaOp(state: WriteStatePort, payload: Record<string, unknown>): string | undefined {
+    const direto = payload['channelId'];
+    if (typeof direto === 'string') return direto;
+    const alvo = payload['messageId'] ?? payload['rootMessageId'];
+    return typeof alvo === 'string' ? state.messages.get(alvo)?.channelId : undefined;
+  }
+
+  /**
+   * A pré-checagem advisória (§8.7) pela mesma regra do `fold`: no canal, o efetivo de §9.6;
+   * sem canal conhecido (alvo que o `DS` ainda não tem), o da comunidade — quem decide é o host.
+   */
+  function temNoCanal(
+    state: WriteStatePort,
+    selfKeyHex: string,
+    perm: Parameters<typeof memberHasPermission>[2],
+    canal: string | undefined,
+  ): boolean {
+    return canal === undefined
+      ? memberHasPermission(state, selfKeyHex, perm)
+      : memberHasChannelPermission(state, selfKeyHex, canal, perm);
+  }
+
   function enfileira(
     fila: { communityId: string; clientRef: string | undefined },
     kindName: SubmissionInput['kindName'],
@@ -762,7 +797,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     if (state === null) refuse('E_NOT_FOUND');
     const selfKeyHex = messages.selfKeyHex();
     if (selfKeyHex === null) refuse('E_NO_IDENTITY');
-    if (perm !== undefined && !memberHasPermission(state, selfKeyHex, perm)) refuse('E_PERMISSION_DENIED');
+    if (perm !== undefined && !temNoCanal(state, selfKeyHex, perm, canalDaOp(state, payload))) refuse('E_PERMISSION_DENIED');
     const result = messages.submitQueued(communityId, {
       kindName,
       payload,
@@ -806,7 +841,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
       // Coluna Perm. de §7.4: `send_messages` **+ `attach_files`** quando há anexo.
       const state = deps.messages?.writeStateFor(fila.communityId);
       const selfKeyHex = deps.messages?.selfKeyHex();
-      if (state != null && selfKeyHex != null && !memberHasPermission(state, selfKeyHex, 'attach_files')) {
+      if (state != null && selfKeyHex != null && !temNoCanal(state, selfKeyHex, 'attach_files', payload['channelId'] as string)) {
         refuse('E_PERMISSION_DENIED');
       }
       // O `blob` do fio é o BlobRef COMPLETO de §7.2.1 — chave e quádruplo. Sem a chave,
@@ -848,7 +883,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     if (state !== null && state !== undefined && selfKeyHex !== null && selfKeyHex !== undefined) {
       const msg = state.messages.get(messageId);
       if (msg === undefined || msg.authorKey !== selfKeyHex) {
-        if (!memberHasPermission(state, selfKeyHex, 'manage_messages')) refuse('E_PERMISSION_DENIED');
+        if (!temNoCanal(state, selfKeyHex, 'manage_messages', msg?.channelId)) refuse('E_PERMISSION_DENIED');
       }
     }
     return enfileira(fila, 'message.delete', { messageId, ...(reason !== undefined ? { reason } : {}) });
@@ -1192,6 +1227,30 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         categoryId: str(arg, 'categoryId'),
         ...(afterCategoryId !== undefined ? { afterCategoryId } : {}),
       }),
+    );
+  });
+
+  // Emenda de 2026-12-11 (§15.4, §9.6) — sobrescritas por canal e por categoria.
+  server.register('overwrite.set', 'standard', async (rawArg) => {
+    const arg = (rawArg ?? {}) as Arg;
+    const scope = arg['scope'];
+    if (scope !== 'channel' && scope !== 'category') recusarCampo('scope');
+    return await entregar(
+      estrutura().overwriteSet({
+        communityId: str(arg, 'communityId'),
+        scope,
+        scopeId: str(arg, 'scopeId'),
+        roleId: str(arg, 'roleId'),
+        allow: nomesDePermissao(arg, 'allow'),
+        deny: nomesDePermissao(arg, 'deny'),
+      }),
+    );
+  });
+
+  server.register('channel.syncPermissions', 'standard', async (rawArg) => {
+    const arg = (rawArg ?? {}) as Arg;
+    return await entregar(
+      estrutura().channelSyncPermissions({ communityId: str(arg, 'communityId'), channelId: str(arg, 'channelId') }),
     );
   });
 

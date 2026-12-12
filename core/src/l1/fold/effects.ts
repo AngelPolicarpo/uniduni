@@ -54,6 +54,9 @@ export const AUDIT_TYPES = [
   'assumeHost',
   'setSuccessors',
   'revokeInvite',
+  // Emenda de 2026-12-11 (§6.13, §9.6).
+  'setOverwrite',
+  'syncPermissions',
 ] as const;
 
 export type AuditType = (typeof AUDIT_TYPES)[number];

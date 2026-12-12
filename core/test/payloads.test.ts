@@ -61,10 +61,11 @@ function specCatalog(): Array<{ nome: string; n: number; layout: string }> {
 describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
   const spec = specCatalog();
 
-  // Emenda de 2026-12-11: 39, com `category.move` (17).
-  it('são os 39 que §7.4 declara', () => {
-    assert.equal(spec.length, 39, 'a tabela de §7.4 deixou de ter 39 linhas');
-    assert.equal(KIND_NAMES.length, 39);
+  // Emendas de 2026-12-11: 41, com `category.move` (17), `overwrite.set` (18) e
+  // `channel.syncPermissions` (19).
+  it('são os 41 que §7.4 declara', () => {
+    assert.equal(spec.length, 41, 'a tabela de §7.4 deixou de ter 41 linhas');
+    assert.equal(KIND_NAMES.length, 41);
   });
 
   it('nome e número batem linha a linha — o número é normativo', () => {
@@ -79,7 +80,7 @@ describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
 
   it('nenhum número repetido', () => {
     const ns = KIND_NAMES.map((k) => KINDS[k]);
-    assert.equal(new Set(ns).size, 39);
+    assert.equal(new Set(ns).size, 41);
   });
 
   it('o layout de payload bate campo a campo com §7.4', () => {
@@ -110,7 +111,7 @@ describe('resolução de kind', () => {
   });
 
   it('kind desconhecido não resolve — §7.2 regra 4 manda IGNORED, não exceção', () => {
-    // 17 deixou de ser desconhecido com `category.move` (emenda de 2026-12-11).
+    // 17, 18 e 19 deixaram de ser desconhecidos com as emendas de 2026-12-11.
     for (const n of [0, 7, 8, 9, 35, 62, 999, 65_535, -1]) {
       assert.equal(isKnownKind(n), false, String(n));
       assert.equal(kindName(n), null, String(n));
@@ -156,7 +157,7 @@ function payloadCheio(k: KindName): Record<string, unknown> {
   return Object.fromEntries(PAYLOAD_FIELDS[k].map((f) => [f.name, valorDe(f.type)]));
 }
 
-describe('round-trip dos 39 kinds', () => {
+describe('round-trip dos 41 kinds', () => {
   it('com todo campo presente, ida e volta preserva tudo', () => {
     for (const k of KIND_NAMES) {
       const v = payloadCheio(k);

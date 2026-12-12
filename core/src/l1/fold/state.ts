@@ -15,6 +15,7 @@ import {
   QUOTA_OPS_PER_WINDOW,
   QUOTA_WINDOW_SEQS,
 } from './constants.ts';
+import type { OverwriteEntry } from '../permissions/index.ts';
 
 export type Id = string;
 export type KeyHex = string;
@@ -143,7 +144,16 @@ export type Role = {
   deletedAt?: number;
 };
 
-export type Category = { name: string; rank: string; deletedAt?: number };
+export type Category = {
+  name: string;
+  rank: string;
+  /**
+   * §6.5 e §9.6 (emenda de 2026-12-11) — as sobrescritas que os canais sincronizados herdam.
+   * Ausente = nenhuma; nunca vazia no `DS`, para a forma canônica ser uma só.
+   */
+  overwrites?: readonly OverwriteEntry[];
+  deletedAt?: number;
+};
 
 export type Channel = {
   categoryId: Id;
@@ -164,6 +174,13 @@ export type Channel = {
    * Ausente = sem limite. Só canal de voz; quem aplica é o host no `voiceJoin` (§17.4).
    */
   maxParticipants?: number;
+  /**
+   * §6.6 e §9.6 (emenda de 2026-12-11) — `false` quando o canal tem lista própria; ausente é
+   * sincronizado com a categoria, que é o padrão de todo canal (inclusive os de antes).
+   */
+  permissionsSynced?: false;
+  /** A lista própria; só vale com `permissionsSynced = false`. Ausente = nenhuma. */
+  overwrites?: readonly OverwriteEntry[];
   deletedAt?: number;
 };
 

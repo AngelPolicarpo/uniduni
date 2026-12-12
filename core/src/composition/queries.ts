@@ -23,10 +23,10 @@
 
 import type { ManifestDb, OutboxAcceptedRow, OutboxRow } from '../l0/manifest/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
-import type { DecisionState } from '../l1/fold/index.ts';
+import { effectiveInChannel, type DecisionState } from '../l1/fold/index.ts';
 import { hierarchyTargetOf } from '../l1/fold/targets.ts';
 import { KINDS, avatarImageId, decodeEnvelope, decodeOp, decodePayload, kindName } from '../l1/opCodec/index.ts';
-import { PERMISSION_BY_NUMBER, authorizeOverTarget, isReadOnlyFor, permissionFromNumber, topRank, type Permission } from '../l1/permissions/index.ts';
+import { ALL_PERMISSIONS, PERMISSION_BY_NUMBER, authorizeOverTarget, isReadOnlyFor, permissionFromNumber, topRank, type OverwriteEntry, type Permission } from '../l1/permissions/index.ts';
 import { modoDeRevelacao, type BlobManager, type ModoDeRevelacao } from '../l2/blobs/index.ts';
 import type { SearchPartialReason } from '../l2/search/service.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
@@ -274,6 +274,13 @@ export function queryReadPorts(deps: QueryReadDeps) {
   }
 
   /** Cargos ativos de quem pergunta — decide `readOnly` do canal e `mentionsMe` por cargo. */
+  /** §15.6 (emenda de 2026-12-11) — a lista de sobrescritas com nomes de §9.1 no lugar dos números. */
+  function sobrescritasDto(lista: readonly OverwriteEntry[] | undefined) {
+    const nomes = (ns: readonly number[]) =>
+      ns.map((n) => permissionFromNumber(n)).filter((p): p is Permission => p !== null);
+    return (lista ?? []).map((o) => ({ roleId: o.roleId, allow: nomes(o.allow), deny: nomes(o.deny) }));
+  }
+
   function meusCargos(estado: DecisionState): ReadonlySet<string> {
     const eu = deps.selfKeyHex();
     const m = eu === null ? undefined : estado.members.get(eu);
@@ -497,6 +504,14 @@ export function queryReadPorts(deps: QueryReadDeps) {
           queueTurnSeconds: c.queueTurnSeconds ?? 300,
           // §6.6 (emenda de 2026-12-01, B38): ausente = sem limite.
           ...(c.maxParticipants !== null ? { maxParticipants: c.maxParticipants } : {}),
+          // §15.6 (emenda de 2026-12-11) — as sobrescritas próprias e o efetivo de quem pergunta
+          // **neste canal**, pela mesma função que o `fold` usa (§9.6). `readOnly` segue à parte.
+          permissionsSynced: estado.channels.get(c.id)?.permissionsSynced !== false,
+          overwrites: sobrescritasDto(estado.channels.get(c.id)?.overwrites),
+          myPermissions: (() => {
+            const efetivo = effectiveInChannel(estado, [...cargos], c.id);
+            return ALL_PERMISSIONS.filter((p) => efetivo.has(p));
+          })(),
           muted: manifest.isChannelMuted(c.id),
           unread: { count: leitura.unreadCount, mentions: leitura.pendingMentions },
           ...(leitura.firstUnreadSeq !== null ? { firstUnreadSeq: leitura.firstUnreadSeq } : {}),
@@ -510,6 +525,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           name: cat.name,
           rank: cat.rank,
           collapsed: recolhidas.has(cat.id),
+          overwrites: sobrescritasDto(estado.categories.get(cat.id)?.overwrites),
           channels: porCategoria.get(cat.id) ?? [],
         })),
       };

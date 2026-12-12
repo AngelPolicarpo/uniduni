@@ -246,6 +246,74 @@ describe('plano da continuação aplicado pelo fold REAL', () => {
     assert.equal(novo.members.get(SUCESSOR.publicKey.toString('hex'))?.state, 'active');
   });
 
+  it('§9.6 — as permissões por canal migram com os cargos remapeados', () => {
+    const o = origem();
+    const st = o.g.world.state;
+    const idDe = <T extends { name: string }>(m: Map<string, T>, nome: string) =>
+      [...m.entries()].find(([, v]) => v.name === nome)![0];
+    const moderacao = idDe(st.roles, 'Moderação');
+    const base = o.g.baseRoleId;
+    const sobrescrever = (scope: number, scopeId: string, roleId: string, allow: number[], deny: number[], hostTs: number) => {
+      const r = o.g.world.submit({ kind: 'overwrite.set', author: o.g.founder, hostTs, payload: { scope, scopeId, roleId, allow, deny } });
+      assert.equal(r.decision, 'APPLIED', r.reason);
+    };
+    // PROJETOS nega envio à Moderação (o "dev" segue sincronizado); a GERAL permite fixar a
+    // ela, e o "avisos" ganha lista própria — a cópia da GERAL mais a negação no cargo base.
+    sobrescrever(1, idDe(st.categories, 'PROJETOS'), moderacao, [], [3], T0 + 600);
+    sobrescrever(1, o.g.categoryId, moderacao, [7], [], T0 + 601);
+    sobrescrever(0, idDe(o.g.world.state.channels, 'avisos'), base, [], [3], T0 + 602);
+    // Numa categoria sem lista, o "solto" ganha e perde uma entrada: lista própria vazia, mas
+    // não sincronizado.
+    const seqCat = o.g.world.next(o.g.founder);
+    o.g.world.submit({ kind: 'category.create', author: o.g.founder, authorSeq: seqCat, hostTs: T0 + 603, payload: { name: 'VAZIA' } });
+    const seqCh = o.g.world.next(o.g.founder);
+    o.g.world.submit({
+      kind: 'channel.create',
+      author: o.g.founder,
+      authorSeq: seqCh,
+      hostTs: T0 + 604,
+      payload: { categoryId: o.g.world.id('category', o.g.founder, seqCat), type: 0, name: 'solto', readOnlyForRoleIds: [] },
+    });
+    const solto = o.g.world.id('channel', o.g.founder, seqCh);
+    sobrescrever(0, solto, base, [7], [], T0 + 605);
+    sobrescrever(0, solto, base, [], [], T0 + 606);
+
+    const plan = planContinuation({
+      originState: o.g.world.state,
+      originCoreSecretKey: o.g.world.core.secretKey,
+      successorIdentity: SUCESSOR,
+      newCoreSeed: SEED_NOVA,
+      successorBlobsCoreKey: BLOBS_DO_SUCESSOR,
+      hostTs: T0 + 40 * 24 * 60 * 60 * 1000,
+    });
+    const novo = aplicar(plan);
+
+    // Compara por nome: os ids de cargo, categoria e canal mudam na continuação.
+    const porNome = (s: DecisionState) => {
+      const cargo = (id: string) => s.roles.get(id)!.name;
+      const lista = (l: readonly { roleId: string; allow: readonly number[]; deny: readonly number[] }[] | undefined) =>
+        (l ?? []).map((e) => [cargo(e.roleId), [...e.allow], [...e.deny]]).sort();
+      return {
+        categorias: Object.fromEntries(
+          [...s.categories.values()].filter((c) => c.deletedAt === undefined).map((c) => [c.name, lista(c.overwrites)]),
+        ),
+        canais: Object.fromEntries(
+          [...s.channels.values()]
+            .filter((c) => c.deletedAt === undefined)
+            .map((c) => [c.name, { sincronizado: c.permissionsSynced !== false, lista: lista(c.overwrites) }]),
+        ),
+      };
+    };
+    const esperado = porNome(o.g.world.state);
+    assert.deepEqual(esperado.canais['avisos'], {
+      sincronizado: false,
+      lista: [['Membro', [], [3]], ['Moderação', [7], []]],
+    });
+    assert.deepEqual(esperado.canais['solto'], { sincronizado: false, lista: [] });
+    assert.deepEqual(esperado.canais['dev'], { sincronizado: true, lista: [] });
+    assert.deepEqual(porNome(novo), esperado);
+  });
+
   it('§18.8.1 — os bans migram: o banido da origem nasce banido na continuação (R-28)', () => {
     const { plan, bruno, estadoFinal } = planoDaOrigem();
     const novo = aplicar(plan);

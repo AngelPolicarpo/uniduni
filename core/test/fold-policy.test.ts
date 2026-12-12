@@ -81,15 +81,16 @@ function permsCitadas(texto: string): string[] {
 }
 
 describe('§7.4 — a leitura da spec bate com o catálogo do código', () => {
-  // Emenda de 2026-12-11: 39, com `category.move` (17).
-  it('a tabela tem exatamente os 39 `kind`s', () => {
-    assert.equal(CATALOGO.size, 39);
-    assert.equal(Object.keys(KINDS).length, 39);
+  // Emendas de 2026-12-11: 41, com `category.move` (17), `overwrite.set` (18) e
+  // `channel.syncPermissions` (19).
+  it('a tabela tem exatamente os 41 `kind`s', () => {
+    assert.equal(CATALOGO.size, 41);
+    assert.equal(Object.keys(KINDS).length, 41);
     assert.deepEqual([...CATALOGO.keys()].sort(), Object.keys(KINDS).sort());
   });
 
   it('§7.4 declara o total, e o número é normativo', () => {
-    assert.match(SPEC, /O\s+total passa a \*\*39\*\*/);
+    assert.match(SPEC, /total\s+passa a \*\*41\*\*/);
   });
 });
 
@@ -164,16 +165,19 @@ describe('§9.4 — colunas `Hier.`, `Aud.` e `Fila`', () => {
   });
 });
 
-describe('§6.13 — os 20 tipos de auditoria, 1:1 com `Aud. = sim`', () => {
-  it('o enum tem 20 valores, e §6.13 declara 20', () => {
-    assert.equal(AUDIT_TYPES.length, 20);
-    assert.match(SPEC, /\(\*\*20\*\*\)/);
+// Emenda de 2026-12-11: 22, com `setOverwrite` e `syncPermissions` (§9.6).
+describe('§6.13 — os 22 tipos de auditoria, 1:1 com `Aud. = sim`', () => {
+  it('o enum tem 22 valores, e §6.13 declara 22', () => {
+    assert.equal(AUDIT_TYPES.length, 22);
+    assert.match(SPEC, /\(\*\*22\*\*\)/);
   });
 
   it('cada valor está na lista de §6.13, e a lista não tem valor a mais', () => {
     const bloco = SPEC.slice(SPEC.indexOf('### 6.13 ModerationEntry'), SPEC.indexOf('### 6.14'));
     const linha = /`kick · ban[^`]*`/.exec(bloco)?.[0] ?? '';
-    const naSpec = linha
+    const emenda = /Emenda de 2026-12-11:\*\* mais `([^`]*)`/.exec(bloco)?.[1] ?? '';
+    const naSpec = [linha, emenda]
+      .join(' · ')
       .replaceAll('`', '')
       .split('·')
       .map((s) => s.trim())

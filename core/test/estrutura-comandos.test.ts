@@ -263,6 +263,57 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
     }
   });
 
+  it('overwrite.set e channel.syncPermissions pela IPC, e o que query.structure devolve (§9.6)', async () => {
+    const r = await rig('estrutura-sobrescritas');
+    try {
+      const { communityId, defaultChannelId } = (await r.ok('community.create', { name: 'Raiz', iconColor: 1 })) as unknown as {
+        communityId: string;
+        defaultChannelId: string;
+      };
+      const geral = (await r.estrutura(communityId)).categories[0]!;
+      const cargos = (await r.ok('query.roles', { communityId })) as unknown as { roles: Array<{ id: string; isDefault: boolean }> };
+      const base = cargos.roles.find((c) => c.isDefault)!.id;
+
+      await r.ok('overwrite.set', { communityId, scope: 'category', scopeId: geral.id, roleId: base, allow: [], deny: ['add_reactions'] });
+      const dj = (await r.ok('role.create', { communityId, name: 'DJ', color: 1, permissions: [], mentionable: false })) as { roleId: string };
+      // A entrada é a do cargo inteira: quem edita manda o estado completo daquele cargo.
+      await r.ok('overwrite.set', { communityId, scope: 'channel', scopeId: defaultChannelId, roleId: dj.roleId, allow: ['pin_messages'], deny: [] });
+      type Estrutura = {
+        categories: Array<{
+          overwrites: Array<{ roleId: string; allow: string[]; deny: string[] }>;
+          channels: Array<{ id: string; permissionsSynced: boolean; overwrites: Array<{ roleId: string; allow: string[]; deny: string[] }>; myPermissions: string[] }>;
+        }>;
+      };
+      let e = (await r.ok('query.structure', { communityId })) as unknown as Estrutura;
+      assert.deepEqual(e.categories[0]!.overwrites, [{ roleId: base, allow: [], deny: ['add_reactions'] }]);
+      const canal = e.categories[0]!.channels[0]!;
+      assert.equal(canal.permissionsSynced, false);
+      // A lista da categoria foi copiada antes da mudança (§9.6, "Herança").
+      assert.deepEqual(
+        [...canal.overwrites].sort((a, b) => (a.roleId < b.roleId ? -1 : 1)),
+        [
+          { roleId: base, allow: [], deny: ['add_reactions'] },
+          { roleId: dj.roleId, allow: ['pin_messages'], deny: [] },
+        ].sort((a, b) => (a.roleId < b.roleId ? -1 : 1)),
+      );
+      // Quem pergunta é o Fundador: imune, tem as 17 no canal.
+      assert.equal(canal.myPermissions.length, 17);
+
+      await r.ok('channel.syncPermissions', { communityId, channelId: defaultChannelId });
+      e = (await r.ok('query.structure', { communityId })) as unknown as Estrutura;
+      assert.equal(e.categories[0]!.channels[0]!.permissionsSynced, true);
+      assert.deepEqual(e.categories[0]!.channels[0]!.overwrites, []);
+
+      // Permissão de comunidade numa sobrescrita é recusada na fronteira, no campo.
+      const comunidade = await r.request('overwrite.set', { communityId, scope: 'channel', scopeId: defaultChannelId, roleId: base, allow: ['ban_members'], deny: [] });
+      assert.deepEqual([comunidade.code, comunidade.field], ['E_VALIDATION', 'allow']);
+      const escopo = await r.request('overwrite.set', { communityId, scope: 'servidor', scopeId: defaultChannelId, roleId: base, allow: [], deny: [] });
+      assert.equal(escopo.code, 'E_VALIDATION');
+    } finally {
+      await r.close();
+    }
+  });
+
   it('apagar canal derruba a fila dele (§11.7) e o último canal de texto é intocável (R-7)', async () => {
     const r = await rig('estrutura-apaga');
     try {

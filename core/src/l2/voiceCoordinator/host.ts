@@ -24,7 +24,14 @@ import crypto from 'node:crypto';
 
 import { issueSessionTicket, ticketIdOf, type MediaTicket } from './tickets.ts';
 import { issueTurnCredential, type TurnCredential } from '../communityHost/stunTurn.ts';
-import { permissionFromNumber, type Permission } from '../../l1/permissions/index.ts';
+import {
+  channelPermissions,
+  overwritesInEffect,
+  permissionFromNumber,
+  type OverwriteEntry,
+  type Permission,
+  type RoleLookup,
+} from '../../l1/permissions/index.ts';
 
 export const VOICE_SPEAK: Permission = 'voice_speak';
 /** §17.4 (emenda de 2026-12-01, B38) — quem passa do limite do canal: quem pode mudá-lo. */
@@ -53,6 +60,65 @@ export function memberHasPermission(
   return false;
 }
 
+/**
+ * §9.6 (emenda de 2026-12-11) — o recorte do `DS` que o efetivo **por canal** lê. Os campos
+ * de sobrescrita são opcionais para as portas mínimas dos testes; o `DecisionState` real
+ * (e `voiceStateOf`) os carrega sempre. Sem eles a resposta é a da comunidade (§9.2).
+ */
+export interface ChannelPermissionState {
+  readonly members: ReadonlyMap<KeyHex, { readonly roleIds: Iterable<string> }>;
+  readonly roles: ReadonlyMap<
+    Id,
+    {
+      readonly permissions: Iterable<number>;
+      readonly deletedAt?: number;
+      readonly rank?: string;
+      readonly isFounder?: boolean;
+      readonly isDefault?: boolean;
+    }
+  >;
+  readonly channels: ReadonlyMap<
+    Id,
+    {
+      readonly categoryId?: string;
+      readonly deletedAt?: number;
+      readonly permissionsSynced?: boolean;
+      readonly overwrites?: readonly OverwriteEntry[];
+    }
+  >;
+  readonly categories?: ReadonlyMap<Id, { readonly deletedAt?: number; readonly overwrites?: readonly OverwriteEntry[] }>;
+}
+
+/**
+ * §9.6 — `memberHasPermission` dentro de um canal: a mesma função pura que o `fold` usa
+ * (`channelPermissions`), sobre o recorte da porta. Canal desconhecido não tem sobrescrita.
+ */
+export function memberHasChannelPermission(
+  state: ChannelPermissionState,
+  memberKeyHex: KeyHex,
+  channelId: Id,
+  permission: Permission,
+): boolean {
+  const member = state.members.get(memberKeyHex);
+  if (member === undefined) return false;
+  const roles: RoleLookup = (id) => {
+    const r = state.roles.get(id);
+    if (r === undefined || r.deletedAt !== undefined) return undefined;
+    const perms: Permission[] = [];
+    for (const n of r.permissions) {
+      const p = permissionFromNumber(n);
+      if (p !== null) perms.push(p);
+    }
+    return { id, rank: r.rank ?? '', permissions: perms, isFounder: r.isFounder === true, isDefault: r.isDefault === true };
+  };
+  const ch = state.channels.get(channelId);
+  const lista =
+    ch === undefined || ch.deletedAt !== undefined
+      ? []
+      : overwritesInEffect(ch, ch.categoryId === undefined ? undefined : state.categories?.get(ch.categoryId));
+  return channelPermissions([...member.roleIds], roles, lista).has(permission);
+}
+
 type Id = string;
 type KeyHex = string;
 
@@ -70,8 +136,14 @@ export interface VoiceStatePort {
       readonly speechMode: number;
       /** §6.6 (emenda de 2026-12-01, B38) — ausente = sem limite. */
       readonly maxParticipants?: number;
+      /** §9.6 (emenda de 2026-12-11) — a categoria e as sobrescritas do canal. */
+      readonly categoryId?: string;
+      readonly permissionsSynced?: boolean;
+      readonly overwrites?: readonly OverwriteEntry[];
     }
   >;
+  /** §9.6 (emenda de 2026-12-11) — as sobrescritas que os canais sincronizados herdam. */
+  readonly categories?: ReadonlyMap<Id, { readonly deletedAt?: number; readonly overwrites?: readonly OverwriteEntry[] }>;
   readonly members: ReadonlyMap<
     KeyHex,
     {
@@ -81,7 +153,17 @@ export interface VoiceStatePort {
     }
   >;
   /** Permissões como números de §9.1 — a conversão para `Permission` é feita aqui. */
-  readonly roles: ReadonlyMap<Id, { readonly permissions: Iterable<number>; readonly deletedAt?: number }>;
+  readonly roles: ReadonlyMap<
+    Id,
+    {
+      readonly permissions: Iterable<number>;
+      readonly deletedAt?: number;
+      /** §9.6 — o cargo base e o Fundador têm papel próprio no efetivo por canal. */
+      readonly rank?: string;
+      readonly isFounder?: boolean;
+      readonly isDefault?: boolean;
+    }
+  >;
 }
 
 /** Forma de `iceServers` entregue em `voiceJoin` — endereços vêm da porta injetada. */
@@ -385,7 +467,7 @@ export class VoiceHostSessions {
     if (!eligibility.ok) return eligibility;
 
     // permissão `voice_speak` (§9.1)
-    if (!this.#hasVoiceSpeak(state, args.memberKeyHex)) return { ok: false, code: 'E_PERMISSION_DENIED' };
+    if (!this.#hasVoiceSpeak(state, args.memberKeyHex, args.channelId)) return { ok: false, code: 'E_PERMISSION_DENIED' };
 
     // sessão do canal — a primeira entrada a cria. Não há teto de ocupação (§90): quem
     // passou pela elegibilidade e pela permissão entra, e o custo de uma chamada grande é
@@ -520,10 +602,15 @@ export class VoiceHostSessions {
     targetKeyHex: KeyHex;
     muted: boolean;
   }): { ok: true } | { ok: false; code: 'E_SESSION_GONE' | 'E_PERMISSION_DENIED' } {
-    if (!memberHasPermission(args.state, args.actorKeyHex, 'voice_mute_others')) {
+    const session = this.#bySessionId(args.sessionId);
+    // §9.6 (emenda de 2026-12-11) — `voice_mute_others` é de canal: vale o da sala da sessão.
+    if (
+      session === undefined
+        ? !memberHasPermission(args.state, args.actorKeyHex, 'voice_mute_others')
+        : !memberHasChannelPermission(args.state, args.actorKeyHex, session.channelId, 'voice_mute_others')
+    ) {
       return { ok: false, code: 'E_PERMISSION_DENIED' };
     }
-    const session = this.#bySessionId(args.sessionId);
     const target = session?.participants.get(args.targetKeyHex);
     if (session === undefined || target === undefined) return { ok: false, code: 'E_SESSION_GONE' };
     target.muted = args.muted;
@@ -603,8 +690,8 @@ export class VoiceHostSessions {
       args.memberKeyHex === args.peerKeyHex ||
       !this.#memberEligible(args.state, args.memberKeyHex, now).ok ||
       !this.#memberEligible(args.state, args.peerKeyHex, now).ok ||
-      !this.#hasVoiceSpeak(args.state, args.memberKeyHex) ||
-      !this.#hasVoiceSpeak(args.state, args.peerKeyHex)
+      !this.#hasVoiceSpeak(args.state, args.memberKeyHex, session.channelId) ||
+      !this.#hasVoiceSpeak(args.state, args.peerKeyHex, session.channelId)
     ) {
       return { ok: false, code: 'E_TICKET_DENIED' };
     }
@@ -650,7 +737,9 @@ export class VoiceHostSessions {
         continue;
       }
       for (const keyHex of [...session.participants.keys()]) {
-        if (!this.#memberEligible(state, keyHex, now).ok || !this.#hasVoiceSpeak(state, keyHex)) {
+        // §9.6 (emenda de 2026-12-11) — negar `voice_speak` na sala, ou na categoria dela,
+        // tira quem está dentro na próxima varredura, como perder o cargo tira.
+        if (!this.#memberEligible(state, keyHex, now).ok || !this.#hasVoiceSpeak(state, keyHex, session.channelId)) {
           // §17.6 — o roster novo sai AQUI, como sai no `leave`. Sem ele quem ficava na
           // chamada continuava vendo o banido na lista e com a `RTCPeerConnection` aberta:
           // a remoção acontecia só na memória do host.
@@ -776,8 +865,9 @@ export class VoiceHostSessions {
     return { ok: true };
   }
 
-  #hasVoiceSpeak(state: VoiceStatePort, memberKeyHex: KeyHex): boolean {
-    return memberHasPermission(state, memberKeyHex, VOICE_SPEAK);
+  /** §9.6 (emenda de 2026-12-11) — `voice_speak` é de canal: vale o efetivo da sala. */
+  #hasVoiceSpeak(state: VoiceStatePort, memberKeyHex: KeyHex, channelId: Id): boolean {
+    return memberHasChannelPermission(state, memberKeyHex, channelId, VOICE_SPEAK);
   }
 
   #emitRoster(session: Session): void {

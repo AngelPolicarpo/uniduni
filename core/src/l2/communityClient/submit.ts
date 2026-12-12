@@ -79,7 +79,23 @@ export interface WriteStatePort {
   };
   readonly channels: ReadonlyMap<
     string,
-    { readonly type: number; readonly deletedAt?: number; readonly readOnlyForRoleIds?: ReadonlySet<string> }
+    {
+      readonly type: number;
+      readonly deletedAt?: number;
+      readonly readOnlyForRoleIds?: ReadonlySet<string>;
+      /** §9.6 (emenda de 2026-12-11) — o que o efetivo por canal lê; o `DS` real os tem. */
+      readonly categoryId?: string;
+      readonly permissionsSynced?: boolean;
+      readonly overwrites?: readonly { readonly roleId: string; readonly allow: readonly number[]; readonly deny: readonly number[] }[];
+    }
+  >;
+  /** §9.6 (emenda de 2026-12-11) — as listas que os canais sincronizados herdam. */
+  readonly categories?: ReadonlyMap<
+    string,
+    {
+      readonly deletedAt?: number;
+      readonly overwrites?: readonly { readonly roleId: string; readonly allow: readonly number[]; readonly deny: readonly number[] }[];
+    }
   >;
   readonly members: ReadonlyMap<
     string,
@@ -95,7 +111,16 @@ export interface WriteStatePort {
       };
     }
   >;
-  readonly roles: ReadonlyMap<string, { readonly permissions: Iterable<number>; readonly deletedAt?: number }>;
+  readonly roles: ReadonlyMap<
+    string,
+    {
+      readonly permissions: Iterable<number>;
+      readonly deletedAt?: number;
+      readonly rank?: string;
+      readonly isFounder?: boolean;
+      readonly isDefault?: boolean;
+    }
+  >;
   readonly messages: ReadonlyMap<
     string,
     {

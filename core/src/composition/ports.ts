@@ -778,9 +778,14 @@ export function voiceStateOf(state: DecisionState): VoiceStatePort {
         {
           permissions: role.permissions,
           ...(role.deletedAt !== undefined ? { deletedAt: role.deletedAt } : {}),
+          // §9.6 (emenda de 2026-12-11) — o efetivo por canal distingue o base e o Fundador.
+          rank: role.rank,
+          isFounder: role.isFounder,
+          isDefault: role.isDefault,
         },
       ]),
     ),
+    categories: state.categories,
   };
 }
 

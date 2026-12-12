@@ -1,7 +1,7 @@
 /**
  * Corpus determinístico para os testes de §28.4 — o "core de referência".
  *
- * §28.4 exige: ≥ 5 000 registros cobrindo os **39 `kind`s** (38 até a emenda de 2026-12-11) **e** ≥ 200 registros
+ * §28.4 exige: ≥ 5 000 registros cobrindo os **41 `kind`s** (38 até as emendas de 2026-12-11) **e** ≥ 200 registros
  * deliberadamente inválidos. Tudo determinístico: seeds fixas, nada de aleatoriedade nem de
  * relógio de parede — o mesmo gerador produz os mesmos bytes em toda máquina.
  *
@@ -123,6 +123,12 @@ export function buildCorpus(): Corpus {
   b.submit('channel.move', g.founder, { channelId: chVoz, categoryId: cat3 });
   // Emenda de 2026-12-11 — `category.move` (17): sem dica, a ÁREA 3 vai para o topo (§6.4.1).
   b.submit('category.move', g.founder, { categoryId: cat3 });
+  // Emenda de 2026-12-11 — §9.6: o cargo base perde `send_messages` na ÁREA 3 (categoria),
+  // o canal de voz dela ganha lista própria, e outro canal sincroniza de volta.
+  b.submit('overwrite.set', g.founder, { scope: 1, scopeId: cat3, roleId: g.baseRoleId, allow: [], deny: [3] });
+  b.submit('overwrite.set', g.founder, { scope: 0, scopeId: chVoz, roleId: g.baseRoleId, allow: [], deny: [11] });
+  b.submit('overwrite.set', g.founder, { scope: 0, scopeId: ch2, roleId: g.baseRoleId, allow: [7], deny: [] });
+  b.submit('channel.syncPermissions', g.founder, { channelId: ch2 });
   b.submit('channel.update', g.founder, { channelId: ch2, topic: 'Tópico novo' });
   const seqCh3 = w.next(g.founder);
   const ch3 = w.id('channel', g.founder, seqCh3);

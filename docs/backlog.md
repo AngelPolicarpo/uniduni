@@ -669,7 +669,11 @@ o mesmo texto.
 
 | # | Item | Referência |
 |---|---|---|
-| — | **Vazio.** O B83 (várias contas no mesmo computador, e as telas de backup e restauração de U-01) fechou no código em 2026-12-08, §137; a verificação à mão no app real fica com o operador (§137.5) | — |
+| B96 | **A sucessão perde a ordem das categorias.** A continuação recria as categorias por `category.create` sem dica, na ordem de criação, e sem dica o `fold` põe cada uma no topo: a comunidade continuada abre com as categorias invertidas, e a ordem escolhida por `category.move` some. Achado em 2026-12-11 | `core/src/l2/succession/continuation.ts`, `backend-v2.md` R-20 e §6.4.1 |
+| B97 | **`category.delete` com `moveChannelsTo` inverte os canais no destino.** O `fold` move cada canal sem dica, então eles vão para o topo da categoria de destino em ordem inversa. Corrigir muda o desfecho de um `kind` existente e precisa da regra de §7.4 para isso; achado em 2026-12-11 | `core/src/l1/fold/apply.ts` (`category.delete`), `backend-v2.md` §7.4 |
+
+O B83 (várias contas no mesmo computador, e as telas de backup e restauração de U-01) fechou
+no código em 2026-12-08, §137; a verificação à mão no app real fica com o operador (§137.5).
 
 **B76** fechou no código em `9d69a78`: `DmMessageRow` ganhou a barra de ações (responder,
 editar, apagar, reagir) e o composer envia o `replyToId`.
@@ -705,4 +709,6 @@ Nem uma coisa nem outra: ninguém executa enquanto o escopo não voltar a se abr
 | # | Item | Referência |
 |---|---|---|
 | B24 | Árvore de multicast — especificada e adiada | `adr-v2.md` A20, `backend-v2.md` §17.8 |
+| B94 | **Canal privado de verdade.** "Ver canal" não existe porque o log é um só e sem cifra (`T-44`); um canal privado precisa de núcleo e chave próprios, distribuídos só a quem pode ler, como a DM e o compartilhamento de tela. Pedido em 2026-12-11, fora desta entrega por decisão do operador | `adr-v2.md` A32, `backend-v2.md` §9.6 |
+| B95 | **Sobrescrita de permissão por pessoa.** A terceira etapa do cálculo do Discord (a do membro, depois das de cargo). Fora desta entrega por decisão do operador (2026-12-11) | `adr-v2.md` A32, `backend-v2.md` §9.6 |
 | B30 | Relay voluntário como caminho de mídia. A parte de protocolo existe (kinds 60/61, consentimento, `relay.*`); o caso que ele cobriria, o host que não serve a quem precisa, é coberto pelo relay do túnel (B52, fechado em 2026-12-06). Sobra tirar carga do upload de quem hospeda, que é capacidade | `backend-v2.md` §17.7 (emenda de 2026-12-06), `adr-v2.md` A21, U-13 |

@@ -31,7 +31,7 @@ import type {
   ShareQuality,
 } from '../../l2/shareStar/index.ts';
 import type { TurnCredential } from '../../l2/communityHost/stunTurn.ts';
-import { memberHasPermission, orderedPair, verifyMediaTicket } from '../../l2/voiceCoordinator/index.ts';
+import { memberHasChannelPermission, memberHasPermission, orderedPair, verifyMediaTicket } from '../../l2/voiceCoordinator/index.ts';
 import type { AcaoFila, EstadoFila } from '../../l2/voiceCoordinator/index.ts';
 import type {
   IceServer,
@@ -304,7 +304,19 @@ export function localMediaDispatcher(
     if (key === null) return false;
     const cid = deps.communityInCall?.() ?? comunidadeEmChamada;
     const st = cid === null ? null : deps.voiceStateFor(cid);
-    return st !== null && memberHasPermission(st, key, 'voice_share_screen');
+    return st !== null && podeCompartilhar(st, key);
+  }
+
+  /**
+   * §9.6 (emenda de 2026-12-11) — `voice_share_screen` é de canal: vale o da sala em que a
+   * chamada está — a que o `voiceJoin` deste dispatcher guardou. Sem sala conhecida, o da
+   * comunidade (§9.2).
+   */
+  function podeCompartilhar(st: VoiceStatePort, key: string): boolean {
+    const canal = seguranca?.channelId ?? null;
+    return canal === null
+      ? memberHasPermission(st, key, 'voice_share_screen')
+      : memberHasChannelPermission(st, key, canal, 'voice_share_screen');
   }
 
   return {
@@ -513,7 +525,7 @@ export function localMediaDispatcher(
       // §17.5 emenda — o gate é LOCAL: permissão de §9.1 sobre o DS desta instalação.
       const cid = deps.communityInCall?.() ?? comunidadeEmChamada;
       const st = cid === null ? null : deps.voiceStateFor(cid);
-      if (st === null || !memberHasPermission(st, key, 'voice_share_screen')) {
+      if (st === null || !podeCompartilhar(st, key)) {
         return { ok: false, code: 'E_PERMISSION_DENIED' };
       }
       const expiresAt = Date.now() + ttlCaptura;
@@ -548,7 +560,8 @@ export function localMediaDispatcher(
       if (st === null || emChamada === null || emChamada.channelId !== channelId) {
         return { ok: false, code: 'E_SESSION_GONE' };
       }
-      if (!memberHasPermission(st, key, 'voice_mute_others')) return { ok: false, code: 'E_PERMISSION_DENIED' };
+      // §9.6 (emenda de 2026-12-11) — `voice_mute_others` da sala, não da comunidade.
+      if (!memberHasChannelPermission(st, key, channelId, 'voice_mute_others')) return { ok: false, code: 'E_PERMISSION_DENIED' };
       return deps.fila.moderar(channelId, action, targetKey, seconds);
     },
 
@@ -688,7 +701,8 @@ export function remoteMediaDispatcher(
      * permissão é lida no DS da réplica, sem round-trip ao host. Injetado pela composição,
      * que tem as duas pontas.
      */
-    readonly musicAllowed?: () => boolean;
+    /** §9.6 (emenda de 2026-12-11) — recebe a sala da chamada, quando conhecida. */
+    readonly musicAllowed?: (channelId: string | null) => boolean;
     /**
      * A própria chave, para não pedir ao host um ticket de si para si.
      *
@@ -1013,7 +1027,7 @@ export function remoteMediaDispatcher(
 
     async musicStart() {
       if (sessionId === null) return { ok: false, code: 'E_SESSION_GONE' };
-      if (opts.musicAllowed?.() === false) return { ok: false, code: 'E_PERMISSION_DENIED' };
+      if (opts.musicAllowed?.(seguranca?.channelId ?? null) === false) return { ok: false, code: 'E_PERMISSION_DENIED' };
       const expiresAt = now() + opts.captureTokenTtlMs;
       musica = { sessionId, token: mint(), expiresAt };
       return { ok: true, sessionId, captureToken: musica, expiresAt };
@@ -1039,7 +1053,7 @@ export function remoteMediaDispatcher(
       // §17.5 (emenda de 2026-09-03) — o som da tela é a mesma permissão da tela, lida
       // AGORA. Quem perdeu `voice_share_screen` entre o `share.start` e o `getDisplayMedia`
       // transmite imagem e não transmite o som da máquina.
-      return { allowed: true, audio: a.audio === true && (opts.musicAllowed?.() ?? true) };
+      return { allowed: true, audio: a.audio === true && (opts.musicAllowed?.(seguranca?.channelId ?? null) ?? true) };
     },
   };
 }
