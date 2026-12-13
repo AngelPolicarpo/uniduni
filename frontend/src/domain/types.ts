@@ -108,6 +108,16 @@ export interface Role {
   isFounder?: boolean;
 }
 
+/**
+ * A entrada de um cargo numa lista de permissões de canal ou de categoria (`backend-v2.md`
+ * §6.5, §6.6 e §9.6, emenda de 2026-12-11). Uma por cargo; só as permissões de canal.
+ */
+export interface Sobrescrita {
+  roleId: string;
+  allow: Permission[];
+  deny: Permission[];
+}
+
 /* ─── Estrutura da comunidade ────────────────────────────────────── */
 
 export interface Community {
@@ -155,6 +165,8 @@ export interface Category {
   name: string;
   channelIds: string[];
   collapsed: boolean;
+  /** `backend-v2.md` §9.6 (emenda de 2026-12-11) — a lista que os canais sincronizados seguem. */
+  overwrites?: Sobrescrita[];
 }
 
 export type ChannelType = "text" | "voice";
@@ -207,6 +219,19 @@ export interface Channel {
   queueTurnSeconds: number;
   /** §6.6 (B38) — limite de participantes escolhido por quem administra; ausente = sem limite. */
   maxParticipants?: number;
+  /**
+   * `backend-v2.md` §9.6 (emenda de 2026-12-11). `false` quando o canal tem lista própria;
+   * ausente, ou `true`, segue a da categoria.
+   */
+  permissionsSynced?: boolean;
+  /** A lista própria; vazia ou ausente quando sincronizado. */
+  overwrites?: Sobrescrita[];
+  /**
+   * O efetivo de quem pergunta **neste canal**, já resolvido pelo núcleo (§15.6). É a fonte
+   * do gate das ações de canal; ausente em canal que ainda não passou por `query.structure`,
+   * e aí vale a união dos cargos.
+   */
+  myPermissions?: Permission[];
 }
 
 export interface Member {
@@ -444,7 +469,10 @@ export type ModerationActionType =
   | "endCommunity"
   | "assumeHost"
   | "setSuccessors"
-  | "revokeInvite";
+  | "revokeInvite"
+  /** `backend-v2.md` §9.6 (emenda de 2026-12-11) — o alvo é o canal ou a categoria. */
+  | "setOverwrite"
+  | "syncPermissions";
 
 export interface ModerationAction {
   id: string;

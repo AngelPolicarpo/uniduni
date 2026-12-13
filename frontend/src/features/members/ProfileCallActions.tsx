@@ -1,6 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import { Slider } from "../../components/ui/Slider";
-import { useHasPermission } from "../../store/communityStore";
+import { useHasChannelPermission } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
 export interface ProfileCallActionsProps {
@@ -26,7 +26,9 @@ export function ProfileCallActions({
     (state) => state.setParticipantMuted,
   );
   // §15: ação que a permissão não autoriza não aparece — nunca desabilitada.
-  const canMuteOthers = useHasPermission(communityId, "voice_mute_others");
+  // §9 2.1 (emenda de 2026-12-11) — a da sala da chamada (`backend-v2.md` §9.6).
+  const salaDaChamada = useVoiceStore((state) => state.channelId);
+  const canMuteOthers = useHasChannelPermission(communityId, salaDaChamada, "voice_mute_others");
 
   return (
     <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">

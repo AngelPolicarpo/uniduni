@@ -3,7 +3,28 @@ import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useToastStore } from "../../store/toastStore";
+import { selectCategory, selectChannel, useCommunityStore } from "../../store/communityStore";
 import type { DicaDeCategoria, DicaDePosicao } from "./ordemDosCanais";
+import { cargosMudados, rascunhoDe } from "./sobrescritas";
+
+/**
+ * §10 3.4 (emenda de 2026-12-11) — o canal sincronizado que muda de categoria passa a seguir
+ * as permissões da nova (`backend-v2.md` §9.6). Quando as duas listas diferem, isso muda o
+ * que as pessoas podem fazer nele, e a tela avisa. Lido ANTES do move: depois dele a
+ * categoria de origem já não é a do canal.
+ */
+export function avisoDePermissoesAoMover(channelId: string, categoryId: string): string | null {
+  const state = useCommunityStore.getState();
+  const canal = selectChannel(state, channelId);
+  if (canal === undefined || canal.categoryId === categoryId || canal.permissionsSynced === false) return null;
+  const origem = selectCategory(state, canal.categoryId);
+  const destino = selectCategory(state, categoryId);
+  if (destino === undefined) return null;
+  const mudou = cargosMudados(rascunhoDe(origem?.overwrites ?? []), rascunhoDe(destino.overwrites ?? [])).length > 0;
+  if (!mudou) return null;
+  const rotulo = canal.type === "text" ? `#${canal.name}` : canal.name;
+  return `${rotulo} agora segue as permissões de ${destino.name}`;
+}
 
 /** A recusa vira toast de erro com o motivo; quem chamou recebe `false`. */
 async function comRecusa(acao: () => Promise<unknown>, communityId: string): Promise<boolean> {
@@ -29,10 +50,13 @@ export async function moverCanal(
   categoryId: string,
   dica: DicaDePosicao,
 ): Promise<boolean> {
-  return await comRecusa(
+  const aviso = avisoDePermissoesAoMover(channelId, categoryId);
+  const ok = await comRecusa(
     () => api.channelMove({ communityId, channelId, categoryId, ...dica }),
     communityId,
   );
+  if (ok && aviso !== null) useToastStore.getState().showToast(aviso, "info");
+  return ok;
 }
 
 /** `category.move` (§15.4, emenda de 2026-12-11) — o mesmo contrato, para categoria. */

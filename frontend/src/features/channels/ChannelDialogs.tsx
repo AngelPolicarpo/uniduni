@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
+import { Tabs } from "../../components/ui/Tabs";
 import { TextField } from "../../components/ui/TextField";
 import { channelName } from "../../lib/channelName";
 import { api } from "../../ipc/api";
@@ -18,6 +19,7 @@ import {
   useChannelCount,
   useChannels,
   useCommunityStore,
+  useHasPermission,
   useRoles,
 } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
@@ -26,7 +28,10 @@ import { useUiStore } from "../../store/uiStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useVoiceChannelParticipantIds, useVoiceStore } from "../../store/voiceStore";
 import { ChannelForm } from "./ChannelForm";
+import { PermissoesDoEscopo } from "./PermissoesDoEscopo";
+import { Recusa } from "./Recusa";
 import { dicaParaOFim } from "./ordemDosCanais";
+import { avisoDePermissoesAoMover } from "./moverCanal";
 import {
   NAME_MAX,
   NEW_CATEGORY,
@@ -39,19 +44,55 @@ import {
   validateChannelForm,
 } from "./channelFormModel";
 import type { ChannelFormErrors, ChannelFormValue } from "./channelFormModel";
-import type { Channel, Community, Role } from "../../domain/types";
+import type { Category, Channel, Community, Role } from "../../domain/types";
 
-/**
+/*
  * Estrutura é **confirma-depois-desenha** (A25, U-02): a op é síncrona, exige host online e
  * não enfileira. Nada aparece na tela antes de o núcleo aceitar, e o que aparece depois vem
  * do log pela reconsulta — não de um espelho local.
  */
-function Recusa({ texto }: { texto: string | null }) {
-  if (texto === null) return null;
+
+/**
+ * §10 3.4 (emenda de 2026-12-11) — as abas de "Editar canal" e "Editar categoria". O painel
+ * só monta na primeira visita e depois fica montado, escondido: trocar de aba não perde o que
+ * foi mexido na outra. Com uma aba só, não há lista de abas nem `tabpanel`.
+ */
+function useAbas(ids: string[]) {
+  const [ativa, setAtiva] = useState(ids[0] ?? "");
+  const [visitadas, setVisitadas] = useState<ReadonlySet<string>>(() => new Set(ids.slice(0, 1)));
+  return {
+    ativa,
+    visitada: (id: string) => visitadas.has(id),
+    trocar: (id: string) => {
+      setAtiva(id);
+      setVisitadas((v) => new Set(v).add(id));
+    },
+  };
+}
+
+function Painel({
+  idBase,
+  id,
+  abas,
+  comLista,
+  children,
+}: {
+  idBase: string;
+  id: string;
+  abas: ReturnType<typeof useAbas>;
+  comLista: boolean;
+  children: ReactNode;
+}) {
+  if (!abas.visitada(id)) return null;
+  const visivel = abas.ativa === id;
   return (
-    <p role="alert" className="rounded-md border border-feedback-danger/40 bg-surface-primary p-3 text-meta text-feedback-danger">
-      {texto}
-    </p>
+    <div
+      hidden={!visivel}
+      {...(comLista && visivel ? { role: "tabpanel", id: `${idBase}-painel`, "aria-labelledby": `${idBase}-aba-${id}` } : {})}
+      className="flex flex-col gap-6"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -309,6 +350,12 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
   const hostStatus = useHostStatus(community);
   const showToast = useToastStore((state) => state.showToast);
   const existing = useExistingNames(community.id, channel.id);
+  // §10 3.4 (emenda de 2026-12-11) — Visão geral é de `gerenciar canais`; Permissões, de
+  // `gerenciar cargos` (é o que o núcleo cobra em `overwrite.set`).
+  const podeGerirCargos = useHasPermission(community.id, "manage_roles");
+  const podeGerirCanais = useHasPermission(community.id, "manage_channels") || !podeGerirCargos;
+  const idsDasAbas = [...(podeGerirCanais ? ["geral"] : []), ...(podeGerirCargos ? ["permissoes"] : [])];
+  const abas = useAbas(idsDasAbas);
 
   const readOnlyIds = channel.readOnlyForRoleIds ?? [];
   const [value, setValue] = useState<ChannelFormValue>(() => ({
@@ -399,9 +446,11 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
           ...(mudouLimite ? { maxParticipants: limiteNovo } : {}),
         });
       }
+      let aviso: string | null = null;
       if (mudouCategoria) {
         // §14 — canal movido de categoria entra no fim da de destino.
         const destino = selectCategory(useCommunityStore.getState(), value.categoryId);
+        aviso = avisoDePermissoesAoMover(channel.id, value.categoryId);
         await api.channelMove({
           communityId: community.id,
           channelId: channel.id,
@@ -411,6 +460,7 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
       }
       await sincronizarComunidade(community.id);
       showToast("Alterações salvas", "success");
+      if (aviso !== null) showToast(aviso, "info");
       close();
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
@@ -420,62 +470,84 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
   }
 
   return (
-    <Modal open onClose={close} title="Editar canal" size="md">
+    <Modal open onClose={close} title="Editar canal" size={abas.ativa === "permissoes" ? "xl" : "md"}>
       <div className="flex flex-col gap-6">
-        <ChannelForm
-          value={value}
-          onChange={patch}
-          errors={errors}
-          onBlurName={() => setErrors(validateChannelForm(value, takenNames))}
-          categories={categories}
-          roles={roles}
-          lockType
-          disabled={salvando}
-        />
+        {idsDasAbas.length > 1 && (
+          <Tabs
+            items={[
+              { id: "geral", label: "Visão geral" },
+              { id: "permissoes", label: "Permissões" },
+            ]}
+            activeId={abas.ativa}
+            onSelect={abas.trocar}
+            orientation="horizontal"
+            idBase="editar-canal"
+          />
+        )}
+        <Painel idBase="editar-canal" id="geral" abas={abas} comLista={idsDasAbas.length > 1}>
+          <ChannelForm
+            value={value}
+            onChange={patch}
+            errors={errors}
+            onBlurName={() => setErrors(validateChannelForm(value, takenNames))}
+            categories={categories}
+            roles={roles}
+            lockType
+            disabled={salvando}
+          />
 
-        <Recusa texto={recusa} />
+          <Recusa texto={recusa} />
 
-        <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-          <Button variant="secondary" onClick={close} disabled={salvando}>
-            Cancelar
-          </Button>
-          <Button
-            onClick={() => void salvar()}
-            loading={salvando}
-            disabled={
-              !sujo ||
-              semHost ||
-              (value.readOnly && value.canPostRoleIds.length === 0)
-            }
-            title={semHost ? dicaSemHost(hostStatus) : undefined}
-          >
-            Salvar alterações
-          </Button>
-        </div>
+          <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
+            <Button variant="secondary" onClick={close} disabled={salvando}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => void salvar()}
+              loading={salvando}
+              disabled={
+                !sujo ||
+                semHost ||
+                (value.readOnly && value.canPostRoleIds.length === 0)
+              }
+              title={semHost ? dicaSemHost(hostStatus) : undefined}
+            >
+              Salvar alterações
+            </Button>
+          </div>
 
-        {/* Zona de perigo, igual à de 3.1b. */}
-        <div className="flex flex-col gap-3 border-t border-border-default pt-6">
-          <h3 className="text-heading-3 text-text-primary">Zona de perigo</h3>
-          {isLastChannel ? (
-            <p className="text-meta text-text-tertiary">
-              Toda comunidade precisa de pelo menos um canal.
-            </p>
-          ) : (
-            <>
-              <p className="text-meta text-text-secondary">
-                Excluir remove o canal para todo mundo. Não pode ser desfeito.
+          {/* Zona de perigo, igual à de 3.1b. */}
+          <div className="flex flex-col gap-3 border-t border-border-default pt-6">
+            <h3 className="text-heading-3 text-text-primary">Zona de perigo</h3>
+            {isLastChannel ? (
+              <p className="text-meta text-text-tertiary">
+                Toda comunidade precisa de pelo menos um canal.
               </p>
-              <Button
-                variant="danger"
-                onClick={() =>
-                  openDialog({ kind: "delete-channel", channelId: channel.id })
-                }
-              >
-                Excluir canal
-              </Button>
-            </>
-          )}
-        </div>
+            ) : (
+              <>
+                <p className="text-meta text-text-secondary">
+                  Excluir remove o canal para todo mundo. Não pode ser desfeito.
+                </p>
+                <Button
+                  variant="danger"
+                  onClick={() =>
+                    openDialog({ kind: "delete-channel", channelId: channel.id })
+                  }
+                >
+                  Excluir canal
+                </Button>
+              </>
+            )}
+          </div>
+        </Painel>
+        <Painel idBase="editar-canal" id="permissoes" abas={abas} comLista={idsDasAbas.length > 1}>
+          <PermissoesDoEscopo
+            community={community}
+            escopo={{ tipo: "canal", channel }}
+            onConcluido={close}
+            onCancelar={close}
+          />
+        </Painel>
       </div>
     </Modal>
   );
@@ -578,15 +650,9 @@ function DeleteChannelDialog({
 
 /* ─── Categorias ──────────────────────────────────────────────────── */
 
-function CategoryNameModal({
-  community,
-  categoryId,
-}: {
-  community: Community;
-  categoryId?: string;
-}) {
+/** O campo de nome de "Criar categoria" e da aba Nome de "Editar categoria". */
+function CategoryNameForm({ community, category }: { community: Community; category?: Category }) {
   const close = useUiStore((state) => state.closeChannelDialog);
-  const category = useCategory(categoryId ?? null);
   const hostStatus = useHostStatus(community);
 
   const [name, setName] = useState(category?.name ?? "");
@@ -628,44 +694,88 @@ function CategoryNameModal({
   }
 
   return (
-    <Modal
-      open
-      onClose={close}
-      title={category ? "Renomear categoria" : "Criar categoria"}
-      size="sm"
-    >
-      <form className="flex flex-col gap-6" onSubmit={handleSubmit}>
-        <TextField
-          label="Nome da categoria"
-          value={name}
-          onChange={(value) => {
-            setName(value);
-            if (error) setError(undefined);
-          }}
-          error={error}
-          placeholder="Ex.: PROJETOS"
-          maxLength={NAME_MAX}
-          autoFocus
-          autoComplete="off"
-          disabled={salvando}
-        />
+    <form className="flex flex-col gap-6" onSubmit={handleSubmit}>
+      <TextField
+        label="Nome da categoria"
+        value={name}
+        onChange={(value) => {
+          setName(value);
+          if (error) setError(undefined);
+        }}
+        error={error}
+        placeholder="Ex.: PROJETOS"
+        maxLength={NAME_MAX}
+        autoFocus
+        autoComplete="off"
+        disabled={salvando}
+      />
 
-        <Recusa texto={recusa} />
+      <Recusa texto={recusa} />
 
-        <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-          <Button variant="secondary" onClick={close} disabled={salvando}>
-            Cancelar
-          </Button>
-          <Button
-            type="submit"
-            loading={salvando}
-            disabled={name.trim().length === 0 || semHost}
-            title={semHost ? dicaSemHost(hostStatus) : undefined}
-          >
-            {category ? "Salvar" : "Criar categoria"}
-          </Button>
-        </div>
-      </form>
+      <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
+        <Button variant="secondary" onClick={close} disabled={salvando}>
+          Cancelar
+        </Button>
+        <Button
+          type="submit"
+          loading={salvando}
+          disabled={name.trim().length === 0 || semHost}
+          title={semHost ? dicaSemHost(hostStatus) : undefined}
+        >
+          {category ? "Salvar" : "Criar categoria"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function CreateCategoryModal({ community }: { community: Community }) {
+  const close = useUiStore((state) => state.closeChannelDialog);
+  return (
+    <Modal open onClose={close} title="Criar categoria" size="sm">
+      <CategoryNameForm community={community} />
+    </Modal>
+  );
+}
+
+/**
+ * §10 3.4 (emenda de 2026-12-11) — "Editar categoria": a aba Nome com `gerenciar canais`, a
+ * aba Permissões com `gerenciar cargos`. Antes era "Renomear categoria", só o nome.
+ */
+function EditCategoryModal({ community, category }: { community: Community; category: Category }) {
+  const close = useUiStore((state) => state.closeChannelDialog);
+  const podeGerirCargos = useHasPermission(community.id, "manage_roles");
+  const podeGerirCanais = useHasPermission(community.id, "manage_channels") || !podeGerirCargos;
+  const idsDasAbas = [...(podeGerirCanais ? ["nome"] : []), ...(podeGerirCargos ? ["permissoes"] : [])];
+  const abas = useAbas(idsDasAbas);
+  const comLista = idsDasAbas.length > 1;
+  return (
+    <Modal open onClose={close} title="Editar categoria" size={abas.ativa === "permissoes" ? "xl" : "sm"}>
+      <div className="flex flex-col gap-6">
+        {comLista && (
+          <Tabs
+            items={[
+              { id: "nome", label: "Nome" },
+              { id: "permissoes", label: "Permissões" },
+            ]}
+            activeId={abas.ativa}
+            onSelect={abas.trocar}
+            orientation="horizontal"
+            idBase="editar-categoria"
+          />
+        )}
+        <Painel idBase="editar-categoria" id="nome" abas={abas} comLista={comLista}>
+          <CategoryNameForm community={community} category={category} />
+        </Painel>
+        <Painel idBase="editar-categoria" id="permissoes" abas={abas} comLista={comLista}>
+          <PermissoesDoEscopo
+            community={community}
+            escopo={{ tipo: "categoria", category }}
+            onConcluido={close}
+            onCancelar={close}
+          />
+        </Painel>
+      </div>
     </Modal>
   );
 }
@@ -805,6 +915,7 @@ function MoveChannelModal({ community, channel }: { community: Community; channe
     setMovendo(true);
     setRecusa(null);
     try {
+      const aviso = avisoDePermissoesAoMover(channel.id, alvo.id);
       await api.channelMove({
         communityId: community.id,
         channelId: channel.id,
@@ -812,6 +923,7 @@ function MoveChannelModal({ community, channel }: { community: Community; channe
         ...dicaParaOFim(alvo.channelIds, channel.id),
       });
       await sincronizarComunidade(community.id);
+      if (aviso !== null) useToastStore.getState().showToast(aviso, "info");
       close();
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
@@ -858,6 +970,11 @@ function MoveChannelModal({ community, channel }: { community: Community; channe
  * componente só porque compartilham o mesmo slot de estado (`channelDialog`)
  * e nunca aparecem dois ao mesmo tempo.
  */
+function EditCategoryRoute({ community, categoryId }: { community: Community; categoryId: string }) {
+  const category = useCategory(categoryId);
+  return category ? <EditCategoryModal community={community} category={category} /> : null;
+}
+
 export function ChannelDialogs({ community }: { community: Community }) {
   const dialog = useUiStore((state) => state.channelDialog);
   const channelId =
@@ -885,11 +1002,9 @@ export function ChannelDialogs({ community }: { community: Community }) {
     case "move-channel":
       return channel ? <MoveChannelModal community={community} channel={channel} /> : null;
     case "create-category":
-      return <CategoryNameModal community={community} />;
-    case "rename-category":
-      return (
-        <CategoryNameModal community={community} categoryId={dialog.categoryId} />
-      );
+      return <CreateCategoryModal community={community} />;
+    case "edit-category":
+      return <EditCategoryRoute community={community} categoryId={dialog.categoryId} />;
     case "delete-category":
       return (
         <DeleteCategoryDialog

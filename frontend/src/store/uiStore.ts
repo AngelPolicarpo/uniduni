@@ -86,7 +86,7 @@ export type ChannelDialog =
   | { kind: "move-channel"; channelId: string }
   | { kind: "delete-channel"; channelId: string }
   | { kind: "create-category" }
-  | { kind: "rename-category"; categoryId: string }
+  | { kind: "edit-category"; categoryId: string }
   | { kind: "delete-category"; categoryId: string }
   | null;
 

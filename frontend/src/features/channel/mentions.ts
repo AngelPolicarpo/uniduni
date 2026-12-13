@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   membrosDaComunidade,
   selectCommunity,
-  selectHasPermission,
+  selectHasChannelPermission,
   selectRole,
   useCommunityStore,
 } from "../../store/communityStore";
@@ -95,7 +95,7 @@ function memberLabel(
   return member.nickname ?? member.displayName;
 }
 
-export function useMentionCandidates(communityId: string): MentionCandidate[] {
+export function useMentionCandidates(communityId: string, channelId?: string): MentionCandidate[] {
   const localIdentityId = useIdentityStore((state) => state.identity?.id);
 
   const roles = useCommunityStore(
@@ -107,7 +107,8 @@ export function useMentionCandidates(communityId: string): MentionCandidate[] {
   );
 
   const canMentionEveryone = useCommunityStore((state) =>
-    selectHasPermission(state, communityId, "mention_everyone"),
+    // §9 2.1 (emenda de 2026-12-11) — a permissão do canal, quando há canal (§9.6).
+    selectHasChannelPermission(state, communityId, channelId, "mention_everyone"),
   );
 
   // Apelido vem do roster do núcleo (§15.6): `member.setNickname` é op de §15.4, não

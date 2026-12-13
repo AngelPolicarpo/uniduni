@@ -7,7 +7,7 @@ import { SlidePanel } from "../../components/ui/SlidePanel";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { Tabs } from "../../components/ui/Tabs";
 import { formatFileSize, formatMessageTimestamp } from "../../lib/format";
-import { useCommunityStore, useFindMember, useHasPermission, rotuloDoMembro } from "../../store/communityStore";
+import { useCommunityStore, useFindMember, useHasChannelPermission, rotuloDoMembro } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { anexosDaMensagem, useAnexosRemotos, useChannelMessages, useMessageStore } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
@@ -115,7 +115,7 @@ export function ChannelInfoPanel({
   const anexosRemotos = useAnexosRemotos();
   const setPinned = useMessageStore((state) => state.setPinned);
   const highlightMessage = useUiStore((state) => state.highlightMessage);
-  const canPin = useHasPermission(community.id, "pin_messages");
+  const canPin = useHasChannelPermission(community.id, channel.id, "pin_messages");
   const hostOffline = useHostStatus(community) === "offline";
   const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
 

@@ -15,7 +15,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { useAttachmentStaging } from "./composerAttachment";
 import { ComposerFormatting } from "./ComposerFormatting";
 import { TypingIndicator } from "./TypingIndicator";
-import { useFindMember, useLocalMemberId, rotuloDoMembro } from "../../store/communityStore";
+import { useFindMember, useHasChannelPermission, useLocalMemberId, rotuloDoMembro } from "../../store/communityStore";
 import { useChannelMessages, useMessageStore } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
 import { avisarQueEstouDigitando } from "../../live/sincronizacao";
@@ -133,6 +133,7 @@ export function Composer({
 
   const mention = useComposerMentions({
     communityId: channel.communityId,
+    channelId: channel.id,
     value,
     setValue,
     textareaRef,
@@ -143,6 +144,8 @@ export function Composer({
   );
   const mensagens = useChannelMessages(channel.id);
   const euId = useLocalMemberId(channel.communityId).toLowerCase();
+  // §9 2.1 (emenda de 2026-12-11) — sem `attach_files` no canal, anexar some (§15).
+  const podeAnexar = useHasChannelPermission(channel.communityId, channel.id, "attach_files");
   const pedirEdicao = useUiStore((state) => state.pedirEdicao);
 
   // §9 2.1 — "Responder" leva ao campo: a barra "respondendo a" aparece e o cursor já está
@@ -310,21 +313,23 @@ export function Composer({
             replyTo ? "rounded-b-md" : "rounded-md",
           )}
         >
-          <button
-            type="button"
-            onClick={() => void anexar()}
-            disabled={anexando || anexo !== null}
-            aria-label="Anexar arquivo"
-            className={cn(
-              "grid size-9 shrink-0 place-items-center rounded-md",
-              "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
-              "hover:bg-accent-muted-bg hover:text-accent-default",
-              (anexando || anexo !== null) && "text-text-disabled hover:bg-transparent",
-            )}
-          >
-            <Paperclip size={20} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Anexar arquivo</span>
-          </button>
+          {podeAnexar && (
+            <button
+              type="button"
+              onClick={() => void anexar()}
+              disabled={anexando || anexo !== null}
+              aria-label="Anexar arquivo"
+              className={cn(
+                "grid size-9 shrink-0 place-items-center rounded-md",
+                "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
+                "hover:bg-accent-muted-bg hover:text-accent-default",
+                (anexando || anexo !== null) && "text-text-disabled hover:bg-transparent",
+              )}
+            >
+              <Paperclip size={20} strokeWidth={2} aria-hidden="true" />
+              <span className="sr-only">Anexar arquivo</span>
+            </button>
+          )}
 
           <div className="relative min-w-0 flex-1">
             {/* Espelho do textarea: só os fundos das menções aparecem. */}

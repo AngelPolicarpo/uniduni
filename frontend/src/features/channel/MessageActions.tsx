@@ -19,7 +19,7 @@ import type { MenuItem, PontoDeMenu } from "../../components/ui/Menu";
 import { Modal } from "../../components/ui/Modal";
 import { EmojiPicker } from "./EmojiPicker";
 import { ModerationDialog } from "../moderation/ModerationDialog";
-import { selectCanModerate, selectEscritaSuspensa, useCommunityStore, useFindMember, useHasPermission, rotuloDoMembro } from "../../store/communityStore";
+import { selectCanModerate, selectEscritaSuspensa, useCommunityStore, useFindMember, useHasChannelPermission, useHasPermission, rotuloDoMembro } from "../../store/communityStore";
 import { useMessageStore, useThreadForRoot } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
@@ -99,10 +99,11 @@ export function MessageActions({
   // nela era oferecer uma recusa certa (R-8). Sobra copiar o texto.
   const projetada = message.seq !== undefined;
   const escreve = !suspensa && projetada;
-  const canReact = useHasPermission(communityId, "add_reactions") && !readOnly && escreve;
-  const canSend = useHasPermission(communityId, "send_messages") && !readOnly && escreve;
-  const canPin = useHasPermission(communityId, "pin_messages") && escreve;
-  const canManage = useHasPermission(communityId, "manage_messages") && escreve;
+  // §9 2.1 (emenda de 2026-12-11) — as quatro são do canal da mensagem (`backend-v2.md` §9.6).
+  const canReact = useHasChannelPermission(communityId, message.channelId, "add_reactions") && !readOnly && escreve;
+  const canSend = useHasChannelPermission(communityId, message.channelId, "send_messages") && !readOnly && escreve;
+  const canPin = useHasChannelPermission(communityId, message.channelId, "pin_messages") && escreve;
+  const canManage = useHasChannelPermission(communityId, message.channelId, "manage_messages") && escreve;
   // §11, D12: banir do próprio menu da mensagem, com permissão e hierarquia.
   const canBan = useHasPermission(communityId, "ban_members") && escreve;
   const canModerateAuthor = useCommunityStore((state) =>

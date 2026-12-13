@@ -21,26 +21,7 @@ import { PERMISSION_GROUPS } from "../../mocks/dataset";
 import { selectCanActOnRole, selectCanModerate, selectLocalPermissions, selectMemberRoleIds, useCommunityStore, rotuloDoMembro } from "../../store/communityStore";
 import { NomeDeMembro } from "../members/NomeDeMembro";
 import type { Community, Member, Permission, Role, RoleColor } from "../../domain/types";
-
-/**
- * R-11 (§8.3): as 11 permissões que o **cargo base** nunca pode ter. Ele é o cargo que todo
- * membro presente, futuro e reingressante recebe (R-3), então gestão, moderação ou menção
- * global ali valeria para a comunidade inteira — `E_BASE_ROLE_RESTRICTED` no núcleo.
- */
-const PROIBIDAS_NO_BASE: ReadonlySet<Permission> = new Set<Permission>([
-  "manage_community",
-  "manage_channels",
-  "manage_roles",
-  "manage_messages",
-  "ban_members",
-  "kick_members",
-  "timeout_members",
-  "mention_everyone",
-  "view_audit_log",
-  "voice_mute_others",
-  "create_invite",
-]);
-
+import { PROIBIDAS_NO_BASE } from "../../domain/permissoes";
 
 export interface RoleEditorProps {
   community: Community;

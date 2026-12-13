@@ -163,6 +163,22 @@ export interface ChannelDto {
   queueTurnSeconds: number;
   /** §6.6 (emenda de 2026-12-01, B38) — limite de participantes; ausente = sem limite. */
   maxParticipants?: number;
+  /**
+   * §15.6 (emenda de 2026-12-11, §9.6). Opcionais aqui porque um núcleo anterior à emenda não
+   * os manda; ausentes, o canal é tratado como sincronizado e o gate cai na união dos cargos.
+   */
+  permissionsSynced?: boolean;
+  /** A lista própria, vazia quando sincronizado. */
+  overwrites?: OverwriteDto[];
+  /** O efetivo de quem pergunta **neste canal** (§9.6, passos 1–6). */
+  myPermissions?: string[];
+}
+
+/** §15.6 (emenda de 2026-12-11) — uma entrada de cargo, com os nomes de §9.1. */
+export interface OverwriteDto {
+  roleId: string;
+  allow: string[];
+  deny: string[];
 }
 
 export interface CategoryDto {
@@ -171,6 +187,8 @@ export interface CategoryDto {
   rank: Rank;
   collapsed: boolean;
   channels: ChannelDto[];
+  /** §15.6 (emenda de 2026-12-11) — a lista que os canais sincronizados seguem. */
+  overwrites?: OverwriteDto[];
 }
 
 export interface StructureDto {

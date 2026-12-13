@@ -9,7 +9,7 @@ import {
   selectChannel,
   selectCommunity,
   useCommunityStore,
-  useHasPermission,
+  useHasChannelPermission,
 } from "../../store/communityStore";
 import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -90,8 +90,10 @@ export function VoicePanel({ className }: VoicePanelProps) {
     (state) => state.activeCommunityId,
   );
   // §15: ação que a permissão não autoriza não aparece — nunca desabilitada.
-  const canShareScreen = useHasPermission(
+  // §9 2.1 (emenda de 2026-12-11) — a da sala da chamada.
+  const canShareScreen = useHasChannelPermission(
     communityId ?? "",
+    channelId,
     "voice_share_screen",
   );
 

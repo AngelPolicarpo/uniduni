@@ -21,7 +21,7 @@ import {
   selectCommunity,
   useCommunityStore,
   useFindMember,
-  useHasPermission,
+  useHasChannelPermission,
   useRotuloDeMembro,
 } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -67,13 +67,16 @@ export function VoiceOverlay() {
   const activeCommunityId = useCommunityStore(
     (state) => state.activeCommunityId,
   );
-  const canShareScreen = useHasPermission(
+  // §9 2.1 (emenda de 2026-12-11) — as duas são da sala da chamada (`backend-v2.md` §9.6).
+  const canShareScreen = useHasChannelPermission(
     communityId ?? "",
+    channelId,
     "voice_share_screen",
   );
   // §16.4 — quem comanda a fila é quem modera a voz (decisão da Fatia do modo de fala).
-  const podeModerarFila = useHasPermission(
+  const podeModerarFila = useHasChannelPermission(
     communityId ?? "",
+    channelId,
     "voice_mute_others",
   );
   // §17.4 (emenda de 2026-08-28) — espelho local do gate do modo de fala. É conselho de

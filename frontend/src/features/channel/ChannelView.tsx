@@ -11,6 +11,7 @@ import { CopiaDivergente } from "./CopiaDivergente";
 import { MessageList } from "./MessageList";
 import {
   selectEscritaSuspensa,
+  selectHasChannelPermission,
   selectIsChannelReadOnly,
   useCommunityStore,
 } from "../../store/communityStore";
@@ -23,10 +24,12 @@ import type { Channel, Community, Message } from "../../domain/types";
  * desabilitado nem some sem explicação.
  */
 /** Por que o composer saiu do lugar — cada causa tem a sua frase. */
-type MotivoSomenteLeitura = "cargo" | "historico" | "desatualizado" | "bifurcada" | "versao-diferente";
+type MotivoSomenteLeitura = "cargo" | "permissao" | "historico" | "desatualizado" | "bifurcada" | "versao-diferente";
 
 const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
   cargo: "Só moderadores podem postar aqui",
+  // §9 2.1 (emenda de 2026-12-11) — `send_messages` negado no canal ou na categoria.
+  permissao: "Você não pode enviar mensagens neste canal",
   // O cabeçalho de U-16/U-17 logo acima diz por quê; aqui basta não prometer o que não há.
   // Antes esta faixa dizia "Só moderadores podem postar aqui" também numa comunidade
   // encerrada ou de que a pessoa foi removida, onde ninguém posta.
@@ -99,7 +102,12 @@ export function ChannelView({
   const versaoDiferente = suspensa === "versao-diferente";
   const porCargo = useCommunityStore((state) => selectIsChannelReadOnly(state, channel));
   const readOnly = suspensa !== null || porCargo;
-  const motivoSomenteLeitura: MotivoSomenteLeitura = suspensa ?? "cargo";
+  // §9 2.1 (emenda de 2026-12-11) — sem `send_messages` no canal o composer também sai. Não
+  // entra em `readOnly`, que a lista usa para reagir: reagir é `add_reactions`, à parte.
+  const podeEnviar = useCommunityStore((state) =>
+    selectHasChannelPermission(state, community.id, channel.id, "send_messages"),
+  );
+  const motivoSomenteLeitura: MotivoSomenteLeitura = suspensa ?? (porCargo ? "cargo" : "permissao");
   const hostStatus = useHostStatus(community);
   const queuedCount = useQueuedCount(channel.id);
 
@@ -181,7 +189,7 @@ export function ChannelView({
 
       <MessageList channel={channel} readOnly={readOnly} onReply={setReplyTo} />
 
-      {readOnly ? (
+      {readOnly || !podeEnviar ? (
         <ReadOnlyNotice motivo={motivoSomenteLeitura} />
       ) : (
         <Composer

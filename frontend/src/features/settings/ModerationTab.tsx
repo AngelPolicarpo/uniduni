@@ -13,6 +13,7 @@ import {
   Crown,
   LogOut,
   Pencil,
+  SlidersHorizontal,
   TimerOff,
   Users,
 } from "lucide-react";
@@ -69,6 +70,8 @@ const ACTION_ICON: Partial<Record<ModerationActionType, LucideIcon>> = {
   assumeHost: Crown,
   setSuccessors: Users,
   revokeInvite: ShieldOff,
+  setOverwrite: SlidersHorizontal,
+  syncPermissions: RefreshCcw,
 };
 
 /**
@@ -101,6 +104,13 @@ function describe(entry: ModerationAction, authorName: string): string {
     case "assumeHost": return `${authorName} assumiu a hospedagem da comunidade`;
     case "setSuccessors": return `${authorName} definiu a fila de sucessão`;
     case "revokeInvite": return `${authorName} revogou um convite`;
+    // §10 3.4 (emenda de 2026-12-11) — o log guarda o canal ou a categoria, não o cargo
+    // (`backend-v2.md` §9.6); o prefixo do id (§7.3) diz qual dos dois.
+    case "setOverwrite":
+      return entry.targetId.startsWith("cat-")
+        ? `${authorName} mudou as permissões da categoria ${alvo}`
+        : `${authorName} mudou as permissões do canal ${alvo}`;
+    case "syncPermissions": return `${authorName} sincronizou o canal ${alvo} com a categoria`;
     default: return `${authorName} registrou uma ação (${String(entry.type)})`;
   }
 }

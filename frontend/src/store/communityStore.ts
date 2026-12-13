@@ -14,7 +14,9 @@ import type {
   Permission,
   PresenceStatus,
   Role,
+  Sobrescrita,
 } from "../domain/types";
+import { permissoesNoCanal } from "../domain/permissoes";
 
 /** Os quatro estados que §15.4/§17.6 publicam; `offline` é ausência, não publicação. */
 const PRESENCAS_DO_FIO = new Set(["online", "idle", "dnd", "invisible"]);
@@ -934,6 +936,53 @@ export function useHasPermission(
 }
 
 /**
+ * `backend-v2.md` §9.6 (emenda de 2026-12-11) — a lista que vale num canal: a própria, se ele
+ * não é sincronizado; senão, a da categoria.
+ */
+export function selectListaDoCanal(state: State, channel: Channel): Sobrescrita[] {
+  if (channel.permissionsSynced === false) return channel.overwrites ?? [];
+  return selectCategory(state, channel.categoryId)?.overwrites ?? [];
+}
+
+/**
+ * Permissão da identidade local **dentro de um canal** (§9 2.1, emenda de 2026-12-11).
+ *
+ * Quem resolve é o núcleo: `myPermissions` (§15.6) sai da mesma função que o `fold` usa, e
+ * recalcular aqui seria a segunda cópia da regra. Duas exceções, as mesmas de
+ * `selectIsChannelReadOnly`: o afinador de cargo (que finge outros cargos, então a conta é
+ * local, por `permissoesNoCanal`) e o canal que ainda não passou por `query.structure` (que
+ * cai na união dos cargos). Sem canal, vale a comunidade.
+ */
+export function selectHasChannelPermission(
+  state: State,
+  communityId: string,
+  channelId: string | null | undefined,
+  permission: Permission,
+): boolean {
+  const channel = channelId ? state.remote.channels[channelId] : undefined;
+  if (channel === undefined) return selectHasPermission(state, communityId, permission);
+  if (state.localRoleOverrides[communityId] !== undefined) {
+    return permissoesNoCanal(
+      selectLocalMemberRoleIds(state, communityId),
+      (id) => selectRole(state, id),
+      selectListaDoCanal(state, channel),
+    ).has(permission);
+  }
+  if (channel.myPermissions !== undefined) return channel.myPermissions.includes(permission);
+  return selectHasPermission(state, communityId, permission);
+}
+
+export function useHasChannelPermission(
+  communityId: string,
+  channelId: string | null | undefined,
+  permission: Permission,
+): boolean {
+  return useCommunityStore((state) =>
+    selectHasChannelPermission(state, communityId, channelId, permission),
+  );
+}
+
+/**
  * §17.4 (emenda de 2026-08-28) — o espelho local do gate de transmissão do modo de fala
  * (§6.6): decide se o botão de mute habilita e com que rótulo. É CONSELHO de UI — quem
  * decide de verdade é o host no `voiceState`, e o roster manda o estado final de volta.
@@ -952,8 +1001,8 @@ export function selectCanTransmitIn(
       turnHolderId === state.remote.euId;
   }
   if (channel.speechMode === "admins") {
-    const communityId = channel.communityId;
-    return selectHasPermission(state, communityId, "voice_mute_others");
+    // §9.6 — o host cobra `voice_mute_others` da sala (emenda de 2026-12-11).
+    return selectHasChannelPermission(state, channel.communityId, channelId, "voice_mute_others");
   }
   return true;
 }

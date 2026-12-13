@@ -20,7 +20,7 @@ import type { Channel, Member } from "../../domain/types";
 import { NomeDeMembro } from "../../features/members/NomeDeMembro";
 import { marcarCanalLido } from "../../live/sincronizacao";
 import { motivoSemVoz } from "../../live/recusas";
-import { selectCommunity, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
+import { selectCommunity, selectHasChannelPermission, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { Tooltip } from "../ui/Tooltip";
 
@@ -33,6 +33,8 @@ export interface ChannelListItemProps {
   onJoinVoice?: () => void;
   /** §10, 3.4 — habilita os itens de gestão no menu de contexto. */
   canManage?: boolean;
+  /** §10 3.4 (emenda de 2026-12-11) — "Editar canal" também com `gerenciar cargos`. */
+  canManageRoles?: boolean;
   hostOnline?: boolean;
   /**
    * §8 1.1 (emenda de 2026-12-11) — a linha como alvo e origem do arrasto. Sem isto a
@@ -84,6 +86,7 @@ export function ChannelListItem({
   onSelect,
   onJoinVoice,
   canManage = false,
+  canManageRoles = false,
   hostOnline = true,
   arrasto,
 }: ChannelListItemProps) {
@@ -117,7 +120,23 @@ export function ChannelListItem({
   const hostStatus = useHostStatus(community);
   // Voz precisa do host de pé: o canal fica visível e desligado, com o motivo (§8 1.1). Quem
   // já está na chamada continua podendo trazer a grade de volta.
-  const semVoz = isVoice && !inThisCall && hostStatus !== "online" ? motivoSemVoz(hostStatus) : null;
+  // §8 1.1 (emenda de 2026-12-11) — sem `voice_speak` NESTA sala (`backend-v2.md` §9.6), o
+  // host recusaria a entrada: a linha fica desligada com o motivo, como sem host.
+  // Só quando o núcleo já resolveu o canal (`myPermissions`): antes da emenda a entrada não
+  // era conferida aqui, e sem a resolução quem decide continua sendo o host.
+  const podeFalar = useCommunityStore(
+    (state) =>
+      channel.myPermissions === undefined ||
+      selectHasChannelPermission(state, channel.communityId, channel.id, "voice_speak"),
+  );
+  const semVoz =
+    !isVoice || inThisCall
+      ? null
+      : hostStatus !== "online"
+        ? motivoSemVoz(hostStatus)
+        : !podeFalar
+          ? "Você não pode entrar nesta sala"
+          : null;
   // Silenciado perde o destaque de não-lido, nunca a menção (§6).
   const unread = channel.unreadCount > 0 && !channel.muted;
 
@@ -321,6 +340,7 @@ export function ChannelListItem({
         <ChannelContextMenu
           channel={channel}
           canManage={canManage}
+          canManageRoles={canManageRoles}
           hostOnline={hostOnline}
           open={menu.open}
           onClose={menu.close}

@@ -59,6 +59,8 @@ interface CategorySectionProps {
   collapsed: boolean;
   activeChannelId: string | undefined;
   canManage: boolean;
+  /** §10 3.4 (emenda de 2026-12-11) — "Editar categoria", pela aba Permissões. */
+  canManageRoles: boolean;
   hostOnline: boolean;
   /** Por que o "+" está desligado; começa pelo nome da comunidade, nos dois casos. */
   motivoSemHost: string;
@@ -79,6 +81,7 @@ function CategorySection({
   collapsed,
   activeChannelId,
   canManage,
+  canManageRoles,
   hostOnline,
   motivoSemHost,
   onToggle,
@@ -97,10 +100,14 @@ function CategorySection({
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const menu = useContextMenu();
   // Só o cabeçalho abre o menu da categoria; os canais têm o deles.
-  const gesto = useGestoDeContexto(menu.abrirNoPonto, canManage && hostOnline);
+  const temMenu = (canManage || canManageRoles) && hostOnline;
+  const gesto = useGestoDeContexto(menu.abrirNoPonto, temMenu);
 
-  const itensDoMenu: MenuItem[] = [
-    {
+  // §10 3.4 — os itens de estrutura são de `gerenciar canais`; "Editar categoria" também de
+  // `gerenciar cargos` (emenda de 2026-12-11), que lá dentro só vê a aba Permissões.
+  const itensDoMenu: MenuItem[] = [];
+  if (canManage)
+    itensDoMenu.push({
       id: "create",
       label: "Criar canal aqui",
       icon: <Plus size={16} strokeWidth={2} />,
@@ -109,32 +116,32 @@ function CategorySection({
           kind: "create-channel",
           categoryId: category.id,
         }),
-    },
-    {
-      id: "rename",
-      label: "Renomear categoria",
-      icon: <FolderPlus size={16} strokeWidth={2} />,
-      onSelect: () =>
-        openChannelDialog({
-          kind: "rename-category",
-          categoryId: category.id,
-        }),
-    },
-  ];
+    });
+  itensDoMenu.push({
+    id: "edit",
+    label: "Editar categoria",
+    icon: <FolderPlus size={16} strokeWidth={2} />,
+    onSelect: () =>
+      openChannelDialog({
+        kind: "edit-category",
+        categoryId: category.id,
+      }),
+  });
   if (aoSubir)
     itensDoMenu.push({ id: "up", label: "Mover para cima", icon: <ArrowUp size={16} strokeWidth={2} />, onSelect: aoSubir });
   if (aoDescer)
     itensDoMenu.push({ id: "down", label: "Mover para baixo", icon: <ArrowDown size={16} strokeWidth={2} />, onSelect: aoDescer });
-  itensDoMenu.push({
-    id: "delete",
-    label: "Excluir categoria",
-    danger: true,
-    onSelect: () =>
-      openChannelDialog({
-        kind: "delete-category",
-        categoryId: category.id,
-      }),
-  });
+  if (canManage)
+    itensDoMenu.push({
+      id: "delete",
+      label: "Excluir categoria",
+      danger: true,
+      onSelect: () =>
+        openChannelDialog({
+          kind: "delete-category",
+          categoryId: category.id,
+        }),
+    });
 
   return (
     <section
@@ -248,7 +255,7 @@ function CategorySection({
           §19.4 — renomear e excluir a categoria tinham só o botão direito. O "⋯" é o
           caminho de teclado e de toque para o mesmo menu, como no item de canal.
         */}
-        {canManage && hostOnline && (
+        {temMenu && (
           <button
             type="button"
             data-sem-arrasto
@@ -268,7 +275,7 @@ function CategorySection({
           </button>
         )}
 
-        {canManage && hostOnline && (
+        {temMenu && (
           <Menu
             open={menu.open}
             onClose={menu.close}
@@ -288,6 +295,7 @@ function CategorySection({
               channel={channel}
               active={channel.id === activeChannelId}
               canManage={canManage}
+              canManageRoles={canManageRoles}
               hostOnline={hostOnline}
               onSelect={() => onSelectChannel(channel.id)}
               onJoinVoice={() => onJoinVoice(channel.id)}
@@ -357,6 +365,7 @@ export function ChannelList({
   );
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const canManage = useHasPermission(community.id, "manage_channels");
+  const canManageRoles = useHasPermission(community.id, "manage_roles");
   // O afinador de §19.1 derruba o host sem tocar no espelho, então a
   // verdade está no `connectionStore`, não em `community` (§12).
   const hostStatus = useHostStatus(community);
@@ -540,6 +549,7 @@ export function ChannelList({
             collapsed={colapsadas.has(category.id)}
             activeChannelId={activeChannelId}
             canManage={canManage}
+            canManageRoles={canManageRoles}
             hostOnline={hostOnline}
             motivoSemHost={motivoSemHost}
             onToggle={() =>

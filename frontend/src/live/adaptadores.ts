@@ -28,10 +28,12 @@ import type {
   Member,
   Message,
   ModerationAction,
+  Permission,
   PresenceStatus,
   Reaction,
   Role,
   RoleColor,
+  Sobrescrita,
   HostStatus as HostStatusMock,
 } from "../domain/types";
 import type {
@@ -45,6 +47,7 @@ import type {
   MemberEntry,
   MessageDto,
   OutboxItem,
+  OverwriteDto,
   Presence,
   RoleDto,
   SearchResult as SearchResultDto,
@@ -234,8 +237,25 @@ export function categoria(communityId: string, c: StructureDto["categories"][num
     name: c.name,
     channelIds: c.channels.map((ch) => ch.id),
     collapsed: c.collapsed,
+    ...(c.overwrites !== undefined && c.overwrites.length > 0 ? { overwrites: sobrescritas(c.overwrites) } : {}),
   };
 }
+
+/** §15.6 (emenda de 2026-12-11) — os nomes vêm de §9.1; nome desconhecido não entra. */
+function sobrescritas(lista: readonly OverwriteDto[]): Sobrescrita[] {
+  return lista.map((o) => ({ roleId: o.roleId, allow: soConhecidas(o.allow), deny: soConhecidas(o.deny) }));
+}
+
+function soConhecidas(nomes: readonly string[]): Permission[] {
+  return nomes.filter((n): n is Permission => PERMISSOES_CONHECIDAS.has(n));
+}
+
+const PERMISSOES_CONHECIDAS: ReadonlySet<string> = new Set<Permission>([
+  "manage_community", "manage_channels", "view_audit_log",
+  "send_messages", "attach_files", "add_reactions", "mention_everyone", "pin_messages", "manage_messages",
+  "voice_speak", "voice_mute_others", "voice_share_screen",
+  "create_invite", "kick_members", "ban_members", "timeout_members", "manage_roles",
+]);
 
 export function canal(communityId: string, categoryId: string, ch: ChannelDto): Channel {
   return {
@@ -269,6 +289,11 @@ export function canal(communityId: string, categoryId: string, ch: ChannelDto): 
     speechMode: modoDeFala(ch.speechMode),
     queueTurnSeconds: ch.queueTurnSeconds,
     ...(ch.maxParticipants !== undefined ? { maxParticipants: ch.maxParticipants } : {}),
+    // §9.6 (emenda de 2026-12-11). Núcleo anterior à emenda não manda: o canal fica sem os
+    // campos, e quem lê trata como sincronizado e cai na união dos cargos.
+    ...(ch.permissionsSynced === false ? { permissionsSynced: false } : {}),
+    ...(ch.overwrites !== undefined && ch.overwrites.length > 0 ? { overwrites: sobrescritas(ch.overwrites) } : {}),
+    ...(ch.myPermissions !== undefined ? { myPermissions: soConhecidas(ch.myPermissions) } : {}),
   };
 }
 
@@ -489,7 +514,7 @@ export function anexo(
 
 /**
  * Entrada do `query.auditLog` → domínio. O `type` é o `AuditType` fechado do fold
- * (§6.13/§7.4 coluna Aud.) e a união do domínio cobre os mesmos 20; um tipo
+ * (§6.13/§7.4 coluna Aud.) e a união do domínio cobre os mesmos 22; um tipo
  * DESCONHEIDO (host mais novo que o renderer) não derruba a tela — descreve-se
  * pelo rótulo genérico, como as notificações de §16.3 já fazem.
  */

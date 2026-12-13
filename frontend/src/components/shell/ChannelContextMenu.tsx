@@ -22,6 +22,8 @@ export interface ChannelContextMenuProps {
   channel: Channel;
   /** §10, 3.4 — os itens de gestão só existem com `gerenciar canais`. */
   canManage: boolean;
+  /** §10 3.4 (emenda de 2026-12-11) — "Editar canal", pela aba Permissões, também com `gerenciar cargos`. */
+  canManageRoles?: boolean;
   /** Estrutura de canal só muda com o host conectado (§10, 3.4). */
   hostOnline: boolean;
   open: boolean;
@@ -41,6 +43,7 @@ export interface ChannelContextMenuProps {
 export function ChannelContextMenu({
   channel,
   canManage,
+  canManageRoles = false,
   hostOnline,
   open,
   onClose,
@@ -128,7 +131,9 @@ export function ChannelContextMenu({
         icon: <FolderInput size={ICON} strokeWidth={2} />,
         onSelect: () => openChannelDialog({ kind: "move-channel", channelId: channel.id }),
       });
+  }
 
+  if ((canManage || canManageRoles) && hostOnline) {
     items.push({
       id: "edit",
       label: "Editar canal",
@@ -136,7 +141,9 @@ export function ChannelContextMenu({
       onSelect: () =>
         openChannelDialog({ kind: "edit-channel", channelId: channel.id }),
     });
+  }
 
+  if (canManage && hostOnline) {
     // Regra do último canal: a comunidade nunca fica sem nenhum (§7, 0.4).
     if (channelCount > 1)
       items.push({

@@ -67,6 +67,8 @@ export function findMentionQuery(
 
 export interface ComposerMentionsParams {
   communityId: string;
+  /** §9 2.1 (emenda de 2026-12-11) — `@everyone` segue o `mention_everyone` deste canal. */
+  channelId?: string;
   value: string;
   setValue: (next: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -84,12 +86,13 @@ export interface ComposerMentionsParams {
  */
 export function useComposerMentions({
   communityId,
+  channelId,
   value,
   setValue,
   textareaRef,
   pendingCaret,
 }: ComposerMentionsParams) {
-  const candidates = useMentionCandidates(communityId);
+  const candidates = useMentionCandidates(communityId, channelId);
 
   const [mentions, setMentions] = useState<ActiveMention[]>([]);
   const [query, setQuery] = useState<{ start: number; text: string } | null>(
