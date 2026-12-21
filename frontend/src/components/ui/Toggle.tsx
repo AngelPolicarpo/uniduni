@@ -39,7 +39,7 @@ export function Toggle({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          "relative h-5 w-9 shrink-0 rounded-full",
+          "relative h-6 w-11 shrink-0 rounded-full",
           "transition-colors duration-(--duration-fast) ease-out",
           checked ? "bg-accent-default" : "bg-border-strong",
           disabled && "cursor-not-allowed opacity-50",
@@ -48,9 +48,9 @@ export function Toggle({
         <span
           aria-hidden="true"
           className={cn(
-            "absolute top-0.5 size-4 rounded-full bg-text-primary",
+            "absolute top-1 size-4 rounded-full bg-text-primary",
             "transition-all duration-(--duration-fast) ease-out",
-            checked ? "left-4.5" : "left-0.5",
+            checked ? "left-6" : "left-1",
           )}
         />
       </button>

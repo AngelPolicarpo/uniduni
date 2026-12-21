@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { HeadphoneOff, MicOff, MonitorUp, SignalLow, Video, WifiOff } from "lucide-react";
+import { varDoToken } from "../../ipc/cores";
 import { cn } from "../../lib/cn";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
 import { Avatar } from "../../components/ui/Avatar";
@@ -79,6 +80,7 @@ export function VoiceTile({
   // Conexão ruim derruba o vídeo antes da voz: o áudio tem prioridade
   // declarada (§9, 2.3.2), e o tile volta a mostrar o avatar.
   const video = participant.cameraOn && !failed && !degraded;
+  const cor = member?.avatarRgb ?? varDoToken(member?.avatarColor ?? "role-neutral");
   const videoRef = useRef<HTMLVideoElement>(null);
   // O aviso de que há `MediaStream` novo fora do React — ver `cameraSeq` no store.
   const cameraSeq = useVoiceStore((state) => state.cameraSeq);
@@ -196,7 +198,7 @@ export function VoiceTile({
   );
 
   return (
-    <li className={cn(destaque && "flex min-h-0 flex-1")}>
+    <li className={cn(!compact && "min-w-0", destaque && "flex min-h-0 flex-1")}>
       <button
         ref={botao}
         type="button"
@@ -222,25 +224,26 @@ export function VoiceTile({
             ? "Clique duplo para desafixar"
             : "Clique duplo para fixar como principal"
         }
+        style={compact || video ? undefined : {
+          backgroundImage: `radial-gradient(ellipse at 50% 35%, color-mix(in srgb, ${cor} 19%, transparent), transparent 82%)`,
+        }}
         className={cn(
-          "group relative flex w-full items-center overflow-hidden rounded-md border",
+          "group relative flex w-full items-center overflow-hidden rounded-lg border",
           "transition-colors duration-(--duration-fast) ease-out",
           "bg-surface-sidebar hover:border-border-strong",
-          failed ? "border-conn-failed/40" : "border-border-default",
+          failed ? "border-conn-failed/40" : participant.speaking
+            ? "border-presence-online ring-1 ring-inset ring-presence-online"
+            : "border-border-default",
           fixado && !compact && "border-accent-default",
           compact
             ? "h-14 shrink-0 gap-3 px-3"
             : destaque
               // Fixado: quem manda no tamanho é a área, não a proporção do card.
               ? "h-full flex-col justify-center gap-2 p-3"
-              // §9, 2.3.2 — "Proporção 16:9" para o tile com câmera. A proporção é da
-              // GRADE, não do tile: mistura de 16:9 com 4:3 na mesma fileira deixa as
-              // células de alturas diferentes, com buraco embaixo das mais baixas. Basta
-              // uma câmera ligada para a grade inteira virar 16:9 — o tile sem câmera só
-              // ganha mais respiro em volta do avatar, que é o que ele já é.
+              // Com câmera toda a grade usa 16:9. Só com voz, divide a altura disponível.
               : widescreen
                 ? "aspect-video flex-col justify-center gap-2 p-3"
-                : "aspect-[4/3] flex-col justify-center gap-2 p-3",
+                : "h-full min-h-44 flex-col justify-center gap-4 p-3",
         )}
       >
         {/*
@@ -317,7 +320,7 @@ export function VoiceTile({
         */}
         <span
           className={cn(
-            "flex min-w-0 flex-col gap-0.5",
+            "flex min-w-0 max-w-full flex-col gap-0.5",
             compact ? "items-start" : "items-center text-center",
             video &&
               !compact &&
@@ -366,7 +369,7 @@ export function VoiceTileSkeleton({ compact = false }: { compact?: boolean }) {
         "flex items-center rounded-md border border-border-default bg-surface-sidebar",
         compact
           ? "h-14 shrink-0 gap-3 px-3"
-          : "aspect-[4/3] flex-col justify-center gap-2 p-3",
+          : "h-full min-h-44 flex-col justify-center gap-4 p-3",
       )}
     >
       <Skeleton className={compact ? "size-8 rounded-full" : "size-20 rounded-full"} />

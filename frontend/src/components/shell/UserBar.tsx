@@ -123,7 +123,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
         "flex shrink-0 gap-1 border-t border-border-subtle bg-surface-app",
         compacta
           ? "w-18 flex-col items-center px-2 py-2"
-          : "h-14 items-center px-2",
+          : "h-16 items-center px-3",
         className,
       )}
     >

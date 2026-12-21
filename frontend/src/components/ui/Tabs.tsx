@@ -94,7 +94,7 @@ export function Tabs({
               "flex items-center gap-2 text-left",
               "transition-colors duration-(--duration-fast) ease-out",
               orientation === "vertical"
-                ? "h-8 rounded-md px-2 text-body"
+                ? "h-10 rounded-md px-2 text-body"
                 : "-mb-px h-9 border-b-2 px-3 text-body-emphasis",
               orientation === "horizontal" &&
                 (active
@@ -102,7 +102,7 @@ export function Tabs({
                   : "border-transparent text-text-secondary hover:text-text-primary"),
               orientation === "vertical" &&
                 (active
-                  ? "bg-accent-muted-bg text-text-primary"
+                  ? "bg-accent-muted-bg font-semibold text-text-primary [&_svg]:text-accent-readable"
                   : item.danger
                     ? "text-feedback-danger hover:bg-surface-primary"
                     : "text-text-secondary hover:bg-surface-primary hover:text-text-primary"),

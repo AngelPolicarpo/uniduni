@@ -1,4 +1,4 @@
-import { AVATAR_COLORS } from "../../lib/avatar";
+import { tokenDaCor } from "../../ipc/cores";
 import { aparencia } from "../../live/adaptadores";
 import type { AvatarColor } from "../../domain/types";
 import type {
@@ -464,16 +464,9 @@ export function podeRenomearContato(state: DmConvState): boolean {
   return state === "accepted" || state === "pending-out" || state === "blocked";
 }
 
-/**
- * A cor do avatar do par. §31.16.3 dá `avatarColor` como **número** — o par o escolhe e o
- * escreve no `dm.profile` —, e a paleta é a de §5.4, curada para contraste. O módulo é o
- * que impede um número arbitrário de virar cor inexistente.
- *
- * Mora aqui, e não no componente, pela regra que `historico.ts` já pagou: um `.tsx` que
- * exporta função além de componente quebra o Fast Refresh.
- */
+/** O número segue o catálogo do protocolo, a mesma ordem usada nas comunidades. */
 export function corDoPar(avatarColor: number): AvatarColor {
-  return AVATAR_COLORS[Math.abs(Math.trunc(avatarColor)) % AVATAR_COLORS.length];
+  return tokenDaCor(avatarColor) ?? "role-neutral";
 }
 
 /**

@@ -70,7 +70,7 @@ function ReactionChip({
           "text-meta tabular-nums",
           "transition-colors duration-(--duration-fast) ease-out",
           mine
-            ? "border-accent-default bg-accent-muted-bg text-accent-default"
+            ? "border-accent-default bg-accent-muted-bg text-accent-readable"
             : "border-border-default bg-surface-elevated text-text-secondary",
           canReact && !mine && "hover:border-border-strong",
         )}

@@ -47,7 +47,7 @@ export function DmRailButton() {
               tone="danger"
               count={total}
               srLabel={`${total} pendentes`}
-              className="absolute -right-1 -bottom-1"
+              className="absolute -right-1 -bottom-1 ring-2 ring-surface-app"
             />
           )}
         </button>

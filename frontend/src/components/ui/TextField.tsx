@@ -60,7 +60,7 @@ export function TextField({
       <div className="flex items-baseline justify-between gap-2">
         <label
           htmlFor={inputId}
-          className="text-caption text-text-secondary uppercase"
+          className="text-meta font-semibold text-text-secondary"
         >
           {label}
         </label>
@@ -93,7 +93,7 @@ export function TextField({
         aria-describedby={hasError ? errorId : hint ? hintId : undefined}
         className={cn(
           "h-11 w-full rounded-md px-3",
-          "bg-surface-app text-body text-text-primary",
+          "bg-surface-sidebar text-body text-text-primary",
           "placeholder:text-text-tertiary",
           "border transition-colors duration-(--duration-fast) ease-out",
           "focus:outline-none focus-visible:outline-none",

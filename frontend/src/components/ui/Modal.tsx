@@ -172,18 +172,18 @@ export function Modal({
       tabIndex={-1}
       className={cn(
         "outline-none",
-        "bg-surface-elevated text-text-primary",
-        "backdrop:bg-surface-overlay-scrim",
+        "bg-surface-primary text-text-primary",
+        "backdrop:bg-surface-overlay-scrim backdrop:backdrop-blur-[3px]",
         // Mobile: tela cheia, sem scrim visível, sem cantos arredondados.
         "m-0 h-full max-h-none w-full max-w-none rounded-none border-0 p-0",
         // `h-fit` e não `h-auto`: o `<dialog>` nativo vem com `inset: 0`, e
         // altura automática entre top e bottom fixos estica para a viewport
         // inteira em vez de acompanhar o conteúdo.
-        "tablet:m-auto tablet:max-h-[calc(100dvh-64px)]",
+        "tablet:m-auto tablet:max-w-[calc(100vw-32px)] tablet:max-h-[calc(100dvh-64px)]",
         // Tela grande de configurações tem altura fixa: o conteúdo muda de
         // tamanho a cada aba, e um modal que pula a cada clique cansa.
         size === "xl" ? "tablet:h-[600px]" : "tablet:h-fit",
-        "tablet:rounded-lg tablet:border tablet:border-border-default tablet:shadow-elevated",
+        "tablet:rounded-2xl tablet:border tablet:border-border-default tablet:shadow-elevated",
         SIZE_CLASS[size],
         closing
           ? "animate-modal-out backdrop:animate-scrim-out"

@@ -19,8 +19,8 @@ export interface BadgeProps {
 }
 
 const TONE_CLASS: Record<BadgeTone, string> = {
-  danger: "bg-feedback-danger text-text-on-accent",
-  live: "bg-accent-muted-bg text-accent-default",
+  danger: "bg-feedback-danger text-surface-app font-bold",
+  live: "bg-presence-online/10 text-presence-online",
 };
 
 export function Badge({

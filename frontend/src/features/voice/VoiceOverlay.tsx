@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, Volume2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, Users, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ProfilePopover } from "../members/ProfilePopover";
 import { MemberContextMenu } from "../members/MemberContextMenu";
@@ -187,7 +187,7 @@ export function VoiceOverlay() {
       {/* `px-4`: a grade abre POR CIMA da área de conteúdo, e o cabeçalho dela
           substitui visualmente o do canal. Com `px-3` o conteúdo do cabeçalho
           escorregava 4px ao expandir e voltava ao recolher. */}
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
         <button
           type="button"
           onClick={() => setExpanded(false)}
@@ -209,7 +209,7 @@ export function VoiceOverlay() {
           size={20}
           strokeWidth={2}
           aria-hidden="true"
-          className="shrink-0 text-text-tertiary"
+          className="shrink-0 text-accent-readable"
         />
         <h2 className="min-w-0 truncate text-heading-3 text-text-primary">
           {channel.name}
@@ -219,6 +219,12 @@ export function VoiceOverlay() {
         {communityId !== activeCommunityId && (
           <span className="min-w-0 truncate text-meta text-text-tertiary">
             · {community.name}
+          </span>
+        )}
+        {!connecting && (
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta text-text-secondary">
+            <Users size={16} aria-hidden="true" />
+            {participants.length} {participants.length === 1 ? "participante" : "participantes"}
           </span>
         )}
       </header>
@@ -284,7 +290,12 @@ export function VoiceOverlay() {
                 "flex shrink-0 gap-2 overflow-x-auto"
               : carousel
                 ? "flex gap-2 overflow-x-auto"
-                : "flex flex-col gap-2 tablet:grid tablet:grid-cols-2 desktop:grid-cols-3",
+                : cn(
+                    "flex flex-col gap-3 tablet:grid",
+                    naGrade.length === 1 ? "tablet:grid-cols-1" : "tablet:grid-cols-2",
+                    (naGrade.length === 3 || naGrade.length > 4) && "desktop:grid-cols-3",
+                    !algumaCamera && "tablet:flex-1 tablet:auto-rows-[minmax(176px,1fr)]",
+                  ),
           )}
         >
           {tiles}

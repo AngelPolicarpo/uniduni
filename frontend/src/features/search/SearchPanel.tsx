@@ -196,7 +196,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
       event.preventDefault();
       setSelected((index) => Math.max(index - 1, 0));
     }
-    if (event.key === "Enter" && flat[selected]) {
+    if (event.key === "Enter" && event.target === inputRef.current && flat[selected]) {
       event.preventDefault();
       activate(flat[selected]);
     }
@@ -204,7 +204,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-surface-overlay-scrim tablet:items-center tablet:pt-[10vh]"
+      className="fixed inset-0 z-50 flex flex-col bg-surface-overlay-scrim backdrop-blur-[3px] tablet:items-center tablet:pt-[10vh]"
       onPointerDown={(event) => {
         if (!containerRef.current?.contains(event.target as Node)) closeSearch();
       }}
@@ -218,7 +218,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
           // regra `dialog:not([open])` do agente de usuário, e o painel
           // apareceria antes do `show()`.
           "hidden h-full w-full min-h-0 flex-col overflow-hidden open:flex",
-          "bg-surface-elevated text-text-primary",
+          "bg-surface-primary text-text-primary",
           // Zera o estilo de agente de usuário do `<dialog>` (posição
           // absoluta, margem automática, padding e limites de tamanho), como
           // em `Modal`: aqui quem posiciona é o flex do scrim.
@@ -228,12 +228,12 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
           "animate-modal-in",
         )}
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-3">
+        <div className="flex shrink-0 items-center gap-3 border-b border-border-default bg-surface-elevated px-4 py-4">
           <Search
             size={20}
             strokeWidth={2}
             aria-hidden="true"
-            className="shrink-0 text-text-tertiary"
+            className="shrink-0 text-accent-readable"
           />
           <input
             ref={inputRef}
@@ -266,6 +266,14 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
               <span className="sr-only">Limpar busca</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={closeSearch}
+            aria-label="Fechar busca"
+            className="rounded-sm border border-border-default px-2 py-1 text-meta text-text-secondary hover:text-text-primary"
+          >
+            Esc
+          </button>
         </div>
 
         <SearchFilterBar

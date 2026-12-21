@@ -76,7 +76,7 @@ export function CommunityRail() {
         Sem barra de rolagem visível: num rail de 72px ela comeria a coluna. Roda do mouse,
         toque e Tab (que rola até o ícone focado) chegam a todas.
       */}
-      <div className="flex min-h-0 w-full shrink flex-col items-center gap-2 overflow-y-auto [scrollbar-width:none]">
+      <div className="flex min-h-0 w-full shrink flex-col items-center gap-3 py-1 overflow-y-auto [scrollbar-width:none]">
         {communities.map((community) => (
           <CommunityIcon
             key={community.id}
@@ -103,8 +103,8 @@ export function CommunityRail() {
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             className={cn(
-              "grid size-12 place-items-center rounded-full",
-              "bg-surface-sidebar text-accent-default",
+              "grid size-12 place-items-center rounded-full border border-dashed border-accent-default/50",
+              "bg-accent-muted-bg text-accent-readable",
               "transition-all duration-(--duration-base) ease-out",
               "hover:rounded-lg hover:bg-accent-default hover:text-text-on-accent",
             )}

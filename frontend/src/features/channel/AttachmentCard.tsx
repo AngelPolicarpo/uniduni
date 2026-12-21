@@ -107,14 +107,14 @@ export function AttachmentCard({
   }
 
   return (
-    <div className="mt-1 flex max-w-[440px] items-start gap-3 rounded-md border border-border-default bg-surface-sidebar p-3">
+    <div className="mt-2 flex max-w-[440px] items-start gap-3 rounded-md border border-border-default bg-surface-sidebar p-3">
       <Icon
         size={20}
         strokeWidth={2}
         aria-hidden="true"
         className={cn(
-          "mt-0.5 shrink-0",
-          unavailable ? "text-text-disabled" : "text-text-secondary",
+          "shrink-0 rounded-md bg-accent-muted-bg p-2 size-9",
+          unavailable ? "text-text-tertiary" : "text-accent-readable",
         )}
       />
 
@@ -188,7 +188,7 @@ export function AttachmentCard({
             <button
               type="button"
               onClick={() => iniciar(daMensagem)}
-              className="text-meta text-accent-default underline underline-offset-2 hover:text-text-primary"
+              className="text-meta text-accent-readable underline underline-offset-2 hover:text-text-primary"
             >
               {indisponivel || corrompido !== undefined
                 ? "Tentar novamente"
@@ -214,7 +214,7 @@ export function AttachmentCard({
               <button
                 type="button"
                 onClick={() => revelar("open")}
-                className="text-meta text-accent-default underline underline-offset-2 hover:text-text-primary"
+                className="text-meta text-accent-readable underline underline-offset-2 hover:text-text-primary"
               >
                 Abrir
               </button>
@@ -222,7 +222,7 @@ export function AttachmentCard({
             <button
               type="button"
               onClick={() => revelar("folder")}
-              className="text-meta text-accent-default underline underline-offset-2 hover:text-text-primary"
+              className="text-meta text-accent-readable underline underline-offset-2 hover:text-text-primary"
             >
               Mostrar na pasta
             </button>

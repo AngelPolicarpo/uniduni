@@ -28,7 +28,7 @@ export function AccountNotificationsTab() {
 
       <SettingsSection
         title="Por comunidade"
-        description="Notificação nativa do sistema fica fora desta versão."
+        description="Escolha quais mensagens geram alertas no Uniduni. Os avisos ficam no aplicativo."
       >
         {communities.map((community) => {
           const level =
@@ -36,7 +36,7 @@ export function AccountNotificationsTab() {
           return (
             <div
               key={community.id}
-              className="flex items-center justify-between gap-3"
+              className="flex flex-wrap items-center justify-between gap-2"
             >
               <span className="min-w-0 truncate text-body text-text-primary">
                 {community.name}
@@ -46,7 +46,7 @@ export function AccountNotificationsTab() {
               <div
                 role="group"
                 aria-label={`Notificações de ${community.name}`}
-                className="flex shrink-0 gap-1"
+                className="flex max-w-full flex-wrap gap-0.5 rounded-md border border-border-subtle bg-surface-app p-1"
               >
                 {LEVELS.map((option) => (
                   <button
@@ -58,11 +58,11 @@ export function AccountNotificationsTab() {
                       settings.setCommunityNotification(community.id, option)
                     }
                     className={cn(
-                      "rounded-full border px-2 py-0.5 text-meta",
+                      "rounded-sm px-2.5 py-1.5 text-meta",
                       "transition-colors duration-(--duration-fast) ease-out",
                       level === option
-                        ? "border-accent-default bg-accent-muted-bg text-accent-default"
-                        : "border-border-default text-text-secondary hover:text-text-primary",
+                        ? "bg-accent-muted-bg font-semibold text-accent-readable"
+                        : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
                       !settings.notificationsEnabled &&
                         "cursor-not-allowed opacity-50",
                     )}

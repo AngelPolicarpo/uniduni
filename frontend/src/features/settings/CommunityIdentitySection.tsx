@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { TextArea } from "../../components/ui/TextArea";
 import { TextField } from "../../components/ui/TextField";
@@ -11,8 +11,6 @@ import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { codePoints } from "../../lib/texto";
-import { cn } from "../../lib/cn";
-import { AVATAR_BG_CLASS, initialsFrom, nextAvatarColor } from "../../lib/avatar";
 import { numeroDaCor } from "../../ipc/cores";
 import type { AvatarColor, Community } from "../../domain/types";
 
@@ -95,33 +93,14 @@ export function CommunityIdentitySection({
             : undefined
         }
       />
-      <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-        <span
-          aria-hidden="true"
-          className={cn(
-            "grid size-12 shrink-0 place-items-center rounded-lg text-heading-3 text-surface-app select-none",
-            AVATAR_BG_CLASS[draft.iconColor],
-          )}
-        >
-          {community.iconEmoji ? (
-            <span className="text-[22px]">{community.iconEmoji}</span>
-          ) : (
-            initialsFrom(draft.name)
-          )}
-        </span>
-        <div className="flex min-w-0 flex-col items-start gap-2">
-          <p className="text-body-emphasis text-text-primary">Ícone da comunidade</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setRascunho({ ...draft, iconColor: nextAvatarColor(draft.iconColor) })}
-            disabled={salvando}
-            leadingIcon={<RefreshCw size={16} strokeWidth={2} />}
-          >
-            Gerar outra cor
-          </Button>
-        </div>
-      </div>
+      <AvatarPicker
+        name={draft.name}
+        emoji={community.iconEmoji}
+        color={draft.iconColor}
+        onChange={(iconColor) => setRascunho({ ...draft, iconColor })}
+        disabled={salvando}
+        community
+      />
       <TextArea
         label="Descrição"
         value={draft.description}

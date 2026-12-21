@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, FolderPlus, MoreHorizontal, Plus, Settings } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, FolderPlus, MoreHorizontal, Plus, Search, Settings } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ChannelListItem } from "./ChannelListItem";
 import { useArrastarParaOrdenar } from "../ui/useArrastarParaOrdenar";
@@ -184,7 +184,7 @@ function CategorySection({
           aria-expanded={!collapsed}
           className={cn(
             "flex w-full items-center gap-1 rounded-sm px-1 py-1",
-            "text-caption text-text-tertiary uppercase",
+            "text-caption text-text-tertiary tracking-[0.08em] uppercase",
             "transition-colors duration-(--duration-fast) ease-out",
             "hover:text-text-secondary",
           )}
@@ -288,7 +288,7 @@ function CategorySection({
       </div>
 
       {!collapsed && (
-        <ul className="mt-0.5 flex flex-col gap-0.5">
+        <ul className="mt-1 flex flex-col gap-0.5">
           {channels.map((channel, indice) => (
             <ChannelListItem
               key={channel.id}
@@ -359,6 +359,7 @@ export function ChannelList({
   const toggleCategoryCollapsed = useCommunityStore(
     (state) => state.toggleCategoryCollapsed,
   );
+  const openSearch = useUiStore((state) => state.openSearch);
   const toggleMembersPanel = useUiStore((state) => state.toggleMembersPanel);
   const openCommunitySettings = useUiStore(
     (state) => state.openCommunitySettings,
@@ -465,7 +466,7 @@ export function ChannelList({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col bg-surface-sidebar",
+        "flex min-w-0 flex-col border-r border-border-subtle bg-surface-sidebar",
         // §16: 240px fixos no Desktop e no Tablet; no Mobile a lista de
         // canais é a tela inteira ao lado do rail.
         "w-full tablet:w-60 tablet:shrink-0",
@@ -478,12 +479,13 @@ export function ChannelList({
         o nome segue indo para os membros e as configurações ganham botão
         próprio — o mesmo destino que o menu de contexto do ícone no rail.
       */}
-      <header className="flex h-12 shrink-0 items-center border-b border-border-subtle pr-1">
+      <header className="flex h-14 shrink-0 items-center border-b border-border-subtle pr-1">
         <button
           type="button"
           onClick={toggleMembersPanel}
+          title="Ver membros"
           className={cn(
-            "flex h-full min-w-0 flex-1 items-center px-4 text-left",
+            "flex h-full min-w-0 flex-1 flex-col justify-center pl-4 pr-1 text-left",
             "transition-colors duration-(--duration-fast) ease-out",
             "hover:bg-surface-primary",
           )}
@@ -491,6 +493,12 @@ export function ChannelList({
           <h2 className="truncate text-heading-3 text-text-primary">
             {community.name}
           </h2>
+          {hostOnline && community.removedReason === undefined && community.endedAt === undefined && (
+            <span className="flex items-center gap-1.5 text-meta text-text-tertiary">
+              <span className="size-1.5 rounded-full bg-conn-ok" aria-hidden="true" />
+              {community.isHostedByMe ? "Você é o host" : "Host online"}
+            </span>
+          )}
         </button>
 
         {canManage && (
@@ -536,6 +544,20 @@ export function ChannelList({
           <Settings size={20} strokeWidth={2} aria-hidden="true" />
         </button>
       </header>
+
+      <button
+        type="button"
+        className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-md border border-border-default bg-surface-app px-2.5 py-2 text-meta text-text-secondary hover:border-border-strong hover:text-text-primary"
+        onClick={() => openSearch("community")}
+        aria-keyshortcuts="Control+k"
+        aria-label="Buscar na comunidade"
+      >
+        <Search size={15} aria-hidden="true" />
+        Buscar
+        <kbd className="ml-auto rounded-sm border border-border-default bg-surface-sidebar px-1.5 text-caption tracking-normal whitespace-nowrap text-text-tertiary" aria-hidden="true">
+          Ctrl K
+        </kbd>
+      </button>
 
       <nav
         ref={lista}

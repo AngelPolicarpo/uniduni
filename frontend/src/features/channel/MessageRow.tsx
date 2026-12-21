@@ -388,7 +388,7 @@ export function MessageRow({
               }
               {...gestoDoAutor}
               className={cn(
-                "text-body-emphasis hover:underline",
+                "min-w-0 truncate text-body-emphasis hover:underline",
                 author.nameClass,
               )}
               style={author.nameStyle}
@@ -397,7 +397,7 @@ export function MessageRow({
             </button>
             {author.nomeRepetido !== null && <MarcaDeNomeRepetido handle={author.nomeRepetido} />}
             <span
-              className="text-meta text-text-tertiary"
+              className="shrink-0 text-meta text-text-tertiary"
               title={formatFullTimestamp(timestamp)}
             >
               {formatMessageTimestamp(timestamp)}
@@ -460,7 +460,7 @@ export function MessageRow({
             onClick={() => openThreadPanel(message.id)}
             className={cn(
               "mt-1 flex items-center gap-1.5 rounded-md px-1.5 py-0.5",
-              "text-meta text-accent-default",
+              "text-meta font-medium text-accent-readable",
               "transition-colors duration-(--duration-fast) ease-out",
               "hover:bg-accent-muted-bg",
             )}

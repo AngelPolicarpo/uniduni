@@ -49,7 +49,7 @@ export function TextArea({
       <div className="flex items-baseline justify-between gap-2">
         <label
           htmlFor={fieldId}
-          className="text-caption text-text-secondary uppercase"
+          className="text-meta font-semibold text-text-secondary"
         >
           {label}
         </label>
@@ -83,7 +83,7 @@ export function TextArea({
         aria-describedby={hasError ? errorId : hint ? hintId : undefined}
         className={cn(
           "w-full resize-none rounded-md px-3 py-2",
-          "bg-surface-app text-body text-text-primary",
+          "bg-surface-sidebar text-body text-text-primary",
           "placeholder:text-text-tertiary",
           "border transition-colors duration-(--duration-fast) ease-out",
           "focus:outline-none focus-visible:outline-none",

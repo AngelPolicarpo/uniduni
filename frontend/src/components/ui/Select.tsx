@@ -39,7 +39,7 @@ export function Select({
       diferentes.
     */
     <label className="flex flex-col gap-2">
-      <span className="text-caption text-text-secondary uppercase">{label}</span>
+      <span className="text-meta font-semibold text-text-secondary">{label}</span>
 
       <span className="relative inline-flex">
         <select
@@ -48,7 +48,7 @@ export function Select({
           onChange={(event) => onChange(event.target.value)}
           className={cn(
             "h-11 w-full appearance-none rounded-md border border-border-default",
-            "bg-surface-app pr-9 pl-3 text-body text-text-primary",
+            "bg-surface-sidebar pr-9 pl-3 text-body text-text-primary",
             "transition-colors duration-(--duration-fast) ease-out",
             "hover:border-border-strong",
             "focus:border-accent-default focus:ring-2 focus:ring-accent-muted-bg",

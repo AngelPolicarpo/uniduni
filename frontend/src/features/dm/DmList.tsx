@@ -65,7 +65,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
         onClick={() => abrir(item.conversationId)}
         aria-current={ativa ? "true" : undefined}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
+          "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left",
           "transition-colors duration-(--duration-fast) ease-out",
           /*
             Era `hover:bg-surface-hover` e `bg-surface-active`: nomes que §5.1 não
@@ -75,7 +75,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
             que ocupa exatamente este slot de 240px.
           */
           ativa
-            ? "bg-accent-muted-bg text-text-primary"
+            ? "bg-accent-muted-bg text-text-primary inset-ring inset-ring-accent-default/25"
             : "hover:bg-surface-primary hover:text-text-primary",
           // `blocked` é histórico legível, como a comunidade encerrada de U-17.
           bloqueada && "opacity-60",
@@ -102,7 +102,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
             // ~110px), e o corte comia a parte que importa. A frase inteira vai no título.
             <span
               title="Pedido enviado · aguardando resposta"
-              className="flex items-center gap-1 truncate pl-10 text-caption text-text-tertiary"
+              className="flex items-center gap-1 truncate pl-10 text-meta text-text-tertiary"
             >
               <Clock size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />
               <span className="truncate">Pedido pendente</span>
@@ -111,7 +111,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
             item.lastMessage && (
               // `pl-10` = a largura do avatar `md` (32px) mais o gap de 8px do `DmPeerLabel`:
               // o trecho alinha com o nome, não com a foto.
-              <span className="truncate pl-10 text-caption text-text-tertiary">
+              <span className="truncate pl-10 text-meta text-text-tertiary">
                 {item.lastMessage.excerpt ?? "Mensagem apagada"}
               </span>
             )
@@ -230,7 +230,7 @@ export function DmList({ className }: { className?: string }) {
       className={cn(
         // §16 — no Mobile a lista É a tela (o rail de 72px fica ao lado); do Tablet para
         // cima ela volta aos 240px do slot da lista de canais.
-        "flex min-w-0 flex-1 flex-col bg-surface-sidebar tablet:w-60 tablet:flex-none",
+        "flex min-w-0 flex-1 flex-col border-r border-border-subtle bg-surface-sidebar tablet:w-60 tablet:flex-none",
         className,
       )}
     >
@@ -238,7 +238,7 @@ export function DmList({ className }: { className?: string }) {
           ocupam o MESMO slot de 240px e trocam de lugar quando se alterna entre
           comunidades e conversas. Com `px-3` e `text-body-emphasis` o título
           pulava 4px para a esquerda e encolhia um degrau a cada troca. */}
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
         <h2 className="min-w-0 flex-1 truncate text-heading-3 text-text-primary">Conversas</h2>
         {/*
           §31.16.1 `dm.open` — a porta de entrada. Sem ela a DM só sabia RECEBER pedido, e

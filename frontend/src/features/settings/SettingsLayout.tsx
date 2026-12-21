@@ -56,7 +56,7 @@ export function SettingsLayout({
         {/* `px-4` casa com os 16px em que o `Tabs` abaixo assenta o texto
             (`p-2` do container + `px-2` do item); com `px-3` o título ficava
             4px à esquerda de toda a lista que ele encabeça. */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
           <h2 className="min-w-0 truncate text-heading-3 text-text-primary">
             {title}
           </h2>
@@ -96,7 +96,7 @@ export function SettingsLayout({
       >
         {/* `px-6` é o mesmo do corpo abaixo: o título da aba e o conteúdo que
             ele nomeia caem na mesma vertical, em vez de 12px contra 24px. */}
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-6">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-6">
           <button
             type="button"
             onClick={() => setMobileShowContent(false)}
@@ -150,7 +150,7 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="mb-8 last:mb-0">
+    <section className="border-b border-border-subtle pb-6 mb-6 last:mb-0 last:border-none last:pb-0">
       {/*
         §5.5 dá `text-heading-3` para "títulos de seção em painel", e é isto. Enquanto a
         seção usava `text-caption` maiúsculo ela ficava com a MESMA forma dos rótulos de
@@ -162,7 +162,7 @@ export function SettingsSection({
       {description && (
         <p className="mt-1 text-meta text-text-tertiary">{description}</p>
       )}
-      <div className="mt-3 flex flex-col gap-3">{children}</div>
+      <div className="mt-4 flex flex-col gap-4">{children}</div>
     </section>
   );
 }
@@ -174,9 +174,9 @@ export function DangerZone({
   children: ReactNode;
 }) {
   return (
-    <section className="mt-8 rounded-md border border-feedback-danger/40 p-4">
+    <section className="mt-8 rounded-md border border-feedback-danger/40 bg-feedback-danger/5 p-4">
       <h4 className="text-heading-3 text-feedback-danger">Zona de perigo</h4>
-      <div className="mt-3 flex flex-col gap-3">{children}</div>
+      <div className="mt-4 flex flex-col gap-4">{children}</div>
     </section>
   );
 }
@@ -190,7 +190,7 @@ export function SettingsRow({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-md border border-border-default bg-surface-primary px-3 py-2">
+    <div className="flex items-center gap-3 rounded-md border border-border-default bg-surface-sidebar px-3 py-2.5">
       <div className="min-w-0 flex-1">{children}</div>
       {action}
     </div>

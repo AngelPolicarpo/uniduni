@@ -46,7 +46,7 @@ function FilterChip({
         className={cn(
           "flex h-7 items-center gap-1 rounded-full border pl-2",
           value
-            ? "border-accent-default bg-accent-muted-bg text-accent-default"
+            ? "border-accent-default bg-accent-muted-bg text-accent-readable"
             : "border-border-default text-text-secondary",
           value ? "pr-1" : "pr-2",
         )}
@@ -118,7 +118,7 @@ export function SearchFilterBar({
         <button
           type="button"
           onClick={() => setSearchScope("community")}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-accent-default bg-accent-muted-bg px-2 text-meta text-accent-default"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-accent-default bg-accent-muted-bg px-2 text-meta text-accent-readable"
         >
           Em #{activeChannel.name}
           <X size={12} strokeWidth={2} aria-hidden="true" />

@@ -19,6 +19,7 @@ import {
   acoesDeChamada,
   acoesDeVideo,
   compararMensagens,
+  corDoPar,
   composerDaConversa,
   contarPendentesDm,
   descartarFaixaReordenada,
@@ -794,4 +795,10 @@ describe("U-33 (emenda de 2026-12-10) — a conversa a partir da comunidade", ()
     expect(textoDeRetomarConversa("Bia")).toContain("aceita");
     expect(textoDeRetomarConversa("Bia")).toContain("como um pedido seu");
   });
+});
+
+it("usa o mesmo catálogo de cores das comunidades nas conversas diretas", () => {
+  expect(corDoPar(0)).toBe("role-gold");
+  expect(corDoPar(7)).toBe("accent");
+  expect(corDoPar(8)).toBe("role-neutral");
 });

@@ -277,6 +277,8 @@ Tudo mais — comunidade/canal selecionado, painéis abertos (membros/busca/thre
 
 ## 5. Design system
 
+O [mapa da interface](../screenshots/README.md) reúne os caminhos de navegação e 14 comparações visuais. Para ver as telas lado a lado, abra [a galeria](../screenshots/index.html) localmente.
+
 Dark-only (v1). Tokens nomeados por **papel semântico**, nunca a escala crua do Tailwind (`neutral-800` etc.) direto nos componentes — assim trocar um valor não exige tocar em componente nenhum.
 
 ### 5.1 Superfícies e elevação
@@ -286,31 +288,34 @@ Dark-only (v1). Tokens nomeados por **papel semântico**, nunca a escala crua do
 | Token | Valor | Uso |
 |---|---|---|
 | `surface-app` | `#0E0F14` | Fundo do rail de comunidades, fundo geral por trás de tudo |
-| `surface-sidebar` | `#15171E` | Lista de canais, painel de membros, painéis de configuração |
-| `surface-primary` | `#1A1C24` | Área de conteúdo do canal (onde o usuário lê/escreve) |
-| `surface-elevated` | `#22242E` | Popover, modal, dropdown, menu de contexto, painel de thread, toast |
+| `surface-sidebar` | `#14151F` | Lista de canais, painel de membros, painéis de configuração |
+| `surface-primary` | `#1B1D29` | Conteúdo do canal e corpo dos modais |
+| `surface-elevated` | `#252837` | Popover, caixa de mensagem, dropdown, menu de contexto, painel de thread, toast |
 | `surface-overlay-scrim` | `rgba(8,9,13,0.72)` | Fundo escurecido atrás de modal |
-| `border-subtle` | `rgba(255,255,255,0.06)` | Divisórias discretas (entre mensagens de mesmo autor) |
-| `border-default` | `rgba(255,255,255,0.10)` | Bordas de card, input, divisórias de seção |
-| `border-strong` | `rgba(255,255,255,0.16)` | Foco, borda de elemento ativo/selecionado |
+| `border-subtle` | `rgba(255,255,255,0.08)` | Divisórias discretas (entre mensagens de mesmo autor) |
+| `border-default` | `rgba(255,255,255,0.135)` | Bordas de card, input, divisórias de seção |
+| `border-strong` | `rgba(255,255,255,0.23)` | Foco, borda de elemento ativo/selecionado |
 
-Modal/popover recebem sombra adicional só para se separar do scrim: `0 8px 24px rgba(0,0,0,0.4)`.
+Modais, popovers e painéis de entrada usam a sombra `0 20px 64px rgba(0,0,0,0.36)`.
 
 ### 5.2 Texto
 
 | Token | Valor | Uso |
 |---|---|---|
 | `text-primary` | `#F2F3F5` | Corpo de mensagem, títulos |
-| `text-secondary` | `#A7ACB8` | Metadados, labels, texto de apoio |
-| `text-tertiary` | `#6B7180` | Timestamps, placeholders, texto desabilitado-adjacente |
-| `text-disabled` | `#4B505C` | Texto/ícone de controle desabilitado |
+| `text-secondary` | `#BDC1D3` | Metadados, labels, texto de apoio |
+| `text-tertiary` | `#999FB8` | Timestamps, placeholders, texto desabilitado-adjacente |
+| `text-disabled` | `#82889F` | Texto/ícone de controle desabilitado |
 | `text-on-accent` | `#FFFFFF` | Texto sobre botão/superfície de cor `accent` |
 
 ### 5.3 Cor de destaque (accent — violeta/índigo)
 
 | Token | Valor | Uso |
 |---|---|---|
-| `accent-default` | `#7B6EF6` | Botão primário, link, item ativo na sidebar, borda de foco |
+| `accent-default` | `#7B6EF6` | Seleção e borda de campo em foco |
+| `accent-readable` | 54% do destaque e 46% de branco | Links, menções e foco por teclado |
+| `accent-action` | 85% do destaque e 15% de preto | Fundo do botão primário |
+| `accent-action-hover` | 90% do destaque e 10% de preto | Botão primário sob o ponteiro |
 | `accent-hover` | `#8F84F8` | Hover sobre elemento `accent` (clareia — convenção dark UI) |
 | `accent-active` | `#6659E0` | Pressed/active |
 | `accent-muted-bg` | `rgba(123,110,246,0.16)` | Fundo do canal ativo/selecionado na sidebar, fundo de menção `@ana` |
@@ -362,13 +367,15 @@ Família: `Inter` (fallback `system-ui, -apple-system, "Segoe UI", sans-serif`) 
 
 | Token | Tamanho / altura de linha | Peso | Uso |
 |---|---|---|---|
-| `text-caption` | 11px / 16px | 500 | Labels de seção em maiúsculas (letter-spacing 0.04em) — "TEXTO", "VOZ" |
+| `text-caption` | 11px / 16px | 600 | Labels de seção em maiúsculas (letter-spacing 0.04em) — "TEXTO", "VOZ" |
 | `text-meta` | 12px / 16px | 400 | Timestamps, contagem de membros, hints de formulário |
-| `text-body` | 14px / 20px | 400 | Corpo de mensagem — degrau dominante, é onde a maior parte do tempo de leitura acontece |
+| `text-body` | 14px / 20px | 400 | Corpo da interface e campos de formulário |
 | `text-body-emphasis` | 14px / 20px | 600 | Nome de autor, item ativo, label de botão |
 | `text-heading-3` | 15px / 20px | 700 | Nome de canal no cabeçalho, títulos de seção em painel |
-| `text-heading-2` | 18px / 24px | 700 | Título de modal |
-| `text-heading-1` | 22px / 28px | 700 | Título de tela cheia (onboarding, hub vazio) |
+| `text-heading-2` | 20px / 24px | 700 | Título de modal |
+| `text-heading-1` | 22px / 28px | 700 | Títulos de tela e estados vazios |
+
+O texto das mensagens usa 15px com linha de 22px. As telas de identidade e primeira comunidade usam títulos de 26px com linha de 32px.
 
 ### 5.6 Espaçamento e grid
 
@@ -391,7 +398,7 @@ Linha (outline, peso de traço consistente), não preenchida — combina com a d
 
 ### 5.8 Raio de borda
 
-`radius-sm` 4px (inputs pequenos, badges) · `radius-md` 8px (botões, cards, item de lista ativo) · `radius-lg` 12px (modais, painéis flutuantes, ícone de comunidade — quadrado arredondado) · `radius-full` (avatar de usuário, dots de presença, pills).
+`radius-sm` 6px (controles pequenos) · `radius-md` 9px (botões e listas) · `radius-lg` 14px (painéis e ícones de comunidade) · 16px (modais) · `radius-full` (avatar de usuário, dots de presença, pills).
 
 ### 5.9 Motion
 
@@ -430,7 +437,7 @@ Cada componente tem estados explícitos — nenhum é "estático" por padrão. L
 | Componente | Variações / estados obrigatórios |
 |---|---|
 | **Avatar** | Tamanhos P (24px) / M (32px) / G (80px, perfil). Camadas opcionais combináveis: dot de presença, anel de fala ativa (animado), badge de cargo. Fallback: iniciais sobre cor gerada a partir do ID do usuário. **Emenda de 2026-12-08 (U-36):** camada de base opcional **foto** (WebP quadrado, `object-cover`, mesma forma do avatar), pedida por id (`query.avatarImage`) e guardada num cache LRU do renderer; enquanto não chega, ou se não chegar, ficam as iniciais. Sem foto, a cor pode ser **livre** (fundo inline, tinta escura ou branca pelo maior contraste). |
-| **Botão** | Variantes: primário (`accent`), secundário (superfície elevada + borda), ghost (sem fundo), destrutivo (`feedback-danger`), ícone-only. Estados: default, hover, active, focus (anel `border-strong`), disabled, loading (spinner substitui label). Altura é fixa por degrau (32/36/44px), então o rótulo **nunca quebra linha**: a segunda linha não caberia e transbordava por cima do padding, com o botão aparecendo sem respiro. Rótulo que não cabe é rótulo longo demais, ou fileira apertada demais. |
+| **Botão** | Variantes: primário (`accent`), secundário (superfície elevada + borda), ghost (sem fundo), destrutivo (`feedback-danger`), ícone-only. Estados: default, hover, active, focus (anel `accent-readable`), disabled, loading (spinner substitui label). Altura é fixa por degrau (32/36/44px), então o rótulo **nunca quebra linha**: a segunda linha não caberia e transbordava por cima do padding, com o botão aparecendo sem respiro. Rótulo que não cabe é rótulo longo demais, ou fileira apertada demais. |
 | **Input de texto / Textarea** | Estados: default, focus, erro (borda `feedback-danger` + mensagem abaixo), disabled. Textarea do composer cresce até um máximo (~40% da altura da viewport) antes de rolar. |
 | **Select, Toggle, Slider, Checkbox, Radio** | Padrão de formulário; slider usado para volume de entrada/saída em Configurações. |
 | **Seletor de cor** (emenda de 2026-12-08) | Amostras curadas primeiro (círculos de 28px, `aria-pressed`, anel `border-strong` na escolhida) e a amostra "Cor personalizada" por último (gradiente de matizes; com a cor livre escolhida, ela mesma). A personalizada abre **no lugar**, nunca em popover — o seletor vive em Configurações, que é modal, e um popover abriria atrás do scrim —, com área de saturação/brilho (arrastar, ou setas; `Shift` dá passo maior), faixa de matiz, campo hex (`#rgb`, `#rrggbb`; inválido ganha borda `feedback-danger` e não sai) e amostra do rascunho. Dois modos: **imediato**, em que a cor livre sai enquanto se arrasta (rascunho de cargo, cor de destaque local), e **com "Aplicar"**, quando cada mudança custa uma escrita no log (cor do avatar). Aviso opcional de contraste abaixo do painel: avisa, nunca recusa. |
@@ -448,10 +455,10 @@ Cada componente tem estados explícitos — nenhum é "estático" por padrão. L
 | **Skeleton loader** | Formato do conteúdo real (linhas de mensagem, círculos de avatar) — nunca spinner genérico de tela cheia depois do primeiro carregamento. |
 | **Item de lista de canal** | Estados: default, hover, ativo (fundo `accent-muted-bg`), não-lido (texto mais claro + dot), com menção pendente (badge numérico `feedback-danger`), silenciado (ícone mudo, sem destaque de não-lido), canal de voz com gente dentro (uma linha por participante abaixo do nome: avatar + nome de exibição). **Emenda de 2026-12-01:** canal de voz com limite mostra "ocupação/limite" à direita ("3/10"), em `feedback-warning` quando chega ao limite — e pode passar dele ("12/10"), porque baixar o limite não tira ninguém. Quem está fora da chamada recebe do host só as cinco primeiras pessoas (`backend-v2.md` §17.6) e a contagem; acima de cinco, a lista termina em "e mais N pessoas" — antes ela mostrava cinco e calava o resto. |
 | **Item de lista de membro** | Agrupado por cargo (maior hierarquia primeiro), com dot de presença; offline agrupados e colapsados por padrão. |
-| **Barra de usuário** | Rodapé fixo da coluna da esquerda, atravessando rail e lista de canais (56px). Avatar + dot de presença, nome de exibição e presença por extenso à esquerda; à direita, mudo, ensurdecer e engrenagem (3.1). O bloco de identidade é clicável — abre o popover do próprio perfil (1.4) — e tem estado de hover próprio, distinto dos três ícones. Detalhada em §8, 1.1. |
+| **Barra de usuário** | Rodapé fixo da coluna da esquerda, atravessando rail e lista de canais (64px). Avatar + dot de presença, nome de exibição e presença por extenso à esquerda; à direita, mudo, ensurdecer e engrenagem (3.1). O bloco de identidade é clicável — abre o popover do próprio perfil (1.4) — e tem estado de hover próprio, distinto dos três ícones. Detalhada em §8, 1.1. |
 | **Linha/bolha de mensagem** | Agrupa mensagens consecutivas do mesmo autor (sem repetir avatar/nome se <5min de intervalo). Hover revela barra de ações flutuante (reagir, responder, responder em thread, mais opções). Estados: enviando (opacidade reduzida), falha no envio (ícone de alerta + "tentar novamente"), pendente offline (ícone de relógio, ver fluxo B4), editada (label "(editado)"), destacada (ao chegar via link/busca, highlight breve). |
 | **Tile de participante de voz/vídeo** | Avatar + anel de fala + ícones de estado (mudo/ensurdecido/câmera) sobrepostos no canto. |
-| **Command palette (busca)** | Abre com `Cmd/Ctrl+K`, lista resultados agrupados por tipo (mensagens, canais, membros) conforme digita. |
+| **Command palette (busca)** | Abre pelo botão Buscar na lista de canais ou com `Cmd/Ctrl+K`. Lista resultados agrupados por tipo (mensagens, canais, membros) conforme digita. |
 | **Banner de status** | Full-width, topo da área de conteúdo, cores de `conn-*` — host offline, reconectando, etc. **O fundo é a cor do tom lavada a 15% sobre o que estiver atrás**, nunca uma superfície fixa mais escura que a área de conteúdo: uma faixa escura entre o header e a lista lê como buraco, como se o header tivesse sido cortado, e a severidade fica dependendo só do ponto de 8px. Não-modal, não bloqueia interação com o que já carregou. |
 | **Painel da chamada** | No Desktop/Tablet, acima da barra de usuário, com o canal atual, sair, câmera e tela; no Mobile, barra fixa no rodapé da viewport com avatares dos participantes, mudo e sair. Vive enquanto a chamada existe, mesmo navegando outros canais e outras comunidades. Layout e conjunto de controles variam por breakpoint — detalhado em §9, 2.3.1. |
 | **Card de anexo/arquivo** | Nome, tamanho, ícone por tipo, barra de progresso quando baixando, contagem de peers/seeders, estado "indisponível" (zero peers e host offline). |
@@ -467,24 +474,19 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 ### 0.1 Onboarding / criar identidade local
 
 **Objetivo:** gerar a identidade local (par de chaves, não exibido) e capturar nome de exibição + avatar antes de liberar qualquer outra tela.
-**Layout:** tela cheia, conteúdo centralizado (max-width 420px), fundo `surface-app`, sem chrome de navegação — nada existe antes disso.
-**Estrutura:** nome do produto no topo; título `heading-1` "Crie sua identidade"; subtítulo explicando que não há conta central — a identidade fica só neste dispositivo; campo "Nome de exibição" (obrigatório, 2-32 caracteres); seletor de avatar (cor gerada a partir de hash aleatório + iniciais do nome, botão "Gerar outra cor" — sem upload de imagem no v1, mock não tem storage; **emenda de 2026-12-08 (U-36):** a 0.1 continua assim, e a foto e a cor personalizada ficam em 3.1 → Minha conta, depois de criar); botão primário "Criar identidade" (disabled até nome válido).
-**Ações:** digitar nome, regenerar cor do avatar, confirmar.
-**Interações:** validação em tempo real (contador de caracteres); botão primário mostra loading (~600ms simulado) ao confirmar.
+O painel de entrada tem até 924px. A ilustração e a marca ficam à esquerda e o formulário à direita. O nome de exibição aceita de 2 a 32 caracteres, com contador e prévia das iniciais. A cor inicial é sorteada. A pessoa pode selecionar uma das oito amostras ou sortear outra. O mesmo seletor aparece na criação e na edição da comunidade. Foto e cor personalizada ficam em Minha conta (U-36).
+
+O botão Criar identidade fica disponível com um nome válido. A restauração usa o mesmo painel e exibe as orientações de backup antes da escolha do arquivo.
+
 **Estados:** vazio (disabled) · preenchendo (válido) · erro (nome inválido — borda `feedback-danger` + texto abaixo do campo) · confirmando (loading) · sucesso (transição `duration-slow`).
 **Feedback visual:** contador "12/32" muda de `text-tertiary` pra `feedback-warning` acima de 28 caracteres.
 **Navegação:** tela inicial absoluta (rota `/` sem identidade); sem "voltar" — **emenda de 2026-12-08 (U-35):** salvo quando ela foi aberta por "Adicionar conta", e então há "Voltar para <conta>", que descarta a conta vazia; ao concluir vai para o Hub vazio (0.2) ou, se havia convite pendente (chegada via `/invite/:code` sem identidade), retoma o preview do convite (0.3) automaticamente.
-**Responsividade:** mesmo layout centralizado nos 3 breakpoints; só o card se adapta (420px → 100% menos 32px de margem em Mobile).
+Abaixo de 780px, o formulário ocupa uma única coluna de até 470px. A área de entrada permite rolagem vertical para acomodar avisos e erros.
 
 ### 0.2 Hub vazio
 
 **Objetivo:** primeiro estado do shell quando `comunidades.length === 0` — orientar a única decisão possível (entrar ou criar).
-**Layout:** shell já existe (rail à esquerda só com botão "+"), conteúdo central com empty state centralizado verticalmente.
-**Componentes:** ícone de rede/nós conectados (ilustração simples, não asset realista — mock não tem pipeline de imagem), título `heading-1` "Nenhuma comunidade ainda", texto de apoio, dois botões: primário "Criar uma comunidade" (abre 0.4) e secundário "Entrar com convite" (abre 0.3).
-**Conteúdo mockado:** "Comunidades no Uniduni não têm servidor central — você entra com um convite de alguém, ou cria a sua e vira o host."
-**Estados:** único (sem loading — resolvido por contagem local, sem chamada de rede).
-**Navegação:** existe sempre que 0 comunidades; some assim que a primeira é criada/entrada (substituído por 1.1).
-**Responsividade:** idêntico nos 3 breakpoints.
+A barra lateral mantém conversas, o botão + e os controles da conta. O painel “Sua primeira comunidade” explica a hospedagem local e oferece “Criar uma comunidade” (0.4) e “Entrar com convite” (0.3). Abaixo de 640px, os botões ficam empilhados. O painel desaparece quando a primeira comunidade entra na lista.
 
 ### 0.3 Entrar via convite + preview
 
@@ -528,7 +530,7 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 **Hierarquia visual:** rail em `surface-app` (mais escuro) → lista de canais `surface-sidebar` → conteúdo `surface-primary` (mais claro) → painéis flutuantes `surface-elevated`. Comunidade ativa no rail tem barra vertical `accent-default` de 4px à esquerda do ícone; ícone muda de circular pra `radius-lg` quando ativo/hover (convenção do gênero: só o ativo "quadra").
 **Conteúdo do rail (topo→base):** ícones das comunidades de Ana na ordem do dataset (§2) — Vale do Código, Clã Noturno, Ateliê Aberto —, separador, botão "+" (criar/entrar) e espaço flexível. O avatar de Ana ficava aqui no rodapé e era a porta de 3.1; quem faz os dois papéis agora é a **barra de usuário** (abaixo), que atravessa o rodapé desta coluna e da lista de canais — o avatar sozinho não dizia nome nem presença, e duas portas para a mesma tela na mesma coluna seriam ruído.
 **Conteúdo da lista de canais:** nome da comunidade ativa no topo (clicável → painel de membros), categorias colapsáveis (ver dataset §2 pra Vale do Código), canal de voz lista os participantes ativos abaixo do nome, um por linha (avatar + nome de exibição — a tira de avatares nus dizia quantos estavam na sala, não quem); clicar numa dessas linhas abre o popover de perfil (1.4), como em qualquer outro lugar onde uma pessoa é exibida. Para quem tem `gerenciar canais`, mais três afordâncias discretas (especificadas em §10, 3.4): "+" no cabeçalho da lista, "+" no header de cada categoria e "+ Nova categoria" no fim da lista.
-**Barra de usuário (rodapé da coluna da esquerda):** faixa de 56px atravessando o rail e a lista de canais (72 + 240px), `surface-app` com `border-subtle` no topo. À esquerda, avatar M com dot de presença, nome de exibição (`text-body-emphasis`) e a presença por extenso embaixo (`text-meta`, `text-tertiary`) — o bloco inteiro é um alvo clicável, com hover próprio, e abre o popover do **próprio** perfil (1.4), onde já moram trocar presença, editar apelido e o caminho para 3.1. À direita, três ícones de 32px: **mudo**, **ensurdecer** e **engrenagem** (abre 3.1 direto, para quem quer as configurações e não o perfil). O estado ligado de mudo/ensurdecer é vermelho **e** troca o ícone para a versão cortada — cor nunca é pista única (§5.4). Sem identidade (antes de 0.1) a barra não existe; sem comunidade ativa (Hub vazio) ela existe, mas o bloco de identidade não abre popover, porque apelido e cargos são por comunidade (§2, Member) e não há nenhuma. **Emenda de 2026-12-08 (U-35):** o popover do próprio perfil ganha "Trocar de conta", que abre 3.1 na seção de contas; sem comunidade ativa, o bloco de identidade abre essa seção direto. A barra não ganha ícone novo.
+**Barra de usuário (rodapé da coluna da esquerda):** faixa de 64px atravessando o rail e a lista de canais (72 + 240px), `surface-app` com `border-subtle` no topo. À esquerda, avatar M com dot de presença, nome de exibição (`text-body-emphasis`) e a presença por extenso embaixo (`text-meta`, `text-tertiary`) — o bloco inteiro é um alvo clicável, com hover próprio, e abre o popover do **próprio** perfil (1.4), onde já moram trocar presença, editar apelido e o caminho para 3.1. À direita, três ícones de 32px: **mudo**, **ensurdecer** e **engrenagem** (abre 3.1 direto, para quem quer as configurações e não o perfil). O estado ligado de mudo/ensurdecer é vermelho **e** troca o ícone para a versão cortada — cor nunca é pista única (§5.4). Sem identidade (antes de 0.1) a barra não existe; sem comunidade ativa (Hub vazio) ela existe, mas o bloco de identidade não abre popover, porque apelido e cargos são por comunidade (§2, Member) e não há nenhuma. **Emenda de 2026-12-08 (U-35):** o popover do próprio perfil ganha "Trocar de conta", que abre 3.1 na seção de contas; sem comunidade ativa, o bloco de identidade abre essa seção direto. A barra não ganha ícone novo.
 
 **Mudo e ensurdecer são preferência da instalação, não estado da chamada.** Os dois ficam nesta barra justamente porque valem fora de uma chamada: desligar o microfone aqui faz Ana **entrar já muda** no próximo canal de voz, e a escolha sobrevive ao reload. Dentro da chamada, os mesmos dois controles continuam existindo na barra de chamada (2.3.1) e na grade (2.3), sobre o mesmo estado — não são três interruptores, é um só em três lugares. Enquanto a chamada existe, quem a barra reflete é o participante local do roster (o host publica o que a máquina pediu); fora dela, a preferência é tudo que há. Aplicar a preferência ao entrar é **efeito, não ícone**: a trilha do microfone entra desligada (§17.4, L-12), como no mudo de dentro da chamada.
 
@@ -574,7 +576,7 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 ### 1.2 Painel de busca
 
 **Objetivo:** encontrar mensagens/canais/membros, com dois escopos (inline no canal atual e global com filtros) no mesmo componente.
-**Layout:** overlay centralizado no topo (~600px), scrim atrás, `surface-elevated`.
+O botão Buscar da barra lateral e Ctrl+K abrem a busca da comunidade. A lupa do cabeçalho limita a busca inicial ao canal. O painel centralizado de 600px usa `surface-primary` com campo sobre `surface-elevated`.
 **Estrutura:** campo com placeholder "Buscar em Vale do Código" (ou "Buscar em #geral" se aberto pelo ícone de busca do canal — escopo inicial = canal atual, expansível pra comunidade inteira); linha de filtros (chips: Autor, Canal, Data, Tipo — anexo/link/fixado; o operador explícito de canal tem precedência sobre o canal ativo, evitando restrição cruzada); resultados agrupados por tipo (Mensagens, Canais, Membros) conforme digita.
 **Conteúdo mockado:** buscar "revisar" retorna a mensagem de Bianca Souza em `#geral` (dataset §2), trecho destacado, contexto (autor, canal, "hoje 09:41").
 **Ações:** digitar, aplicar/remover filtro, clicar resultado (navega e destaca a mensagem), limpar, fechar (`Esc`).
@@ -744,6 +746,8 @@ Breakpoints referenciados nas specs de tela abaixo (detalhados na íntegra em §
 3. **Raiz removida não perde as respostas.** `query.thread` continua respondendo a thread cuja raiz foi tombstonada; o que sai é o badge de não-lidas (`query.thread.unread` filtra `root_deleted`). O painel abre pela raiz tombstonada como abriria por qualquer outra: o registro existe, o conteúdo é o de U-20. **Emenda de 2026-11-30 (B75):** a raiz aparece como "Mensagem apagada" (2.1), não com a nota de U-20, que é do modal. E a thread de raiz apagada **não recebe resposta nova**: o `fold` recusa `message.send` com `threadId` de raiz tombstonada (R-8, §6.8). O painel troca o composer por "A mensagem que abriu esta thread foi apagada. As respostas continuam aqui, mas a thread não recebe novas." — antes ele oferecia um composer cujo envio era sempre recusado.
 
 ### 2.3 Canal de voz
+
+Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma coluna. Duas ou quatro usam duas colunas. No desktop, três ou mais de quatro usam três colunas. Sem câmera, as linhas dividem a altura disponível e permitem rolagem quando necessário. O cabeçalho mostra a contagem e a borda destaca a fala ativa.
 
 **Objetivo:** comunicação de voz em mesh P2P direto entre participantes (`CLAUDE.md:11`).
 **Layout:** ao entrar, a área de conteúdo principal (se Ana estava olhando aquele canal) muda pra grade de participantes; se Ana estava em outro canal de texto, abre como overlay expandido a partir do painel da chamada (§4).

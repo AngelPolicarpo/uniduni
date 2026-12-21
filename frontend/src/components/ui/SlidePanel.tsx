@@ -94,7 +94,7 @@ export function SlidePanel({
           "desktop:border-l desktop:border-border-default desktop:shadow-none",
         )}
       >
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
           <button
             type="button"
             onClick={onClose}

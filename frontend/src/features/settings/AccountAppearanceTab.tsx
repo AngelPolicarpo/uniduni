@@ -56,7 +56,7 @@ export function AccountAppearanceTab() {
           aviso={{
             fundo: "#0e0f14",
             minimo: CONTRASTE_MINIMO_DO_DESTAQUE,
-            texto: "Pouco contraste com o fundo escuro: links e menções nesta cor ficam difíceis de ler.",
+            texto: "Pouco contraste com o fundo escuro: alguns controles podem ficar difíceis de distinguir.",
           }}
         />
         {corDeDestaque !== null && (

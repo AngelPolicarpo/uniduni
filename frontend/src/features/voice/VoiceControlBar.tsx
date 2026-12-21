@@ -58,13 +58,13 @@ function Control({
         aria-pressed={pressed}
         aria-disabled={inert || undefined}
         className={cn(
-          "grid size-11 place-items-center rounded-full",
+          "grid size-11 place-items-center rounded-full border border-border-subtle",
           "transition-colors duration-(--duration-fast) ease-out",
           tone === "danger"
-            ? "bg-feedback-danger text-text-on-accent hover:brightness-110"
+            ? "ml-2 bg-feedback-danger text-surface-app hover:brightness-110"
             : tone === "warning"
-              ? "bg-surface-elevated text-feedback-danger hover:bg-surface-primary"
-              : "bg-surface-elevated text-text-secondary hover:bg-surface-primary hover:text-text-primary",
+              ? "bg-feedback-danger/15 text-feedback-danger hover:bg-feedback-danger/25"
+              : "bg-surface-elevated text-text-secondary hover:bg-border-strong hover:text-text-primary",
           inert && "cursor-not-allowed text-text-disabled",
         )}
       >
@@ -125,7 +125,7 @@ export function VoiceControlBar({
   const showToast = useToastStore((state) => state.showToast);
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border-subtle p-3">
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border-subtle bg-surface-sidebar p-4">
   <Control
     label={
       !podeTransmitir

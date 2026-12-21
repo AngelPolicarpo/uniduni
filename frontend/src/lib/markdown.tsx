@@ -21,10 +21,10 @@ import { cn } from "../lib/cn";
 
 const MENTION_CLASS = cn(
   "rounded-sm bg-accent-muted-bg px-1 py-px",
-  "text-body-emphasis text-accent-default",
+  "text-body-emphasis text-accent-readable",
 );
 
-const LINK_CLASS = "text-accent-default underline underline-offset-2 hover:text-accent-hover";
+const LINK_CLASS = "text-accent-readable underline underline-offset-2 hover:text-text-primary";
 
 function renderNos(nos: readonly No[], keyPrefix: string): ReactNode[] {
   return nos.map((no, indice) => {

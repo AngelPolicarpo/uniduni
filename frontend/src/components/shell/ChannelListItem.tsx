@@ -147,7 +147,7 @@ export function ChannelListItem({
       <ChannelIcon
         size={20}
         strokeWidth={2}
-        className="shrink-0 text-text-tertiary"
+        className={cn("shrink-0", active ? "text-accent-readable" : "text-text-tertiary")}
         aria-hidden="true"
       />
 
@@ -213,10 +213,10 @@ export function ChannelListItem({
   );
 
   const rowClass = cn(
-    "flex h-8 w-full items-center gap-1.5 rounded-md px-2",
+    "flex h-9 w-full items-center gap-2 rounded-md px-2.5",
     "transition-colors duration-(--duration-fast) ease-out",
     active
-      ? "bg-accent-muted-bg text-text-primary"
+      ? "bg-accent-muted-bg text-body-emphasis text-text-primary inset-ring inset-ring-accent-default/25"
       : unread || inThisCall
         ? "text-text-primary"
         : channel.muted
@@ -328,7 +328,7 @@ export function ChannelListItem({
           // Opacidade, não `hidden`: um botão com `display: none` não recebe Tab, e o
           // caminho de teclado que este comentário promete não existia.
           className={cn(
-            "absolute top-0 right-1 grid size-8 place-items-center rounded-md",
+            "absolute top-0.5 right-1 grid size-8 place-items-center rounded-md",
             "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
             "opacity-0 group-hover:opacity-100 focus-visible:bg-surface-elevated focus-visible:opacity-100",
             menu.open && "opacity-100",
@@ -428,7 +428,7 @@ function ParticipanteDaChamada({
         onClick={(event) => onOpenProfile(event.currentTarget.getBoundingClientRect())}
         {...gesto}
         className={cn(
-          "flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-8 text-left",
+          "flex h-8 w-full items-center gap-2 rounded-md pr-2 pl-9 text-left",
           "text-text-secondary",
           "transition-colors duration-(--duration-fast) ease-out",
           "hover:bg-surface-primary hover:text-text-primary",

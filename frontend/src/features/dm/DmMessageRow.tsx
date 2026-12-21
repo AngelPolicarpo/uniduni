@@ -120,8 +120,8 @@ export function DmMessageRow({
     <article
       {...gesto}
       className={cn(
-        "group relative flex gap-2 px-4 hover:bg-surface-elevated/30",
-        agrupada ? "py-0.5" : "pt-3 pb-0.5",
+        "group relative flex gap-3 px-4 hover:bg-surface-elevated/30",
+        agrupada ? "py-0.5" : "pt-4 pb-0.5",
       )}
     >
       <div className="w-8 shrink-0">
@@ -165,7 +165,7 @@ export function DmMessageRow({
         )}
 
         {!agrupada && (
-          <p className="flex items-baseline gap-1.5">
+          <p className="flex flex-wrap items-baseline gap-1.5 [overflow-wrap:anywhere]">
             {onAbrirAutor ? (
               <button
                 type="button"
@@ -216,7 +216,7 @@ export function DmMessageRow({
                   }
                 }}
                 disabled={textoEdicao.trim() === ""}
-                className="text-accent-default hover:underline disabled:cursor-not-allowed disabled:text-text-disabled disabled:no-underline"
+                className="text-accent-readable hover:underline disabled:cursor-not-allowed disabled:text-text-disabled disabled:no-underline"
               >
                 Salvar
               </button>
@@ -234,7 +234,7 @@ export function DmMessageRow({
           // verdade da interface, e a spec é explícita em não prometer mais que isso.
           <p className="text-body text-text-tertiary italic">Mensagem apagada</p>
         ) : (
-          <p className="text-body whitespace-pre-wrap text-text-primary">{mensagem.content}</p>
+          <p className="text-[15px] leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere] text-text-primary">{mensagem.content}</p>
         )}
 
         {/*

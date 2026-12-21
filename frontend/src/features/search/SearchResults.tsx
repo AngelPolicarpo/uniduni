@@ -28,7 +28,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
         trecho.match ? (
           <mark
             key={i}
-            className="rounded-sm bg-accent-muted-bg text-accent-default"
+            className="rounded-sm bg-accent-muted-bg text-accent-readable"
           >
             {trecho.text}
           </mark>
@@ -220,7 +220,7 @@ export function SearchResults({
             <button
               type="button"
               onClick={onExpandMessages}
-              className="px-2 py-1 text-meta text-accent-default hover:underline"
+              className="px-2 py-1 text-meta text-accent-readable hover:underline"
             >
               Ver todos os resultados de mensagens
             </button>

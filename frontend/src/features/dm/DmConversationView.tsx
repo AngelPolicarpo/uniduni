@@ -200,7 +200,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
     <div className={cn("flex min-w-0 flex-1 flex-col bg-surface-primary", className)}>
       {/* `px-4`: é o cabeçalho equivalente ao do canal (`ChannelHeader`), e a
           conversa ocupa a mesma área de conteúdo que ele. */}
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
         {/* §16, Mobile: a conversa é a tela em foco, e voltar é a saída. */}
         <Button
           variant="icon"

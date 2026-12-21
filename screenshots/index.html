@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Uniduni · Antes e depois</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #f2f3f5; background: #0e0f14; }
+    body { margin: 0 auto; max-width: 1820px; padding: clamp(16px,3vw,48px); }
+    header, nav, .tools, figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    header, nav, figcaption { justify-content: space-between; }
+    header { border-bottom: 1px solid #2e3040; padding-bottom: 22px; }
+    h1 { font-size: clamp(22px,2.3vw,36px); line-height: 1.2; letter-spacing: -.04em; margin: 0; }
+    h1 span, a { color: #b8acff; }
+    nav { margin: 24px 0 12px; }
+    a { text-underline-offset: 3px; }
+    select, button { background: #1b1d29; color: inherit; padding: 9px 13px; border: 1px solid #373849; border-radius: 9px; font: inherit; max-width: 100%; cursor: pointer; }
+    button:hover, select:hover { border-color: #9689ff; }
+    button[aria-pressed=true] { background: #5a4dcc; border-color: #9286ef; }
+    :focus-visible { outline: 2px solid #b8acff; outline-offset: 2px; }
+    p { color: #bdc1d3; margin: 0 0 20px; }
+    section { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; gap: 20px; }
+    figure { margin: 0 auto; width: 100%; max-width: 1366px; }
+    figure.compact { max-width: 800px; }
+    figcaption { margin: 0 0 8px; font-weight: 600; }
+    figcaption a { font-size: 13px; font-weight: 400; }
+    img { display: block; width: 100%; border-radius: 10px; outline: 1px solid #39394d; }
+    footer { margin-top: 20px; color: #999fb8; font-size: 13px; }
+    @media(max-width:1000px) { section { grid-auto-flow: row; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1><span>Uniduni</span> · Antes e depois</h1>
+    <div class="tools" role="group" aria-label="Exibição">
+      <button aria-pressed="false">Antes</button>
+      <button aria-pressed="true">Comparar</button>
+      <button aria-pressed="false">Depois</button>
+    </div>
+  </header>
+  <nav aria-label="Telas">
+    <select aria-label="Tela"></select>
+    <div class="tools">
+      <button id="prev" aria-label="Tela anterior">←</button>
+      <button id="next" aria-label="Próxima tela">→</button>
+    </div>
+  </nav>
+  <p aria-live="polite"></p>
+  <section aria-label="Comparação">
+    <figure><figcaption>Antes <a>Abrir PNG</a></figcaption><img alt=""></figure>
+    <figure><figcaption>Depois <a>Abrir PNG</a></figcaption><img alt=""></figure>
+  </section>
+  <footer>Dados fictícios no Chromium · A opção “Depois” amplia a versão atual. Os links abrem as capturas originais.</footer>
+  <script>
+    const telas = [
+      ["01-identidade", "Criar identidade", "A prévia acompanha o nome. É possível escolher uma das oito cores ou sortear outra."],
+      ["02-janela-minima", "Identidade em 800 × 600", "A restauração e a orientação de backup ficam visíveis na janela mínima."],
+      ["03-restaurar", "Restaurar backup", "O campo da frase secreta e os avisos de recuperação ficam no mesmo painel."],
+      ["04-inicio", "Primeira comunidade", "As duas ações de entrada têm ícones distintos. O texto explica onde a comunidade fica hospedada."],
+      ["05-criar", "Criar comunidade", "A paleta mostra todas as cores disponíveis. O aviso de hospedagem ganhou destaque."],
+      ["06-convite", "Entrar com convite", "A orientação explica o próximo passo antes da confirmação."],
+      ["07-canal", "Canal e membros", "A barra lateral indica o host e oferece busca na comunidade. A lupa do cabeçalho continua buscando no canal."],
+      ["08-canal-compacto", "Canal em 800 × 600", "O tópico cede espaço ao nome do canal. A caixa de mensagem mantém os controles de formatação."],
+      ["09-busca", "Busca da comunidade", "O campo, os filtros e os canais recentes ficam separados. Esc também funciona como botão."],
+      ["10-conta", "Notificações da conta", "A seleção por comunidade fica agrupada em um único controle, com a opção ativa em destaque."],
+      ["11-comunidade", "Configurar comunidade", "A edição reutiliza a mesma paleta da criação e mantém o salvamento explícito."],
+      ["12-voz", "Chamada de voz", "A grade distribui quatro pessoas em duas linhas. O contorno verde indica quem está falando."],
+      ["13-conversa", "Lista de conversas", "A lista mostra as prévias com maior contraste. O centro orienta a escolher uma conversa."],
+      ["14-direta", "Mensagem direta", "A mesma pessoa mantém a cor do avatar entre canais e conversas. As caixas de mensagem usam o mesmo botão de envio."]
+    ];
+    const select = document.querySelector("select");
+    const figuras = document.querySelectorAll("figure");
+    const botoes = document.querySelectorAll("header button");
+    telas.forEach(([id, nome]) => select.add(new Option(id.slice(0,2) + " · " + nome, id)));
+    function mostrar(indice) {
+      select.selectedIndex = (indice + telas.length) % telas.length;
+      const [id, nome, descricao] = telas[select.selectedIndex];
+      document.querySelector("p").textContent = descricao;
+      figuras.forEach((figura, i) => {
+        const imagem = figura.querySelector("img");
+        const pasta = i ? "depois" : "antes";
+        figura.classList.toggle("compact", nome.includes("800 × 600"));
+        imagem.alt = nome + " · " + pasta;
+        imagem.src = pasta + "/" + id + ".png";
+        figura.querySelector("a").href = imagem.src;
+      });
+    }
+    botoes.forEach((botao, i) => botao.onclick = () => {
+      botoes.forEach(b => b.setAttribute("aria-pressed", String(b === botao)));
+      figuras[0].hidden = i === 2;
+      figuras[1].hidden = i === 0;
+    });
+    select.onchange = () => mostrar(select.selectedIndex);
+    document.querySelector("#prev").onclick = () => mostrar(select.selectedIndex - 1);
+    document.querySelector("#next").onclick = () => mostrar(select.selectedIndex + 1);
+    mostrar(0);
+  </script>
+</body>
+</html>

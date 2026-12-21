@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from "react";
+import { UniduniMark } from "../components/brand/UniduniMark";
 import { useSessao } from "./sessao";
 import {
   abrirComunidade,
@@ -26,11 +27,11 @@ import { StatusBanner } from "../components/ui/StatusBanner";
 
 function Aviso({ titulo, texto, acao }: { titulo: string; texto: string; acao?: ReactNode }) {
   return (
-    <div className="flex h-full items-center justify-center bg-surface-app p-6">
-      <div className="max-w-md text-center">
-        {/* `text-h2` não era token de §5.5 — a classe não existia no CSS e o
-            título destas telas ("Sem núcleo", "O núcleo não respondeu") saía do
-            tamanho do corpo. É tela cheia: heading-1. */}
+    <div className="welcome flex h-full overflow-auto p-6">
+      <div className="m-auto w-full max-w-md rounded-2xl border border-border-default bg-surface-primary p-8 text-center shadow-elevated">
+        <div className="mb-5 flex justify-center">
+          <UniduniMark size={48} />
+        </div>
         <h1 className="text-heading-1 text-text-primary">{titulo}</h1>
         <p className="mt-2 text-body text-text-secondary">{texto}</p>
         {acao !== undefined && <div className="mt-5 flex justify-center">{acao}</div>}
@@ -101,7 +102,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
   if (estado === "sem-shell") {
     return (
       <Aviso
-        titulo="Sem núcleo"
+        titulo="Abra o Uniduni no computador"
         texto={motivo ?? "Esta janela não está rodando dentro do shell Electron do produto."}
       />
     );

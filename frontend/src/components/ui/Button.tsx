@@ -14,12 +14,12 @@ export type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: cn(
-    "bg-accent-default text-text-on-accent",
-    "hover:bg-accent-hover active:bg-accent-active",
+    "bg-accent-action text-text-on-accent enabled:inset-ring enabled:inset-ring-border-default",
+    "hover:bg-accent-action-hover active:bg-accent-active",
   ),
   secondary: cn(
     "bg-surface-elevated text-text-primary border border-border-default",
-    "hover:border-border-strong hover:bg-surface-elevated/80",
+    "hover:border-border-strong hover:bg-border-default",
     "active:bg-surface-primary",
   ),
   ghost: cn(
@@ -53,7 +53,7 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
  * deixaria o enviar desabilitado da DM diferente do enviar desabilitado do canal.
  */
 const DISABLED_CLASS: Record<ButtonVariant, string> = {
-  primary: "disabled:border disabled:border-border-default disabled:bg-surface-elevated disabled:hover:bg-surface-elevated",
+  primary: "disabled:border disabled:border-accent-default/20 disabled:bg-accent-muted-bg disabled:hover:bg-accent-muted-bg",
   secondary: "disabled:border-border-default disabled:bg-surface-elevated disabled:hover:bg-surface-elevated",
   danger: "disabled:border disabled:border-border-default disabled:bg-surface-elevated disabled:hover:bg-surface-elevated",
   ghost: "disabled:bg-transparent disabled:hover:bg-transparent",

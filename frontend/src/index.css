@@ -18,10 +18,22 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* §6, Botão: foco sempre visível com anel `border-strong`; usamos
-     :focus-visible pra não piscar anel em clique de mouse. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+
+  button:enabled:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  h1, h2, h3, h4 {
+    letter-spacing: -0.018em;
+  }
+
+  /* Foco por teclado visível também sobre as superfícies elevadas. */
   :focus-visible {
-    outline: 2px solid var(--color-border-strong);
+    outline: 2px solid var(--color-accent-readable);
     outline-offset: 2px;
   }
 
@@ -106,3 +118,33 @@
   -webkit-app-region: no-drag;
 }
 
+@layer components {
+  .welcome {
+    background: radial-gradient(ellipse at 38% 40%, var(--color-accent-muted-bg), transparent 68%),
+      var(--color-surface-app);
+  }
+
+  .welcome-art {
+    background: var(--color-surface-sidebar) url("./assets/serra.svg") center / 100% 100% no-repeat;
+  }
+
+  .welcome-panorama {
+    height: clamp(150px, 31vh, 246px);
+    background: url("./assets/serra.svg") center 59% / 100% 224% no-repeat;
+  }
+}
+
+/* As duas caixas de mensagem usam o mesmo sinal para rascunho pronto. */
+button.send-message {
+  background: var(--color-accent-default);
+  color: var(--color-text-on-accent);
+}
+
+button.send-message:enabled:hover {
+  background: var(--color-accent-hover);
+}
+
+button.send-message:disabled {
+  background: var(--color-accent-muted-bg);
+  color: var(--color-text-tertiary);
+}

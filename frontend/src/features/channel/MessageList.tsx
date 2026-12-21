@@ -43,12 +43,12 @@ function ChannelEmptyState({ channel }: { channel: Channel }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-8 py-12 text-center">
       <span
-        className="grid size-16 place-items-center rounded-full bg-surface-elevated text-text-secondary"
+        className="grid size-16 place-items-center rounded-2xl bg-accent-muted-bg text-accent-readable"
         aria-hidden="true"
       >
         <Hash size={32} strokeWidth={1.5} />
       </span>
-      <h2 className="mt-6 text-heading-1 text-text-primary">
+      <h2 className="mt-6 break-all text-heading-1 text-text-primary">
         Este é o início de #{channel.name}
       </h2>
       <p className="mt-2 max-w-[420px] text-body text-text-secondary">

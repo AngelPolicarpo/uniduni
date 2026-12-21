@@ -36,7 +36,7 @@ function HeaderAction({
           "transition-colors duration-(--duration-fast) ease-out",
           onSelect
             ? active
-              ? "bg-accent-muted-bg text-accent-default"
+              ? "bg-accent-muted-bg text-accent-readable"
               : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
             : "cursor-default text-text-disabled",
         )}
@@ -68,7 +68,7 @@ export function ChannelHeader({ channel, onBack }: ChannelHeaderProps) {
   const openSearch = useUiStore((state) => state.openSearch);
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
       <button
         type="button"
         onClick={onBack}
@@ -87,9 +87,9 @@ export function ChannelHeader({ channel, onBack }: ChannelHeaderProps) {
         size={20}
         strokeWidth={2}
         aria-hidden="true"
-        className="shrink-0 text-text-tertiary"
+        className="shrink-0 text-accent-readable"
       />
-      <h1 className="shrink-0 truncate text-heading-3 text-text-primary">
+      <h1 title={channel.name} className="min-w-0 max-w-[calc(100%-174px)] truncate tablet:max-w-[min(50%,calc(100%-214px))] tablet:shrink-0 text-heading-3 text-text-primary">
         {channel.name}
       </h1>
 
@@ -99,13 +99,13 @@ export function ChannelHeader({ channel, onBack }: ChannelHeaderProps) {
             className="hidden h-4 w-px shrink-0 bg-border-default tablet:block"
             aria-hidden="true"
           />
-          <p className="hidden min-w-0 truncate text-meta text-text-secondary tablet:block">
+          <p title={channel.topic} className="hidden min-w-0 truncate text-meta text-text-secondary tablet:block">
             {channel.topic}
           </p>
         </>
       )}
 
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5 tablet:gap-1">
         <HeaderAction
           label={channel.muted ? "Reativar notificações" : "Silenciar canal"}
           icon={channel.muted ? BellOff : Bell}

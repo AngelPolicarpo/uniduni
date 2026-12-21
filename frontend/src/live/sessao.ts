@@ -124,7 +124,7 @@ export const useSessao = create<Sessao>((set, get) => ({
       set({
         estado: "sem-shell",
         motivo:
-          "O produto é Electron (§3.1): a porta IPC-R vem do shell. Rode `npm run dev` na app, não só o Vite.",
+          "O Uniduni precisa do aplicativo para acessar seus dados locais. Em desenvolvimento, execute npm run dev na pasta app/ para abrir a janela do Electron.",
       });
       return;
     }

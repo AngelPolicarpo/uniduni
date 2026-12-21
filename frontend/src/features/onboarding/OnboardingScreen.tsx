@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { ArchiveRestore, Network, RefreshCw, ShieldAlert } from "lucide-react";
-import { Avatar } from "../../components/ui/Avatar";
+import { ArchiveRestore, ArrowRight, KeyRound, ShieldAlert } from "lucide-react";
+import { UniduniMark } from "../../components/brand/UniduniMark";
+import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { TextField } from "../../components/ui/TextField";
 import { cn } from "../../lib/cn";
-import { avatarColorFromSeed, nextAvatarColor } from "../../lib/avatar";
+import { avatarColorFromSeed } from "../../lib/avatar";
 import { mensagemDeErro, useSessao } from "../../live/sessao";
 import { numeroDaCor } from "../../ipc/cores";
 import { NOME_AVISO_EM, NOME_MAX, validarNomeDeExibicao } from "../../lib/nomeDeExibicao";
@@ -191,223 +192,208 @@ export function OnboardingScreen() {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center bg-surface-app px-4 py-8 tablet:px-8">
+    <main className="welcome flex h-full overflow-y-auto p-4 tablet:p-5">
       <div
         className={cn(
-          "w-full max-w-[420px] transition-all ease-in duration-(--duration-slow)",
+          "m-auto grid w-full max-w-[470px] rounded-2xl border border-border-default bg-surface-primary shadow-elevated",
+          "min-[780px]:max-w-[924px] min-[780px]:grid-cols-[0.9fr_1fr]",
+          "transition-[opacity,transform] ease-in duration-(--duration-slow)",
           phase === "success" && "-translate-y-2 opacity-0",
         )}
       >
-        <div className="mb-8 flex items-center gap-2">
-          <span
-            className="grid size-8 place-items-center rounded-lg bg-accent-default text-text-on-accent"
-            aria-hidden="true"
-          >
-            <Network size={18} strokeWidth={2} />
-          </span>
-          <span className="text-body-emphasis text-text-secondary">
+        <div className="welcome-art hidden flex-col items-start rounded-l-2xl p-8 min-[780px]:flex min-[960px]:p-10">
+          <div className="flex items-center gap-2.5 text-[26px] font-bold tracking-tight">
+            <UniduniMark size={38} />
             Uniduni
-          </span>
+          </div>
+          <p className="mt-4 max-w-[290px] text-[16px] leading-6 font-medium">
+            Voz, vídeo e mensagens em comunidades sem servidor central.
+          </p>
         </div>
 
-        <h1 className="text-heading-1 text-text-primary">
-          {modo === "restaurar" ? "Restaure sua identidade" : "Crie sua identidade"}
-        </h1>
-        <p className="mt-2 text-body text-text-secondary">
-          {modo === "restaurar"
-            ? "Digite a frase secreta do backup e escolha o arquivo. A identidade e as comunidades dela voltam para este computador."
-            : "Não existe conta nem servidor central aqui. Sua identidade é um par de chaves gerado agora e guardado só neste dispositivo."}
-        </p>
+        <div className="flex min-w-0 flex-col justify-center p-6 min-[960px]:p-10">
+          <h1 className="text-[26px] leading-8 font-bold tracking-tight text-text-primary">
+            {modo === "restaurar" ? "Restaure sua identidade" : "Crie sua identidade"}
+          </h1>
+          <p className="mt-2 text-body text-text-secondary">
+            {modo === "restaurar"
+              ? "Digite a frase secreta e escolha o arquivo de backup para restaurar sua identidade e suas comunidades."
+              : "Escolha como você vai aparecer nas conversas. Suas chaves são criadas e guardadas neste dispositivo."}
+          </p>
 
-        {phase === "gate" ? (
-          <div className="mt-6 flex flex-col gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-            <div className="flex items-center gap-2">
-              <ShieldAlert
-                size={20}
-                strokeWidth={2}
-                className="shrink-0 text-conn-degraded"
-                aria-hidden="true"
-              />
-              <p className="text-body-emphasis text-text-primary">
-                Sem cofre de chaves neste sistema
-              </p>
-            </div>
-            <p className="text-meta text-text-secondary">
-              Não há um cofre de chaves do sistema disponível. A identidade
-              seria guardada com proteção local fraca: quem tiver acesso aos
-              arquivos deste dispositivo pode ler as chaves.
-            </p>
-            {/* O `Checkbox` de §6, e não um `<input type="checkbox">` cru: o
-                nativo chega com a pintura do sistema — quadro claro, marca azul —
-                e era a única caixa do produto com essa cara, justamente na tela
-                em que a pessoa aceita um risco de segurança. */}
-            <Checkbox
-              checked={aceite}
-              onChange={setAceite}
-              label={
-                aposAceite === "restaurar"
-                  ? "Entendo os riscos e quero restaurar a identidade assim mesmo."
-                  : "Entendo os riscos e quero criar a identidade assim mesmo."
-              }
-            />
-            {error !== undefined && (
-              <p className="text-meta text-feedback-danger">{error}</p>
-            )}
-            <div className="mt-2 flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setAceite(false);
-                  setErroDoEnvio(undefined);
-                  setPhase("editing");
-                }}
-              >
-                Voltar
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={!aceite}
-                loading={aceitando}
-                onClick={() => void aceitarEContinuar()}
-              >
-                Aceitar e continuar
-              </Button>
-            </div>
-          </div>
-        ) : modo === "restaurar" ? (
-          <form
-            className="mt-6 flex flex-col gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void restaurar();
-            }}
-          >
-            <TextField
-              label="Frase secreta do backup"
-              type="password"
-              value={frase}
-              onChange={(v) => {
-                setFrase(v);
-                if (erroRestaurar !== undefined) setErroRestaurar(undefined);
-              }}
-              error={erroRestaurar}
-              autoComplete="current-password"
-              autoFocus
-              disabled={restaurando}
-            />
-            <p className="text-meta text-text-secondary">{TEXTO_BACKUP_DOIS_COMPUTADORES}</p>
-            <p className="text-meta text-text-tertiary">{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
-            <Button
-              type="submit"
-              size="lg"
-              fullWidth
-              loading={restaurando}
-              leadingIcon={<ArchiveRestore size={18} strokeWidth={2} />}
-            >
-              Escolher o arquivo e restaurar
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="self-center"
-              disabled={restaurando}
-              onClick={() => {
-                setModo("criar");
-                setErroRestaurar(undefined);
-              }}
-            >
-              Criar uma identidade nova
-            </Button>
-          </form>
-        ) : (
-          <>
-            <form className="mt-6 flex flex-col gap-6" onSubmit={handleSubmit}>
-              <TextField
-                ref={inputRef}
-                label="Nome de exibição"
-                value={name}
-                onChange={handleNameChange}
-                onKeyDown={handleKeyDown}
-                onBlur={() => setError(validate(name))}
-                error={error}
-                placeholder="Como as pessoas vão te ver"
-                limiteCp={NOME_MAX}
-                counterWarningAt={NOME_AVISO_EM}
-                showCounter
-                autoFocus
-                autoComplete="off"
-                spellCheck={false}
-                disabled={phase !== "editing"}
-              />
-
-              <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-                <Avatar
-                  name={name}
-                  color={avatarColor}
-                  size="lg"
-                  presenceRingClass="border-surface-sidebar"
+          {phase === "gate" ? (
+            <div className="mt-6 flex flex-col gap-4 rounded-lg border border-border-subtle bg-surface-sidebar p-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert
+                  size={20}
+                  strokeWidth={2}
+                  className="shrink-0 text-conn-degraded"
+                  aria-hidden="true"
                 />
-                <div className="flex min-w-0 flex-col items-start gap-2">
-                  <p className="text-body-emphasis text-text-primary">Seu avatar</p>
-                  {/* §7 0.1, emenda de 2026-12-08 (U-36): foto e cor livre ficam em 3.1. */}
-                  <p className="text-meta text-text-tertiary">
-                    As iniciais do seu nome sobre uma cor sorteada. Foto e outras
-                    cores ficam em Minha conta, depois de criar.
-                  </p>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setAvatarColor(nextAvatarColor(avatarColor))}
-                    disabled={phase !== "editing"}
-                    leadingIcon={<RefreshCw size={16} strokeWidth={2} />}
-                  >
-                    Gerar outra cor
-                  </Button>
-                </div>
-              </div>
-
-              {erroDoEnvio !== undefined && (
-                <p className="-mt-4 text-meta text-feedback-danger" role="alert">
-                  {erroDoEnvio}
+                <p className="text-body-emphasis text-text-primary">
+                  Sem cofre de chaves neste sistema
                 </p>
+              </div>
+              <p className="text-meta text-text-secondary">
+                Não há um cofre de chaves do sistema disponível. A identidade
+                seria guardada com proteção local fraca: quem tiver acesso aos
+                arquivos deste dispositivo pode ler as chaves.
+              </p>
+              {/* O `Checkbox` de §6, e não um `<input type="checkbox">` cru: o
+                  nativo chega com a pintura do sistema — quadro claro, marca azul —
+                  e era a única caixa do produto com essa cara, justamente na tela
+                  em que a pessoa aceita um risco de segurança. */}
+              <Checkbox
+                checked={aceite}
+                onChange={setAceite}
+                label={
+                  aposAceite === "restaurar"
+                    ? "Entendo os riscos e quero restaurar a identidade assim mesmo."
+                    : "Entendo os riscos e quero criar a identidade assim mesmo."
+                }
+              />
+              {error !== undefined && (
+                <p className="text-meta text-feedback-danger">{error}</p>
               )}
-
+              <div className="mt-2 flex justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setAceite(false);
+                    setErroDoEnvio(undefined);
+                    setPhase("editing");
+                  }}
+                >
+                  Voltar
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={!aceite}
+                  loading={aceitando}
+                  onClick={() => void aceitarEContinuar()}
+                >
+                  Aceitar e continuar
+                </Button>
+              </div>
+            </div>
+          ) : modo === "restaurar" ? (
+            <form
+              className="mt-6 flex flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void restaurar();
+              }}
+            >
+              <TextField
+                label="Frase secreta do backup"
+                type="password"
+                value={frase}
+                onChange={(v) => {
+                  setFrase(v);
+                  if (erroRestaurar !== undefined) setErroRestaurar(undefined);
+                }}
+                error={erroRestaurar}
+                autoComplete="current-password"
+                autoFocus
+                disabled={restaurando}
+              />
+              <p className="text-meta text-text-secondary">{TEXTO_BACKUP_DOIS_COMPUTADORES}</p>
+              <p className="text-meta text-text-tertiary">{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
               <Button
                 type="submit"
                 size="lg"
                 fullWidth
-                disabled={!isValid}
-                loading={phase === "submitting"}
+                loading={restaurando}
+                leadingIcon={<ArchiveRestore size={18} strokeWidth={2} />}
               >
-                Criar identidade
+                Escolher o arquivo e restaurar
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="self-center"
+                disabled={restaurando}
+                onClick={() => {
+                  setModo("criar");
+                  setErroRestaurar(undefined);
+                }}
+              >
+                Criar uma identidade nova
               </Button>
             </form>
+          ) : (
+            <>
+              <form className="mt-5 flex flex-col gap-4" onSubmit={handleSubmit}>
+                <TextField
+                  ref={inputRef}
+                  label="Nome de exibição"
+                  value={name}
+                  onChange={handleNameChange}
+                  onKeyDown={handleKeyDown}
+                  onBlur={() => setError(validate(name))}
+                  error={error}
+                  placeholder="Seu nome ou apelido"
+                  limiteCp={NOME_MAX}
+                  counterWarningAt={NOME_AVISO_EM}
+                  showCounter
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={phase !== "editing"}
+                />
 
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mt-4 w-full"
-              disabled={phase !== "editing"}
-              onClick={() => {
-                setModo("restaurar");
-                setError(undefined);
-                setErroDoEnvio(undefined);
-              }}
-            >
-              Restaurar a partir de um backup
-            </Button>
+                <AvatarPicker
+                  name={name}
+                  color={avatarColor}
+                  onChange={setAvatarColor}
+                  disabled={phase !== "editing"}
+                />
 
-            <p className="mt-6 text-meta text-text-tertiary">
-              A chave privada nunca sai deste dispositivo. Para poder recuperá-la,
-              faça um backup em Configurações → Minha conta depois de criar.
-            </p>
-          </>
-        )}
+                {erroDoEnvio !== undefined && (
+                  <p className="text-meta text-feedback-danger" role="alert">
+                    {erroDoEnvio}
+                  </p>
+                )}
 
-        {/* U-35 — numa conta adicionada, a porta de volta para a conta anterior. */}
-        <VoltarParaOutraConta desabilitado={phase !== "editing" || restaurando} />
+                <Button
+                  type="submit"
+                  size="lg"
+                  fullWidth
+                  disabled={!isValid}
+                  loading={phase === "submitting"}
+                  trailingIcon={<ArrowRight size={18} />}
+                >
+                  Criar identidade
+                </Button>
+              </form>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-2 w-full"
+                leadingIcon={<ArchiveRestore size={16} />}
+                disabled={phase !== "editing"}
+                onClick={() => {
+                  setModo("restaurar");
+                  setError(undefined);
+                  setErroDoEnvio(undefined);
+                }}
+              >
+                Restaurar a partir de um backup
+              </Button>
+
+              <div className="mt-4 flex gap-2.5 border-t border-border-default pt-4 text-meta text-text-tertiary">
+                <KeyRound size={16} className="shrink-0" aria-hidden="true" />
+                <p>Para recuperar sua identidade em outro dispositivo, faça um backup em Configurações → Minha conta.</p>
+              </div>
+            </>
+          )}
+
+          {/* U-35 — numa conta adicionada, a porta de volta para a conta anterior. */}
+          <VoltarParaOutraConta desabilitado={phase !== "editing" || restaurando} />
+        </div>
       </div>
     </main>
   );

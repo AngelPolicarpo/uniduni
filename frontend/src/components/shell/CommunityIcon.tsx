@@ -177,7 +177,7 @@ export function CommunityIcon({
             "text-heading-3 text-surface-app select-none",
             "transition-all duration-(--duration-base) ease-out",
             AVATAR_BG_CLASS[community.iconColor],
-            active ? "rounded-lg" : "rounded-full hover:rounded-lg",
+            active ? "rounded-lg ring-2 ring-accent-readable ring-offset-2 ring-offset-surface-app" : "rounded-full hover:rounded-lg",
             offline && "opacity-60",
             historica && "opacity-40 grayscale",
           )}
@@ -201,7 +201,7 @@ export function CommunityIcon({
 
       {/* Fora do <button> e escondido do leitor: as menções já estão no nome do botão. */}
       {mentions > 0 && (
-        <span className="pointer-events-none absolute right-2 bottom-0" aria-hidden="true">
+        <span className="pointer-events-none absolute right-2 bottom-0 rounded-full ring-2 ring-surface-app" aria-hidden="true">
           <Badge
             count={mentions}
             srLabel={`${mencoesPendentes(mentions)} em ${community.name}`}

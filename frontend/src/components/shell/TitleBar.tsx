@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Copy, Minus, Network, Square, X } from "lucide-react";
+import { Copy, Minus, Square, X } from "lucide-react";
+import { UniduniMark } from "../brand/UniduniMark";
 
 /**
  * Titlebar customizada do Uniduni.
@@ -62,8 +63,8 @@ export function TitleBar() {
       className="app-drag-region flex h-8 w-full shrink-0 select-none items-center justify-between border-b border-border-subtle bg-surface-app text-text-secondary"
     >
       <div className="flex items-center gap-2 px-3">
-        <Network size={14} strokeWidth={2} className="text-accent-default" aria-hidden="true" />
-        <span className="text-caption font-medium tracking-normal text-text-secondary">
+        <UniduniMark size={18} />
+        <span className="text-meta font-semibold tracking-tight text-text-primary">
           Uniduni
         </span>
       </div>

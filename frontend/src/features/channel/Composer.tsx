@@ -303,14 +303,14 @@ export function Composer({
 
         <div
           className={cn(
-            "flex items-end gap-1 border border-border-default bg-surface-elevated p-1",
+            "flex items-end gap-1 border border-border-default bg-surface-elevated p-2",
             // O textarea leva `outline-none` para o anel do sistema não desenhar
             // dentro da moldura; sem isto a superfície principal de escrita do
             // produto ficava **sem nenhum** indicador de foco. §6 lista foco como
             // estado obrigatório, e quem tem a borda aqui é a caixa, não o campo.
             "transition-colors duration-(--duration-fast) ease-out",
-            "focus-within:border-accent-default",
-            replyTo ? "rounded-b-md" : "rounded-md",
+            "focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
+            replyTo ? "rounded-b-md" : "rounded-lg",
           )}
         >
           {podeAnexar && (
@@ -322,7 +322,7 @@ export function Composer({
               className={cn(
                 "grid size-9 shrink-0 place-items-center rounded-md",
                 "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
-                "hover:bg-accent-muted-bg hover:text-accent-default",
+                "hover:bg-accent-muted-bg hover:text-accent-readable",
                 (anexando || anexo !== null) && "text-text-disabled hover:bg-transparent",
               )}
             >
@@ -433,9 +433,7 @@ export function Composer({
             className={cn(
               "grid size-9 shrink-0 place-items-center rounded-md",
               "transition-colors duration-(--duration-fast) ease-out",
-              canSend
-                ? "text-accent-default hover:bg-accent-muted-bg"
-                : "text-text-disabled",
+              "send-message",
             )}
           >
             <SendHorizontal size={20} strokeWidth={2} aria-hidden="true" />

@@ -166,7 +166,7 @@ export function DmComposer({
           "flex items-end gap-2 rounded-lg border border-border-default bg-surface-elevated p-2",
           // O textarea leva `outline-none`, e a caixa não tinha estado de foco nenhum (§6):
           // a borda de destaque é a mesma do compositor do canal.
-          "transition-colors duration-(--duration-fast) ease-out focus-within:border-accent-default",
+          "transition-colors duration-(--duration-fast) ease-out focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
           desabilitado && "opacity-60",
         )}
       >
@@ -178,7 +178,7 @@ export function DmComposer({
         */}
         <Button
           variant="icon"
-          size="sm"
+          size="md"
           onClick={() => void escolherArquivo()}
           disabled={desabilitado || anexando}
           aria-label="Anexar arquivo"
@@ -187,7 +187,7 @@ export function DmComposer({
           {anexando ? (
             <Spinner />
           ) : (
-            <Paperclip size={16} strokeWidth={2} aria-hidden="true" />
+            <Paperclip size={20} strokeWidth={2} aria-hidden="true" />
           )}
         </Button>
         <textarea
@@ -204,13 +204,13 @@ export function DmComposer({
           placeholder={`Mensagem para ${nomeDoPar}`}
           aria-label={`Mensagem para ${nomeDoPar}`}
           className={cn(
-            "max-h-40 min-h-9 flex-1 resize-none bg-transparent text-body text-text-primary",
+            "max-h-40 min-h-9 min-w-0 flex-1 py-2 resize-none bg-transparent text-body text-text-primary",
             "placeholder:text-text-tertiary focus:outline-none disabled:cursor-not-allowed",
           )}
         />
         <Button
           variant="icon"
-          size="sm"
+          size="md"
           onClick={() => void enviar()}
           // Enviar durante o staging mandaria a mensagem SEM o anexo que está a caminho:
           // `anexo` só existe depois que o `blob.stage` resolve.
@@ -218,8 +218,9 @@ export function DmComposer({
             desabilitado || (texto.trim().length === 0 && anexo === null) || ocupado || anexando
           }
           aria-label="Enviar"
+          className="send-message"
         >
-          <SendHorizontal size={16} strokeWidth={2} aria-hidden="true" />
+          <SendHorizontal size={20} strokeWidth={2} aria-hidden="true" />
         </Button>
       </div>
     </div>

@@ -354,7 +354,7 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
           label="Cole um link ou código de convite"
           value={code}
           onChange={setCode}
-          hint="Exemplo: X7K2-QM9F-RT4B-N8ZP"
+          hint="Você poderá conferir a comunidade antes de entrar."
           placeholder="X7K2-QM9F-RT4B-N8ZP ou link do convite"
           autoFocus
           autoComplete="off"
@@ -429,8 +429,8 @@ function FullscreenInvite({
   }, [onClose]);
 
   return (
-    <main className="flex min-h-full items-center justify-center bg-surface-app px-4 py-8 tablet:px-8">
-      <div className="w-full max-w-[440px]">
+    <main className="welcome flex h-full overflow-y-auto px-4 py-8 tablet:px-8">
+      <div className="m-auto w-full max-w-[480px] rounded-2xl border border-border-default bg-surface-primary p-6 shadow-elevated">
         <h1 className="mb-6 text-heading-1 text-text-primary">{title}</h1>
         {children}
       </div>

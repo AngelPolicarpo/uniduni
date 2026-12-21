@@ -94,7 +94,7 @@ function MemberRow({
         }
         {...gesto}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left",
+          "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left",
           "transition-colors duration-(--duration-fast) ease-out",
           "hover:bg-surface-primary",
         )}
@@ -104,7 +104,7 @@ function MemberRow({
           color={member.avatarColor}
           rgb={member.avatarRgb}
           imageId={member.avatarImageId}
-          size="sm"
+          size="md"
           presence={member.presence}
           presenceRingClass="border-surface-sidebar"
         />
@@ -281,7 +281,7 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Buscar membro"
             aria-label="Buscar membro"
-            className="h-8 min-w-0 flex-1 bg-transparent text-body text-text-primary outline-none placeholder:text-text-tertiary"
+            className="h-9 min-w-0 flex-1 bg-transparent text-body text-text-primary outline-none placeholder:text-text-tertiary"
           />
         </div>
       </div>
@@ -291,7 +291,7 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
           <ul aria-label="Carregando membros" className="flex flex-col gap-2 px-2">
             {[0, 1, 2, 3, 4].map((i) => (
               <li key={i} className="flex items-center gap-2 py-1">
-                <Skeleton className="size-6 rounded-full" />
+                <Skeleton className="size-8 rounded-full" />
                 <Skeleton className="h-3 flex-1" />
               </li>
             ))}
@@ -306,7 +306,7 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
 
         {groups.map(({ role, members }) => (
           <section key={role.id} className="mb-4 last:mb-0">
-            <h3 className="px-2 pb-1 text-caption text-text-tertiary uppercase">
+            <h3 className="px-2 pb-2 text-caption tracking-[0.08em] text-text-tertiary uppercase">
               {role.name} — {members.length}
             </h3>
             <ul className="flex flex-col gap-0.5">
@@ -339,7 +339,7 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
                 disabled={buscando}
                 onClick={() => setOfflineAberto((v) => !v)}
                 className={cn(
-                  "flex w-full items-center gap-1 rounded-sm px-2 pb-1 text-left text-caption text-text-tertiary uppercase",
+                  "flex w-full items-center gap-1 rounded-sm px-2 pb-1 text-left text-caption tracking-[0.08em] text-text-tertiary uppercase",
                   "transition-colors duration-(--duration-fast) ease-out hover:text-text-secondary",
                 )}
               >

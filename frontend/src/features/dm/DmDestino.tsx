@@ -103,14 +103,14 @@ export function DmDestino({ className }: { className?: string }) {
           )}
         >
           <MessagesSquare
-            size={40}
+            size={68}
             strokeWidth={1.5}
-            className="text-text-tertiary"
+            className="mb-1 rounded-2xl bg-accent-muted-bg p-4 text-accent-readable"
             aria-hidden="true"
           />
           {semNenhuma ? (
             <>
-              <p className="text-body text-text-secondary">Comece uma conversa direta.</p>
+              <p className="text-heading-2 text-text-primary">Comece uma conversa direta.</p>
               {/*
                 A ação primária fica no painel, e não na lista: com **L-24** não há busca,
                 então abrir a primeira conversa é a única coisa que a tela pode fazer, e
@@ -125,7 +125,7 @@ export function DmDestino({ className }: { className?: string }) {
               </Button>
             </>
           ) : (
-            <p className="text-body text-text-secondary">Escolha uma conversa.</p>
+            <p className="text-heading-2 text-text-primary">Escolha uma conversa.</p>
           )}
         </div>
       )}

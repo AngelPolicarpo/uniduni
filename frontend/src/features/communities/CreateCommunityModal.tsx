@@ -1,12 +1,12 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
-import { Avatar } from "../../components/ui/Avatar";
+import { AlertTriangle } from "lucide-react";
+import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { TextArea } from "../../components/ui/TextArea";
 import { TextField } from "../../components/ui/TextField";
-import { avatarColorFromSeed, nextAvatarColor } from "../../lib/avatar";
+import { avatarColorFromSeed } from "../../lib/avatar";
 import { useCommunityStore, useJoinedCommunities } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
@@ -127,7 +127,7 @@ export function CreateCommunityModal() {
         size="lg"
         guardClose={guardClose}
       >
-        <form className="flex flex-col gap-6" onSubmit={handleSubmit}>
+        <form className="flex flex-col gap-5" onSubmit={handleSubmit}>
           <TextField
             label="Nome da comunidade"
             value={name}
@@ -150,32 +150,13 @@ export function CreateCommunityModal() {
             </p>
           )}
 
-          <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-            <Avatar
-              name={name}
-              color={iconColor}
-              size="lg"
-              shape="squircle"
-              presenceRingClass="border-surface-sidebar"
-            />
-            <div className="flex min-w-0 flex-col items-start gap-2">
-              <p className="text-body-emphasis text-text-primary">
-                Ícone da comunidade
-              </p>
-              <p className="text-meta text-text-tertiary">
-                As iniciais do nome sobre uma cor sorteada.
-              </p>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setIconColor(nextAvatarColor(iconColor))}
-                disabled={phase !== "editing"}
-                leadingIcon={<RefreshCw size={16} strokeWidth={2} />}
-              >
-                Gerar outra cor
-              </Button>
-            </div>
-          </div>
+          <AvatarPicker
+            name={name}
+            color={iconColor}
+            onChange={setIconColor}
+            disabled={phase !== "editing"}
+            community
+          />
 
           <TextArea
             label="Descrição (opcional)"
@@ -189,7 +170,7 @@ export function CreateCommunityModal() {
           />
 
           {/* Aviso permanente e não-dispensável (§7, 0.4). */}
-          <div className="flex items-start gap-3 rounded-md border border-border-default bg-surface-sidebar p-4">
+          <div className="flex items-start gap-3 rounded-md border border-feedback-warning/25 bg-feedback-warning/5 p-4">
             <AlertTriangle
               size={20}
               strokeWidth={2}

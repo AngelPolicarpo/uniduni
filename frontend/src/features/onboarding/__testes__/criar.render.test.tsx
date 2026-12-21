@@ -39,6 +39,17 @@ describe("0.1 — o erro de nome", () => {
     expect(campo.getAttribute("aria-invalid")).toBeNull();
   });
 
+  it("a cor escolhida vai para o núcleo mesmo após trocar o nome", async () => {
+    criar.mockRejectedValue(new IpcCommandError({ code: "E_INTERNAL", message: "falhou" }));
+    render(<OnboardingScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Dourado" }));
+    fireEvent.change(screen.getByLabelText("Nome de exibição"), { target: { value: "Ana" } });
+    expect(screen.getByRole("button", { name: "Dourado", pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Criar identidade" }));
+    expect(criar).toHaveBeenCalledWith({ displayName: "Ana", avatarColor: 0 });
+    await screen.findByRole("alert");
+  });
+
   it("o avatar aponta para Minha conta, em vez de dizer que não há foto", () => {
     render(<OnboardingScreen />);
     expect(screen.queryByText(/Sem upload de imagem/)).toBeNull();

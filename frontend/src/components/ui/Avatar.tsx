@@ -113,7 +113,7 @@ export function Avatar({
           SIZE_CLASS[size],
           rgb === undefined && AVATAR_BG_CLASS[color],
           forma,
-          foto !== null && "overflow-hidden",
+          foto !== null ? "overflow-hidden" : "inset-ring inset-ring-border-default",
         )}
         style={rgb !== undefined ? { backgroundColor: rgb, color: tintaSobre(rgb) } : undefined}
         aria-hidden="true"
