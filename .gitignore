@@ -40,16 +40,6 @@ frontend/dist-smoke-voz/
 .zcode/
 .opencode/
 
-# Grafo de conhecimento: derivado do repositório e reconstruível por extração local.
-# Fica fora do versionamento — são ~9 MB que mudam inteiros a cada extração, e o que
-# manda é sempre o documento normativo, não o grafo.
-graphify-out/
-.mcp.json
-.graphifyignore
-
-# Saída do graphify em raiz errada: a canônica é graphify-out/ na raiz do projeto
-docs/graphify-out/
-
 # Empacotamento (electron-builder) — artefatos gerados por `npm run dist*`
 # O instalador sai em app/release/; os recursos montados (renderer/core copiados
 # para dentro de app/dist) já caem no `dist/` acima.

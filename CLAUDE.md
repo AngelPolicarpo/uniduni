@@ -14,7 +14,6 @@ Todas as fases do v1 estão implementadas (`docs/backend-v2.md` §29, emenda de 
 - `poc/`: harnesses descartáveis usados para produzir evidência dos gates. Reaproveite decisões e evidências, não o código.
 - `docs/`: arquitetura v2, ADRs e plano de validação. `docs/historico/` guarda a v1 (`backend.md`) e as auditorias.
 - `docs/backlog.md`: o que está aberto hoje. `docs/sequenciamento-pos-fase-0.md` é o histórico das fatias — o backlog diz o estado, o sequenciamento diz como se chegou nele.
-- `graphify-out/`: grafo derivado do repositório; não é versionado.
 
 ## Source of truth
 
@@ -46,8 +45,8 @@ Se a especificação normativa não responder algo, não invente comportamento. 
 
 ## Workflow
 
-1. Antes de alterar código, consulte o Graphify para localizar conceitos, relações e arquivos relevantes.
-2. Leia diretamente os arquivos identificados pelo grafo para confirmar código, decisões e texto normativo.
+1. Antes de alterar código, localize os conceitos, as relações e os arquivos relevantes.
+2. Leia diretamente esses arquivos para confirmar código, decisões e texto normativo.
 3. Antes de implementar uma decisão arquitetural, consulte os documentos normativos e o evidence/report do gate relacionado.
 4. Faça a menor alteração coerente com a arquitetura existente. Não introduza abstrações novas sem necessidade.
 5. Depois da alteração, execute primeiro a validação mais específica; em seguida, execute a validação completa aplicável.
@@ -235,26 +234,8 @@ sai com 2 e diz **não medido**. Leva cerca de um minuto e meio. Rode-o ao encos
 
 - Documentação, comentários e mensagens de commit são em português.
 - Títulos de commit descrevem o efeito da mudança em prosa; não use `feat:`/`fix:`.
-- Não existe branch `main`. `master` pertence ao scaffold inicial. O trabalho está em `feat/arquitetura-v2`.
+- A branch principal é a `main`. A landing page vive na `gh-pages`, sem história em comum com ela: trabalhe nela num clone à parte, não trocando de branch nesta pasta.
 - `.claude/` está no `.gitignore`; portanto, regras colocadas ali são locais e não devem ser tratadas como contrato compartilhado.
-
-## Graphify
-
-Antes de ler arquivos para compreender o repositório, consulte `graphify-out/graph.json`.
-
-Use:
-
-```bash
-graphify query "<termos>"
-graphify path "<A>" "<B>"
-graphify explain "<conceito>"
-```
-
-A busca é literal em relação ao vocabulário do grafo. Quando necessário, use `graphify explain "<termo>"` e os hubs de `graphify-out/GRAPH_REPORT.md` para achar os termos existentes. Prefira consultas curtas e específicas; use `--budget N` para ampliar o contexto.
-
-Use o resultado para decidir quais arquivos realmente precisam ser lidos. Em seguida, abra esses arquivos diretamente para confirmar detalhes.
-
-`EXTRACTED` é evidência forte. `INFERRED` e `AMBIGUOUS` são hipóteses e devem ser confirmadas na fonte.
 
 ## Boundaries
 

@@ -50,10 +50,8 @@ release"). Não assuma compatibilidade com o piso do v1 a partir de um build loc
 
 ## Antes de alterar código
 
-1. Consulte o Graphify (`graphify query "<termos>"`, veja `graphify-out/graph.json`) para
-   localizar conceitos, relações e arquivos relevantes.
-2. Leia diretamente os arquivos identificados para confirmar código, decisões e texto
-   normativo — `EXTRACTED` no grafo é evidência forte, `INFERRED`/`AMBIGUOUS` são hipóteses.
+1. Localize os conceitos, as relações e os arquivos relevantes.
+2. Leia diretamente esses arquivos para confirmar código, decisões e texto normativo.
 3. Antes de implementar uma decisão arquitetural, consulte os documentos normativos (ordem
    de precedência no [`CLAUDE.md`](CLAUDE.md)) e o evidence/report do gate relacionado em
    `poc/*/REPORT.md`.
@@ -67,8 +65,8 @@ lacuna de especificação.
 
 - Mensagens de commit em português. O título descreve o **efeito** da mudança em prosa —
   não use prefixos como `feat:`/`fix:`.
-- Não existe branch `main`. `master` é o scaffold inicial, sem uso ativo. O trabalho
-  acontece em `feat/arquitetura-v2`.
+- A branch principal é a `main`. A landing page vive na `gh-pages`, sem história em comum
+  com ela: trabalhe nela num clone à parte (`git clone --single-branch -b gh-pages ...`).
 - Não altere artefatos de gate versionados, migrações ou evidências históricas de validação
   só para fazer um teste passar.
 
