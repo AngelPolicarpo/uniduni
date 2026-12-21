@@ -99,8 +99,8 @@ npm run dist:win       # ou dist:linux
 
 ## Documentação
 
-A especificação normativa vive em [`docs/`](docs/), com precedência definida em
-[`CLAUDE.md`](CLAUDE.md#source-of-truth):
+A especificação normativa vive em [`docs/`](docs/). Quando houver conflito, vale esta ordem de
+precedência:
 
 1. [`docs/backend-v2.md`](docs/backend-v2.md) — arquitetura do núcleo.
 2. [`docs/adr-v2.md`](docs/adr-v2.md) — decisões arquiteturais.

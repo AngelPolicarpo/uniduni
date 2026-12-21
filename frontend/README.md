@@ -26,4 +26,4 @@ npm run test:contrato  # compila o core/ e roda só src/live/__testes__/contrato
   link de convite e a normalização do código colado.
 
 A especificação de UX é `docs/frontend.md`, corrigida por `docs/deltas-ux-v2.md`. As regras do
-repositório estão no `CLAUDE.md` da raiz.
+repositório estão no [`CONTRIBUTING.md`](../CONTRIBUTING.md) da raiz.

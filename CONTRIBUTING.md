@@ -53,7 +53,7 @@ release"). Não assuma compatibilidade com o piso do v1 a partir de um build loc
 1. Localize os conceitos, as relações e os arquivos relevantes.
 2. Leia diretamente esses arquivos para confirmar código, decisões e texto normativo.
 3. Antes de implementar uma decisão arquitetural, consulte os documentos normativos (ordem
-   de precedência no [`CLAUDE.md`](CLAUDE.md)) e o evidence/report do gate relacionado em
+   de precedência no [`README.md`](README.md#documentação)) e o evidence/report do gate relacionado em
    `poc/*/REPORT.md`.
 4. Faça a menor alteração coerente com a arquitetura existente. Não introduza abstrações
    novas sem necessidade.
