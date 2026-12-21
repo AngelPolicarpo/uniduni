@@ -7,9 +7,9 @@ import type {
 import { Search, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { StatusBanner } from "../../components/ui/StatusBanner";
-import { useCommunityStore } from "../../store/communityStore";
+import { useCommunityStore, useRecentChannels } from "../../store/communityStore";
 import { useUiStore } from "../../store/uiStore";
-import { LISTA_ID, hasFilters, opcaoId } from "./searchIndex";
+import { LISTAS_IDS, hasFilters, opcaoId } from "./searchIndex";
 import type { SearchFilters } from "./searchIndex";
 import { SearchFilterBar } from "./SearchFilterBar";
 import { SearchResults } from "./SearchResults";
@@ -62,7 +62,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
   const scope = useUiStore((state) => state.searchScope);
   const closeSearch = useUiStore((state) => state.closeSearch);
   const highlightMessage = useUiStore((state) => state.highlightMessage);
-  const toggleMembersPanel = useUiStore((state) => state.toggleMembersPanel);
+  const closeRightPanel = useUiStore((state) => state.closeRightPanel);
   const setMobilePane = useUiStore((state) => state.setMobilePane);
   const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
 
@@ -138,29 +138,48 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
   // recentes") pisca por 250ms no lugar do skeleton a cada primeira busca.
   const asked = query.trim() !== "" || hasFilters(filters);
 
-  const flat: Selectable[] = useMemo(
-    () => [
+  const recentes = useRecentChannels(community.id);
+  // A lista que recebe Enter deve ser exatamente a que está visível. Durante
+  // o debounce, a consulta anterior ainda existe mas o painel mostra o esqueleto.
+  const flat = useMemo<Selectable[]>(() => {
+    if (!asked) return recentes.map((channel) => ({ type: "channel", channel }));
+    if (searching) return [];
+    return [
       ...visibleMessages.map((message) => ({ type: "message" as const, message })),
       ...results.channels.map((channel) => ({ type: "channel" as const, channel })),
       ...results.members.map((member) => ({ type: "member" as const, member })),
-    ],
-    [visibleMessages, results.channels, results.members],
-  );
+    ];
+  }, [asked, searching, recentes, visibleMessages, results.channels, results.members]);
+
+  const listas = [
+    asked && visibleMessages.length && LISTAS_IDS[0],
+    (asked ? results.channels.length : recentes.length) && LISTAS_IDS[1],
+    asked && results.members.length && LISTAS_IDS[2],
+  ].filter(Boolean).join(" ");
+
+  useLayoutEffect(() => {
+    if (selected < flat.length) {
+      document.getElementById(opcaoId(selected))?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [selected, flat.length]);
 
   function openChannel(channelId: string) {
     setActiveChannel(community.id, channelId);
-    setMobilePane("content");
+    useUiStore.getState().abrirParaEscrever(channelId);
   }
 
   function activate(item: Selectable) {
     if (item.type === "message") {
-      openChannel(item.message.channelId);
+      closeRightPanel();
+      setActiveChannel(community.id, item.message.channelId);
+      setMobilePane("content");
       highlightMessage(item.message.id);
     } else if (item.type === "channel") {
       openChannel(item.channel.id);
     } else {
-      // Sem gatilho ancorado aqui, o destino do membro é a lista (1.3).
-      toggleMembersPanel();
+      // A escolha de uma pessoa deve funcionar mesmo se a lista já estiver aberta.
+      const filtro = item.member.nickname ?? item.member.displayName;
+      useUiStore.setState({ rightPanel: { kind: "members", filtro } });
     }
     closeSearch();
   }
@@ -187,6 +206,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
       }
       return;
     }
+    if (event.target !== inputRef.current || event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       // Lista vazia não tem "próximo": sem a guarda, o clamp devolvia -1.
@@ -196,7 +216,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
       event.preventDefault();
       setSelected((index) => Math.max(index - 1, 0));
     }
-    if (event.key === "Enter" && event.target === inputRef.current && flat[selected]) {
+    if (event.key === "Enter" && flat[selected]) {
       event.preventDefault();
       activate(flat[selected]);
     }
@@ -204,7 +224,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-surface-overlay-scrim backdrop-blur-[3px] tablet:items-center tablet:pt-[10vh]"
+      className="search-palette fixed inset-0 z-50 flex flex-col bg-surface-overlay-scrim backdrop-blur-[3px] tablet:items-center tablet:pt-[10vh]"
       onPointerDown={(event) => {
         if (!containerRef.current?.contains(event.target as Node)) closeSearch();
       }}
@@ -228,7 +248,7 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
           "animate-modal-in",
         )}
       >
-        <div className="flex shrink-0 items-center gap-3 border-b border-border-default bg-surface-elevated px-4 py-4">
+        <div className="flex shrink-0 items-center gap-3 border-b border-border-default bg-surface-elevated px-4 py-4 focus-within:border-accent-readable">
           <Search
             size={20}
             strokeWidth={2}
@@ -242,8 +262,8 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
             // O foco fica no campo e as setas movem a seleção na lista: quem diz ao leitor
             // de tela QUAL resultado está apontado é o `aria-activedescendant`.
             role="combobox"
-            aria-expanded={asked}
-            aria-controls={LISTA_ID}
+            aria-expanded={flat.length > 0}
+            aria-controls={flat.length ? listas : undefined}
             aria-autocomplete="list"
             aria-activedescendant={
               flat[selected] === undefined ? undefined : opcaoId(selected)
@@ -269,7 +289,8 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
           <button
             type="button"
             onClick={closeSearch}
-            aria-label="Fechar busca"
+            aria-label="Fechar busca, Esc"
+            aria-keyshortcuts="Escape"
             className="rounded-sm border border-border-default px-2 py-1 text-meta text-text-secondary hover:text-text-primary"
           >
             Esc
@@ -314,12 +335,18 @@ export function SearchPanel({ community, activeChannel }: SearchPanelProps) {
             onActivate={activate}
             expandMessages={expandMessages}
             onExpandMessages={() => setExpandMessages(true)}
-            onOpenChannel={(channelId) => {
-              openChannel(channelId);
-              closeSearch();
-            }}
+            recentChannels={recentes}
           />
         </div>
+        {flat.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="hidden shrink-0 items-center gap-5 border-t border-border-subtle bg-surface-sidebar/60 px-4 py-2.5 text-meta text-text-secondary tablet:flex [@media(max-height:500px)]:hidden"
+          >
+            <span className="flex items-center gap-1"><kbd>↑</kbd><kbd>↓</kbd> Navegar</span>
+            <span className="flex items-center gap-1.5"><kbd>Enter</kbd> Abrir</span>
+          </div>
+        )}
       </dialog>
     </div>
   );

@@ -1,3 +1,4 @@
+import { normalize } from "../../lib/normalize";
 /**
  * Tipos da busca real de §23.1 (`query.search` sobre o FTS do núcleo).
  *
@@ -33,12 +34,7 @@ export type {
   SearchPartialReason,
 } from "../../domain/types";
 
-export function normalize(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
-}
+export { normalize };
 
 export function hasFilters(filters: SearchFilters): boolean {
   return Object.values(filters).some((value) => value !== undefined);
@@ -121,13 +117,10 @@ export function destacarCasamentos(text: string, query: string): TrechoDestacado
 /**
  * Uma lista por grupo, e não uma só envolvendo os três: o botão "Ver todos" mora dentro da
  * seção de mensagens, e uma `listbox` só admite `option`/`group` como filhos. Três listas
- * rotuladas deixam o botão fora de todas elas sem mover nada na tela — e o campo aponta as
- * três de uma vez, porque `aria-controls` aceita lista de ids.
+ * rotuladas deixam o botão fora de todas elas sem mover nada na tela — e o campo aponta
+ * apenas as listas visíveis, porque `aria-controls` aceita lista de ids.
  */
 export const LISTAS_IDS = ["busca-mensagens", "busca-canais", "busca-membros"] as const;
-
-/** O que o `aria-controls` do campo de busca aponta. */
-export const LISTA_ID = LISTAS_IDS.join(" ");
 
 /** Um id por posição achatada — é o que o `aria-activedescendant` do campo aponta. */
 export function opcaoId(indice: number): string {

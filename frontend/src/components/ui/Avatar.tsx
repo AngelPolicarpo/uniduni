@@ -1,9 +1,9 @@
+import { Monogram } from "./Monogram";
 import { cn } from "../../lib/cn";
 import {
   AVATAR_BG_CLASS,
   PRESENCE_BG_CLASS,
   PRESENCE_LABEL,
-  initialsFrom,
 } from "../../lib/avatar";
 import type { AvatarColor, PresenceStatus } from "../../domain/types";
 import { tintaSobre } from "../../lib/cor";
@@ -123,7 +123,7 @@ export function Avatar({
         ) : foto !== null ? (
           <img src={foto} alt="" className={cn("size-full object-cover", forma)} draggable={false} />
         ) : (
-          initialsFrom(name)
+          <Monogram name={name} />
         )}
       </span>
 

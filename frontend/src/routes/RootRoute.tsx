@@ -1,6 +1,14 @@
-import { AppShell } from "../components/shell/AppShell";
+import { RascunhosDaConta } from "../components/shell/RascunhosDaConta";
+import { lazy, Suspense } from "react";
+import { Spinner } from "../components/ui/Spinner";
 import { OnboardingScreen } from "../features/onboarding/OnboardingScreen";
 import { useIdentityStore } from "../store/identityStore";
+
+// A criação e a restauração de conta não precisam do código de canais e chamadas.
+const AppShell = lazy(async () => {
+  const modulo = await import("../components/shell/AppShell");
+  return { default: modulo.AppShell };
+});
 
 /**
  * Rota `/` (§4) — resolve por estado, não por URL:
@@ -13,5 +21,15 @@ export function RootRoute() {
 
   if (!identity) return <OnboardingScreen />;
 
-  return <AppShell />;
+  return (
+    <Suspense fallback={
+      <div className="grid h-full place-items-center">
+        <Spinner label="Abrindo a conta" className="text-accent-readable" />
+      </div>
+    }>
+      <RascunhosDaConta key={identity.id}>
+        <AppShell />
+      </RascunhosDaConta>
+    </Suspense>
+  );
 }

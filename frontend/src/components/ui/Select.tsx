@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "../../lib/cn";
 
@@ -28,6 +29,7 @@ export function Select({
   hint,
   disabled = false,
 }: SelectProps) {
+  const hintId = useId();
   return (
     /*
       Rótulo, espaçamento, altura, fundo e foco são os do `TextField`, de
@@ -43,11 +45,13 @@ export function Select({
 
       <span className="relative inline-flex">
         <select
+          aria-label={label}
+          aria-describedby={hint ? hintId : undefined}
           value={value}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
           className={cn(
-            "h-11 w-full appearance-none rounded-md border border-border-default",
+            "h-11 min-w-0 w-full truncate appearance-none rounded-md border border-border-default",
             "bg-surface-sidebar pr-9 pl-3 text-body text-text-primary",
             "transition-colors duration-(--duration-fast) ease-out",
             "hover:border-border-strong",
@@ -70,7 +74,7 @@ export function Select({
         />
       </span>
 
-      {hint && <span className="text-meta text-text-tertiary">{hint}</span>}
+      {hint && <span id={hintId} className="text-meta text-text-tertiary">{hint}</span>}
     </label>
   );
 }

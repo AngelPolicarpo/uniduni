@@ -1678,6 +1678,41 @@ describe("§17.2 — a imagem que volta é medida (2026-09-06)", () => {
     return { ...r, pc, tx, tela };
   }
 
+  it.each(["sendonly", "inactive"])("na DM, %s encerra a câmera mesmo sem mute e com bytes atrasados", async (direcao) => {
+    vi.useFakeTimers();
+    try {
+      const r = montar([], [EU, PAR], undefined, true, true);
+      await r.malha.entrar({ communityId: "c", channelId: "c", euHex: EU, microfoneId: "default", agora: 0 });
+      const pc = r.criadas[0]!;
+      const { camera } = reservados(pc);
+      const track = recebida("video");
+      Object.assign(camera.receiver, { track });
+      Object.assign(camera, { currentDirection: "recvonly" });
+      await vi.advanceTimersByTimeAsync(0);
+      await r.malha.aplicarSinal({ peerKey: PAR, ticketId: "", sdp: JSON.stringify({ type: "answer", sdp: "v=0" }) });
+      expect(pc.signalingState).toBe("stable");
+      pc.ontrack?.({ track, streams: [streamFalso("cam")], transceiver: camera } as unknown as RTCTrackEvent);
+      const stats = pc.getStats as ReturnType<typeof vi.fn>;
+      stats.mockResolvedValue(comBytes("1", 100));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(r.eventos.aoSumirVideo).not.toHaveBeenCalled();
+
+      Object.assign(camera, { currentDirection: direcao });
+      stats.mockResolvedValue(comBytes("1", 150));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(r.eventos.aoSumirVideo).toHaveBeenCalledExactlyOnceWith(PAR, "camera");
+      expect(r.eventos.aoChegarVideo).toHaveBeenCalledOnce();
+
+      Object.assign(camera, { currentDirection: "recvonly" });
+      await vi.advanceTimersByTimeAsync(1000);
+      stats.mockResolvedValue(comBytes("1", 300));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(r.eventos.aoChegarVideo).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("parar e voltar a apresentar é anunciado sem `unmute` nenhum", async () => {
     vi.useFakeTimers();
     try {

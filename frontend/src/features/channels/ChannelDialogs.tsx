@@ -236,7 +236,10 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
       // chegar na resposta se a projeção local estiver atrasada).
       await sincronizarComunidade(community.id);
       // Canal de texto novo vira o ativo; o de voz não troca o conteúdo (§4).
-      if (value.type === "text") setActiveChannel(community.id, criado.channelId);
+      if (value.type === "text") {
+        setActiveChannel(community.id, criado.channelId);
+        useUiStore.getState().abrirParaEscrever(criado.channelId);
+      }
       close();
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));

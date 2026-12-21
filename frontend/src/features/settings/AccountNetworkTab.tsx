@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { TriangleAlert } from "lucide-react";
+import { Activity, TriangleAlert } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -142,6 +142,47 @@ export function AccountNetworkTab() {
         </SettingsSection>
       )}
 
+      <SettingsSection
+        icon={Activity}
+        title="Diagnóstico"
+        description="Confira o tipo de conexão e quantos dispositivos estão conectados agora."
+      >
+        {settings.diagnosticRunning ? (
+          <>
+            <Skeleton className="h-4 w-3/4" />
+            <Skeleton className="h-4 w-1/2" />
+          </>
+        ) : medido ? (
+          <>
+            <div className="flex flex-wrap items-start gap-2 rounded-lg border border-border-subtle bg-surface-sidebar p-3">
+              <span
+                className={cn(
+                  "mt-1.5 size-2 shrink-0 rounded-full",
+                  settings.natType === "cgnat" ? "bg-conn-degraded" : "bg-conn-ok",
+                )}
+                aria-hidden="true"
+              />
+              <p className="text-body text-text-primary">{NAT_LABEL[settings.natType!]}</p>
+              <p className="ml-auto text-body tabular-nums text-text-secondary">
+                {settings.connectedPeers} {settings.connectedPeers === 1 ? "peer conectado" : "peers conectados"}
+              </p>
+            </div>
+          </>
+        ) : (
+          <p className="text-body text-text-secondary">Ainda não medido.</p>
+        )}
+
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void settings.runDiagnostic()}
+          loading={settings.diagnosticRunning}
+          className="self-start"
+        >
+          {medido ? "Executar diagnóstico novamente" : "Executar diagnóstico"}
+        </Button>
+      </SettingsSection>
+
       {stun !== null && (
         <SettingsSection title="Descoberta de endereço em chamadas">
           <Toggle
@@ -158,46 +199,6 @@ export function AccountNetworkTab() {
       <SettingsSection title="Limites da rede">
         <p className="text-meta text-text-tertiary">{AVISO_SEM_DESCOBERTA_LOCAL}</p>
         <p className="text-meta text-text-tertiary">{AVISO_INVISIVEL_NA_REDE}</p>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Diagnóstico"
-        description="Somente leitura — é o que este dispositivo consegue medir sobre a própria conexão."
-      >
-        {settings.diagnosticRunning ? (
-          <>
-            <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="h-4 w-1/2" />
-          </>
-        ) : medido ? (
-          <>
-            <div className="flex items-start gap-2">
-              <span
-                className={cn(
-                  "mt-1.5 size-2 shrink-0 rounded-full",
-                  settings.natType === "cgnat" ? "bg-conn-degraded" : "bg-conn-ok",
-                )}
-                aria-hidden="true"
-              />
-              <p className="text-body text-text-primary">{NAT_LABEL[settings.natType!]}</p>
-            </div>
-            <p className="text-body text-text-secondary">
-              {settings.connectedPeers} peers conectados agora
-            </p>
-          </>
-        ) : (
-          <p className="text-body text-text-secondary">Ainda não medido.</p>
-        )}
-
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void settings.runDiagnostic()}
-          loading={settings.diagnosticRunning}
-          className="self-start"
-        >
-          {medido ? "Executar diagnóstico novamente" : "Executar diagnóstico"}
-        </Button>
       </SettingsSection>
     </>
   );

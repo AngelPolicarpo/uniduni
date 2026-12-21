@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { HeadphoneOff, MicOff, MonitorUp, SignalLow, Video, WifiOff } from "lucide-react";
+import { AudioLines, HeadphoneOff, MicOff, MonitorUp, SignalLow, Video, WifiOff } from "lucide-react";
 import { varDoToken } from "../../ipc/cores";
 import { cn } from "../../lib/cn";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
@@ -243,7 +243,7 @@ export function VoiceTile({
               // Com câmera toda a grade usa 16:9. Só com voz, divide a altura disponível.
               : widescreen
                 ? "aspect-video flex-col justify-center gap-2 p-3"
-                : "h-full min-h-44 flex-col justify-center gap-4 p-3",
+                : "h-full min-h-36 flex-col justify-center gap-3 p-3",
         )}
       >
         {/*
@@ -324,7 +324,7 @@ export function VoiceTile({
             compact ? "items-start" : "items-center text-center",
             video &&
               !compact &&
-              "absolute right-2 bottom-2 left-2 rounded-md bg-surface-app/80 px-2 py-1 backdrop-blur-sm",
+              "absolute bottom-3 left-3 max-w-[calc(100%-24px)]! rounded-lg bg-surface-app/90 px-2.5 py-1 backdrop-blur-sm",
           )}
         >
           <span
@@ -334,6 +334,9 @@ export function VoiceTile({
             )}
             style={role ? corDoCargoComoTexto(role).style : undefined}
           >
+            {video && participant.speaking && !compact && (
+              <AudioLines size={15} className="mr-1.5 inline-block align-text-bottom text-presence-online" aria-hidden="true" />
+            )}
             {name}
             {isLocal && (
               <span className="text-text-tertiary"> (você)</span>
@@ -369,10 +372,10 @@ export function VoiceTileSkeleton({ compact = false }: { compact?: boolean }) {
         "flex items-center rounded-md border border-border-default bg-surface-sidebar",
         compact
           ? "h-14 shrink-0 gap-3 px-3"
-          : "h-full min-h-44 flex-col justify-center gap-4 p-3",
+          : "h-full min-h-36 flex-col justify-center gap-3 p-3",
       )}
     >
-      <Skeleton className={compact ? "size-8 rounded-full" : "size-20 rounded-full"} />
+      <Skeleton className={compact ? "size-8 rounded-full!" : "size-20 rounded-full!"} />
       <Skeleton className="h-3 w-24" />
     </li>
   );

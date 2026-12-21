@@ -6,6 +6,7 @@ import {
   Smile,
   X,
 } from "lucide-react";
+import { destinoCanal, useCampoRascunho } from "../../store/rascunhos";
 import { cn } from "../../lib/cn";
 import { useReservaInferior } from "../../lib/reservaInferior";
 import { EmojiPicker } from "./EmojiPicker";
@@ -23,16 +24,13 @@ import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore } from "../../store/communityStore";
 import type { Channel, Message } from "../../domain/types";
 
-/** §6 — o textarea cresce até ~40% da altura da viewport antes de rolar. */
-const MAX_HEIGHT_RATIO = 0.4;
-
 /** Barra "respondendo a X" acima do campo, com cancelar (§9, 2.1). */
 function ReplyingTo({
   message,
   communityId,
   onCancel,
 }: {
-  message: Message;
+  message: Pick<Message, "id" | "authorId">;
   communityId: string;
   onCancel: () => void;
 }) {
@@ -76,16 +74,14 @@ function ReplyingTo({
 
 export interface ComposerProps {
   channel: Channel;
-  replyTo?: Message | null;
+  replyTo?: Pick<Message, "id" | "authorId"> | null;
   onCancelReply?: () => void;
   /** Composer da thread (§9, 2.2) — a mensagem nasce dentro dela. */
   threadId?: string;
-  /** Sobrepõe "Conversar em #canal" (§6) no composer de thread. */
+  /** Nome acessível do campo. A coluna estreita usa uma dica visual mais curta. */
   placeholder?: string;
   /**
    * Coluna estreita (painel de thread, 320px): sem os botões de formatação.
-   * O breakpoint do Tailwind mede a viewport, não o container, então quem
-   * sabe que o espaço é curto é quem monta o composer.
    */
   compact?: boolean;
 }
@@ -117,7 +113,8 @@ export function Composer({
   useReservaInferior(raiz);
   const send = useMessageStore((state) => state.send);
 
-  const [value, setValue] = useState("");
+  const destino = destinoCanal(channel, threadId);
+  const [value, setValue] = useCampoRascunho(destino, "texto");
   const [emojiOpen, setEmojiOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -132,6 +129,7 @@ export function Composer({
   const pendingCaret = useRef<number | null>(null);
 
   const mention = useComposerMentions({
+    destino,
     communityId: channel.communityId,
     channelId: channel.id,
     value,
@@ -140,7 +138,7 @@ export function Composer({
     pendingCaret,
   });
   const { anexo, anexando, anexar, limpar: limparAnexo } = useAttachmentStaging(
-    channel.communityId,
+    channel.communityId, destino,
   );
   const mensagens = useChannelMessages(channel.id);
   const euId = useLocalMemberId(channel.communityId).toLowerCase();
@@ -151,20 +149,11 @@ export function Composer({
   // §9 2.1 — "Responder" leva ao campo: a barra "respondendo a" aparece e o cursor já está
   // onde se escreve a resposta.
   useEffect(() => {
-    if (replyTo) textareaRef.current?.focus();
+    if (replyTo && !useUiStore.getState().highlightedMessageId) textareaRef.current?.focus();
   }, [replyTo]);
 
-  // Cresce com o conteúdo até o teto e só então rola (§6).
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(
-      el.scrollHeight,
-      window.innerHeight * MAX_HEIGHT_RATIO,
-    )}px`;
-  }, [value]);
-
+  // O Chromium calcula a altura a partir do conteúdo, inclusive quando abrir um
+  // painel muda a largura sem que o texto tenha mudado. O espelho segue o campo.
   useLayoutEffect(() => {
     const caret = pendingCaret.current;
     if (caret === null) return;
@@ -265,7 +254,7 @@ export function Composer({
   const anexoSemTexto = anexo !== null && value.trim() === "";
 
   return (
-    <div ref={raiz} className="px-4 pb-4">
+    <div ref={raiz} className="@container px-4 pb-4">
       <TypingIndicator channelId={channel.id} communityId={channel.communityId} />
 
       {anexo !== null && (
@@ -303,12 +292,11 @@ export function Composer({
 
         <div
           className={cn(
-            "flex items-end gap-1 border border-border-default bg-surface-elevated p-2",
+            "composer-box flex items-end gap-1 border border-border-default bg-surface-elevated p-2",
             // O textarea leva `outline-none` para o anel do sistema não desenhar
             // dentro da moldura; sem isto a superfície principal de escrita do
             // produto ficava **sem nenhum** indicador de foco. §6 lista foco como
             // estado obrigatório, e quem tem a borda aqui é a caixa, não o campo.
-            "transition-colors duration-(--duration-fast) ease-out",
             "focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
             replyTo ? "rounded-b-md" : "rounded-lg",
           )}
@@ -354,9 +342,10 @@ export function Composer({
 
             <textarea
               ref={textareaRef}
+              data-compositor=""
               rows={1}
               value={value}
-              placeholder={placeholder ?? `Conversar em #${channel.name}`}
+              placeholder={compact ? "Responder…" : placeholder ?? `Conversar em #${channel.name}`}
               aria-label={placeholder ?? `Conversar em #${channel.name}`}
               onChange={(event) => {
                 setValue(event.target.value);
@@ -382,7 +371,7 @@ export function Composer({
                   backdropRef.current.scrollTop = event.currentTarget.scrollTop;
               }}
               className={cn(
-                "relative block max-h-[40vh] w-full resize-none bg-transparent px-2 py-2",
+                "composer-input relative block w-full resize-none bg-transparent px-2 py-2",
                 "text-body break-words text-text-primary outline-none",
                 "placeholder:text-text-tertiary",
               )}

@@ -1,3 +1,4 @@
+import { Mic, PhoneOff, RefreshCw } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -25,22 +26,28 @@ export function VoiceCallBanners({
   const retryJoin = useVoiceStore((state) => state.retryJoin);
   const openAccountSettings = useUiStore((state) => state.openAccountSettings);
 
+  const encerrada = useVoiceStore((state) => state.terminadaPeloHost);
+  if (stage === "failed") {
+    return (
+      <div className="m-auto flex max-w-md flex-col items-center gap-4 px-4 py-6 text-center">
+        <span className="grid size-16 place-items-center rounded-2xl border border-feedback-danger/20 bg-feedback-danger/10 text-feedback-danger">
+          <PhoneOff size={28} aria-hidden="true" />
+        </span>
+        <div role="alert" className="wrap-anywhere">
+          <h3 className="text-heading-2">{encerrada ? "Chamada encerrada" : "Falha na conexão"}</h3>
+          <p className="mt-2 text-body text-text-secondary">
+            {motivoDaFalha ?? "Não foi possível conectar à chamada de voz."}
+          </p>
+        </div>
+        <Button leadingIcon={<RefreshCw size={16} aria-hidden="true" />} onClick={retryJoin}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <>
-      {stage === "failed" && (
-        <StatusBanner tone="failed" inset>
-          {motivoDaFalha ?? "Não foi possível conectar à chamada de voz"}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-1 h-6 px-1.5"
-            onClick={retryJoin}
-          >
-            Tentar novamente
-          </Button>
-        </StatusBanner>
-      )}
-
       {/*
         §17.2 / `RT-10` — a câmera que o sistema negou tem motivo, e ele
         muda o que fazer: autorizar, escolher outra, ou fechar o outro aplicativo. Uma
@@ -54,16 +61,20 @@ export function VoiceCallBanners({
 
       {erroDeMicrofone !== null && (
         <StatusBanner tone="degraded" inset>
-          {erroDeMicrofone} Troque de microfone para voltar a falar.
-          {/* O aviso mandava "às configurações" sem caminho até elas. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-1 h-6 px-1.5"
-            onClick={() => openAccountSettings("devices")}
-          >
-            Escolher microfone
-          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-[1_1_12rem]">
+              <strong className="block text-body-emphasis">{erroDeMicrofone}</strong>
+              Troque de microfone para voltar a falar.
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Mic size={14} aria-hidden="true" />}
+              onClick={() => openAccountSettings("devices")}
+            >
+              Escolher microfone
+            </Button>
+          </div>
         </StatusBanner>
       )}
 
@@ -94,7 +105,8 @@ export function VoiceCallBanners({
       */}
       {stage === "reconnecting" && (
         <StatusBanner tone="reconnecting" inset>
-          A conexão com quem hospeda caiu. Reconectando à chamada…
+          <strong className="block text-body-emphasis">Reconectando à chamada…</strong>
+          A conexão com quem hospeda caiu. A chamada volta automaticamente quando a conexão for restabelecida.
         </StatusBanner>
       )}
     </>

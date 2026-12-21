@@ -148,3 +148,77 @@ button.send-message:disabled {
   background: var(--color-accent-muted-bg);
   color: var(--color-text-tertiary);
 }
+
+@layer components {
+  /* A mensagem cresce também quando a largura muda ao abrir um painel. */
+  .composer-input {
+    field-sizing: content;
+    min-height: 36px;
+    max-height: 40dvh;
+    overflow-wrap: anywhere;
+    caret-color: var(--color-accent-readable);
+  }
+
+  .composer-input:placeholder-shown {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+
+  .composer-box {
+    transition: border-color var(--duration-fast) ease-out,
+      box-shadow var(--duration-fast) ease-out;
+  }
+
+  .message-actions {
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  }
+
+  .message-actions button {
+    transition: color var(--duration-fast) ease-out, background-color var(--duration-fast) ease-out;
+  }
+
+  .search-palette kbd {
+    display: inline-grid;
+    place-items: center;
+    padding-inline: 5px;
+    min-width: 21px;
+    height: 21px;
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-surface-elevated);
+    font-family: inherit;
+    font-weight: 600;
+  }
+
+  .empty-conversation {
+    background: radial-gradient(ellipse closest-side, var(--color-accent-muted-bg), transparent);
+    background-position: center top;
+    background-repeat: no-repeat;
+    background-size: min(100%, 480px) 210px;
+  }
+
+  .about-cover {
+    background:
+      linear-gradient(95deg, var(--color-surface-sidebar) 12%, transparent 95%),
+      url("./assets/serra.svg") center 53% / cover;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .empty-conversation, .settings-panel {
+      animation: surface-in var(--duration-base) ease-out;
+    }
+
+    .composer-box .send-message:enabled svg {
+      animation: send-ready var(--duration-base) ease-out;
+    }
+  }
+}
+
+@keyframes surface-in {
+  from { opacity: 0; translate: 0 4px; }
+}
+
+@keyframes send-ready {
+  from { opacity: 0.5; translate: -3px 0; }
+}

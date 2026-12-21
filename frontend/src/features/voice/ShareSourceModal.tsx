@@ -47,8 +47,8 @@ const TIPOS: Array<{ id: Tipo; label: string; icon: typeof Monitor }> = [
 /** §17.5 — `high` 2500 kbps · `balanced` 1200 · `low` 600. */
 const QUALIDADES: Array<{ id: ShareQuality; label: string; hint: string }> = [
   { id: "high", label: "Alta", hint: "2500 kbps — texto pequeno legível" },
-  { id: "balanced", label: "Equilibrada", hint: "1200 kbps — o padrão" },
-  { id: "low", label: "Baixa", hint: "600 kbps — conexões apertadas" },
+  { id: "balanced", label: "Equilibrada", hint: "1200 kbps — uso geral" },
+  { id: "low", label: "Baixa", hint: "600 kbps — economiza dados" },
 ];
 
 /**
@@ -84,6 +84,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
   const [fontes, setFontes] = useState<CaptureSource[] | null>(null);
   const [escolhida, setEscolhida] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
+  const ultimaConsulta = useRef(0);
   const [suporte, setSuporte] = useState<SuporteDeCaptura | null>(null);
 
   /**
@@ -108,7 +109,8 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
    * Enquanto `suporte` não chegou, ninguém lista: perguntar antes de saber de quem é a
    * escolha é exatamente como a caixa do sistema aparecia cedo demais.
    */
-  const temPonte = typeof window.electron?.listCaptureSources === "function";
+  const temPonte = typeof window.electron?.captureSupport === "function"
+    && typeof window.electron.listCaptureSources === "function";
   const escolhoAqui = temPonte && suporte !== null && !suporte.systemPicker;
   const tiposAqui = escolhoAqui || suporte?.systemPicker === true;
   const janelaForaDoSistema = suporte?.systemPicker === true && !tipoOferecido(suporte, "window");
@@ -125,20 +127,24 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
     async (tipo: Tipo) => {
       const listarFontes = window.electron?.listCaptureSources;
       if (listarFontes === undefined) return;
+      // Uma consulta de telas pode terminar depois da troca para janelas.
+      const consulta = ++ultimaConsulta.current;
       setCarregando(true);
       setFontes(null);
       setEscolhida(null);
       try {
         const r = await listarFontes({ kind: tipo });
+        if (consulta !== ultimaConsulta.current) return;
         setFontes(r);
         // Uma tela inteira numa máquina de um monitor só não é escolha: pré-selecionar
         // poupa um clique que não decide nada. Janela é sempre escolha da pessoa.
         setEscolhida(tipo === "screen" && r.length === 1 ? (r[0]?.id ?? null) : null);
       } catch {
+        if (consulta !== ultimaConsulta.current) return;
         setFontes([]);
         setEscolhida(null);
       } finally {
-        setCarregando(false);
+        if (consulta === ultimaConsulta.current) setCarregando(false);
       }
     },
     [],
@@ -146,17 +152,20 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
 
   useEffect(() => {
     if (!escolhoAqui) return;
-    setFontes(null);
-    setEscolhida(null);
     void listar(kind);
+    return () => { ultimaConsulta.current += 1; };
   }, [kind, listar, escolhoAqui]);
 
   useEffect(() => {
-    void window.electron
-      ?.captureSupport?.()
+    const navegador = { screen: false, window: false, platform: "?", systemPicker: false };
+    // Sem a consulta de suporte, listar pode abrir a caixa de permissão antes da hora.
+    if (typeof window.electron?.captureSupport !== "function") {
+      setSuporte(navegador);
+      return;
+    }
+    void window.electron.captureSupport()
       .then(setSuporte)
-      // Ponte de um shell anterior, sem esta pergunta: o caminho honesto é o do navegador —
-      // sem lista nossa e sem promessa de áudio.
+      // Se a consulta falhar, delega a escolha ao sistema sem prometer áudio.
       .catch(() => setSuporte({ screen: false, window: false, platform: "?", systemPicker: true }));
   }, []);
 
@@ -177,7 +186,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
   // Onde a escolha é do sistema, não há o que esperar aqui: o botão só entrega a vez — desde
   // que a caixa dele tenha o tipo marcado para oferecer.
   const semTipo = !tipoOferecido(suporte, kind);
-  const podeCompartilhar = !semTipo && (!escolhoAqui || escolhida !== null);
+  const podeCompartilhar = suporte !== null && !semTipo && (!escolhoAqui || escolhida !== null);
 
   /**
    * `id` explícito existe para o duplo clique: o primeiro clique só agenda a mudança de
@@ -186,7 +195,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
    */
   function confirmar(id?: string): void {
     const fonte = id ?? escolhida;
-    if (escolhoAqui && fonte === null) return;
+    if (!suporte || semTipo || (escolhoAqui && (fonte === null || !fontes?.some((f) => f.id === fonte)))) return;
 
     onSelect({ kind, quality, sourceId: fonte, audio: audioEfetivo });
   }
@@ -197,9 +206,9 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
       onClose={onClose}
       title="Compartilhar tela"
       size="xl"
-      bodyClassName="flex min-h-0 flex-1 flex-col"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-y-auto"
     >
-      <div className="flex items-center justify-between gap-4 px-6 pt-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-6 pt-4 [@media(max-height:550px)]:pt-2">
         {/*
           As abas escolhem o TIPO. Existem onde a fonte é escolhida aqui e, desde a emenda de
           2026-12-07 (B32), também onde quem escolhe a fonte é o sistema: o main pede ao
@@ -209,6 +218,16 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
         <div
           role="tablist"
           aria-label="O que transmitir"
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const abas = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled");
+            const indice = event.key === "Home" ? 0
+              : event.key === "End" ? abas.length - 1
+              : Array.from(abas).findIndex((aba) => aba !== event.target);
+            abas[indice]?.focus();
+            abas[indice]?.click();
+          }}
           className={cn(
             "flex items-center gap-1 rounded-md bg-surface-primary p-1",
             !tiposAqui && "hidden",
@@ -223,6 +242,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
                 type="button"
                 role="tab"
                 aria-selected={ativo}
+                tabIndex={ativo ? 0 : -1}
                 aria-disabled={!oferecido}
                 disabled={!oferecido}
                 onClick={() => setKind(t.id)}
@@ -230,7 +250,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
                   "flex h-8 items-center gap-2 rounded-sm px-3 text-body-emphasis",
                   "transition-colors duration-(--duration-fast) ease-out",
                   ativo
-                    ? "bg-surface-elevated text-text-primary"
+                    ? "bg-accent-muted-bg text-accent-readable"
                     : "text-text-secondary hover:text-text-primary",
                   !oferecido && "cursor-not-allowed opacity-50 hover:text-text-secondary",
                 )}
@@ -262,7 +282,12 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+      <div
+        role="tabpanel"
+        aria-label={kind === "window" ? "Janelas" : "Telas"}
+        tabIndex={0}
+        className="min-h-28 flex-1 overflow-y-auto px-6 py-4 focus-visible:-outline-offset-2 [@media(max-height:550px)]:py-2"
+      >
         {escolhoAqui ? (
           <GradeDeFontes
             fontes={fontes}
@@ -273,22 +298,30 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
             onConfirmar={confirmar}
           />
         ) : (
-          <p className="text-body text-text-secondary">
-            {suporte === null
-              ? "Preparando…"
-              : suporte.systemPicker
-                ? (kind === "window"
-                    ? "Este sistema pergunta qual janela transmitir na própria caixa dele. Ela abre depois de você confirmar aqui."
-                    : "Este sistema pergunta qual tela transmitir na própria caixa dele. Ela abre depois de você confirmar aqui.") +
-                  (janelaForaDoSistema ? " Ele não oferece janelas para transmitir, só a tela inteira." : "")
-                : kind === "window"
-                  ? "O navegador vai perguntar qual janela transmitir."
-                  : "O navegador vai perguntar qual tela transmitir."}
-          </p>
+          <div className="flex h-full min-h-fit flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong bg-surface-sidebar p-4 text-center [@media(max-height:550px)]:gap-1 [@media(max-height:550px)]:p-2">
+            <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-accent-muted-bg text-accent-readable [@media(max-height:550px)]:hidden">
+              {kind === "window" ? <AppWindow aria-hidden="true" /> : <Monitor aria-hidden="true" />}
+            </span>
+            <p role="status" className="text-heading-3 text-text-primary">
+              {suporte === null
+                ? "Preparando…"
+                : semTipo
+                  ? "Captura indisponível"
+                  : kind === "window" ? "Escolha uma janela na próxima etapa" : "Escolha uma tela na próxima etapa"}
+            </p>
+            {suporte !== null && !semTipo && (
+              <p className="max-w-sm text-body text-text-secondary [@media(max-height:550px)]:max-w-none [@media(max-height:550px)]:text-meta">
+                {suporte.systemPicker
+                  ? "Ao clicar em Compartilhar, você poderá escolher o que transmitir na janela do sistema."
+                  : "O navegador vai pedir que você escolha o que transmitir."}
+                {janelaForaDoSistema && " Este sistema só permite transmitir a tela inteira."}
+              </p>
+            )}
+          </div>
         )}
       </div>
 
-      <div className="flex flex-col gap-4 border-t border-border-subtle px-6 py-4">
+      <div className="flex shrink-0 flex-col gap-4 border-t border-border-subtle px-6 py-4 [@media(max-height:550px)]:gap-2 [@media(max-height:550px)]:py-2">
         {/*
           Qualidade e áudio são o mesmo tipo de decisão — como a transmissão sai desta
           máquina —, então moram no mesmo bloco. Separá-los em caixas diferentes fazia a
@@ -297,7 +330,12 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
         <div className="divide-y divide-border-subtle rounded-md border border-border-subtle bg-surface-primary">
           <fieldset className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
             <legend className="sr-only">Qualidade</legend>
-            <span className="text-body text-text-primary">Qualidade</span>
+            <div>
+              <span className="text-body-emphasis text-text-primary">Qualidade</span>
+              <p role="status" className="text-meta text-text-secondary">
+                {QUALIDADES.find((q) => q.id === quality)?.hint}
+              </p>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {QUALIDADES.map((q) => (
                 <button
@@ -307,10 +345,10 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
                   onClick={() => setQuality(q.id)}
                   title={q.hint}
                   className={cn(
-                    "rounded-full border px-3 py-1 text-meta",
+                    "rounded-full border px-3 py-1.5 text-meta",
                     "transition-colors duration-(--duration-fast) ease-out",
                     quality === q.id
-                      ? "border-border-strong bg-surface-elevated text-text-primary"
+                      ? "border-accent-readable bg-accent-muted-bg text-accent-readable"
                       : "border-border-default text-text-secondary hover:border-border-strong",
                   )}
                 >
@@ -352,13 +390,13 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {/*
             O rodapé responde à pergunta do momento: enquanto falta escolher, ele diz o que
             falta; escolhido, volta a dizer quem vai ver. Um botão desabilitado sem motivo
             visível é a forma mais comum de tela travada sem explicação.
           */}
-          <p className="text-meta text-text-tertiary">
+          <p className="min-w-0 flex-[1_1_10rem] text-meta text-text-tertiary">
             {semTipo
               ? "Este sistema não oferece nada para transmitir."
               : podeCompartilhar
@@ -367,7 +405,7 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
                 ? "Escolha a janela que você quer transmitir."
                 : "Escolha a tela que você quer transmitir."}
           </p>
-          <div className="flex gap-2">
+          <div className="ml-auto flex gap-2">
             <Button variant="secondary" onClick={onClose}>
               Cancelar
             </Button>

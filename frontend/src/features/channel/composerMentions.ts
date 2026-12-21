@@ -1,3 +1,4 @@
+import { useCampoRascunho } from "../../store/rascunhos";
 import { useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import { escapeRegExp } from "../../lib/text";
@@ -7,11 +8,6 @@ import {
   useMentionCandidates,
 } from "./mentions";
 import type { MentionCandidate } from "./mentions";
-
-interface ActiveMention {
-  token: string;
-  id: string;
-}
 
 /**
  * Um token só é menção onde ele é a PALAVRA inteira: `@Dan` dentro de `@Danilo`
@@ -66,6 +62,7 @@ export function findMentionQuery(
 }
 
 export interface ComposerMentionsParams {
+  destino: string;
   communityId: string;
   /** §9 2.1 (emenda de 2026-12-11) — `@everyone` segue o `mention_everyone` deste canal. */
   channelId?: string;
@@ -85,6 +82,7 @@ export interface ComposerMentionsParams {
  * composer só precisa saber o que desenhar e se a tecla já foi consumida.
  */
 export function useComposerMentions({
+  destino,
   communityId,
   channelId,
   value,
@@ -94,7 +92,7 @@ export function useComposerMentions({
 }: ComposerMentionsParams) {
   const candidates = useMentionCandidates(communityId, channelId);
 
-  const [mentions, setMentions] = useState<ActiveMention[]>([]);
+  const [mentions, setMentions] = useCampoRascunho(destino, "mencoes");
   const [query, setQuery] = useState<{ start: number; text: string } | null>(
     null,
   );

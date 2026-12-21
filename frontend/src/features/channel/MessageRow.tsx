@@ -6,6 +6,7 @@ import {
   MessagesSquare,
   Pin,
 } from "lucide-react";
+import { destinoCanal, useTemRascunho } from "../../store/rascunhos";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { AttachmentCard } from "./AttachmentCard";
@@ -199,7 +200,7 @@ export interface MessageRowProps {
   readOnly: boolean;
   onReply: (message: Message) => void;
   /** Respostas da thread ancorada nesta mensagem, se houver (§9, 2.2). */
-  threadReplies?: number;
+  threadReplies?: number | undefined;
   /**
    * Não-lidas da thread (§9, 2.2, emenda de §15.6) — o que `query.thread.unread`
    * responde para a raiz. Presente só quando acima de zero; abre o painel limpa.
@@ -230,7 +231,7 @@ export function MessageRow({
   repliedTo,
   readOnly,
   onReply,
-  threadReplies = 0,
+  threadReplies,
   threadUnread,
   naThread = false,
 }: MessageRowProps) {
@@ -238,6 +239,11 @@ export function MessageRow({
   const localMemberId = useLocalMemberId(communityId);
   const anexoRemoto = useAnexoRemoto(message.id);
   const timestamp = new Date(message.timestamp);
+  const rascunhoNaThread = useTemRascunho(
+    message.threadId && threadReplies !== undefined
+      ? destinoCanal({ communityId, id: message.channelId }, message.threadId)
+      : "",
+  );
   const openThreadPanel = useUiStore((state) => state.openThreadPanel);
   // §9, 2.1 — destaque breve ao chegar por busca ou link.
   const highlighted = useUiStore(
@@ -251,12 +257,22 @@ export function MessageRow({
   );
   const artigo = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState(false);
+  const origemEdicao = useRef<HTMLElement | null>(null);
+
+  function terminarEdicao() {
+    setEditing(false);
+    const origem = origemEdicao.current;
+    origemEdicao.current = null;
+    if (origem?.isConnected) origem.focus();
+    else artigo.current?.focus({ preventScroll: true });
+  }
   // ↑ no composer vazio pede a edição desta linha (§9 2.1, emenda de 2026-12-10).
   const edicaoPedida = useUiStore((state) => state.edicaoPedida === message.id);
   useEffect(() => {
     if (!edicaoPedida) return;
     useUiStore.getState().pedirEdicao(null);
     if (message.deleted === true || message.hiddenByBan === true) return;
+    if (document.activeElement instanceof HTMLTextAreaElement) origemEdicao.current = document.activeElement;
     setEditing(true);
     artigo.current?.scrollIntoView?.({ block: "nearest" });
   }, [edicaoPedida, message.deleted, message.hiddenByBan]);
@@ -308,7 +324,8 @@ export function MessageRow({
 
   return (
     <article
-      id={`msg-${message.id}`}
+      id={`${naThread ? "thread" : "msg"}-${message.id}`}
+      tabIndex={-1}
       ref={artigo}
       {...gesto}
       className={cn(
@@ -397,7 +414,7 @@ export function MessageRow({
             </button>
             {author.nomeRepetido !== null && <MarcaDeNomeRepetido handle={author.nomeRepetido} />}
             <span
-              className="shrink-0 text-meta text-text-tertiary"
+              className="shrink-0 text-meta tabular-nums text-text-tertiary"
               title={formatFullTimestamp(timestamp)}
             >
               {formatMessageTimestamp(timestamp)}
@@ -414,10 +431,10 @@ export function MessageRow({
         ) : editing ? (
           <MessageEditor
             message={message}
-            onCancel={() => setEditing(false)}
+            onCancel={terminarEdicao}
             onSave={(content) => {
               editMessage(message, content);
-              setEditing(false);
+              terminarEdicao();
             }}
           />
         ) : (
@@ -454,10 +471,10 @@ export function MessageRow({
         )}
 
         {/* Indicador de thread sob a raiz, no canal principal (§9, 2.2). */}
-        {!naThread && threadReplies > 0 && (
+        {!naThread && threadReplies !== undefined && (threadReplies > 0 || rascunhoNaThread) && (
           <button
             type="button"
-            onClick={() => openThreadPanel(message.id)}
+            onClick={() => openThreadPanel(message.id, message.channelId, communityId)}
             className={cn(
               "mt-1 flex items-center gap-1.5 rounded-md px-1.5 py-0.5",
               "text-meta font-medium text-accent-readable",
@@ -466,14 +483,15 @@ export function MessageRow({
             )}
           >
             <MessagesSquare size={14} strokeWidth={2} aria-hidden="true" />
-            {threadReplies} {threadReplies === 1 ? "resposta" : "respostas"}
+            {threadReplies > 0 && `${threadReplies} ${threadReplies === 1 ? "resposta" : "respostas"}`}
+            {rascunhoNaThread && <span>Continuar resposta</span>}
             {threadUnread !== undefined && (
               <span
                 className={cn(
                   "ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1",
                   // `text-caption` em vez de `text-[10px] font-medium`: é o mesmo
                   // degrau que o `Badge` usa, e 500 já vem com o token.
-                  "bg-feedback-danger text-caption tabular-nums text-text-on-accent",
+                  "bg-feedback-danger text-caption tabular-nums text-surface-app",
                 )}
               >
                 {threadUnread}

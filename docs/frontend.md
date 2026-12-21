@@ -269,7 +269,9 @@ Tudo mais — comunidade/canal selecionado, painéis abertos (membros/busca/thre
 **Navegação dentro do shell (Camada 1-2):**
 
 - Clique num ícone do rail → troca comunidade ativa (Zustand), mantém o painel/canal do tipo mais recente aberto nela (ou o primeiro canal de texto da primeira categoria, se for a primeira visita).
-- Clique num canal na sidebar → troca canal ativo dentro da comunidade.
+- Clique num canal na sidebar → troca o canal ativo dentro da comunidade e fecha a thread do canal anterior.
+- [Rascunhos da sessão](../frontend/src/store/rascunhos.ts) são isolados por conta, comunidade, canal e thread ou por conversa direta. O texto, as referências da resposta, as menções confirmadas e os dados do anexo já preparado ficam em memória. A troca de conta ou o fechamento do aplicativo encerra essa sessão. Os bytes preparados por `blob.stage` seguem o ciclo de vida do núcleo.
+- A busca de mensagem foca o resultado. A de canal abre o campo de escrita quando disponível. A de pessoa abre o painel de membros filtrado pelo nome.
 - Entrar em canal de voz **não troca a área de conteúdo principal** se Ana estava vendo um canal de texto — abre o painel da chamada (§9, 2.3.1) e, opcionalmente, o usuário pode clicar no nome do canal ali para expandir a grade de participantes/tela compartilhada como overlay. Sair do canal de voz fecha o painel.
 - `Cmd/Ctrl+K` de qualquer lugar dentro do shell → abre painel de busca (1.2) como overlay.
 - Clique em avatar/nome → popover de perfil (1.4), não navega para outra tela.
@@ -277,7 +279,7 @@ Tudo mais — comunidade/canal selecionado, painéis abertos (membros/busca/thre
 
 ## 5. Design system
 
-O [mapa da interface](../screenshots/README.md) reúne os caminhos de navegação e 14 comparações visuais. Para ver as telas lado a lado, abra [a galeria](../screenshots/index.html) localmente.
+O [mapa da interface](../screenshots/README.md) reúne os caminhos de navegação e 54 comparações visuais. Para ver as telas lado a lado, abra [a galeria](../screenshots/index.html) localmente.
 
 Dark-only (v1). Tokens nomeados por **papel semântico**, nunca a escala crua do Tailwind (`neutral-800` etc.) direto nos componentes — assim trocar um valor não exige tocar em componente nenhum.
 
@@ -576,7 +578,7 @@ A barra lateral mantém conversas, o botão + e os controles da conta. O painel 
 ### 1.2 Painel de busca
 
 **Objetivo:** encontrar mensagens/canais/membros, com dois escopos (inline no canal atual e global com filtros) no mesmo componente.
-O botão Buscar da barra lateral e Ctrl+K abrem a busca da comunidade. A lupa do cabeçalho limita a busca inicial ao canal. O painel centralizado de 600px usa `surface-primary` com campo sobre `surface-elevated`.
+O botão Buscar da barra lateral e Ctrl+K abrem a busca da comunidade. A lupa do cabeçalho limita a busca inicial ao canal. Com o campo vazio e sem filtros, as setas percorrem os canais recentes e Enter abre o canal selecionado. O painel centralizado de 600px usa `surface-primary` com campo sobre `surface-elevated`.
 **Estrutura:** campo com placeholder "Buscar em Vale do Código" (ou "Buscar em #geral" se aberto pelo ícone de busca do canal — escopo inicial = canal atual, expansível pra comunidade inteira); linha de filtros (chips: Autor, Canal, Data, Tipo — anexo/link/fixado; o operador explícito de canal tem precedência sobre o canal ativo, evitando restrição cruzada); resultados agrupados por tipo (Mensagens, Canais, Membros) conforme digita.
 **Conteúdo mockado:** buscar "revisar" retorna a mensagem de Bianca Souza em `#geral` (dataset §2), trecho destacado, contexto (autor, canal, "hoje 09:41").
 **Ações:** digitar, aplicar/remover filtro, clicar resultado (navega e destaca a mensagem), limpar, fechar (`Esc`).

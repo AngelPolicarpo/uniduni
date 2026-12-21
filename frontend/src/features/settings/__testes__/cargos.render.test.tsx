@@ -213,6 +213,21 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     expect(screen.getByRole("button", { name: "Deletar cargo" })).toBeTruthy();
   });
 
+  it("buscar permissões preserva as marcas salvas e as alterações do rascunho", () => {
+    semear(ADMIN);
+    editor(CARGOS.veterano);
+    const busca = screen.getByRole("searchbox", { name: "Buscar permissão" });
+    fireEvent.change(busca, { target: { value: "EXPULSAR" } });
+    expect(screen.queryByRole("checkbox", { name: "Aplicar timeout" })).toBeNull();
+    fireEvent.click(caixa("Expulsar"));
+    fireEvent.change(busca, { target: { value: "xyz" } });
+    expect(screen.getByText("Nenhuma permissão encontrada.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Limpar busca" }));
+    expect(caixa("Expulsar").checked).toBe(true);
+    expect(caixa("Aplicar timeout").checked).toBe(true);
+    expect(caixa("Gerenciar comunidade").disabled).toBe(true);
+  });
+
   it("Salvar só habilita com o rascunho sujo", () => {
     semear(ADMIN);
     editor(CARGOS.veterano);

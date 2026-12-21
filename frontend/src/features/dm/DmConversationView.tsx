@@ -1,3 +1,4 @@
+import { useManterFimVisivel } from "../../lib/useManterFimVisivel";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -18,6 +19,7 @@ import { Spinner } from "../../components/ui/Spinner";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { cn } from "../../lib/cn";
 import { MESSAGE_GROUP_WINDOW_MS, formatFileSize } from "../../lib/format";
+import { destinoDm, useCampoRascunho } from "../../store/rascunhos";
 import { DmComposer } from "./DmComposer";
 import { DmDialogosDaConversa } from "./DmDialogosDaConversa";
 import { DmPessoaCard } from "./DmPessoaCard";
@@ -61,7 +63,7 @@ import { useDmStore } from "../../store/dmStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
-import type { DmConversationItem, DmMessageDto } from "../../ipc/dto";
+import type { DmConversationItem } from "../../ipc/dto";
 
 /**
  * A conversa aberta — cabeçalho, faixa de estado, mensagens e composer.
@@ -80,7 +82,7 @@ function DivisorDeNaoLidas() {
   return (
     <div className="mt-4 flex items-center px-4" role="separator">
       <span className="h-px flex-1 bg-feedback-danger" aria-hidden="true" />
-      <span className="ml-2 rounded-sm bg-feedback-danger px-1.5 py-px text-caption text-text-on-accent">
+      <span className="ml-2 rounded-sm bg-feedback-danger px-1.5 py-px text-caption text-surface-app">
         Novas mensagens
       </span>
     </div>
@@ -129,13 +131,14 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const nome = nomeDoContato(conversa.peer, nomeLocal, emComum);
   const nomeDe = (autor: { key: string; displayName: string }) =>
     nomeDoAutor(autor, conversa.peer.key, nomeLocal, emComum);
-  const [respondendoA, setRespondendoA] = useState<DmMessageDto | null>(null);
+  const [respostaId, setRespostaId] = useCampoRascunho(destinoDm(conversa.conversationId), "respostaDm");
   // B63(b) — o mudo desta conversa, preferência local deste aparelho.
   const conversaMuda = useSettingsStore((s) => s.dmMutedByConversation[conversa.conversationId] === true);
   const alternarMudoConversa = useSettingsStore((s) => s.setDmMuted);
 
   const rolagem = useRef<HTMLDivElement>(null);
   const mensagens = carregada?.mensagens ?? [];
+  const respondendoA = mensagens.find((m) => m.id === respostaId) ?? null;
 
   /**
    * A conversa nasce no fim, como qualquer canal de texto (§9, 2.1) — **e só volta para lá
@@ -154,6 +157,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
    */
   const PERTO_DO_FIM = 80;
   const noFim = useRef(true);
+  useManterFimVisivel(rolagem, noFim);
   function aoRolar(event: React.UIEvent<HTMLDivElement>) {
     const node = event.currentTarget;
     noFim.current = node.scrollHeight - node.scrollTop - node.clientHeight <= PERTO_DO_FIM;
@@ -227,9 +231,9 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           }}
           aria-haspopup="dialog"
           aria-expanded={cartao !== null}
-          aria-label={`Sobre ${nome}`}
           className="-mx-1 flex min-w-0 flex-1 rounded-md px-1 py-0.5 text-left transition-colors duration-(--duration-fast) hover:bg-surface-elevated"
         >
+          <span className="sr-only">Sobre</span>{" "}
           <DmPeerLabel
             peer={conversa.peer}
             conversationId={conversa.conversationId}
@@ -516,7 +520,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
                 agora={agora}
                 propria={propria}
                 nomeDe={nomeDe}
-                onResponder={(alvo) => setRespondendoA(alvo)}
+                onResponder={(alvo) => setRespostaId(alvo.id)}
                 {...(propria ? {} : { onAbrirAutor: (ancora: DOMRect) => setCartao(ancora) })}
               />
             </Fragment>
@@ -566,7 +570,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           nomeDe={nomeDe}
           desabilitado={!composer.habilitado}
           respondendoA={respondendoA}
-          onCancelarResposta={() => setRespondendoA(null)}
+          onCancelarResposta={() => setRespostaId(null)}
           {...(composer.motivo !== undefined ? { motivo: composer.motivo } : {})}
         />
       ) : (

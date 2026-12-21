@@ -77,8 +77,11 @@ export function ThreadPanel({
 
   return (
     <SlidePanel title="Thread" onClose={onClose} width={320}>
-      <div className="min-h-0 flex-1 overflow-y-auto py-3">
-        <div className="border-b border-border-subtle pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+        <div className="border-b border-border-subtle bg-accent-muted-bg/40 py-3">
+          <h4 className="mb-2 flex items-center gap-2 px-4 text-meta font-semibold text-accent-readable">
+            <MessagesSquare size={15} aria-hidden="true" /> Mensagem original
+          </h4>
           <MessageRow
             message={root}
             communityId={channel.communityId}
@@ -89,6 +92,12 @@ export function ThreadPanel({
           />
         </div>
 
+        {respostas.length > 0 && (
+          <h4 className="flex items-center gap-2 px-4 pb-1 pt-4 text-meta font-semibold text-text-secondary">
+            Respostas
+            <span className="rounded-full bg-surface-elevated px-2 tabular-nums">{respostas.length}</span>
+          </h4>
+        )}
         {respostas.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
             <MessagesSquare
@@ -98,7 +107,7 @@ export function ThreadPanel({
               className="text-text-tertiary"
             />
             <p className="text-body text-text-secondary">
-              Seja o primeiro a responder
+              {readOnly || root.deleted ? "Nenhuma resposta ainda" : "Seja o primeiro a responder"}
             </p>
           </div>
         ) : (

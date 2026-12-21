@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { EyeOff, Monitor, TriangleAlert } from "lucide-react";
+import { EyeOff, LoaderCircle, Monitor, TriangleAlert } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { StatusBanner } from "../../components/ui/StatusBanner";
@@ -144,13 +144,14 @@ export function ScreenShareStage({
         )}
       >
         {share.phase === "starting" && (
-          <p className="text-body text-text-secondary">
+          <p role="status" className="flex items-center gap-2 p-4 text-body text-text-secondary">
+            <LoaderCircle className="shrink-0 text-accent-readable motion-safe:animate-spin" size={20} aria-hidden="true" />
             Preparando compartilhamento…
           </p>
         )}
 
         {share.phase === "failed" && (
-          <div className="flex flex-col items-center gap-3 p-6 text-center">
+          <div role="alert" className="flex max-h-full flex-col items-center gap-3 overflow-y-auto p-6 text-center">
             <TriangleAlert
               size={24}
               strokeWidth={2}

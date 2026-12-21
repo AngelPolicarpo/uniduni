@@ -1,9 +1,10 @@
-import { Hash } from "lucide-react";
+import { CornerDownLeft, Hash, SearchX } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { formatMessageTimestamp } from "../../lib/format";
-import { rotuloDoMembro, useFindMember, useRecentChannels } from "../../store/communityStore";
+import { rotuloDoMembro, useFindMember } from "../../store/communityStore";
 import { MarcaDeNomeRepetido, NomeDeMembro } from "../members/NomeDeMembro";
 import {
   LISTAS_IDS,
@@ -55,7 +56,7 @@ export interface SearchResultsProps {
   onActivate: (item: Selectable) => void;
   expandMessages: boolean;
   onExpandMessages: () => void;
-  onOpenChannel: (channelId: string) => void;
+  recentChannels: BuscaResults["channels"];
 }
 
 /**
@@ -78,10 +79,9 @@ export function SearchResults({
   onActivate,
   expandMessages,
   onExpandMessages,
-  onOpenChannel,
+  recentChannels,
 }: SearchResultsProps) {
   const findMember = useFindMember();
-  const recentChannels = useRecentChannels(community.id);
   const vazio =
     visibleMessages.length + results.channels.length + results.members.length ===
     0;
@@ -97,23 +97,30 @@ export function SearchResults({
             Abra um canal para ele aparecer aqui.
           </p>
         ) : (
-          <ul>
-            {recentChannels.map((channel) => (
-              <li key={channel.id}>
+          <ul id={LISTAS_IDS[1]} role="listbox" aria-label="Canais recentes" className="mt-1 space-y-0.5">
+            {recentChannels.map((channel, index) => (
+              <li key={channel.id} role="presentation">
                 <button
                   type="button"
-                  onClick={() => onOpenChannel(channel.id)}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent-muted-bg"
+                  role="option"
+                  id={opcaoId(index)}
+                  tabIndex={-1}
+                  aria-selected={selected === index}
+                  onMouseEnter={() => onHover(index)}
+                  onClick={() => onActivate({ type: "channel", channel })}
+                  className={cn(
+                    "flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-left text-body",
+                    selected === index ? "bg-accent-muted-bg text-text-primary" : "text-text-secondary",
+                  )}
                 >
-                  <Hash
-                    size={16}
-                    strokeWidth={2}
-                    aria-hidden="true"
-                    className="text-text-tertiary"
-                  />
-                  <span className="text-body text-text-primary">
-                    {channel.name}
+                  <span className={cn(
+                    "grid size-7 shrink-0 place-items-center rounded-sm",
+                    selected === index ? "bg-accent-muted-bg text-accent-readable" : "bg-surface-elevated text-text-tertiary",
+                  )}>
+                    <Hash size={16} aria-hidden="true" />
                   </span>
+                  <span className="min-w-0 flex-1 truncate">{channel.name}</span>
+                  {selected === index && <CornerDownLeft size={16} className="text-accent-readable" aria-hidden="true" />}
                 </button>
               </li>
             ))}
@@ -136,16 +143,9 @@ export function SearchResults({
 
   if (vazio)
     return (
-      <div className="px-4 py-8 text-center">
-        <p className="text-body text-text-secondary">
-          Nada encontrado para "{debounced.trim()}"
-        </p>
-        {hasFilters(filters) && (
-          <p className="mt-1 text-meta text-text-tertiary">
-            Tente remover um filtro.
-          </p>
-        )}
-      </div>
+      <EmptyState icon={SearchX} title="Nenhum resultado">
+        {hasFilters(filters) ? "Remova um filtro ou tente outro termo." : "Confira a grafia ou tente outro termo."}
+      </EmptyState>
     );
 
   return (

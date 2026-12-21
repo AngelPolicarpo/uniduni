@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { BellOff, Hash, MoreHorizontal, Volume2 } from "lucide-react";
+import { destinoCanal, useTemRascunho } from "../../store/rascunhos";
+import { BellOff, Hash, MoreHorizontal, PencilLine, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { mencoesPendentes } from "../../lib/format";
 import { Avatar } from "../ui/Avatar";
@@ -107,6 +108,7 @@ export function ChannelListItem({
     anchor: DOMRect;
     ponto: PontoDeMenu;
   } | null>(null);
+  const temRascunho = useTemRascunho(destinoCanal(channel));
   const isVoice = channel.type === "voice";
   // A ocupação vem do núcleo; a chamada em curso sobrepõe, senão a lista não
   // mostraria a identidade local depois que ela entra.
@@ -172,6 +174,12 @@ export function ChannelListItem({
           menu.open && "opacity-0",
         )}
       >
+        {!active && temRascunho && (
+          <span className="inline-flex items-center gap-1 text-caption font-semibold text-accent-readable">
+            <PencilLine size={13} aria-hidden="true" />
+            Rascunho
+          </span>
+        )}
         {channel.muted && (
           <BellOff
             size={16}

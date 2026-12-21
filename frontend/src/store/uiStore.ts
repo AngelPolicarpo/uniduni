@@ -61,8 +61,8 @@ export type MobilePane = "channels" | "content";
  * topo (command palette), não como painel lateral.
  */
 export type RightPanel =
-  | { kind: "members" }
-  | { kind: "thread"; rootMessageId: string }
+  | { kind: "members"; filtro?: string }
+  | { kind: "thread"; rootMessageId: string; channelId: string; communityId: string }
   /** §9, 2.1.2 — fixados/arquivos/links do canal, no mesmo slot. */
   | { kind: "channel-info" }
   | null;
@@ -112,6 +112,8 @@ interface UiState {
   overlay: OverlayKind;
   joinSource: JoinSource;
   mobilePane: MobilePane;
+  canalParaEscrever: string | null;
+  abrirParaEscrever: (channelId: string) => void;
   rightPanel: RightPanel;
   searchScope: SearchScope | null;
   highlightedMessageId: string | null;
@@ -136,7 +138,7 @@ interface UiState {
   setMobilePane: (pane: MobilePane) => void;
   toggleMembersPanel: () => void;
   toggleChannelInfoPanel: () => void;
-  openThreadPanel: (rootMessageId: string) => void;
+  openThreadPanel: (rootMessageId: string, channelId: string, communityId: string) => void;
   closeRightPanel: () => void;
   openSearch: (scope: SearchScope) => void;
   setSearchScope: (scope: SearchScope) => void;
@@ -153,6 +155,9 @@ export const useUiStore = create<UiState>()((set) => ({
   overlay: null,
   joinSource: "manual",
   mobilePane: "channels",
+  canalParaEscrever: null,
+  abrirParaEscrever: (channelId) =>
+    set({ mobilePane: "content", rightPanel: null, highlightedMessageId: null, canalParaEscrever: channelId }),
   rightPanel: null,
   searchScope: null,
   highlightedMessageId: null,
@@ -200,8 +205,8 @@ export const useUiStore = create<UiState>()((set) => ({
         state.rightPanel?.kind === "channel-info" ? null : { kind: "channel-info" },
     })),
 
-  openThreadPanel: (rootMessageId) =>
-    set({ rightPanel: { kind: "thread", rootMessageId } }),
+  openThreadPanel: (rootMessageId, channelId, communityId) =>
+    set({ rightPanel: { kind: "thread", rootMessageId, channelId, communityId } }),
 
   closeRightPanel: () => set({ rightPanel: null }),
 

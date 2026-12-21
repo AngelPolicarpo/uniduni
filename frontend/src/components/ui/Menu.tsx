@@ -141,7 +141,8 @@ export function Menu({
     function handleResize() {
       fechar();
     }
-    function handleScroll() {
+    function handleScroll(event: Event) {
+      if (event.target === ref.current) return;
       setRolagem((n) => n + 1);
     }
 
@@ -231,6 +232,7 @@ export function Menu({
     }
     event.preventDefault();
     proximo?.focus({ preventScroll: true });
+    proximo?.scrollIntoView?.({ block: "nearest" });
   }
 
   if (!open || items.length === 0) return null;
@@ -251,8 +253,8 @@ export function Menu({
       className={cn(
         // Largura pelo conteúdo, entre 224 e 320px: "Copiar link da mensagem" quebrava em
         // duas linhas nos 224px fixos.
-        "fixed z-40 w-max max-w-80 min-w-56 overflow-hidden rounded-lg border border-border-default",
-        "bg-surface-elevated p-1 shadow-elevated",
+        "fixed z-40 w-max max-h-[calc(100dvh-16px)] max-w-[min(20rem,100vw-16px)] min-w-[min(14rem,100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-border-default",
+        "bg-surface-elevated p-1.5 shadow-elevated",
         "animate-modal-in",
         "left-(--menu-x) top-(--menu-y)",
         // Só aparece depois de medido, para não piscar no canto da tela.
@@ -277,11 +279,11 @@ export function Menu({
               item.onSelect();
             }}
             className={cn(
-              "flex w-full items-start gap-3 rounded-md px-3 py-2 text-left",
+              "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left wrap-anywhere",
               "transition-colors duration-(--duration-fast) ease-out",
               "focus-visible:outline-none",
               item.danger
-                ? "hover:bg-feedback-danger/15 focus-visible:bg-feedback-danger/15"
+                ? "hover:bg-feedback-danger/10 focus-visible:bg-feedback-danger/10"
                 : "hover:bg-accent-muted-bg focus-visible:bg-accent-muted-bg",
             )}
           >
@@ -311,7 +313,7 @@ export function Menu({
               )}
             </span>
             {item.marcado === true && (
-              <Check size={16} strokeWidth={2} className="mt-0.5 ml-auto shrink-0 text-accent-default" aria-hidden="true" />
+              <Check size={16} strokeWidth={2} className="mt-0.5 ml-auto shrink-0 text-accent-readable" aria-hidden="true" />
             )}
           </button>
         </div>

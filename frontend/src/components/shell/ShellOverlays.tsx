@@ -1,12 +1,19 @@
+import { lazy, Suspense } from "react";
+import { Spinner } from "../ui/Spinner";
 import { ChannelDialogs } from "../../features/channels/ChannelDialogs";
 import { CreateCommunityModal } from "../../features/communities/CreateCommunityModal";
 import { JoinCommunityOverlay } from "../../features/invites/JoinCommunityOverlay";
-import { AccountSettings } from "../../features/settings/AccountSettings";
-import { CommunitySettings } from "../../features/settings/CommunitySettings";
 import { RelayConsentModal } from "../../features/voice/RelayConsentModal";
 import { useUiStore } from "../../store/uiStore";
 import { DmPedidoDeConversa } from "../../features/dm/DmPedidoDeConversa";
 import type { Community } from "../../domain/types";
+
+const AccountSettings = lazy(async () => ({
+  default: (await import("../../features/settings/AccountSettings")).AccountSettings,
+}));
+const CommunitySettings = lazy(async () => ({
+  default: (await import("../../features/settings/CommunitySettings")).CommunitySettings,
+}));
 
 export interface ShellOverlaysProps {
   community: Community | undefined;
@@ -33,12 +40,16 @@ export function ShellOverlays({ community }: ShellOverlaysProps) {
     <>
       {overlay === "create-community" && <CreateCommunityModal />}
       {overlay === "join-community" && <JoinCommunityOverlay layout="modal" />}
-      {overlay === "account-settings" && (
-        <AccountSettings onClose={closeOverlay} />
-      )}
-      {overlay === "community-settings" && community && (
-        <CommunitySettings community={community} onClose={closeOverlay} />
-      )}
+      <Suspense fallback={
+        <div className="absolute inset-0 z-40 grid place-items-center bg-surface-overlay-scrim">
+          <Spinner label="Abrindo configurações" />
+        </div>
+      }>
+        {overlay === "account-settings" && <AccountSettings onClose={closeOverlay} />}
+        {overlay === "community-settings" && community && (
+          <CommunitySettings community={community} onClose={closeOverlay} />
+        )}
+      </Suspense>
 
       {/* §10, 3.4 — gestão de canais e categorias, disparada da lista. */}
       {community && <ChannelDialogs community={community} />}

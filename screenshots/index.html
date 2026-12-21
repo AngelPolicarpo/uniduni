@@ -22,6 +22,7 @@
     section { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; gap: 20px; }
     figure { margin: 0 auto; width: 100%; max-width: 1366px; }
     figure.compact { max-width: 800px; }
+    output { color: #bdc1d3; font-variant-numeric: tabular-nums; }
     figcaption { margin: 0 0 8px; font-weight: 600; }
     figcaption a { font-size: 13px; font-weight: 400; }
     img { display: block; width: 100%; border-radius: 10px; outline: 1px solid #39394d; }
@@ -42,6 +43,7 @@
     <select aria-label="Tela"></select>
     <div class="tools">
       <button id="prev" aria-label="Tela anterior">←</button>
+      <output aria-label="Posição na galeria"></output>
       <button id="next" aria-label="Próxima tela">→</button>
     </div>
   </nav>
@@ -50,7 +52,7 @@
     <figure><figcaption>Antes <a>Abrir PNG</a></figcaption><img alt=""></figure>
     <figure><figcaption>Depois <a>Abrir PNG</a></figcaption><img alt=""></figure>
   </section>
-  <footer>Dados fictícios no Chromium · A opção “Depois” amplia a versão atual. Os links abrem as capturas originais.</footer>
+  <footer>Dados fictícios no Chromium · Copie o endereço para voltar à comparação selecionada. Os links abrem os PNGs originais.</footer>
   <script>
     const telas = [
       ["01-identidade", "Criar identidade", "A prévia acompanha o nome. É possível escolher uma das oito cores ou sortear outra."],
@@ -60,26 +62,86 @@
       ["05-criar", "Criar comunidade", "A paleta mostra todas as cores disponíveis. O aviso de hospedagem ganhou destaque."],
       ["06-convite", "Entrar com convite", "A orientação explica o próximo passo antes da confirmação."],
       ["07-canal", "Canal e membros", "A barra lateral indica o host e oferece busca na comunidade. A lupa do cabeçalho continua buscando no canal."],
-      ["08-canal-compacto", "Canal em 800 × 600", "O tópico cede espaço ao nome do canal. A caixa de mensagem mantém os controles de formatação."],
+      ["08-canal-compacto", "Canal em 800 × 600", "O tópico cede espaço ao nome do canal. A caixa reserva espaço para o texto e mantém os botões de anexo, emoji e envio."],
       ["09-busca", "Busca da comunidade", "O campo, os filtros e os canais recentes ficam separados. Esc também funciona como botão."],
       ["10-conta", "Notificações da conta", "A seleção por comunidade fica agrupada em um único controle, com a opção ativa em destaque."],
       ["11-comunidade", "Configurar comunidade", "A edição reutiliza a mesma paleta da criação e mantém o salvamento explícito."],
       ["12-voz", "Chamada de voz", "A grade distribui quatro pessoas em duas linhas. O contorno verde indica quem está falando."],
       ["13-conversa", "Lista de conversas", "A lista mostra as prévias com maior contraste. O centro orienta a escolher uma conversa."],
-      ["14-direta", "Mensagem direta", "A mesma pessoa mantém a cor do avatar entre canais e conversas. As caixas de mensagem usam o mesmo botão de envio."]
+      ["14-direta", "Mensagem direta", "A mesma pessoa mantém a cor do avatar entre canais e conversas. As caixas de mensagem usam o mesmo botão de envio."],
+      ["15-perfil", "Perfil de membro", "O avatar dá cor ao cabeçalho. A conversa direta ganha destaque e as ações de moderação continuam separadas."],
+      ["16-identidade-conta", "Identidade da conta", "Nome, identificador, foto e presença aparecem juntos."],
+      ["17-aparencia", "Aparência", "A prévia do tema mostra como a cor escolhida afeta menções e o botão de envio."],
+      ["18-dispositivos", "Dispositivos", "Cada seção de áudio tem um ícone. Os controles de volume ganharam uma área maior para arrastar."],
+      ["19-rede", "Rede", "O diagnóstico reúne o tipo de conexão e a quantidade de pares conectados. Os alertas continuam acima dele."],
+      ["20-cargos", "Cargos e permissões", "O editor permite buscar permissões sem perder as demais seleções. Salvar e descartar ficam ao alcance durante a rolagem."],
+      ["21-moderacao", "Moderação", "A contagem acompanha o filtro de ações nos registros já carregados."],
+      ["22-novo-canal", "Criar canal", "A marca de seleção distingue texto e voz mesmo sem perceber a mudança de cor."],
+      ["23-thread", "Thread", "O painel separa a mensagem original das respostas e mostra quantas estão visíveis."],
+      ["24-arquivos", "Arquivos do canal", "A busca por nome filtra os arquivos carregados. Cada cartão leva à mensagem de origem."],
+      ["25-emoji", "Escolher emoji", "A busca aceita nomes em português, com ou sem acentos. Use as setas para navegar e Enter para inserir."],
+      ["26-offline", "Comunidade offline", "O aviso distingue o histórico local de uma conversa conectada."],
+      ["27-compartilhar", "Compartilhar tela", "O painel explica onde escolher a fonte e mostra a taxa do modo de qualidade selecionado."],
+      ["28-reconexao", "Reconexão da chamada", "O aviso explica a interrupção e o retorno automático da chamada."],
+      ["29-video", "Chamada de vídeo", "A grade centralizada e os nomes compactos deixam mais imagem livre. As câmeras exibem sinais de teste."],
+      ["30-atribuir", "Atribuir cargo em 800 × 600", "O perfil acompanha a altura da lista e preserva o acesso às ações na janela mínima."],
+      ["31-confirmar", "Confirmar banimento", "O nome e o identificador aparecem juntos. Esc fecha a confirmação e mantém o perfil aberto."],
+      ["32-menu", "Menu de mensagem", "A ação de exclusão fica separada. Em janelas baixas, o menu acompanha a navegação por teclado."],
+      ["33-fixados", "Canal sem fixados", "Quando a pessoa pode fixar mensagens, o painel explica onde encontrar a ação."],
+      ["34-buscar-membro", "Busca sem resultados", "O campo permite limpar a busca e recuperar a lista sem fechar o painel."],
+      ["35-timeouts", "Moderação sem timeouts", "O painel informa que não há timeout ativo e explica onde conferir os prazos."],
+      ["36-avisos", "Sucesso e erro", "As notificações distinguem os resultados com ícones e texto. O tempo de leitura se estende ao passar o mouse ou focar o botão de dispensar."],
+      ["37-falha", "Falha na chamada", "A chamada exibe o motivo da falha e uma ação para tentar novamente. A lista de participantes aguarda a conexão."],
+      ["38-microfone", "Microfone em 800 × 600", "O aviso de desconexão do microfone oferece acesso direto à escolha de dispositivo."],
+      ["39-escala", "Compartilhamento em 640 × 480", "A área disponível equivale a uma janela de 800 × 600 com zoom de 125%. A instrução, a qualidade e as ações cabem juntas."],
+      ["40-contraste", "Cor de destaque personalizada", "Com o vermelho escolhido na conta, o botão principal usa texto escuro sobre um fundo mais claro para facilitar a leitura."],
+      ["41-mic-bloqueado", "Microfone sem permissão", "O teste explica como liberar o microfone e permite tentar novamente. A mensagem também é anunciada pelo leitor de tela."],
+      ["42-camera-ocupada", "Câmera em uso", "Se outro aplicativo estiver usando a câmera, o aviso orienta como liberar o dispositivo. O botão volta a oferecer o teste."],
+      ["43-atalho-audio", "Escolher microfone em 533 × 400", "Em 800 × 600 com zoom de 150%, o atalho da chamada abre Dispositivos diretamente. Voltar para a lista encerra os testes de câmera e microfone."],
+      ["44-nome-canal", "Criar canal pelo teclado", "O cursor já está no nome do canal. Digite o nome e pressione Enter para criar o canal de texto e começar uma conversa."],
+      ["45-rascunho", "Rascunho na lista de canais", "Ao sair de #geral com uma resposta por enviar, a lista indica onde há um rascunho. O texto continua privado."],
+      ["46-retomar", "Retomar uma resposta", "Ao voltar a #geral, o texto e o destinatário reaparecem no campo da mensagem. O envio limpa apenas esse rascunho."],
+      ["47-trocar-canal", "Trocar de canal com uma thread aberta", "Ao passar de #geral para #café, a thread de #geral fecha. O novo canal fica livre para carregar seu histórico."],
+      ["48-canal-vazio", "Primeira mensagem no canal", "O botão central leva o foco direto para a caixa de mensagem de #café."],
+      ["49-escrever-thread", "Escrever em uma thread", "O campo aproveita a largura do painel e cresce para mostrar a resposta. Anexos, emojis e envio continuam ao alcance."],
+      ["50-recentes", "Canais recentes na busca", "As setas movem a seleção entre os canais recentes. Enter abre o canal destacado e leva o foco para a caixa de mensagem."],
+      ["51-sobre", "Sobre e atualizações", "A versão instalada aparece junto à marca do Uniduni. O painel mostra o resultado da verificação e explica como atualizar o aplicativo."],
+      ["52-primeira-conversa", "Primeira conversa direta", "A tela explica como iniciar uma conversa com a chave de identidade de um contato e oferece a ação Nova conversa."],
+      ["53-escrever-direta", "Escrever em uma conversa em 800 × 600", "O rascunho cresce até mostrar as três linhas. A última mensagem continua visível para quem já estava no fim da conversa."],
+      ["54-conversas", "Lista de conversas em 800 × 600", "A lista distingue rascunhos e mensagens não lidas. O painel ao lado oferece uma nova conversa sem exigir a seleção de um contato."]
     ];
     const select = document.querySelector("select");
     const figuras = document.querySelectorAll("figure");
     const botoes = document.querySelectorAll("header button");
-    telas.forEach(([id, nome]) => select.add(new Option(id.slice(0,2) + " · " + nome, id)));
+    const grupos = new Map([
+      [0, "Primeira rodada · Navegação e fluxos principais"],
+      [14, "Etapa 1 · Perfil e configurações"],
+      [19, "Etapa 2 · Administração"],
+      [22, "Etapa 3 · Conversas"],
+      [25, "Etapa 4 · Chamadas e conexão"],
+      [29, "Revisão · Interação e acessibilidade"],
+      [40, "Dispositivos e leitor de tela"],
+      [43, "Fluxos completos de uso"],
+      [47, "Acabamento visual"],
+    ]);
+    telas.forEach(([id, nome], i) => {
+      if (grupos.has(i)) {
+        const grupo = document.createElement("optgroup");
+        grupo.label = grupos.get(i);
+        select.append(grupo);
+      }
+      select.lastElementChild.append(new Option(id.slice(0, 2) + " · " + nome, id));
+    });
     function mostrar(indice) {
       select.selectedIndex = (indice + telas.length) % telas.length;
       const [id, nome, descricao] = telas[select.selectedIndex];
       document.querySelector("p").textContent = descricao;
+      document.querySelector("output").value = (select.selectedIndex + 1) + " / " + telas.length;
+      if (location.hash !== "#" + id) location.replace("#" + id);
       figuras.forEach((figura, i) => {
         const imagem = figura.querySelector("img");
         const pasta = i ? "depois" : "antes";
-        figura.classList.toggle("compact", nome.includes("800 × 600"));
+        figura.classList.toggle("compact", /800 × 600|640 × 480|533 × 400/.test(nome));
         imagem.alt = nome + " · " + pasta;
         imagem.src = pasta + "/" + id + ".png";
         figura.querySelector("a").href = imagem.src;
@@ -93,7 +155,12 @@
     select.onchange = () => mostrar(select.selectedIndex);
     document.querySelector("#prev").onclick = () => mostrar(select.selectedIndex - 1);
     document.querySelector("#next").onclick = () => mostrar(select.selectedIndex + 1);
-    mostrar(0);
+    function abrirPeloLink() {
+      const indice = telas.findIndex(([id]) => id === location.hash.slice(1));
+      mostrar(indice < 0 ? 0 : indice);
+    }
+    window.addEventListener("hashchange", abrirPeloLink);
+    abrirPeloLink();
   </script>
 </body>
 </html>

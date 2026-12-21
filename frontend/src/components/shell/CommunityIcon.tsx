@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Bell, BellOff, CheckCheck, LogOut, Settings, UserPlus } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { mencoesPendentes } from "../../lib/format";
-import { AVATAR_BG_CLASS, initialsFrom } from "../../lib/avatar";
+import { AVATAR_BG_CLASS } from "../../lib/avatar";
 import { Badge } from "../ui/Badge";
+import { Monogram } from "../ui/Monogram";
 import { Menu } from "../ui/Menu";
 import type { PontoDeMenu } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
@@ -56,7 +57,7 @@ export interface CommunityIconProps {
  *
  * Ativo ganha barra vertical `accent-default` de 4px à esquerda, e o ícone
  * deixa de ser circular para virar `radius-lg` — convenção do gênero: só o
- * ativo "quadra". Host offline reduz a opacidade e sobrepõe um dot
+ * ativo "quadra". Host offline reduz a saturação e sobrepõe um dot
  * `conn-offline` (estado estável, sem animação — §12).
  */
 export function CommunityIcon({
@@ -68,8 +69,8 @@ export function CommunityIcon({
   // O host pode voltar durante a sessão (§11, B4) — o rail acompanha.
   const hostStatus = useHostStatus(community);
   const offline = hostStatus === "offline";
-  // U-17 / §18.4 passo 5 — comunidade terminal ou réplica histórica: ícone esmaecido. Não é
-  // o mesmo esmaecido do host offline, que é transitório: este não volta.
+  // U-17 / §18.4 passo 5 — a réplica histórica fica em tons de cinza.
+  // O host offline pode voltar, por isso o ícone conserva parte da cor.
   const historica = community.endedAt !== undefined || community.removedReason !== undefined;
   // Sem isto, não-lida e menção só existem dentro da comunidade já aberta
   // — e a premissa 7 põe as duas no v1 (§8, 1.1).
@@ -178,14 +179,14 @@ export function CommunityIcon({
             "transition-all duration-(--duration-base) ease-out",
             AVATAR_BG_CLASS[community.iconColor],
             active ? "rounded-lg ring-2 ring-accent-readable ring-offset-2 ring-offset-surface-app" : "rounded-full hover:rounded-lg",
-            offline && "opacity-60",
-            historica && "opacity-40 grayscale",
+            offline && "grayscale-[35%]",
+            historica && "grayscale",
           )}
         >
           {community.iconEmoji ? (
             <span className="text-[22px]">{community.iconEmoji}</span>
           ) : (
-            initialsFrom(community.name)
+            <Monogram name={community.name} />
           )}
 
           {/* O ponto de conexão não vale numa comunidade histórica: não há host de quem

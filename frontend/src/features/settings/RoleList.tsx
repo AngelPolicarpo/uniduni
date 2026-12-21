@@ -108,7 +108,7 @@ export function RoleList({
   }
 
   return (
-    <ul className="flex flex-col gap-0.5">
+    <ul className="flex flex-col gap-1">
       {exibidos.map((role, index) => {
         const active = role.id === selectedId;
         const bloqueio = motivoDeNaoMover(role);
@@ -181,7 +181,7 @@ export function RoleList({
               </span>
             </button>
 
-            <span className="flex shrink-0 opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 focus-within:opacity-100">
+            <span className="flex shrink-0 opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
               <button
                 type="button"
                 disabled={!canMoveUp}

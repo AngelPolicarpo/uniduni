@@ -45,8 +45,8 @@ export interface Dispositivos {
    * a câmera seguir sem rótulo para o estado global continuar `sem-rotulos`.
    */
   semRotulos: (kind: "microphone" | "camera") => boolean;
-  /** Pede a permissão pelo caminho normal do navegador e recarrega a lista com os nomes. */
-  autorizar: (kind: "microphone" | "camera") => Promise<boolean>;
+  /** Atualiza os nomes após uma captura autorizada, sem abrir o dispositivo novamente. */
+  recarregar: () => Promise<void>;
 }
 
 const PADRAO: Dispositivo = { value: "default", label: "Padrão do sistema" };
@@ -72,7 +72,7 @@ function agrupar(lista: MediaDeviceInfo[], kind: MediaDeviceKind): Dispositivo[]
 
 /** Há dispositivo deste tipo esperando permissão para dizer o próprio nome. */
 function faltaRotulo(lista: MediaDeviceInfo[], kind: MediaDeviceKind): boolean {
-  return lista.some((d) => d.kind === kind && d.deviceId !== "" && d.label === "");
+  return lista.some((d) => d.kind === kind && d.label === "");
 }
 
 async function ler(): Promise<{ lista: MediaDeviceInfo[]; estado: EstadoDeDispositivos }> {
@@ -83,7 +83,7 @@ async function ler(): Promise<{ lista: MediaDeviceInfo[]; estado: EstadoDeDispos
     const lista = await navigator.mediaDevices.enumerateDevices();
     // Um só rótulo vazio já significa "ainda não autorizado": o Chromium só preenche todos
     // depois da permissão, nunca alguns.
-    const semRotulos = lista.some((d) => d.deviceId !== "" && d.label === "");
+    const semRotulos = lista.some((d) => d.label === "");
     return { lista, estado: semRotulos ? "sem-rotulos" : "ok" };
   } catch {
     return { lista: [], estado: "indisponivel" };
@@ -110,31 +110,13 @@ export function useDispositivos(): Dispositivos {
     return () => md.removeEventListener("devicechange", aoMudar);
   }, [recarregar]);
 
-  const autorizar = useCallback(
-    async (kind: "microphone" | "camera") => {
-      const md = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
-      if (md === undefined) return false;
-      try {
-        const stream = await md.getUserMedia(kind === "microphone" ? { audio: true } : { video: true });
-        // A permissão é o que se queria; o fluxo em si não — soltar já evita luz de câmera
-        // acesa e microfone ocupado por uma tela de configuração.
-        for (const t of stream.getTracks()) t.stop();
-        await recarregar();
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [recarregar],
-  );
-
   return {
     microfones: agrupar(lista, "audioinput"),
     cameras: agrupar(lista, "videoinput"),
     saidas: agrupar(lista, "audiooutput"),
     estado,
     semRotulos: (kind) => faltaRotulo(lista, kind === "microphone" ? "audioinput" : "videoinput"),
-    autorizar,
+    recarregar,
   };
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -10,13 +10,14 @@ const EXIT_MS = 180;
  * 360px (confirmação) · 440px (0.3) · 480px (0.4) — §7 — e 720px, a tela
  * grande de configurações com tabs verticais (§10, 3.1/3.1b).
  */
-export type ModalSize = "sm" | "md" | "lg" | "xl";
+export type ModalSize = "sm" | "md" | "lg" | "xl" | "wide";
 
 const SIZE_CLASS: Record<ModalSize, string> = {
   sm: "tablet:w-[360px]",
   md: "tablet:w-[440px]",
   lg: "tablet:w-[480px]",
   xl: "tablet:w-[720px]",
+  wide: "tablet:w-[1000px]",
 };
 
 export interface ModalProps {
@@ -75,22 +76,31 @@ export function Modal({
     if (!dialog) return;
     if (open && !dialog.open) {
       dialog.showModal();
-      /*
-        `showModal()` foca o primeiro elemento focável do diálogo, e num modal cujo
-        cabeçalho vem primeiro esse elemento é sempre o "Fechar". Todo formulário do
-        produto abria com o foco no botão de desistir: quem usa teclado começava
-        pela saída, e quem usa leitor de tela ouvia "Fechar" antes do título.
-
-        Focar o próprio `<dialog>` é a alternativa recomendada quando não há um
-        campo óbvio para receber o foco: o nome acessível do diálogo é anunciado, o
-        foco segue preso ao top layer, `Esc` continua funcionando, e o primeiro
-        `Tab` entra no conteúdo na ordem em que ele está escrito. Um campo com
-        `autoFocus` (o nome, em "Criar canal") continua vencendo — `showModal`
-        respeita `autofocus`, e aí não mexemos em nada.
-      */
-      if (dialog.querySelector("[autofocus]") === null) dialog.focus();
+      // O autoFocus do React roda quando o diálogo ainda está fechado. Só depois
+      // de showModal() o campo pode receber o cursor. Sem alvo, anunciar o título.
+      const inicial = dialog.querySelector<HTMLElement>("[data-foco-inicial]:enabled, [autofocus]:enabled");
+      if (!inicial) dialog.focus();
+      else {
+        // O StrictMode desmonta e remonta o diálogo na abertura. Focar antes dessa
+        // passagem dispara um blur de validação sem a pessoa ter tocado no campo.
+        let ativo = true;
+        queueMicrotask(() => {
+          if (ativo && dialog.open && inicial.isConnected) inicial.focus();
+        });
+        return () => { ativo = false; };
+      }
     } else if (!open && dialog.open) dialog.close();
   }, [open]);
+
+  // Ao desmontar com o diálogo aberto, o navegador perde o elemento que o abriu.
+  // Fechar antes de remover o nó devolve o foco também no botão interno e no Esc.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    return () => {
+      openRef.current = false;
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
 
   /**
    * Rede de segurança: o close watcher do Chrome ignora `preventDefault` no
@@ -125,7 +135,7 @@ export function Modal({
     exitTimer.current = window.setTimeout(() => {
       setClosing(false);
       onClose();
-    }, EXIT_MS);
+    }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : EXIT_MS);
   }, [guardClose, onClose]);
 
   /**
@@ -182,7 +192,7 @@ export function Modal({
         "tablet:m-auto tablet:max-w-[calc(100vw-32px)] tablet:max-h-[calc(100dvh-64px)]",
         // Tela grande de configurações tem altura fixa: o conteúdo muda de
         // tamanho a cada aba, e um modal que pula a cada clique cansa.
-        size === "xl" ? "tablet:h-[600px]" : "tablet:h-fit",
+        size === "xl" || size === "wide" ? "tablet:h-[600px]" : "tablet:h-fit",
         "tablet:rounded-2xl tablet:border tablet:border-border-default tablet:shadow-elevated",
         SIZE_CLASS[size],
         closing
@@ -193,7 +203,7 @@ export function Modal({
       <div className="flex h-full flex-col">
         {!hideHeader && (
           <header className="flex items-start justify-between gap-4 px-6 pt-6">
-            <h2 className="text-heading-2 text-text-primary">{title}</h2>
+            <h2 className="min-w-0 wrap-anywhere text-heading-2 text-text-primary">{title}</h2>
             <button
               type="button"
               onClick={requestClose}
@@ -201,7 +211,7 @@ export function Modal({
               className={cn(
                 "-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-md",
                 "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
-                "hover:bg-surface-primary hover:text-text-primary",
+                "hover:bg-surface-elevated hover:text-text-primary",
               )}
             >
               <X size={20} strokeWidth={2} />

@@ -26,7 +26,9 @@ vi.mock("../../../live/sincronizacao", async (original) => ({
   avisarQueEstouDigitando: vi.fn(),
 }));
 
-import type { Channel, Message, Role } from "../../../domain/types";
+import { RascunhosDaConta } from "../../../components/shell/RascunhosDaConta";
+import { ShellRightPanel } from "../../../components/shell/ShellRightPanel";
+import type { Channel, Community, Message, Role } from "../../../domain/types";
 import { carregarMensagensAnteriores, marcarCanalLido, sincronizarMensagens } from "../../../live/sincronizacao";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
 import { useIdentityStore } from "../../../store/identityStore";
@@ -328,5 +330,76 @@ describe("o seletor de emoji vira quando não cabe", () => {
   it("com espaço, fica do lado preferido", () => {
     const { container } = render(<EmojiPicker onPick={() => {}} onClose={() => {}} />);
     expect(container.querySelector("dialog")!.className).toContain("top-[calc(100%+8px)]");
+  });
+});
+
+describe("Troca de conversa na mesma sessão", () => {
+  it("separa canal, comunidade, thread e conta e apaga o texto depois do envio", () => {
+    const send = vi.fn(async () => undefined);
+    useMessageStore.setState({ send });
+    function tela(id: string, comunidade = C, conta = EU, threadId?: string) {
+      const destino = { ...canal, id, communityId: comunidade };
+      return (
+        <RascunhosDaConta key={conta}>
+          <Composer key={id + comunidade + threadId} channel={destino} {...(threadId ? { threadId } : {})} />
+        </RascunhosDaConta>
+      );
+    }
+    const { rerender } = render(tela("a"));
+    const campo = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+    const escrever = (value: string) => fireEvent.change(campo(), { target: { value } });
+    escrever("para o canal");
+    rerender(tela("b"));
+    expect(campo().value).toBe("");
+    escrever("segunda conversa");
+    rerender(tela("a", "outra"));
+    expect(campo().value).toBe("");
+    rerender(tela("a", C, EU, "thread"));
+    expect(campo().value).toBe("");
+    escrever("só na thread");
+    rerender(tela("a"));
+    expect(campo().value).toBe("para o canal");
+    fireEvent.keyDown(campo(), { key: "Enter" });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ content: "para o canal", channelId: "a" }));
+    rerender(tela("a", C, EU, "thread"));
+    expect(campo().value).toBe("só na thread");
+    rerender(tela("a"));
+    expect(campo().value).toBe("");
+    rerender(tela("b"));
+    expect(campo().value).toBe("segunda conversa");
+    rerender(tela("b", C, BIA));
+    expect(campo().value).toBe("");
+    rerender(tela("b"));
+    expect(campo().value).toBe("");
+  });
+
+  it("não mistura a thread aberta com o canal de destino", () => {
+    useUiStore.getState().openThreadPanel("m1", "outro", C);
+    render(
+      <ShellRightPanel
+        activeChannel={canal}
+        activeChannelReadOnly={false}
+        community={{ id: C } as Community}
+      />,
+    );
+    expect(useUiStore.getState().rightPanel).toBeNull();
+    expect(screen.queryByLabelText("Responder na thread")).toBeNull();
+  });
+
+  it("devolve o foco ao campo após editar pelo teclado", () => {
+    useMessageStore.setState({ remoteMessages: { [canal.id]: [mensagem(1, EU, "Olá")] } });
+    render(
+      <>
+        <MessageList channel={canal} readOnly={false} onReply={() => {}} />
+        <Composer channel={canal} />
+      </>,
+    );
+    const campo = screen.getByRole("textbox", { name: "Conversar em #geral" });
+    campo.focus();
+    fireEvent.keyDown(campo, { key: "ArrowUp" });
+    const editor = screen.getByRole("textbox", { name: "Editar mensagem" });
+    expect(document.activeElement).toBe(editor);
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(document.activeElement).toBe(campo);
   });
 });

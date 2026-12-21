@@ -25,14 +25,16 @@ const ICON_CLASS: Record<ToastVariant, string> = {
 function ToastItem({ toast }: { toast: ToastData }) {
   const dismissToast = useToastStore((state) => state.dismissToast);
   const [leaving, setLeaving] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [foco, setFoco] = useState(false);
   const Icon = ICON[toast.variant];
 
   useEffect(() => {
     // Erro fica até ser dispensado manualmente (§15).
-    if (toast.variant === "error") return;
+    if (toast.variant === "error" || hover || foco || leaving) return;
     const timer = window.setTimeout(() => setLeaving(true), TOAST_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [toast.variant]);
+  }, [toast.variant, hover, foco, leaving]);
 
   useEffect(() => {
     if (!leaving) return;
@@ -48,19 +50,20 @@ function ToastItem({ toast }: { toast: ToastData }) {
       um live region criado junto com o conteúdo costuma não ser anunciado.
     */
     <div
+      onPointerEnter={() => setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onFocusCapture={() => setFoco(true)}
+      onBlurCapture={() => setFoco(false)}
       className={cn(
-        "pointer-events-auto flex w-[320px] max-w-[calc(100vw-32px)] items-start gap-3",
-        "rounded-md border border-border-default bg-surface-elevated p-3 shadow-elevated",
+        "pointer-events-auto flex w-[352px] max-w-[calc(100vw-32px)] items-center gap-3",
+        "rounded-xl border border-border-default bg-surface-elevated p-3 shadow-elevated",
         leaving ? "animate-toast-out" : "animate-toast-in",
       )}
     >
-      <Icon
-        size={20}
-        strokeWidth={2}
-        className={cn("mt-px shrink-0", ICON_CLASS[toast.variant])}
-        aria-hidden="true"
-      />
-      <p className="min-w-0 flex-1 text-body text-text-primary">
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg bg-current/10", ICON_CLASS[toast.variant])}>
+        <Icon size={20} strokeWidth={2} aria-hidden="true" />
+      </span>
+      <p className="min-w-0 flex-1 wrap-anywhere text-body text-text-primary">
         {toast.message}
       </p>
       <button
@@ -68,7 +71,7 @@ function ToastItem({ toast }: { toast: ToastData }) {
         onClick={() => setLeaving(true)}
         aria-label="Dispensar"
         className={cn(
-          "-mt-1 -mr-1 grid size-6 shrink-0 place-items-center rounded-sm",
+          "-mr-1 grid size-8 shrink-0 place-items-center rounded-md",
           "text-text-tertiary transition-colors duration-(--duration-fast) ease-out",
           "hover:bg-surface-primary hover:text-text-primary",
         )}

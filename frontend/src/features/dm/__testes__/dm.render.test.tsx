@@ -5,7 +5,7 @@
  * o trecho da lista. O que se prende aqui é a LIGAÇÃO entre a regra pura (`dmRegras.ts`, já
  * testada) e o controle — um `disabled` ou um `&&` esquecido passa por toda a suíte de regra.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
@@ -20,6 +20,8 @@ import { useUiStore } from "../../../store/uiStore";
 // Nada aqui pode falar com o núcleo: as ações de `live/` viram espiões.
 vi.mock("../../../live/dm", async (original) => ({
   ...(await original<typeof import("../../../live/dm")>()),
+  avisarDigitacao: vi.fn(async () => undefined),
+  enviarMensagem: vi.fn(async () => true),
   abrirConversa: vi.fn(async () => undefined),
   aceitarConversa: vi.fn(async () => undefined),
   esquecerConversa: vi.fn(async () => undefined),
@@ -31,7 +33,9 @@ vi.mock("../../../live/dmVoz", async (original) => ({
   desligar: vi.fn(async () => undefined),
 }));
 
-import { abrirConversa, aceitarConversa, apagarMensagem, carregarAnexo, esquecerConversa } from "../../../live/dm";
+import { RascunhosDaConta } from "../../../components/shell/RascunhosDaConta";
+import { DmComposer } from "../DmComposer";
+import { enviarMensagem, abrirConversa, aceitarConversa, apagarMensagem, carregarAnexo, esquecerConversa } from "../../../live/dm";
 import { desligar } from "../../../live/dmVoz";
 import { DmAttachmentCard } from "../DmAttachmentCard";
 import { DmCallPanel } from "../DmCallPanel";
@@ -362,7 +366,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
     expect(screen.getByText("Em comum: Clã Teste · Vale do Código (+1)")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Sobre Bia" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Sobre Bia @bia/ }));
     const cartao = screen.getByRole("dialog", { name: "Sobre Bia" });
     expect(cartao.textContent).toContain("Clã Teste · como Bia Lima (apelido: Bia)");
     expect(cartao.textContent).toContain("Vale do Código · como Beatriz");
@@ -379,7 +383,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     // pendente, e aí o `currentTarget` do evento do React já voltou a null.
     useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA, emComum: { [PAR]: [clã] } });
     render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
-    const nome = screen.getByRole("button", { name: "Sobre Bia" });
+    const nome = screen.getByRole("button", { name: /^Sobre Bia @bia/ });
     // O clique de verdade vem depois de um pointerdown, que o cartão aberto trata como
     // "clique fora" a menos que venha do próprio gatilho.
     const clicar = () => {
@@ -400,7 +404,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     useSettingsStore.getState().setDmNomeDoContato(CONVERSA, "Prima");
     useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA, emComum: { [PAR]: [] } });
     render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Sobre Prima" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Sobre Prima @bia/ }));
     const cartao = screen.getByRole("dialog", { name: "Sobre Prima" });
     expect(cartao.textContent).toContain("Nome do contato · só você vê");
     expect(cartao.textContent).toContain("Nome que a pessoa usa: Bia");
@@ -428,7 +432,7 @@ describe("a mensagem da conversa direta tem a anatomia do canal (emenda de 2026-
     render(<DmMessageRow agora={1_700_000_000_000} mensagem={mensagem("m1", 1, par, "dela")} agrupada={false} onResponder={() => {}} />);
     const reagir = screen.getByRole("button", { name: "Reagir" });
     expect(reagir.closest(".hidden")).toBeNull();
-    const barra = reagir.closest(".absolute.top-2");
+    const barra = reagir.closest(".message-actions");
     expect(barra?.className).toContain("group-focus-within:opacity-100");
   });
 
@@ -452,4 +456,25 @@ describe("a mensagem da conversa direta tem a anatomia do canal (emenda de 2026-
     fireEvent.click(screen.getByRole("button", { name: "Sobre Bia" }));
     expect(abrir).toHaveBeenCalledTimes(1);
   });
+});
+
+it("um envio pendente não apaga a próxima mensagem ao reabrir a conversa", async () => {
+  let confirmar!: (ok: boolean) => void;
+  vi.mocked(enviarMensagem).mockReturnValueOnce(new Promise((resolve) => { confirmar = resolve; }));
+  const tela = (id: string) => (
+    <RascunhosDaConta>
+      <DmComposer key={id} conversationId={id} nomeDoPar="Bia" desabilitado={false} />
+    </RascunhosDaConta>
+  );
+  const { rerender } = render(tela(CONVERSA));
+  const campo = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(campo(), { target: { value: "primeira" } });
+  fireEvent.keyDown(campo(), { key: "Enter" });
+  fireEvent.change(campo(), { target: { value: "segunda" } });
+  rerender(tela("outra"));
+  expect(campo().value).toBe("");
+  rerender(tela(CONVERSA));
+  expect(campo().value).toBe("segunda");
+  await act(async () => confirmar(true));
+  expect(campo().value).toBe("segunda");
 });

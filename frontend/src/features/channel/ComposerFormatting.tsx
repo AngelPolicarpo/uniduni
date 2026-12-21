@@ -21,7 +21,7 @@ export function ComposerFormatting({
   onWrap: (wrap: string) => void;
 }) {
   return (
-    <div className={cn("hidden items-center gap-0.5", !compact && "min-[800px]:flex")}>
+    <div className={cn("hidden items-center gap-0.5", !compact && "@min-[480px]:flex")}>
       {MARKS.map(({ id, label, icon: Icon, wrap }) => (
         <button
           key={id}

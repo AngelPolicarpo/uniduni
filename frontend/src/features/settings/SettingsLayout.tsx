@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft, X, type LucideIcon } from "lucide-react";
+import { useIsMobile } from "../../lib/useMediaQuery";
 import { cn } from "../../lib/cn";
 import { Modal } from "../../components/ui/Modal";
 import { Tabs, type TabItem } from "../../components/ui/Tabs";
@@ -30,16 +31,27 @@ export function SettingsLayout({
   onClose,
   children,
 }: SettingsLayoutProps) {
-  const [mobileShowContent, setMobileShowContent] = useState(false);
+  const mobile = useIsMobile();
+  // Um atalho como “Escolher microfone” já informa a seção de destino.
+  const [mobileShowContent, setMobileShowContent] = useState(activeId !== items[0]?.id);
+  const voltar = useRef<HTMLButtonElement>(null);
+  const navegou = useRef(false);
   const idBase = useId();
   const active = items.find((item) => item.id === activeId);
+
+  useLayoutEffect(() => {
+    if (!mobile || !navegou.current) return;
+    navegou.current = false;
+    if (mobileShowContent) voltar.current?.focus();
+    else document.getElementById(`${idBase}-aba-${activeId}`)?.focus();
+  }, [activeId, idBase, mobile, mobileShowContent]);
 
   return (
     <Modal
       open
       onClose={onClose}
       title={title}
-      size="xl"
+      size={activeId === "roles" ? "wide" : "xl"}
       hideHeader
       bodyClassName="flex min-h-0 flex-1 overflow-hidden"
     >
@@ -48,7 +60,7 @@ export function SettingsLayout({
         className={cn(
           "flex w-full shrink-0 flex-col bg-surface-sidebar",
           // 200px e não 180: com 180 o `Tabs` sobrava 120px de texto, e
-          // "Sobre & Atualizações" — o item mais longo de 3.1 — truncava sempre.
+          // "Sobre e atualizações" — o item mais longo de 3.1 — truncava sempre.
           "tablet:w-[200px] tablet:border-r tablet:border-border-subtle",
           mobileShowContent && "hidden tablet:flex",
         )}
@@ -81,7 +93,10 @@ export function SettingsLayout({
             onSelect={(id, origem) => {
               onSelect(id);
               // A seta só troca a aba; trocar de tela no Mobile tiraria o foco da lista.
-              if (origem === "clique") setMobileShowContent(true);
+              if (origem === "clique") {
+                navegou.current = mobile;
+                setMobileShowContent(true);
+              }
             }}
           />
         </div>
@@ -99,7 +114,11 @@ export function SettingsLayout({
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-6">
           <button
             type="button"
-            onClick={() => setMobileShowContent(false)}
+            ref={voltar}
+            onClick={() => {
+              navegou.current = true;
+              setMobileShowContent(false);
+            }}
             aria-label="Voltar para as seções"
             className={cn(
               "-ml-2 grid size-8 shrink-0 place-items-center rounded-md tablet:hidden",
@@ -127,12 +146,14 @@ export function SettingsLayout({
         </header>
 
         <div
+          key={activeId}
           role="tabpanel"
           id={`${idBase}-painel`}
           aria-labelledby={`${idBase}-aba-${activeId}`}
-          className="min-h-0 flex-1 overflow-y-auto p-6"
+          className="settings-panel min-h-0 flex-1 overflow-y-auto p-6"
         >
-          {children}
+          {/* Ao voltar à lista, parar a câmera e o microfone. As outras seções preservam rascunhos. */}
+          {mobile && !mobileShowContent && activeId === "devices" ? null : children}
         </div>
       </div>
     </Modal>
@@ -142,10 +163,12 @@ export function SettingsLayout({
 /** Seção de conteúdo com o espaçamento de 24px entre blocos (§5.6). */
 export function SettingsSection({
   title,
+  icon: Icon,
   description,
   children,
 }: {
   title: string;
+  icon?: LucideIcon;
   description?: string;
   children: ReactNode;
 }) {
@@ -158,7 +181,10 @@ export function SettingsSection({
         "NOME DA COMUNIDADE" saía mais claro que "IDENTIDADE DA COMUNIDADE", que é o
         título acima dele. A hierarquia estava invertida, não só rasa.
       */}
-      <h4 className="text-heading-3 text-text-primary">{title}</h4>
+      <h4 className="flex items-center gap-2 text-heading-3 text-text-primary">
+        {Icon && <Icon size={18} className="text-accent-readable" aria-hidden="true" />}
+        {title}
+      </h4>
       {description && (
         <p className="mt-1 text-meta text-text-tertiary">{description}</p>
       )}

@@ -84,7 +84,11 @@ export function Tooltip({
   useEffect(() => {
     if (!visible) return;
     window.addEventListener("scroll", hide, true);
-    return () => window.removeEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
   }, [visible]);
 
   const style = {
@@ -124,7 +128,7 @@ export function Tooltip({
           role="tooltip"
           style={style}
           className={cn(
-            "pointer-events-none fixed z-50 whitespace-nowrap",
+            "pointer-events-none fixed z-50 w-max max-w-[min(20rem,100vw-16px)] whitespace-normal wrap-anywhere",
             "left-(--tooltip-x) top-(--tooltip-y)",
             "rounded-md border border-border-default bg-surface-elevated px-2 py-1",
             "text-meta text-text-primary shadow-elevated",

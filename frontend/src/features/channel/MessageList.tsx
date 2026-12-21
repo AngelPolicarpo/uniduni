@@ -1,3 +1,4 @@
+import { useManterFimVisivel } from "../../lib/useManterFimVisivel";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AlertTriangle, Hash } from "lucide-react";
@@ -31,7 +32,7 @@ function UnreadDivider() {
   return (
     <div className="mt-4 flex items-center px-4" role="separator">
       <span className="h-px flex-1 bg-feedback-danger" aria-hidden="true" />
-      <span className="ml-2 rounded-sm bg-feedback-danger px-1.5 py-px text-caption text-text-on-accent">
+      <span className="ml-2 rounded-sm bg-feedback-danger px-1.5 py-px text-caption text-surface-app">
         Novas mensagens
       </span>
     </div>
@@ -39,21 +40,30 @@ function UnreadDivider() {
 }
 
 /** §9, 2.1 — canal sem histórico nenhum. */
-function ChannelEmptyState({ channel }: { channel: Channel }) {
+function ChannelEmptyState({ channel, readOnly }: { channel: Channel; readOnly: boolean }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-8 py-12 text-center">
+    <div className="empty-conversation m-auto flex w-full max-w-xl flex-col items-center justify-center px-6 py-8 text-center">
       <span
-        className="grid size-16 place-items-center rounded-2xl bg-accent-muted-bg text-accent-readable"
+        className="grid size-16 place-items-center rounded-2xl border border-accent-readable/20 bg-accent-muted-bg text-accent-readable"
         aria-hidden="true"
       >
         <Hash size={32} strokeWidth={1.5} />
       </span>
-      <h2 className="mt-6 break-all text-heading-1 text-text-primary">
+      <h2 className="mt-5 max-w-full wrap-anywhere text-balance text-heading-1 text-text-primary">
         Este é o início de #{channel.name}
       </h2>
       <p className="mt-2 max-w-[420px] text-body text-text-secondary">
         Ninguém enviou mensagem neste canal ainda.
       </p>
+      {!readOnly && (
+        <Button
+          className="mt-5"
+          variant="secondary"
+          onClick={(event) => event.currentTarget.closest("section")?.querySelector<HTMLTextAreaElement>("textarea[data-compositor]")?.focus()}
+        >
+          Escrever a primeira mensagem
+        </Button>
+      )}
     </div>
   );
 }
@@ -98,6 +108,7 @@ function startsNewGroup(
 }
 
 export interface MessageListProps {
+  canCompose?: boolean;
   channel: Channel;
   readOnly: boolean;
   onReply: (message: Message) => void;
@@ -108,7 +119,7 @@ export interface MessageListProps {
  * scroll-to-bottom ao entrar no canal. Composer, reações, toolbar de hover e
  * thread entram com o restante de 2.1/2.2.
  */
-export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
+export function MessageList({ canCompose = true, channel, readOnly, onReply }: MessageListProps) {
   // §11, D12 passo 3: banir remove as mensagens da pessoa do canal. Quem tira é a página de
   // `query.messages` (§18.2, emenda de 2026-12-02, B15): aqui o filtro era pela lista de
   // `query.bans`, que só responde a quem modera — o membro comum continuava vendo tudo.
@@ -141,6 +152,7 @@ export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
    * depois — sempre "não está no fim" — em vez da intenção de quem rolou.
    */
   const noFim = useRef(true);
+  useManterFimVisivel(scrollRef, noFim);
   /**
    * Distância do fim no último quadro desenhado. Quando a página anterior entra por cima, o
    * que a pessoa lia não pode pular: a distância do fim é o que se preserva.
@@ -260,11 +272,19 @@ export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
   // (`comunidadep2p://m/…`, §3.5) pode apontar para fora dela. Antes, o `?.` engolia esse caso: a pessoa caía no
   // canal certo, sem destaque e sem explicação, achando que o link estava quebrado.
   const avisadoFora = useRef<string | null>(null);
+  const destacado = useRef<string | null>(null);
   useEffect(() => {
-    if (!highlightedId) return;
+    if (!highlightedId) {
+      destacado.current = null;
+      avisadoFora.current = null;
+      return;
+    }
+    if (destacado.current === highlightedId) return;
     const alvo = document.getElementById(`msg-${highlightedId}`);
     if (alvo !== null) {
+      destacado.current = highlightedId;
       alvo.scrollIntoView({ block: "center" });
+      alvo.focus({ preventScroll: true });
       avisadoFora.current = null;
       return;
     }
@@ -324,7 +344,7 @@ export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
               // outras instalações contam mesmo fora da página. Sem campo (bolha
               // otimista), a contagem derivada da lista é o vizinho honesto.
               (message.threadReplyCount ?? (threadSizes.get(message.threadId) ?? 1) - 1)
-            : 0
+            : undefined
         }
         threadUnread={
           message.threadId && threadRoots.get(message.threadId) === message.id
@@ -354,7 +374,7 @@ export function MessageList({ channel, readOnly, onReply }: MessageListProps) {
           <MessageSkeleton linhas={6} rotulo={`Carregando mensagens de #${channel.name}`} />
         </div>
       ) : messages.length === 0 ? (
-        <ChannelEmptyState channel={channel} />
+        <ChannelEmptyState channel={channel} readOnly={readOnly || !canCompose} />
       ) : (
         // Histórico curto encosta na base, como em qualquer chat — é de lá
         // que a leitura começa e é lá que o composer vai encostar.

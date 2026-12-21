@@ -1,5 +1,5 @@
 /**
- * A cor de destaque da conta (aba Aparência, emenda de 2026-12-08): os cinco papéis de §5.3
+ * A cor de destaque da conta (aba Aparência, emenda de 2026-12-08): os papéis de §5.3
  * sobrescritos em `:root`, e removidos ao voltar ao padrão.
  */
 
@@ -29,6 +29,15 @@ describe("coresDoDestaque", () => {
     expect(contraste(c.padrao, c.textoSobre)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("clareia ações com texto escuro e escurece ações com texto claro", () => {
+    for (const hex of ["#e5636b", "#999999", "#ffffff", "#4cc38a"]) {
+      const cores = coresDoDestaque(hex);
+      expect(cores.baseDaAcao).toBe(TINTA_CLARA);
+      expect(contraste(cores.padrao, cores.textoSobre)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(coresDoDestaque(DESTAQUE_PADRAO).baseDaAcao).toBe("#000000");
+  });
+
   it("deriva hover e pressionado da própria cor", () => {
     const c = coresDoDestaque("#4cc38a");
     expect(c.padrao).toBe("#4cc38a");
@@ -44,10 +53,11 @@ describe("coresDoDestaque", () => {
 });
 
 describe("aplicarCorDeDestaque", () => {
-  it("aplica os cinco papéis e remove todos ao voltar ao padrão", () => {
+  it("aplica os papéis e remove todos ao voltar ao padrão", () => {
     const raiz = raizFalsa();
     aplicarCorDeDestaque("#4fa3d1", raiz);
     expect([...raiz.props.keys()].sort()).toEqual([
+      "--color-accent-action-base",
       "--color-accent-active",
       "--color-accent-default",
       "--color-accent-hover",

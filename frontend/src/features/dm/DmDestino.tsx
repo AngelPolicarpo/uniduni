@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { MessagesSquare, UserPlus } from "lucide-react";
+import { MessageCircleMore, MessageSquareText, Sparkle, UserPlus } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
@@ -98,35 +98,38 @@ export function DmDestino({ className }: { className?: string }) {
       ) : (
         <div
           className={cn(
-            "flex min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-surface-primary p-8 text-center",
+            "flex min-w-0 flex-1 overflow-y-auto bg-surface-primary px-6",
             !conteudoEmFoco && "hidden tablet:flex",
           )}
         >
-          <MessagesSquare
-            size={68}
-            strokeWidth={1.5}
-            className="mb-1 rounded-2xl bg-accent-muted-bg p-4 text-accent-readable"
-            aria-hidden="true"
-          />
-          {semNenhuma ? (
-            <>
-              <p className="text-heading-2 text-text-primary">Comece uma conversa direta.</p>
-              {/*
-                A ação primária fica no painel, e não na lista: com **L-24** não há busca,
-                então abrir a primeira conversa é a única coisa que a tela pode fazer, e
-                ela ocupava o canto menos visível enquanto o espaço maior não oferecia
-                nada. O que a conversa direta é — sem host, e dependente de as duas pontas
-                se encontrarem online — está no modal, no momento em que decide alguma
-                coisa; repetido aqui, competia com o próprio botão.
-              */}
-              <Button onClick={abrirNova}>
-                <UserPlus size={16} strokeWidth={2} aria-hidden="true" />
-                Nova conversa
-              </Button>
-            </>
-          ) : (
-            <p className="text-heading-2 text-text-primary">Escolha uma conversa.</p>
-          )}
+          <div className="empty-conversation m-auto flex w-full max-w-md flex-col items-center py-8 text-center">
+            <div aria-hidden="true" className="relative mb-5 h-24 w-36">
+              <span className="absolute top-2 left-5 grid size-16 -rotate-12 place-items-center rounded-2xl border border-accent-readable/25 bg-surface-elevated text-accent-readable shadow-sm">
+                <MessageSquareText size={32} strokeWidth={1.75} />
+              </span>
+              <span className="absolute right-5 bottom-2 grid size-16 rotate-12 place-items-center rounded-2xl border border-border-strong bg-accent-default text-text-on-accent shadow-md">
+                <MessageCircleMore size={34} strokeWidth={1.75} />
+              </span>
+              <Sparkle size={17} className="absolute top-0 right-4 text-accent-readable" />
+              <Sparkle size={11} className="absolute bottom-2 left-4 text-accent-readable" />
+            </div>
+            <h2 className="text-heading-1 text-balance text-text-primary">
+              {semNenhuma ? "Comece uma conversa direta" : "Suas conversas"}
+            </h2>
+            <p className="mt-2 max-w-xs text-body text-pretty text-text-secondary">
+              {semNenhuma
+                ? "Use a chave de identidade de um contato para enviar seu primeiro pedido de conversa."
+                : "Escolha uma conversa na lista ou comece uma nova com a chave de um contato."}
+            </p>
+            <Button
+              className="mt-5"
+              variant={semNenhuma ? "primary" : "secondary"}
+              leadingIcon={<UserPlus size={16} aria-hidden="true" />}
+              onClick={abrirNova}
+            >
+              Nova conversa
+            </Button>
+          </div>
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Ban, Info, Timer, UserMinus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
@@ -125,22 +126,28 @@ export function ModerationDialog({
     }
   }
 
+  const Icon = kind === "ban" ? Ban : kind === "kick" ? UserMinus : Timer;
   return (
     <Modal
       open
       onClose={onClose}
       title={`${TITLE[kind]} ${targetLabel}?`}
-      size="sm"
+      size="md"
     >
       <div className="flex flex-col gap-4">
         {/* §6.1 L-5 — quem vai sofrer a ação, com o `handle`: duas pessoas podem ter o mesmo
             nome, e banir a errada não se desfaz em silêncio. */}
-        <NomeDeMembro
-          communityId={communityId}
-          identityId={targetId}
-          mostrarHandle
-          className="text-body-emphasis text-text-primary"
-        />
+        <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-sidebar p-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-feedback-danger/10 text-feedback-danger">
+            <Icon size={18} aria-hidden="true" />
+          </span>
+          <NomeDeMembro
+            communityId={communityId}
+            identityId={targetId}
+            mostrarHandle
+            className="min-w-0 wrap-anywhere text-body-emphasis text-text-primary"
+          />
+        </div>
         <p className="text-body text-text-secondary">
           {kind === "ban" &&
             `${targetLabel} não consegue mais entrar nesta comunidade com esta identidade, e as mensagens dele saem do canal. Revogar o banimento reexibe as mensagens.`}
@@ -166,7 +173,7 @@ export function ModerationDialog({
           limiteCp={200}
           showCounter
           rows={2}
-          hint="Vai para o log de auditoria como texto livre."
+          hint="O motivo ficará registrado no log de auditoria."
         />
 
         {recusa !== null && (
@@ -176,14 +183,13 @@ export function ModerationDialog({
         )}
 
         {kind === "ban" && (
-          <div className="flex flex-col gap-2">
-            <p className="rounded-md border border-border-default bg-surface-primary p-3 text-meta text-text-secondary">
-              Banir impede a entrada com esta identidade específica. Como não há
-              autoridade central, a pessoa pode tecnicamente voltar com uma
-              identidade nova através de outro convite.
+          <div className="flex flex-col gap-2 rounded-xl border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
+            <p className="flex items-center gap-2 font-semibold text-text-primary">
+              <Info size={15} className="text-accent-readable" aria-hidden="true" /> Limites do banimento
             </p>
+            <p>A pessoa ainda pode voltar com outra identidade e um novo convite.</p>
             {/* L-7 (§6.12) — declaração obrigatória, e obrigatoriamente aqui. */}
-            <p className="rounded-md border border-border-default bg-surface-primary p-3 text-meta text-text-secondary">
+            <p className="wrap-anywhere">
               O ban também não apaga nada da máquina de {targetLabel}: ele corta a
               replicação daqui para a frente, mas o que já foi replicado continua no
               dispositivo dele.
@@ -206,7 +212,8 @@ export function ModerationDialog({
           <Button
             variant="danger"
             onClick={() => void apply()}
-            disabled={aplicando || semHost}
+            loading={aplicando}
+            disabled={semHost}
             title={semHost ? dicaSemHost(hostStatus) : undefined}
           >
             {TITLE[kind]}

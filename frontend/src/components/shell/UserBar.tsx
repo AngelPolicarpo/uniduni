@@ -14,7 +14,7 @@ interface ControlProps {
   label: string;
   icon: React.ReactNode;
   onClick: () => void;
-  pressed: boolean;
+  pressed?: boolean;
   /** Visível e inativo: o modo de fala do canal em chamada não libera o microfone. */
   inert?: boolean;
   /** O dispositivo deste controle caiu (microfone perdido). */
@@ -32,6 +32,7 @@ function Control({ label, icon, onClick, pressed, inert = false, alerta = false 
         type="button"
         onClick={inert ? undefined : onClick}
         aria-pressed={pressed}
+        aria-haspopup={pressed === undefined ? "dialog" : undefined}
         aria-label={label}
         aria-disabled={inert || undefined}
         className={cn(
@@ -207,7 +208,6 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
       />
       <Control
         label="Configurações de conta"
-        pressed={false}
         onClick={() => openAccountSettings()}
         icon={<Settings size={20} strokeWidth={2} aria-hidden="true" />}
       />

@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
-import { PinOff } from "lucide-react";
+import { FilterField } from "../../components/ui/FilterField";
+import { normalize } from "../../lib/normalize";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { FileText, Link2, Pin, PinOff, SearchX } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { analisarMarkdown, type No } from "../../live/markdown";
 import { Avatar } from "../../components/ui/Avatar";
@@ -46,17 +49,6 @@ interface LinkEntry {
   url: string;
   host: string;
   message: Message;
-}
-
-function EmptyState({ children }: { children: string }) {
-  // Centrado, e não colado no canto superior esquerdo: aqui o vazio é a aba
-  // inteira, não uma linha dentro de um fluxo com mais coisas (que é o caso dos
-  // vazios de Configurações, e por isso aqueles seguem alinhados à esquerda).
-  return (
-    <p className="px-6 py-8 text-center text-body text-text-tertiary">
-      {children}
-    </p>
-  );
 }
 
 interface EntryHeaderProps {
@@ -110,6 +102,7 @@ export function ChannelInfoPanel({
   channel,
   onClose,
 }: ChannelInfoPanelProps) {
+  const [filtro, setFiltro] = useState("");
   const [tab, setTab] = useState("pinned");
   const messages = useChannelMessages(channel.id);
   const anexosRemotos = useAnexosRemotos();
@@ -142,6 +135,11 @@ export function ChannelInfoPanel({
         found.push({ attachment, message });
     return found.reverse();
   }, [visiveis, anexosRemotos]);
+
+  const termo = normalize(filtro.trim());
+  const arquivos = termo
+    ? attachments.filter(({ attachment }) => normalize(attachment.name).includes(termo))
+    : attachments;
 
   const links = useMemo(() => {
     const found: LinkEntry[] = [];
@@ -198,11 +196,19 @@ export function ChannelInfoPanel({
           </div>
         )}
 
+        {tab === "files" && attachments.length > 0 && (
+          <div className="px-3 pt-3">
+            <FilterField label="Buscar arquivo por nome" value={filtro} onChange={setFiltro} />
+          </div>
+        )}
+
         <div className="min-h-0 flex-1 overflow-y-auto">
           {tab === "pinned" &&
             (pinned.length === 0 ? (
-              <EmptyState>
-                Nenhuma mensagem fixada neste canal. Fixe uma pelo menu dela.
+              <EmptyState icon={Pin} title="Nenhuma mensagem fixada">
+                {canPin && !hostOffline
+                  ? "Abra o menu de uma mensagem e escolha “Fixar mensagem” para encontrá-la aqui."
+                  : "As mensagens fixadas neste canal aparecerão aqui."}
               </EmptyState>
             ) : (
               <ul className="flex flex-col gap-1 p-3">
@@ -212,9 +218,9 @@ export function ChannelInfoPanel({
                       type="button"
                       onClick={() => jumpTo(message)}
                       className={cn(
-                        "flex w-full flex-col items-start gap-1 rounded-md p-2 text-left",
+                        "flex w-full flex-col items-start gap-1 rounded-xl border border-border-subtle bg-surface-sidebar p-3 text-left",
                         "transition-colors duration-(--duration-fast) ease-out",
-                        "hover:bg-surface-primary",
+                        "hover:border-border-strong hover:bg-surface-primary",
                       )}
                     >
                       <EntryHeader
@@ -248,22 +254,29 @@ export function ChannelInfoPanel({
 
           {tab === "files" &&
             (attachments.length === 0 ? (
-              <EmptyState>Nenhum arquivo compartilhado aqui ainda.</EmptyState>
+              <EmptyState icon={FileText} title="Nenhum arquivo por aqui">
+                Os arquivos compartilhados neste canal aparecerão aqui.
+              </EmptyState>
+            ) : arquivos.length === 0 ? (
+              <EmptyState icon={SearchX} title="Nenhum arquivo encontrado">
+                Busque por parte do nome ou limpe a busca para ver os arquivos disponíveis.
+              </EmptyState>
             ) : (
-              <ul className="flex flex-col gap-1 p-3">
-                {attachments.map(({ attachment, message }) => (
-                  <li key={`${message.id}-${attachment.name}`}>
+              <ul className="flex flex-col gap-2 p-3">
+                {arquivos.map(({ attachment, message }) => (
+                  <li key={`${message.id}-${attachment.id}`}>
                     <button
                       type="button"
                       onClick={() => jumpTo(message)}
                       className={cn(
-                        "flex w-full flex-col items-start gap-1 rounded-md p-2 text-left",
+                        "flex w-full flex-col items-start gap-2 rounded-xl border border-border-subtle bg-surface-sidebar p-3 text-left",
                         "transition-colors duration-(--duration-fast) ease-out",
-                        "hover:bg-surface-primary",
+                        "hover:border-border-strong hover:bg-surface-primary",
                       )}
                     >
-                      <span className="w-full truncate text-body-emphasis text-text-primary">
-                        {attachment.name}
+                      <span className="flex w-full items-center gap-2 text-body-emphasis text-text-primary">
+                        <FileText size={18} className="shrink-0 text-accent-readable" aria-hidden="true" />
+                        <span className="truncate" title={attachment.name}>{attachment.name}</span>
                       </span>
                       <span className="text-meta text-text-tertiary">
                         {formatFileSize(attachment.sizeBytes)} ·{" "}
@@ -283,7 +296,9 @@ export function ChannelInfoPanel({
 
           {tab === "links" &&
             (links.length === 0 ? (
-              <EmptyState>Nenhum link compartilhado aqui ainda.</EmptyState>
+              <EmptyState icon={Link2} title="Nenhum link por aqui">
+                Os links compartilhados neste canal aparecerão aqui.
+              </EmptyState>
             ) : (
               <ul className="flex flex-col gap-1 p-3">
                 {links.map((entry) => (

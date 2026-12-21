@@ -53,7 +53,7 @@ export function MessageContent({ message, communityId }: MessageContentProps) {
   const tokens = useMentionTokens(message, communityId);
 
   return (
-    <div className="text-[15px] leading-[22px] break-words whitespace-pre-wrap text-text-primary">
+    <div className="text-message wrap-anywhere whitespace-pre-wrap text-text-primary">
       {renderMarkdown(message.content, tokens)}
       {message.edited && (
         <span className="ml-1 align-baseline text-caption text-text-tertiary">

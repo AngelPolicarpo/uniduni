@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { cn } from "../../lib/cn";
 
 export interface ToggleProps {
@@ -22,12 +23,13 @@ export function Toggle({
   description,
   disabled = false,
 }: ToggleProps) {
+  const hintId = useId();
   return (
     <div className="flex items-center justify-between gap-4">
       <div className="min-w-0">
         <p className="text-body text-text-primary">{label}</p>
         {description && (
-          <p className="text-meta text-text-tertiary">{description}</p>
+          <p id={hintId} className="text-meta text-text-tertiary">{description}</p>
         )}
       </div>
 
@@ -36,6 +38,7 @@ export function Toggle({
         role="switch"
         aria-checked={checked}
         aria-label={label}
+        aria-describedby={description ? hintId : undefined}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
@@ -48,9 +51,9 @@ export function Toggle({
         <span
           aria-hidden="true"
           className={cn(
-            "absolute top-1 size-4 rounded-full bg-text-primary",
-            "transition-all duration-(--duration-fast) ease-out",
-            checked ? "left-6" : "left-1",
+            "absolute top-1 left-1 size-4 rounded-full",
+            "transition-[translate,background-color] duration-(--duration-fast) ease-out",
+            checked ? "translate-x-5 bg-text-on-accent" : "bg-text-primary",
           )}
         />
       </button>

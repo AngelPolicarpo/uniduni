@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCampoRascunho } from "../../store/rascunhos";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { useToastStore } from "../../store/toastStore";
@@ -17,10 +17,10 @@ export interface StagedAttachment {
 }
 
 /** §13.2 — o diálogo é nativo (main), o stage é do núcleo; o caminho nunca volta. */
-export function useAttachmentStaging(communityId: string) {
+export function useAttachmentStaging(communityId: string, destino: string) {
   const showToast = useToastStore((state) => state.showToast);
-  const [anexo, setAnexo] = useState<StagedAttachment | null>(null);
-  const [anexando, setAnexando] = useState(false);
+  const [anexo, setAnexo] = useCampoRascunho(destino, "anexo");
+  const [anexando, setAnexando] = useCampoRascunho(destino, "anexando");
 
   async function anexar() {
     if (anexando || anexo !== null) return;

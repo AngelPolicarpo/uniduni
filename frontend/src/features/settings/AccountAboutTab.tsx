@@ -6,7 +6,9 @@ import {
   Download,
   RefreshCw,
   Sparkles,
+  ShieldCheck,
 } from "lucide-react";
+import { UniduniMark } from "../../components/brand/UniduniMark";
 import { Button } from "../../components/ui/Button";
 import { SettingsSection } from "./SettingsLayout";
 import { useUpdateStore } from "../../store/updateStore";
@@ -29,45 +31,34 @@ export function AccountAboutTab() {
 
   return (
     <>
-      <SettingsSection
-        title="Sobre o Uniduni"
-        description="Aplicativo descentralizado de voz, vídeo e mensagens em tempo real sem servidor central."
-      >
-        <div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface-primary p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-body-emphasis text-text-primary">
-              Uniduni
-            </span>
-            {/* `surface-secondary` não é token de §5.1 — o chip vinha sem fundo
-                nenhum. `surface-app` é a superfície recuada dos campos, que é o
-                que um valor de leitura como este é. */}
-            <span className="rounded-sm bg-surface-app px-2 py-0.5 text-meta font-mono text-text-secondary">
-              v{appVersion || "0.0.0"}
-            </span>
+      <section aria-label="Versão instalada" className="mb-6 overflow-hidden rounded-lg border border-border-default">
+        <div className="about-cover flex min-h-32 items-center gap-3 px-5 py-6">
+          <UniduniMark size={48} />
+          <div>
+            <h4 className="text-heading-1 text-text-primary">Uniduni</h4>
+            <p className="mt-1 text-meta font-medium text-text-secondary">
+              {appVersion ? `Versão ${appVersion}` : "Versão indisponível"}
+            </p>
           </div>
-          <p className="text-meta text-text-tertiary">
-            Arquitetura descentralizada (§3.1): Electron + Hypercore + WebRTC.
-          </p>
         </div>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Atualizações do Aplicativo"
-        description="Distribuição por releases oficiais públicas e assinadas (§25.7, T-42)."
-      >
+        <p className="bg-surface-sidebar px-5 py-3 text-body text-text-secondary">
+          Voz, vídeo e mensagens em comunidades sem servidor central.
+        </p>
+      </section>
+      <SettingsSection title="Atualizações">
         {status.status === "checking" && (
           <div className="flex items-center gap-2 text-text-secondary">
             <RefreshCw size={16} className="animate-spin text-conn-reconnecting" />
-            <p className="text-body">Verificando se há atualizações...</p>
+            <p className="text-body">Verificando se há atualizações…</p>
           </div>
         )}
 
         {status.status === "not-available" && (
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-primary p-3">
+            <div className="flex items-center gap-2.5 rounded-md border border-conn-ok/20 bg-conn-ok/5 p-3">
               <CheckCircle2 size={18} className="shrink-0 text-conn-ok" />
               <p className="text-body text-text-primary">
-                Você já está na versão mais recente disponível ({status.version}).
+                Você está usando a versão mais recente.
               </p>
             </div>
             <Button
@@ -89,11 +80,11 @@ export function AccountAboutTab() {
               <Sparkles size={20} className="mt-0.5 shrink-0 text-conn-reconnecting" />
               <div className="min-w-0 flex-1">
                 <p className="text-body-emphasis text-text-primary">
-                  Nova versão {status.version} disponível!
+                  Versão {status.version} disponível
                 </p>
                 {status.releaseDate && (
                   <p className="text-meta text-text-tertiary">
-                    Lançada em: {new Date(status.releaseDate).toLocaleDateString()}
+                    Publicada em {new Date(status.releaseDate).toLocaleDateString()}
                   </p>
                 )}
                 {status.releaseNotes && (
@@ -121,7 +112,7 @@ export function AccountAboutTab() {
           <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-primary p-4">
             <div className="flex items-center justify-between text-body">
               <span className="text-body-emphasis text-text-primary">
-                Baixando atualização...
+                Baixando atualização…
               </span>
               <span className="font-mono text-text-secondary">
                 {status.percent}%
@@ -131,14 +122,18 @@ export function AccountAboutTab() {
             {/* Trilho de progresso: `border-default`, o mesmo do `AttachmentCard`.
                 `surface-secondary` não existe, e sem trilho a barra de download
                 não mostrava quanto FALTA — só a parte já preenchida. */}
-            <div className="h-2 w-full overflow-hidden rounded-full bg-border-default">
+            <div
+              role="progressbar"
+              aria-label="Download da atualização"
+              aria-valuenow={status.percent}
+              className="h-2 w-full overflow-hidden rounded-full bg-border-default">
               <div
-                className="h-full bg-conn-reconnecting transition-all duration-(--duration-base) ease-out"
+                className="h-full bg-accent-readable transition-[width] duration-(--duration-base) ease-out"
                 style={{ width: `${status.percent}%` }}
               />
             </div>
 
-            <div className="flex justify-between text-meta text-text-tertiary">
+            <div className="flex flex-wrap justify-between gap-1 text-meta text-text-secondary tabular-nums">
               <span>
                 {(status.transferred / 1024 / 1024).toFixed(1)} MB de{" "}
                 {(status.total / 1024 / 1024).toFixed(1)} MB
@@ -156,11 +151,10 @@ export function AccountAboutTab() {
               <ArrowUpCircle size={20} className="mt-0.5 shrink-0 text-conn-ok" />
               <div className="min-w-0 flex-1">
                 <p className="text-body-emphasis text-text-primary">
-                  Atualização v{status.version} pronta para ser aplicada!
+                  Versão {status.version} pronta para instalar
                 </p>
                 <p className="text-meta text-text-secondary">
-                  Ao reiniciar, o aplicativo encerrará o estado e fechará as conexões com segurança
-                  (ciclo de drenagem de §3.3) antes de iniciar a nova versão.
+                  O Uniduni vai encerrar as conexões e reiniciar. Envie suas mensagens pendentes antes de continuar.
                 </p>
               </div>
             </div>
@@ -217,24 +211,10 @@ export function AccountAboutTab() {
         )}
       </SettingsSection>
 
-      <SettingsSection
-        title="Princípios de Segurança"
-        description="Conformidade com a integridade e privacidade do projeto."
-      >
-        <div className="space-y-2 text-meta text-text-secondary">
-          <p>
-            • <strong>Sem telemetria:</strong> O processo de checagem busca apenas metadados públicos
-            estáticos de release no GitHub, sem transmitir nenhum dado sobre você ou sobre suas comunidades.
-          </p>
-          <p>
-            • <strong>Integridade por hash e assinatura:</strong> Todos os pacotes são validados contra
-            os blocos e hashes criptográficos oficiais antes de qualquer execução.
-          </p>
-          <p>
-            • <strong>Proteção de dados:</strong> As atualizações preservam intactos a sua identidade,
-            chaves criptográficas e histórico local armazenado em SQLite.
-          </p>
-        </div>
+      <SettingsSection title="Como funciona" icon={ShieldCheck}>
+        <p className="text-body text-text-secondary">
+          O Uniduni consulta as versões publicadas no GitHub. Você escolhe quando baixar a atualização e reiniciar o aplicativo.
+        </p>
       </SettingsSection>
     </>
   );

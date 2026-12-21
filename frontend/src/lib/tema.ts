@@ -2,7 +2,7 @@
  * A cor de destaque da conta (`frontend.md` §10 3.1, aba Aparência — emenda de 2026-12-08).
  *
  * É preferência **local**: não viaja, não replica, e cada conta deste computador tem a sua
- * (`settingsStore`, persistida por conta). Aplicar é sobrescrever em `:root` os cinco papéis
+ * (`settingsStore`, persistida por conta). Aplicar é sobrescrever em `:root` os papéis
  * de §5.3 que derivam do accent; `null` remove a sobrescrita e devolve os valores de
  * `styles/tokens.css`.
  *
@@ -10,7 +10,7 @@
  * própria (`--color-avatar-accent`).
  */
 
-import { TINTA_CLARA, ajustarLuminosidade, comAlfa, contraste, normalizarHex, tintaSobre } from "./cor";
+import { TINTA_CLARA, TINTA_ESCURA, ajustarLuminosidade, comAlfa, contraste, normalizarHex } from "./cor";
 
 /** O accent de `tokens.css` (§5.3). */
 export const DESTAQUE_PADRAO = "#7b6ef6";
@@ -30,23 +30,26 @@ export interface CoresDoDestaque {
   readonly pressionado: string;
   readonly fundoSuave: string;
   readonly textoSobre: string;
+  readonly baseDaAcao: string;
 }
 
 /**
- * Os cinco papéis a partir de uma cor. O hover clareia e o pressionado escurece pela
- * luminosidade do OKLCH, que é a relação de `tokens.css` (#8f84f8 / #6659e0 em volta de
- * #7b6ef6). O texto sobre o destaque é branco, como no padrão, enquanto o branco
- * contrastar ao menos 3:1; abaixo disso (amarelo, verde-limão), a tinta que contrasta mais.
+ * Os botões misturam de 11% a 25% da base ao destaque. Com tinta clara,
+ * escurecemos o fundo. Com tinta escura, clareamos o fundo. O limite de
+ * 3,85 na amostra preserva o violeta original e dá margem para chegar a
+ * 4,5 no texto pequeno, inclusive ao passar o ponteiro.
  */
 export function coresDoDestaque(hex: string): CoresDoDestaque {
   const padrao = normalizarHex(hex);
   if (padrao === null) throw new Error(`cor inválida: ${hex}`);
+  const tintaClara = contraste(padrao, TINTA_CLARA) >= 3.85;
   return {
     padrao,
     hover: ajustarLuminosidade(padrao, 0.06),
     pressionado: ajustarLuminosidade(padrao, -0.06),
     fundoSuave: comAlfa(padrao, 0.16),
-    textoSobre: contraste(padrao, TINTA_CLARA) >= 3 ? TINTA_CLARA : tintaSobre(padrao),
+    textoSobre: tintaClara ? TINTA_CLARA : TINTA_ESCURA,
+    baseDaAcao: tintaClara ? "#000000" : TINTA_CLARA,
   };
 }
 
@@ -61,6 +64,7 @@ const VARIAVEIS = {
   pressionado: "--color-accent-active",
   fundoSuave: "--color-accent-muted-bg",
   textoSobre: "--color-text-on-accent",
+  baseDaAcao: "--color-accent-action-base",
 } as const satisfies Record<keyof CoresDoDestaque, string>;
 
 /**

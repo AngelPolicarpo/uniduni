@@ -65,21 +65,19 @@ function stripDiacritics(value: string): string {
  * Nunca devolve string vazia enquanto houver ao menos uma letra/dígito.
  */
 export function initialsFrom(name: string): string {
-  const words = name
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0)
-    .filter((word) => !IGNORED_WORDS.has(stripDiacritics(word).toLowerCase()));
+  // Evita cortar pares substitutos em nomes com emojis, letras fora do BMP
+  // ou ideogramas. Símbolos no começo não escondem a primeira letra do nome.
+  const words = stripDiacritics(name).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const relevantes = words.filter((word) => !IGNORED_WORDS.has(word.toLowerCase()));
+  const nomes = relevantes.length > 0 ? relevantes : words;
+  const primeiro = nomes[0];
+  const ultimo = nomes.at(-1);
+  if (!primeiro || !ultimo) return "?";
 
-  if (words.length === 0) return "?";
-
-  if (words.length === 1) {
-    return stripDiacritics(words[0]).slice(0, 2).toUpperCase();
-  }
-
-  const first = stripDiacritics(words[0])[0] ?? "";
-  const last = stripDiacritics(words[words.length - 1])[0] ?? "";
-  return (first + last).toUpperCase();
+  const letras = nomes.length === 1
+    ? Array.from(primeiro).slice(0, 2).join("")
+    : Array.from(primeiro)[0] + Array.from(ultimo)[0];
+  return Array.from(letras.toUpperCase()).slice(0, 2).join("");
 }
 
 /** Hash estável (djb2) — mesma seed sempre gera a mesma cor. */

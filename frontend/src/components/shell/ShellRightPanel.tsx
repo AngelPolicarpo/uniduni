@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ChannelInfoPanel } from "../../features/channel/ChannelInfoPanel";
 import { ThreadPanel } from "../../features/channel/ThreadPanel";
 import { MembersPanel } from "../../features/members/MembersPanel";
@@ -20,8 +21,23 @@ export function ShellRightPanel({
   const rightPanel = useUiStore((state) => state.rightPanel);
   const closeRightPanel = useUiStore((state) => state.closeRightPanel);
 
+  // Não montar o compositor da thread antiga com o canal novo, nem por um quadro.
+  const foraDoCanal = rightPanel?.kind === "thread" &&
+    (rightPanel.communityId !== community.id || rightPanel.channelId !== activeChannel?.id);
+  useEffect(() => {
+    if (foraDoCanal && useUiStore.getState().rightPanel === rightPanel) closeRightPanel();
+  }, [foraDoCanal, rightPanel, closeRightPanel]);
+
+  if (foraDoCanal) return null;
   if (rightPanel?.kind === "members")
-    return <MembersPanel community={community} onClose={closeRightPanel} />;
+    return (
+      <MembersPanel
+        key={JSON.stringify([community.id, rightPanel.filtro])}
+        community={community}
+        filtroInicial={rightPanel.filtro ?? ""}
+        onClose={closeRightPanel}
+      />
+    );
 
   if (rightPanel?.kind === "channel-info" && activeChannel)
     return (

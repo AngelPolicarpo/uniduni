@@ -1,3 +1,4 @@
+import { CircleAlert, RefreshCw, TriangleAlert, WifiOff } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
 
@@ -10,46 +11,26 @@ import { cn } from "../../lib/cn";
 export type StatusBannerTone =
   "offline" | "reconnecting" | "degraded" | "failed";
 
-/**
- * O fundo é a própria cor do tom, lavada a 15% sobre o que estiver atrás.
- *
- * Era `surface-sidebar` fixo (#15171e) — **mais escuro** que a área de
- * conteúdo em que o banner vive (#1a1c24). Uma faixa escura entre o header do
- * canal e a lista de mensagens não lê como camada por cima: lê como buraco,
- * como se o header tivesse sido cortado. A lavagem inverte isso (o cinza a
- * 15% dá ≈#24262f, praticamente o `surface-elevated` usado em todo lugar que
- * sinaliza "camada própria") e, de quebra, faz a severidade chegar à
- * superfície: hoje um banner de falha só se distingue de um informativo pelo
- * ponto de 8px.
- */
-const TONE: Record<
-  StatusBannerTone,
-  { dot: string; bg: string; text: string; pulse: boolean }
-> = {
+const TONE = {
   offline: {
-    dot: "bg-conn-offline",
+    Icon: WifiOff,
     bg: "bg-conn-offline/15",
-    text: "text-text-secondary",
-    pulse: false,
+    color: "text-text-secondary",
   },
-  // Transitório e ativo: leva movimento, senão parece "offline" (§5.4).
   reconnecting: {
-    dot: "bg-conn-reconnecting",
+    Icon: RefreshCw,
     bg: "bg-conn-reconnecting/15",
-    text: "text-text-secondary",
-    pulse: true,
+    color: "text-conn-reconnecting motion-safe:animate-conn-pulse",
   },
   degraded: {
-    dot: "bg-conn-degraded",
+    Icon: TriangleAlert,
     bg: "bg-conn-degraded/15",
-    text: "text-text-secondary",
-    pulse: false,
+    color: "text-conn-degraded",
   },
   failed: {
-    dot: "bg-conn-failed",
+    Icon: CircleAlert,
     bg: "bg-conn-failed/15",
-    text: "text-text-primary",
-    pulse: false,
+    color: "text-conn-failed",
   },
 };
 
@@ -84,23 +65,15 @@ export function StatusBanner({
     <div
       role="status"
       className={cn(
-        "flex shrink-0 items-center gap-2 px-4 py-2 text-meta",
+        "flex shrink-0 items-center gap-3 px-4 py-2.5 text-meta text-text-primary",
         inset
-          ? "rounded-md border border-border-subtle"
+          ? "rounded-lg border border-border-subtle"
           : "border-b border-border-subtle",
         style.bg,
-        style.text,
       )}
     >
-      <span
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          style.dot,
-          style.pulse && "animate-conn-pulse",
-        )}
-        aria-hidden="true"
-      />
-      {children}
+      <style.Icon size={17} className={cn("shrink-0", style.color)} aria-hidden="true" />
+      <div className="min-w-0 flex-1 wrap-anywhere">{children}</div>
     </div>
   );
 }

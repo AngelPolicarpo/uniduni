@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
-import { Pipette } from "lucide-react";
+import { Check, Pipette } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { contraste, hexParaRgb, hsvParaRgb, normalizarHex, rgbParaHex, rgbParaHsv } from "../../lib/cor";
+import { tintaSobre, contraste, hexParaRgb, hsvParaRgb, normalizarHex, rgbParaHex, rgbParaHsv } from "../../lib/cor";
 import type { Hsv } from "../../lib/cor";
 import { Button } from "./Button";
 
@@ -118,7 +118,7 @@ export function ColorPicker({
 
   return (
     <div className={cn("flex flex-col gap-2", disabled && "opacity-50")}>
-      <p id={`${id}-rotulo`} className="text-caption text-text-tertiary uppercase">
+      <p id={`${id}-rotulo`} className="text-meta font-semibold text-text-secondary">
         {label}
       </p>
 
@@ -137,13 +137,15 @@ export function ColorPicker({
                 setAberto(false);
                 onChange({ tipo: "curada", id: a.id });
               }}
-              style={{ backgroundColor: a.hex }}
+              style={{ backgroundColor: a.hex, color: tintaSobre(a.hex) }}
               className={cn(
-                "size-7 rounded-full transition-transform duration-(--duration-fast)",
+                "grid size-7 place-items-center rounded-full transition-transform duration-(--duration-fast) motion-safe:enabled:hover:scale-110",
                 marcada && "ring-2 ring-border-strong ring-offset-2 ring-offset-surface-elevated",
                 disabled && "cursor-not-allowed",
               )}
-            />
+            >
+              {marcada && <Check size={16} strokeWidth={3} aria-hidden="true" />}
+            </button>
           );
         })}
 
@@ -167,7 +169,11 @@ export function ColorPicker({
             disabled && "cursor-not-allowed",
           )}
         >
-          <Pipette size={14} strokeWidth={2} aria-hidden="true" className="text-surface-app opacity-80" />
+          {livreSelecionada ? (
+            <Check size={16} strokeWidth={3} aria-hidden="true" color={tintaSobre(value.hex)} />
+          ) : (
+            <Pipette size={14} strokeWidth={2} aria-hidden="true" className="text-surface-app opacity-80" />
+          )}
         </button>
       </div>
 

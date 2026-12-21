@@ -1,4 +1,5 @@
-import { UsersRound } from "lucide-react";
+import { ProfileHeader } from "../../components/ui/ProfileHeader";
+import { MessageCircle, UsersRound } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
@@ -120,7 +121,7 @@ export function ProfilePopover({
   return (
     <Popover anchor={anchor} onClose={onClose} label={`Perfil de ${label}`}>
       <div className="flex flex-col gap-4 p-4">
-        <div className="flex items-center gap-3">
+        <ProfileHeader color={member.avatarColor} rgb={member.avatarRgb}>
           <Avatar
             name={member.displayName}
             color={member.avatarColor}
@@ -148,7 +149,7 @@ export function ProfilePopover({
               </p>
             )}
           </div>
-        </div>
+        </ProfileHeader>
 
         {/* §6.1 L-5 (b) — o aviso obrigatório, por extenso, onde se decide quem é quem. */}
         {member.collision === true && (
@@ -211,7 +212,7 @@ export function ProfilePopover({
         {conversa !== null && (
           <div className="flex flex-col gap-1 border-t border-border-subtle pt-4">
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
               fullWidth
               onClick={() => {
@@ -219,6 +220,7 @@ export function ProfilePopover({
                 executarAcaoDeConversa(conversa, { peerKey: identityId, communityId });
               }}
             >
+              <MessageCircle size={16} aria-hidden="true" />
               {conversa.rotulo}
             </Button>
             {conversa.tipo === "abrir" && conversa.descricao !== undefined && (

@@ -221,7 +221,7 @@ export function VoiceOverlay() {
             · {community.name}
           </span>
         )}
-        {!connecting && (
+        {stage === "connected" && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta text-text-secondary">
             <Users size={16} aria-hidden="true" />
             {participants.length} {participants.length === 1 ? "participante" : "participantes"}
@@ -240,7 +240,7 @@ export function VoiceOverlay() {
           O teto de duas colunas é deliberado: cada palco tem controles próprios e uma
           terceira coluna os espremeria abaixo do alvo de toque. Com 3+ a grade rola.
         */}
-        {palco.temPalco && (
+        {stage !== "failed" && palco.temPalco && (
           <div
             className={cn(
               "flex min-h-0 flex-1 gap-2",
@@ -283,7 +283,7 @@ export function VoiceOverlay() {
           </div>
         )}
 
-        <ul
+        {stage !== "failed" && <ul
           className={cn(
             palco.temPalco
               ? // Tira de miniaturas ao lado do compartilhamento (§9, 2.4).
@@ -294,12 +294,14 @@ export function VoiceOverlay() {
                     "flex flex-col gap-3 tablet:grid",
                     naGrade.length === 1 ? "tablet:grid-cols-1" : "tablet:grid-cols-2",
                     (naGrade.length === 3 || naGrade.length > 4) && "desktop:grid-cols-3",
-                    !algumaCamera && "tablet:flex-1 tablet:auto-rows-[minmax(176px,1fr)]",
+                    algumaCamera
+                      ? "my-auto shrink-0"
+                      : "tablet:flex-1 tablet:auto-rows-[minmax(144px,1fr)]",
                   ),
           )}
         >
           {tiles}
-        </ul>
+        </ul>}
       </div>
 
       <VoiceControlBar

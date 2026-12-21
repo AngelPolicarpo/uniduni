@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check } from "lucide-react";
+import { Ban, Check, ChevronDown, Timer, UserMinus, UserRoundCog } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { corDoCargoComoFundo } from "../../lib/role";
@@ -84,6 +84,8 @@ export function ProfileModerationActions({
               variant="secondary"
               size="sm"
               fullWidth
+              leadingIcon={<UserRoundCog size={15} aria-hidden="true" />}
+              trailingIcon={<ChevronDown aria-hidden="true" size={15} className={cn("transition-transform", assigning && "rotate-180")} />}
               aria-expanded={assigning}
               onClick={() => setAssigning((open) => !open)}
             >
@@ -91,7 +93,7 @@ export function ProfileModerationActions({
             </Button>
 
             {assigning && (
-              <ul className="flex flex-col gap-1">
+              <ul aria-label="Cargos disponíveis" className="flex flex-col gap-1 rounded-lg bg-surface-sidebar p-1">
                 {communityRoles
                   .filter(
                     (role) =>
@@ -119,7 +121,7 @@ export function ProfileModerationActions({
                             })
                           }
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-body",
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body",
                             "transition-colors duration-(--duration-fast) ease-out",
                             has
                               ? "bg-accent-muted-bg text-text-primary"
@@ -152,30 +154,37 @@ export function ProfileModerationActions({
             variant="secondary"
             size="sm"
             fullWidth
+            leadingIcon={<Timer size={15} aria-hidden="true" />}
             onClick={() => setModeration("timeout")}
           >
             Aplicar timeout
           </Button>
         )}
-        {canKick && (
-          <Button
-            variant="danger"
-            size="sm"
-            fullWidth
-            onClick={() => setModeration("kick")}
-          >
-            Expulsar
-          </Button>
-        )}
-        {canBan && (
-          <Button
-            variant="danger"
-            size="sm"
-            fullWidth
-            onClick={() => setModeration("ban")}
-          >
-            Banir
-          </Button>
+        {(canKick || canBan) && (
+          <div className="flex gap-2">
+            {canKick && (
+              <Button
+                variant="ghost"
+                className="flex-1 text-feedback-danger! hover:bg-feedback-danger/10!"
+                size="sm"
+                leadingIcon={<UserMinus size={15} aria-hidden="true" />}
+                onClick={() => setModeration("kick")}
+              >
+                Expulsar
+              </Button>
+            )}
+            {canBan && (
+              <Button
+                variant="ghost"
+                className="flex-1 text-feedback-danger! hover:bg-feedback-danger/10!"
+                size="sm"
+                leadingIcon={<Ban size={15} aria-hidden="true" />}
+                onClick={() => setModeration("ban")}
+              >
+                Banir
+              </Button>
+            )}
+          </div>
         )}
       </div>
 

@@ -99,7 +99,7 @@ export function TitleBar() {
           onClick={handleClose}
           title="Fechar"
           aria-label="Fechar"
-          className="app-no-drag grid h-full w-10 place-items-center text-text-secondary transition-colors duration-(--duration-fast) ease-out hover:bg-feedback-danger hover:text-text-on-accent active:bg-feedback-danger/80"
+          className="app-no-drag grid h-full w-10 place-items-center text-text-secondary transition-colors duration-(--duration-fast) ease-out hover:bg-danger-action hover:text-white active:bg-danger-action/80"
         >
           <X size={14} strokeWidth={2} aria-hidden="true" />
         </button>

@@ -63,7 +63,7 @@ describe("<Avatar> com foto e cor livre", () => {
         <Avatar name="Ana Clara" color="role-blue" imageId={ID_DA_FOTO} />
       </>,
     );
-    expect(container.textContent).toContain("AC");
+    expect(container.querySelectorAll('[data-iniciais="AC"]')).toHaveLength(2);
     await waitFor(() => expect(container.querySelectorAll("img").length).toBe(2));
     expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/webp;base64,UklGRgAAAABXRUJQ");
     expect(api.avatarImage).toHaveBeenCalledTimes(1);
@@ -74,7 +74,7 @@ describe("<Avatar> com foto e cor livre", () => {
     const { container } = render(<Avatar name="Bia" color="role-gold" imageId={ID_DA_FOTO} />);
     await waitFor(() => expect(api.avatarImage).toHaveBeenCalled());
     expect(container.querySelector("img")).toBeNull();
-    expect(container.textContent).toContain("B");
+    expect(container.querySelector("[data-iniciais]")?.getAttribute("data-iniciais")).toBe("BI");
   });
 
   it("a cor livre pinta o fundo no lugar do token, com tinta legível", () => {

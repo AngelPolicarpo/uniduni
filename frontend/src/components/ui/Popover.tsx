@@ -42,7 +42,13 @@ export function Popover({
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Um diálogo de confirmação aberto no perfil recebe o próprio evento cancel.
+      const aberto = ref.current;
+      if (!aberto || aberto.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog:modal") && !aberto.closest("dialog:modal")) return;
+      event.preventDefault();
+      onClose();
     }
     function handlePointerDown(event: PointerEvent) {
       const alvo = event.target instanceof Element ? event.target : null;
@@ -75,25 +81,28 @@ export function Popover({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const { height } = el.getBoundingClientRect();
+    function posicionar() {
+      if (!el) return;
+      const direita = anchor.right + GAP;
+      const lateral = direita + width + EDGE > window.innerWidth
+        ? anchor.left - GAP - width
+        : direita;
+      const x = placement === "below" ? anchor.left : lateral;
+      const y = placement === "below" ? anchor.bottom + GAP : anchor.top;
+      const left = Math.max(EDGE, Math.min(x, window.innerWidth - el.offsetWidth - EDGE));
+      const top = Math.max(EDGE, Math.min(y, window.innerHeight - el.offsetHeight - EDGE));
+      setPosition((atual) => atual?.left === left && atual.top === top ? atual : { left, top });
+    }
 
-    const toRight = anchor.right + GAP;
-    const left =
-      placement === "below"
-        ? Math.min(
-            Math.max(EDGE, anchor.left),
-            Math.max(EDGE, window.innerWidth - width - EDGE),
-          )
-        : toRight + width + EDGE > window.innerWidth
-          ? Math.max(EDGE, anchor.left - GAP - width)
-          : toRight;
-
-    const top = Math.min(
-      Math.max(EDGE, placement === "below" ? anchor.bottom + GAP : anchor.top),
-      Math.max(EDGE, window.innerHeight - height - EDGE),
-    );
-
-    setPosition({ left, top });
+    posicionar();
+    // O conteúdo cresce ao atribuir cargos ou exibir uma recusa.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(posicionar);
+    observer?.observe(el);
+    window.addEventListener("resize", posicionar);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", posicionar);
+    };
   }, [anchor, width, placement]);
 
   const style = {
@@ -108,15 +117,15 @@ export function Popover({
       aria-label={label}
       style={style}
       className={cn(
-        "fixed z-50 overflow-hidden border border-border-default",
+        "fixed z-50 overflow-x-hidden overflow-y-auto overscroll-contain border border-border-default",
         "bg-surface-elevated text-text-primary shadow-elevated animate-modal-in",
         // Zera o estilo de agente de usuário do `<dialog>` (caixa centrada com
         // margem, padding e largura `fit-content`), como em `Modal`.
-        "m-0 w-auto max-h-none max-w-none p-0",
+        "m-0 w-auto max-h-[calc(100dvh-24px)] max-w-none p-0",
         // Mobile: bottom sheet colado na base, largura total (§8, 1.4).
-        "inset-x-0 bottom-0 rounded-t-lg",
+        "inset-x-0 top-auto bottom-0 rounded-t-xl",
         // Tablet+: popover ancorado no gatilho.
-        "tablet:inset-x-auto tablet:bottom-auto tablet:rounded-lg",
+        "tablet:inset-x-auto tablet:bottom-auto tablet:rounded-xl",
         "tablet:left-(--popover-x) tablet:top-(--popover-y) tablet:w-(--popover-w)",
         // Só aparece depois de medido, para não piscar no canto.
         position === null && "tablet:invisible",

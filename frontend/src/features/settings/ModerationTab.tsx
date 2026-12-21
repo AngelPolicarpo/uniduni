@@ -21,6 +21,7 @@ import type { LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { Tabs } from "../../components/ui/Tabs";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { SettingsRow } from "./SettingsLayout";
 import { formatCountdown, formatRelativeTime } from "../../lib/format";
 import {
@@ -256,32 +257,40 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
 
       {abaVisivel === "log" && (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="relative self-start">
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-haspopup="menu"
-              aria-expanded={filterOpen}
-              onClick={() => setFilterOpen((open) => !open)}
-            >
-              {TYPE_FILTERS.find((f) => f.value === typeFilter)?.label}
-            </Button>
-            <Menu
-              open={filterOpen}
-              onClose={() => setFilterOpen(false)}
-              side="bottom"
-              items={TYPE_FILTERS.map((filter) => ({
-                id: filter.value,
-                label: filter.label,
-                onSelect: () => setTypeFilter(filter.value),
-              }))}
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="relative">
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<SlidersHorizontal size={15} aria-hidden="true" />}
+                aria-haspopup="menu"
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((open) => !open)}
+              >
+                {TYPE_FILTERS.find((f) => f.value === typeFilter)?.label}
+              </Button>
+              <Menu
+                open={filterOpen}
+                onClose={() => setFilterOpen(false)}
+                side="bottom"
+                items={TYPE_FILTERS.map((filter) => ({
+                  id: filter.value,
+                  label: filter.label,
+                  onSelect: () => setTypeFilter(filter.value),
+                }))}
+              />
+            </div>
+            <span role="status" className="text-meta tabular-nums text-text-secondary">
+              {filtered.length} {filtered.length === 1 ? "registro visível" : "registros visíveis"}
+            </span>
           </div>
 
           {filtered.length === 0 ? (
-            <p className="text-body text-text-tertiary">
-              Nenhuma ação de moderação registrada ainda.
-            </p>
+            <EmptyState icon={Clock} title={typeFilter === "all" ? "Histórico vazio" : "Nenhuma ação encontrada"}>
+              {typeFilter === "all"
+                ? "As ações de moderação da comunidade aparecerão aqui."
+                : "Tente outro filtro para consultar os registros carregados."}
+            </EmptyState>
           ) : (
             <ul className="flex flex-col gap-2">
               {filtered.map((entry) => {
@@ -299,9 +308,9 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
                           size={16}
                           strokeWidth={2}
                           aria-hidden="true"
-                          className="mt-0.5 shrink-0 text-text-tertiary"
+                          className="size-8 shrink-0 rounded-lg bg-accent-muted-bg p-2 text-accent-readable"
                         />
-                        <span className="min-w-0">
+                        <span className="min-w-0 break-words">
                           <span className="block text-body text-text-primary">
                             {describe(entry, author)}
                           </span>
@@ -356,9 +365,9 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
           </p>
 
           {bans.length === 0 ? (
-            <p className="text-body text-text-tertiary">
-              Ninguém está banido de {community.name}.
-            </p>
+            <EmptyState icon={ShieldOff} title="Nenhum banimento ativo">
+              {`As pessoas banidas de ${community.name} aparecerão aqui.`}
+            </EmptyState>
           ) : (
             <ul className="flex flex-col gap-2">
               {bans.map((ban) => (
@@ -399,9 +408,9 @@ export function ModerationTab({ community, semHost = false }: ModerationTabProps
       {abaVisivel === "timeouts" && (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
           {timeouts.length === 0 ? (
-            <p className="text-body text-text-tertiary">
-              Nenhum timeout ativo em {community.name} no momento.
-            </p>
+            <EmptyState icon={TimerOff} title="Nenhum timeout ativo">
+              {`Quando alguém receber um timeout em ${community.name}, você verá aqui quanto tempo falta para terminar.`}
+            </EmptyState>
           ) : (
             <ul className="flex flex-col gap-2">
               {timeouts.map((timeout) => (

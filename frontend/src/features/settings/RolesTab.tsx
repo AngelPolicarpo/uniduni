@@ -39,6 +39,7 @@ export function RolesTab({ community }: RolesTabProps) {
   const hostStatus = useHostStatus(community);
   const semHost = hostStatus !== "online";
 
+  const [novoId, setNovoId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState(roles[0]?.id ?? "");
   const [ocupado, setOcupado] = useState(false);
   /** A mesma verdade que `ocupado`, legível no mesmo quadro em que é escrita. */
@@ -107,12 +108,12 @@ export function RolesTab({ community }: RolesTabProps) {
   if (!selected) return null;
 
   return (
-    <div className="flex min-h-0 flex-1 gap-4 tablet:h-full">
+    <div className="flex min-h-0 flex-1 gap-5 h-full">
       {/* Lista de cargos — em Mobile, a primeira das duas telas (§10, 3.2). */}
       <div
         className={cn(
-          "flex w-full flex-col gap-3 tablet:w-[240px] tablet:shrink-0",
-          mobileEditing && "hidden tablet:flex",
+          "flex w-full flex-col gap-3 overflow-y-auto min-[900px]:w-56 min-[900px]:shrink-0 min-[900px]:border-r min-[900px]:border-border-subtle min-[900px]:pr-4",
+          mobileEditing && "hidden min-[900px]:flex",
         )}
       >
         <Button
@@ -131,6 +132,7 @@ export function RolesTab({ community }: RolesTabProps) {
                 permissions: [],
                 mentionable: false,
               });
+              setNovoId(r.roleId);
               setSelectedId(r.roleId);
               setSection("permissions");
               setMobileEditing(true);
@@ -148,6 +150,7 @@ export function RolesTab({ community }: RolesTabProps) {
           roles={roles}
           selectedId={selected.id}
           onSelect={(roleId) => {
+            setNovoId(null);
             setSelectedId(roleId);
             setMobileEditing(true);
           }}
@@ -155,8 +158,10 @@ export function RolesTab({ community }: RolesTabProps) {
       </div>
 
       <RoleEditor
+        key={selected.id}
         community={community}
         selected={selected}
+        novo={novoId === selected.id}
         membersWithRole={membersWithRole}
         semHost={semHost}
         ocupado={ocupado}

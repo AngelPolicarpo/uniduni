@@ -102,6 +102,7 @@ export function TextField({
             : "border-border-default focus:border-accent-default focus:ring-2 focus:ring-accent-muted-bg",
           "disabled:cursor-not-allowed disabled:border-border-subtle disabled:text-text-disabled",
         )}
+        data-foco-inicial={rest.autoFocus || undefined}
         {...rest}
       />
 

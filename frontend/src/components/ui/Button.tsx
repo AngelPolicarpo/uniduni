@@ -15,7 +15,7 @@ export type ButtonSize = "sm" | "md" | "lg";
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: cn(
     "bg-accent-action text-text-on-accent enabled:inset-ring enabled:inset-ring-border-default",
-    "hover:bg-accent-action-hover active:bg-accent-active",
+    "enabled:hover:bg-accent-action-hover enabled:active:bg-accent-action-pressed",
   ),
   secondary: cn(
     "bg-surface-elevated text-text-primary border border-border-default",
@@ -28,8 +28,8 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
     "active:bg-surface-primary",
   ),
   danger: cn(
-    "bg-feedback-danger text-text-on-accent",
-    "hover:brightness-110 active:brightness-95",
+    "bg-danger-action text-white",
+    "enabled:hover:brightness-110 enabled:active:brightness-95",
   ),
   icon: cn(
     "bg-transparent text-text-secondary",
@@ -109,7 +109,7 @@ export function Button({
         // padding e o botão aparecia sem respiro nenhum, como no aviso de
         // saída do host, onde "Avisar quem está online" quebrava em duas.
         "whitespace-nowrap",
-        "transition-colors duration-(--duration-fast) ease-out",
+        "transition-[background-color,border-color,color,filter,scale] duration-(--duration-fast) ease-out motion-safe:enabled:active:scale-[0.98]",
         "disabled:cursor-not-allowed disabled:text-text-disabled",
         variant === "icon" ? ICON_SIZE_CLASS[size] : SIZE_CLASS[size],
         VARIANT_CLASS[variant],
@@ -117,12 +117,13 @@ export function Button({
         fullWidth && "w-full",
         className,
       )}
+      data-foco-inicial={rest.autoFocus || undefined}
       {...rest}
     >
       <span
         className={cn(
           "inline-flex items-center justify-center gap-2",
-          loading && "invisible",
+          loading && "opacity-0",
         )}
       >
         {leadingIcon}
@@ -131,7 +132,7 @@ export function Button({
       </span>
 
       {loading && (
-        <span className="absolute inset-0 flex items-center justify-center">
+        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
           <Spinner />
         </span>
       )}

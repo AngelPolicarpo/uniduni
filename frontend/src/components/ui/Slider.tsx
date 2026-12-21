@@ -32,16 +32,19 @@ export function Slider({
 }: SliderProps) {
   const percent = ((value - min) / (max - min)) * 100;
 
+  // No intervalo percentual padrão o leitor já anuncia o valor nativo.
+  const percentual = min === 0 && max === 100 && valueLabel === `${value}%`;
+
   return (
-    <label className={cn("flex flex-col gap-2", className)}>
+    <label className={cn("flex flex-col gap-1", className)}>
       {/* Mesma linha de rótulo + valor do `TextField` com contador: `secondary`
           no rótulo, `tertiary` fica para o texto de apoio. */}
       <span className="flex items-baseline justify-between gap-2">
-        <span className="text-caption text-text-secondary uppercase">
+        <span className="text-meta font-semibold text-text-secondary">
           {label}
         </span>
         {valueLabel && (
-          <span className="text-meta tabular-nums text-text-secondary">
+          <span aria-hidden="true" className="rounded-md bg-accent-muted-bg px-2 py-0.5 text-meta tabular-nums text-accent-readable">
             {valueLabel}
           </span>
         )}
@@ -49,6 +52,7 @@ export function Slider({
 
       <input
         type="range"
+        aria-valuetext={percentual ? undefined : valueLabel}
         min={min}
         max={max}
         step={step}
@@ -56,7 +60,7 @@ export function Slider({
         onChange={(event) => onChange(Number(event.target.value))}
         style={{ "--slider-fill": `${percent}%` } as React.CSSProperties}
         className={cn(
-          "h-1.5 w-full cursor-pointer appearance-none rounded-full",
+          "h-6 w-full cursor-pointer appearance-none rounded-full border-y-9 border-transparent bg-transparent bg-clip-padding",
           // Trilha preenchida até o valor, o resto em `border-default`.
           "bg-[linear-gradient(to_right,var(--color-accent-default)_var(--slider-fill),var(--color-border-default)_var(--slider-fill))]",
           "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none",

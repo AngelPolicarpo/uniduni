@@ -1,3 +1,4 @@
+import { Hash, Send } from "lucide-react";
 import { ColorPicker } from "../../components/ui/ColorPicker";
 import type { AmostraDeCor, EscolhaDeCor } from "../../components/ui/ColorPicker";
 import { Button } from "../../components/ui/Button";
@@ -45,8 +46,7 @@ export function AccountAppearanceTab() {
     <>
       <SettingsSection title="Cor de destaque">
         <p className="text-body text-text-secondary">
-          A cor dos botões principais, links, seleção e menções. Vale só para
-          você, nesta conta e neste computador: ninguém mais vê a sua escolha.
+          Personalize botões, links, seleções e menções. A escolha vale só para esta conta neste computador.
         </p>
         <ColorPicker
           label="Cor"
@@ -66,15 +66,20 @@ export function AccountAppearanceTab() {
         )}
       </SettingsSection>
 
-      <SettingsSection title="Tema">
-        {/* §10, 3.1: informativo, sem toggle que não faz nada. */}
-        <p className="text-body text-text-primary">
-          Tema escuro (único disponível nesta versão)
-        </p>
-        <p className="text-meta text-text-tertiary">
-          A hierarquia visual vem de superfícies por elevação, não de
-          sombra — um tema claro exigiria repensar essa escala inteira.
-        </p>
+      <SettingsSection title="Prévia no tema escuro">
+        <div aria-hidden="true" className="overflow-hidden rounded-xl border border-border-default bg-surface-primary">
+          <div className="flex items-center gap-2 border-b border-border-subtle bg-surface-sidebar px-4 py-3 text-body-emphasis">
+            <Hash size={16} className="text-accent-readable" /> geral
+          </div>
+          <div className="flex items-center gap-3 p-4">
+            <p className="min-w-0 flex-1 text-body text-text-secondary">
+              <span className="rounded bg-accent-muted-bg px-1 text-accent-readable">@equipe</span> Vamos conversar?
+            </p>
+            <span className="grid size-9 place-items-center rounded-lg bg-accent-action text-text-on-accent">
+              <Send size={16} />
+            </span>
+          </div>
+        </div>
       </SettingsSection>
     </>
   );

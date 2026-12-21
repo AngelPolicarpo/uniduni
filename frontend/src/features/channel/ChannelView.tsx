@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef } from "react";
+import { useUiStore } from "../../store/uiStore";
+import { destinoCanal, useCampoRascunho } from "../../store/rascunhos";
 import { Lock } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { StatusBanner } from "../../components/ui/StatusBanner";
@@ -16,7 +18,7 @@ import {
   useCommunityStore,
 } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
-import type { Channel, Community, Message } from "../../domain/types";
+import type { Channel, Community } from "../../domain/types";
 
 /**
  * §9, 2.1 — canal somente-leitura para o cargo atual (`#avisos` para quem
@@ -111,14 +113,22 @@ export function ChannelView({
   const hostStatus = useHostStatus(community);
   const queuedCount = useQueuedCount(channel.id);
 
-  // Resposta em preparo (§9, 2.1) — some ao trocar de canal, junto com o
-  // rascunho do composer. Quem apaga é o `key={channel.id}` do `AppShell`, que
-  // remonta esta seção inteira: limpar no efeito deixava a resposta do canal
-  // anterior aparecer por um render no canal novo.
-  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const painel = useRef<HTMLElement>(null);
+  const escrever = useUiStore((s) => s.canalParaEscrever === channel.id);
+  useEffect(() => {
+    if (!escrever) return;
+    useUiStore.setState({ canalParaEscrever: null });
+    const campo = painel.current?.querySelector("textarea[data-compositor]");
+    if (campo instanceof HTMLTextAreaElement) campo.focus();
+    else painel.current?.focus();
+  }, [escrever]);
+
+  const [replyTo, setReplyTo] = useCampoRascunho(destinoCanal(channel), "resposta");
 
   return (
     <section
+      ref={painel}
+      tabIndex={-1}
       inert={inerte}
       aria-label={`Canal ${channel.name}`}
       className={cn(
@@ -187,14 +197,12 @@ export function ChannelView({
         <StatusBanner tone="reconnecting">Conectando a {community.name}…</StatusBanner>
       )}
 
-      <MessageList channel={channel} readOnly={readOnly} onReply={setReplyTo} />
+      <MessageList channel={channel} readOnly={readOnly} canCompose={podeEnviar} onReply={({ id, authorId }) => setReplyTo({ id, authorId })} />
 
       {readOnly || !podeEnviar ? (
         <ReadOnlyNotice motivo={motivoSomenteLeitura} />
       ) : (
         <Composer
-          // Sem `key` próprio: trocar de canal já remonta este `ChannelView`
-          // inteiro (`key` no `AppShell`), e com ele o rascunho e o autocomplete.
           channel={channel}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

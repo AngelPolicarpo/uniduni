@@ -1,4 +1,4 @@
-import { Hash, Volume2 } from "lucide-react";
+import { Check, Hash, Volume2 } from "lucide-react";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { Select } from "../../components/ui/Select";
 import { TextArea } from "../../components/ui/TextArea";
@@ -32,22 +32,24 @@ function TypeOption({ type, active, disabled, onSelect }: TypeOptionProps) {
     <button
       type="button"
       role="radio"
+      tabIndex={active ? 0 : -1}
       aria-checked={active}
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        "flex flex-1 items-center justify-center gap-2 px-3 py-2",
+        "flex min-h-12 flex-1 items-center gap-2 rounded-lg border px-3 py-2",
         "text-body-emphasis",
         "transition-colors duration-(--duration-fast) ease-out",
         "focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-default",
         "disabled:cursor-not-allowed disabled:text-text-disabled",
         active
-          ? "bg-accent-muted-bg text-text-primary"
-          : "text-text-secondary hover:text-text-primary",
+          ? "border-accent-readable bg-accent-muted-bg text-accent-readable"
+          : "border-border-default bg-surface-sidebar text-text-secondary hover:border-border-strong hover:text-text-primary",
       )}
     >
       <Icon size={16} strokeWidth={2} aria-hidden="true" />
       {isText ? "Texto" : "Voz"}
+      {active && <Check size={16} className="ml-auto" aria-hidden="true" />}
     </button>
   );
 }
@@ -88,13 +90,20 @@ export function ChannelForm({
     <div className="flex flex-col gap-6">
       {!lockType && (
         <div className="flex flex-col gap-2">
-          <span className="text-caption text-text-secondary uppercase">
+          <span className="text-meta font-semibold text-text-secondary">
             Tipo de canal
           </span>
           <div
             role="radiogroup"
             aria-label="Tipo de canal"
-            className="flex overflow-hidden rounded-md border border-border-default"
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+              event.preventDefault();
+              const alvo = event.currentTarget.querySelector<HTMLButtonElement>('[aria-checked="false"]:enabled');
+              alvo?.focus();
+              alvo?.click();
+            }}
+            className="flex gap-2"
           >
             <TypeOption
               type="text"
@@ -102,7 +111,6 @@ export function ChannelForm({
               disabled={disabled}
               onSelect={() => onChange({ type: "text" })}
             />
-            <span className="w-px bg-border-default" aria-hidden="true" />
             <TypeOption
               type="voice"
               active={!isText}

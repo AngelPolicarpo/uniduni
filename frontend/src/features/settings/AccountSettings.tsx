@@ -16,7 +16,7 @@ const TABS = [
   { id: "appearance", label: "Aparência", icon: <Palette size={16} strokeWidth={2} /> },
   { id: "notifications", label: "Notificações", icon: <Bell size={16} strokeWidth={2} /> },
   { id: "network", label: "Rede", icon: <Wifi size={16} strokeWidth={2} /> },
-  { id: "about", label: "Sobre & Atualizações", icon: <Info size={16} strokeWidth={2} /> },
+  { id: "about", label: "Sobre e atualizações", icon: <Info size={16} strokeWidth={2} /> },
 ];
 
 export interface AccountSettingsProps {

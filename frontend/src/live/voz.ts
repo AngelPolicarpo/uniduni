@@ -131,8 +131,8 @@ export interface PortaDeVoz {
      *
      * Com esta marca, os m-lines 1 (câmera) e 2 (tela) dizem se este lado tem trilha neles:
      * `sendrecv` com trilha, `recvonly` sem. Mudar custa uma renegociação **naquele par** —
-     * numa dupla, uma —, e o outro lado recebe o `mute` na hora, porque é o próprio WebRTC
-     * que o emite quando a direção remota deixa de incluir envio.
+     * numa dupla, uma. O receptor acompanha o `mute` e confere a direção negociada, pois
+     * ofertas cruzadas podem encerrar a recepção sem disparar o evento.
      */
     presencaPelaDirecao?: boolean;
   }>;
@@ -541,7 +541,7 @@ export interface EventosDaMalha {
    * outro lado deixa a trilha `muted`. Não deixa: o Chromium não emite borda nenhuma, nem 12 s
    * depois (`smoke:tela`). Numa comunidade isto não faz falta — quem diz que a imagem parou é
    * o host (`cameraOn`, `share.stopped`). Numa conversa direta, que não tem roster, o `mute`
-   * vem da DIREÇÃO do m-line (`presencaPelaDirecao`), que o WebRTC traduz em borda na hora.
+   * vem da direção do m-line (`presencaPelaDirecao`). O vigia também confere a direção.
    */
   aoSumirVideo?: (peerHex: string, origem: OrigemDaTrilha) => void;
   aoSair: () => void;
@@ -664,6 +664,8 @@ interface Par {
    * antes, agora garantido pela posição em vez de pelo agrupamento do remetente.
    */
   recebidos: Map<OrigemDaTrilha | "voz", MediaStream>;
+  /** Origens com imagem anunciada e ainda sem aviso de parada. */
+  videosVisiveis: Set<OrigemDaTrilha>;
   /**
    * A última leitura de `inbound-rtp` por origem de vídeo, e se ela estava crescendo.
    * É o que `#armarVigiaDeVideo` compara — o estado morre com o par, como o resto daqui.
@@ -1750,8 +1752,7 @@ export class MalhaDeVoz {
    *
    * Numa comunidade é sempre `sendrecv`, como sempre foi: ligar e desligar não renegocia, e
    * quem diz que a imagem parou é o host (`cameraOn`, `share.stopped`). Sem roster, a direção
-   * é a presença: `sendrecv` com trilha, `recvonly` sem — e o `mute` que o outro lado recebe
-   * quando ela muda é a única evidência que ele tem.
+   * é a presença: `sendrecv` com trilha, `recvonly` sem.
    *
    * A câmera lê `#videoLocal`, que é a intenção (ela vale antes de a trilha entrar num par que
    * acabou de nascer); a tela lê o sender, porque ela é por par (`enviarTrilha`).
@@ -1923,6 +1924,7 @@ export class MalhaDeVoz {
       candidatosLocais: [],
       candidatosRemotos: [],
       recebidos: new Map(),
+      videosVisiveis: new Set(),
       video: new Map(),
       tentativasDeRestart: 0,
       reinicioAgendado: null,
@@ -2002,16 +2004,19 @@ export class MalhaDeVoz {
        * mudas. "Chegou" não é "há imagem": quem tem imagem é quem está `unmuted`, e é isso
        * que os consumidores precisam saber. Uma trilha que já nasça viva é anunciada na hora.
        */
-      const anunciar = () => this.#eventos.aoChegarVideo?.(parHex, stream, ev.track, slot);
+      const anunciar = () => {
+        par.videosVisiveis.add(slot);
+        this.#eventos.aoChegarVideo?.(parHex, stream, ev.track, slot);
+      };
       ev.track.onunmute = () => {
         log(`par ${parHex.slice(0, 8)} · ${slot} VIVA`);
         anunciar();
       };
-      ev.track.onmute = () => {
+      ev.track.onmute = ev.track.onended = () => {
+        par.videosVisiveis.delete(slot);
         log(`par ${parHex.slice(0, 8)} · ${slot} parou`);
         this.#eventos.aoSumirVideo?.(parHex, slot);
       };
-      ev.track.onended = () => this.#eventos.aoSumirVideo?.(parHex, slot);
       if (!ev.track.muted) anunciar();
     };
     pc.onconnectionstatechange = () => {
@@ -2248,6 +2253,7 @@ export class MalhaDeVoz {
     } catch {
       return;
     }
+    if (this.#pares.get(parHex) !== par) return;
     const lidos = new Map<OrigemDaTrilha, number>();
     relatorio.forEach((entrada) => {
       const e = entrada as RTCStats & Record<string, unknown>;
@@ -2262,6 +2268,17 @@ export class MalhaDeVoz {
     });
 
     for (const slot of ["camera", "tela"] as const) {
+      // Na DM, desligar as duas câmeras juntas pode terminar sem um dos eventos
+      // de mute. Só a direção já negociada confirma que a recepção acabou. Bytes
+      // parados também ocorrem numa tela estática, e pacotes atrasados podem
+      // aumentar o contador depois de a câmera ser desligada.
+      const direcao = par.tx?.[slot].currentDirection;
+      if (this.#presencaPelaDirecao && par.pc.signalingState === "stable" &&
+          (direcao === "inactive" || direcao === "sendonly")) {
+        par.video.delete(slot);
+        if (par.videosVisiveis.delete(slot)) this.#eventos.aoSumirVideo?.(parHex, slot);
+        continue;
+      }
       const bytes = lidos.get(slot);
       if (bytes === undefined) continue;
       const antes = par.video.get(slot);
@@ -2274,6 +2291,7 @@ export class MalhaDeVoz {
       const track = (slot === "camera" ? par.tx?.camera : par.tx?.tela)?.receiver.track;
       if (stream === undefined || track === undefined || track === null) continue;
       log(`par ${parHex.slice(0, 8)} · ${slot} VIVA (medida — ${bytes} B)`);
+      par.videosVisiveis.add(slot);
       this.#eventos.aoChegarVideo?.(parHex, stream, track, slot);
     }
   }

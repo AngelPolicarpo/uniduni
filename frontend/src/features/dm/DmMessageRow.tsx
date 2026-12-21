@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { CheckCheck, Clock, Copy, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
@@ -120,7 +120,7 @@ export function DmMessageRow({
     <article
       {...gesto}
       className={cn(
-        "group relative flex gap-3 px-4 hover:bg-surface-elevated/30",
+        "group relative flex gap-3 px-4 transition-colors duration-(--duration-fast) hover:bg-surface-elevated/30",
         agrupada ? "py-0.5" : "pt-4 pb-0.5",
       )}
     >
@@ -155,7 +155,7 @@ export function DmMessageRow({
           <p className="mb-0.5 flex items-center gap-1.5 text-caption text-text-secondary">
             <Reply size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 text-text-tertiary" />
             <span className="shrink-0">respondendo a</span>
-            <span className="shrink-0 text-body-emphasis text-text-primary">
+            <span className="max-w-[45%] truncate text-body-emphasis text-text-primary">
               {nomeDe(mensagem.replyTo.author)}
             </span>
             <span className="truncate text-text-tertiary italic">
@@ -179,8 +179,8 @@ export function DmMessageRow({
                 {nomeDe(mensagem.author)}
               </span>
             )}
-            <span className="text-caption text-text-tertiary">{mensagem.author.handle}</span>
-            <span className="text-caption text-text-tertiary tabular-nums">
+            <span className="text-meta text-text-tertiary">{mensagem.author.handle}</span>
+            <span className="inline-flex items-center gap-1.5 text-meta text-text-tertiary tabular-nums before:size-0.5 before:rounded-full before:bg-current">
               {formatClock(new Date(mensagem.ts))}
             </span>
           </p>
@@ -234,7 +234,7 @@ export function DmMessageRow({
           // verdade da interface, e a spec é explícita em não prometer mais que isso.
           <p className="text-body text-text-tertiary italic">Mensagem apagada</p>
         ) : (
-          <p className="text-[15px] leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere] text-text-primary">{mensagem.content}</p>
+          <p className="text-message whitespace-pre-wrap [overflow-wrap:anywhere] text-text-primary">{mensagem.content}</p>
         )}
 
         {/*
@@ -273,12 +273,17 @@ export function DmMessageRow({
             <Tooltip label={entrega.detalhe}>
               <span
                 className={cn(
-                  "text-caption",
+                  "inline-flex items-center gap-1 text-meta",
                   entrega.texto === "Entregue"
                     ? "text-text-tertiary"
                     : "text-conn-offline",
                 )}
               >
+                {entrega.texto === "Entregue" ? (
+                  <CheckCheck size={14} aria-hidden="true" className="text-accent-readable" />
+                ) : (
+                  <Clock size={13} aria-hidden="true" />
+                )}
                 {entrega.texto}
               </span>
             </Tooltip>
@@ -291,7 +296,8 @@ export function DmMessageRow({
       {!editando && !mensagem.deleted && (
         <div
           className={cn(
-            "absolute top-2 right-4 flex items-center gap-0.5 rounded-md border border-border-subtle bg-surface-elevated px-1 py-0.5 shadow-sm",
+            "message-actions absolute right-4 z-20 flex items-center gap-0.5 rounded-md border border-border-default bg-surface-elevated p-0.5",
+            agrupada ? "-top-3" : "top-0",
             "transition-opacity duration-(--duration-fast) ease-out",
             barraPresa
               ? "opacity-100"
@@ -304,9 +310,9 @@ export function DmMessageRow({
               onClick={() => onResponder(mensagem)}
               title="Responder"
               aria-label="Responder"
-              className="rounded-sm p-1 text-text-tertiary hover:bg-surface-primary hover:text-text-primary"
+              className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-text-primary"
             >
-              <Reply size={14} strokeWidth={2} aria-hidden="true" />
+              <Reply size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           )}
           <div className="relative">
@@ -315,9 +321,9 @@ export function DmMessageRow({
               onClick={() => setPickerAberto((v) => !v)}
               title="Reagir"
               aria-label="Reagir"
-              className="rounded-sm p-1 text-text-tertiary hover:bg-surface-primary hover:text-text-primary"
+              className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-text-primary"
             >
-              <SmilePlus size={14} strokeWidth={2} aria-hidden="true" />
+              <SmilePlus size={16} strokeWidth={2} aria-hidden="true" />
             </button>
             {pickerAberto && (
               <EmojiPicker
@@ -337,18 +343,18 @@ export function DmMessageRow({
                 onClick={comecarEdicao}
                 title="Editar"
                 aria-label="Editar"
-                className="rounded-sm p-1 text-text-tertiary hover:bg-surface-primary hover:text-text-primary"
+                className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-text-primary"
               >
-                <Pencil size={14} strokeWidth={2} aria-hidden="true" />
+                <Pencil size={16} strokeWidth={2} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmandoApagar(true)}
                 title="Apagar"
                 aria-label="Apagar"
-                className="rounded-sm p-1 text-text-tertiary hover:bg-surface-primary hover:text-feedback-danger"
+                className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-feedback-danger"
               >
-                <Trash2 size={14} strokeWidth={2} aria-hidden="true" />
+                <Trash2 size={16} strokeWidth={2} aria-hidden="true" />
               </button>
             </>
           )}

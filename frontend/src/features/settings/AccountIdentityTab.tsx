@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Copy } from "lucide-react";
+import { ProfileHeader } from "../../components/ui/ProfileHeader";
+import { Camera, Copy } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
@@ -96,7 +97,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
       <ContasNesteComputador />
 
       <SettingsSection title="Identidade">
-        <div className="flex items-center gap-4">
+        <ProfileHeader color={identity.avatarColor} rgb={identity.avatarRgb}>
           <Avatar
             name={identity.displayName}
             color={identity.avatarColor}
@@ -106,8 +107,13 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
             presence={identity.presence}
             presenceRingClass="border-surface-elevated"
           />
-          <div className="flex flex-col items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-heading-3 text-text-primary">{identity.displayName}</p>
+            <p className="truncate text-meta text-text-secondary">{identity.handle}</p>
+          </div>
+          <div className="flex flex-col items-end gap-1">
             <Button variant="secondary" size="sm" onClick={() => setEscolhendoFoto(true)}>
+              <Camera size={16} aria-hidden="true" />
               {identity.avatarImageId !== undefined ? "Trocar foto" : "Escolher foto"}
             </Button>
             {identity.avatarImageId !== undefined && (
@@ -118,7 +124,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
               </Button>
             )}
           </div>
-        </div>
+        </ProfileHeader>
 
         {/*
           §6.4.2 (emenda de 2026-12-08) — as oito cores do catálogo, mais a personalizada.

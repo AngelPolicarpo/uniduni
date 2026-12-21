@@ -35,8 +35,10 @@
   --color-accent-default: #7b6ef6;
   --color-accent-readable: color-mix(in srgb, var(--color-accent-default) 54%, white);
   /* Ações com texto pequeno precisam de mais contraste que os ícones. */
-  --color-accent-action: color-mix(in srgb, var(--color-accent-default) 85%, black);
-  --color-accent-action-hover: color-mix(in srgb, var(--color-accent-default) 90%, black);
+  --color-accent-action-base: black;
+  --color-accent-action: color-mix(in srgb, var(--color-accent-default) 85%, var(--color-accent-action-base));
+  --color-accent-action-hover: color-mix(in srgb, var(--color-accent-default) 89%, var(--color-accent-action-base));
+  --color-accent-action-pressed: color-mix(in srgb, var(--color-accent-default) 75%, var(--color-accent-action-base));
   --color-accent-hover: #8f84f8;
   --color-accent-active: #6659e0;
   --color-accent-muted-bg: rgba(123, 110, 246, 0.16);
@@ -72,7 +74,8 @@
   /* ─── §5.4 Feedback de sistema ────────────────────────────────── */
   --color-feedback-success: #3bd16f;
   --color-feedback-warning: #f5b942;
-  --color-feedback-danger: #ed5b5b;
+  --color-feedback-danger: #ff8991;
+  --color-danger-action: #ba344a;
   --color-feedback-info: #4fa3d1;
 
   /* ─── §5.5 Tipografia ─────────────────────────────────────────── */
@@ -89,6 +92,9 @@
   --text-meta--line-height: 16px;
   --text-meta--font-weight: 400;
 
+  --text-message: 15px;
+  --text-message--line-height: 22px;
+  --text-message--font-weight: 400;
   --text-body: 14px;
   --text-body--line-height: 20px;
   --text-body--font-weight: 400;

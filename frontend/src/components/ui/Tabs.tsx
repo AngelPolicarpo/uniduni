@@ -91,10 +91,10 @@ export function Tabs({
               : {})}
             onClick={() => onSelect(item.id, "clique")}
             className={cn(
-              "flex items-center gap-2 text-left",
+              "flex items-center gap-2 text-left [&_svg]:shrink-0",
               "transition-colors duration-(--duration-fast) ease-out",
               orientation === "vertical"
-                ? "h-10 rounded-md px-2 text-body"
+                ? "min-h-10 rounded-md px-2 py-2 text-body"
                 : "-mb-px h-9 border-b-2 px-3 text-body-emphasis",
               orientation === "horizontal" &&
                 (active
@@ -109,7 +109,7 @@ export function Tabs({
             )}
           >
             {item.icon}
-            <span className="truncate">{item.label}</span>
+            <span className={orientation === "vertical" ? "min-w-0 text-balance" : "truncate"}>{item.label}</span>
           </button>
         );
       })}

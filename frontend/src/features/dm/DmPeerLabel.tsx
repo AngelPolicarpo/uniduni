@@ -59,6 +59,7 @@ export function DmPeerLabel({
       >
         {nome}
       </span>
+      {" "}
       <span className="truncate text-meta text-text-tertiary">{peer.handle}</span>
     </span>
   );
@@ -67,7 +68,7 @@ export function DmPeerLabel({
       <Avatar name={nome} color={corDoPar(peer.avatarColor)} {...aparenciaDoPar(peer)} size={size} />
       {subtitulo ? (
         <span className="flex min-w-0 flex-col">
-          {linhaDoNome}
+          {linhaDoNome}{" "}
           <span className="truncate text-caption text-text-tertiary">{subtitulo}</span>
         </span>
       ) : (

@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ChevronRight, Search, Volume2 } from "lucide-react";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { FilterField } from "../../components/ui/FilterField";
+import { normalize } from "../../lib/normalize";
+import { ChevronRight, UserRoundSearch, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { SlidePanel } from "../../components/ui/SlidePanel";
@@ -27,13 +30,6 @@ function porRotulo(a: Member, b: Member): number {
     (a.nickname ?? a.displayName).localeCompare(b.nickname ?? b.displayName, "pt-BR") ||
     a.handle.localeCompare(b.handle)
   );
-}
-
-function normalize(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
 }
 
 /**
@@ -143,6 +139,7 @@ function MemberRow({
 }
 
 export interface MembersPanelProps {
+  filtroInicial?: string;
   community: Community;
   onClose: () => void;
 }
@@ -155,8 +152,8 @@ export interface MembersPanelProps {
  * devolve cada membro, online ou não, e a contagem é a deles. Este comentário dizia que §2 só
  * dava um agregador — era o desenho do mock, e escondia os offline no grupo do cargo.
  */
-export function MembersPanel({ community, onClose }: MembersPanelProps) {
-  const [query, setQuery] = useState("");
+export function MembersPanel({ community, onClose, filtroInicial = "" }: MembersPanelProps) {
+  const [query, setQuery] = useState(filtroInicial);
   const [profile, setProfile] = useState<{
     identityId: string;
     anchor: DOMRect;
@@ -261,29 +258,7 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
         20 e 20.
       */}
       <div className="shrink-0 px-4 pt-3">
-        {/* O `input` interno leva `outline-none`; o foco tem de aparecer na caixa,
-            senão o campo não tem estado de foco nenhum (§6). */}
-        <div
-          className={cn(
-            "flex items-center gap-2 rounded-md border border-border-default bg-surface-primary px-2",
-            "transition-colors duration-(--duration-fast) ease-out",
-            "focus-within:border-accent-default",
-          )}
-        >
-          <Search
-            size={16}
-            strokeWidth={2}
-            aria-hidden="true"
-            className="shrink-0 text-text-tertiary"
-          />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Buscar membro"
-            aria-label="Buscar membro"
-            className="h-9 min-w-0 flex-1 bg-transparent text-body text-text-primary outline-none placeholder:text-text-tertiary"
-          />
-        </div>
+        <FilterField role="textbox" label="Buscar membro" value={query} onChange={setQuery} />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
@@ -298,10 +273,10 @@ export function MembersPanel({ community, onClose }: MembersPanelProps) {
           </ul>
         )}
 
-        {groups.length === 0 && offline.length === 0 && buscando && (
-          <p className="px-2 text-body text-text-tertiary">
-            Nenhum membro encontrado para "{query.trim()}"
-          </p>
+        {!carregando && groups.length === 0 && offline.length === 0 && buscando && (
+          <EmptyState icon={UserRoundSearch} title="Nenhum membro encontrado">
+            Tente outra parte do nome ou limpe a busca para ver todos os membros.
+          </EmptyState>
         )}
 
         {groups.map(({ role, members }) => (

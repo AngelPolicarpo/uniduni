@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { destinoDm, useCampoRascunho } from "../../store/rascunhos";
+import { useEffect, useRef } from "react";
 import { Paperclip, SendHorizontal, X } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
@@ -7,7 +8,7 @@ import { cn } from "../../lib/cn";
 import { useReservaInferior } from "../../lib/reservaInferior";
 import { anexarArquivo, avisarDigitacao, enviarMensagem } from "../../live/dm";
 import { formatFileSize } from "../../lib/format";
-import type { DmMessageDto, StagedAttachmentDto } from "../../ipc/dto";
+import type { DmMessageDto } from "../../ipc/dto";
 
 /**
  * O composer da conversa direta — e a consequência de tela da **ausência de outbox**.
@@ -46,16 +47,22 @@ export function DmComposer({
   // A pilha de toasts sobe acima deste compositor (§6).
   const raiz = useRef<HTMLDivElement>(null);
   useReservaInferior(raiz);
-  const [texto, setTexto] = useState("");
-  const [ocupado, setOcupado] = useState(false);
+  const destino = destinoDm(conversationId);
+  const [texto, setTexto] = useCampoRascunho(destino, "texto");
+  const [ocupado, setOcupado] = useCampoRascunho(destino, "enviando");
   /**
    * §13.7 — o blob **já está escrito** quando ele aparece aqui: `anexarArquivo` faz o
    * `blob.stage` na hora do clipe, não na hora do envio. O que este estado guarda é o
    * resultado do stage, e é ele que vai no `dm.send` — a tela nunca monta um `attachment`.
    */
-  const [anexo, setAnexo] = useState<StagedAttachmentDto | null>(null);
-  const [anexando, setAnexando] = useState(false);
+  const [anexo, setAnexo] = useCampoRascunho(destino, "anexoDm");
+  const [anexando, setAnexando] = useCampoRascunho(destino, "anexando");
   const digitando = useRef(false);
+  const campo = useRef<HTMLTextAreaElement>(null);
+  const respostaId = respondendoA?.id;
+  useEffect(() => {
+    if (respostaId) campo.current?.focus();
+  }, [respostaId]);
 
   /**
    * §31.16.1 `dm.setTyping` — **o "digitando…" morre com o componente.**
@@ -81,9 +88,12 @@ export function DmComposer({
   async function escolherArquivo() {
     if (desabilitado || anexando) return;
     setAnexando(true);
-    const r = await anexarArquivo(conversationId);
-    setAnexando(false);
-    if (r !== null) setAnexo(r);
+    try {
+      const r = await anexarArquivo(conversationId);
+      if (r !== null) setAnexo(r);
+    } finally {
+      setAnexando(false);
+    }
   }
 
   async function enviar() {
@@ -102,7 +112,7 @@ export function DmComposer({
     // O campo só esvazia quando a escrita aconteceu. Não há retentativa a oferecer, e
     // limpar antes perderia o texto de quem não tem para onde reenviá-lo.
     if (ok) {
-      setTexto("");
+      setTexto((atual) => atual === texto ? "" : atual);
       setAnexo(null);
       onCancelarResposta?.();
       if (digitando.current) {
@@ -163,10 +173,10 @@ export function DmComposer({
 
       <div
         className={cn(
-          "flex items-end gap-2 rounded-lg border border-border-default bg-surface-elevated p-2",
+          "composer-box flex items-end gap-1 rounded-lg border border-border-default bg-surface-elevated p-2",
           // O textarea leva `outline-none`, e a caixa não tinha estado de foco nenhum (§6):
           // a borda de destaque é a mesma do compositor do canal.
-          "transition-colors duration-(--duration-fast) ease-out focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
+          "focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
           desabilitado && "opacity-60",
         )}
       >
@@ -180,7 +190,7 @@ export function DmComposer({
           variant="icon"
           size="md"
           onClick={() => void escolherArquivo()}
-          disabled={desabilitado || anexando}
+          disabled={desabilitado || ocupado || anexando}
           aria-label="Anexar arquivo"
           aria-busy={anexando}
         >
@@ -191,10 +201,16 @@ export function DmComposer({
           )}
         </Button>
         <textarea
+          ref={campo}
           value={texto}
           onChange={(e) => aoDigitar(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Escape" && respondendoA && onCancelarResposta) {
+              e.preventDefault();
+              onCancelarResposta();
+              return;
+            }
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void enviar();
             }
@@ -204,7 +220,7 @@ export function DmComposer({
           placeholder={`Mensagem para ${nomeDoPar}`}
           aria-label={`Mensagem para ${nomeDoPar}`}
           className={cn(
-            "max-h-40 min-h-9 min-w-0 flex-1 py-2 resize-none bg-transparent text-body text-text-primary",
+            "composer-input min-w-0 flex-1 px-2 py-2 resize-none bg-transparent text-body text-text-primary",
             "placeholder:text-text-tertiary focus:outline-none disabled:cursor-not-allowed",
           )}
         />

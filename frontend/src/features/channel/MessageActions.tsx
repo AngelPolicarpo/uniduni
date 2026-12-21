@@ -151,7 +151,7 @@ export function MessageActions({
       onSelect: () => {
         // Mensagem sem thread ganha uma na hora; com thread, só abre.
         if (!thread) createThread(message);
-        openThreadPanel(message.id);
+        openThreadPanel(message.id, message.channelId, communityId);
       },
     });
   }
@@ -241,8 +241,8 @@ export function MessageActions({
     <>
       <div
         className={cn(
-          "absolute -top-3 right-4 z-20 flex items-center gap-0.5",
-          "rounded-md border border-border-default bg-surface-elevated p-0.5 shadow-elevated",
+          "message-actions absolute -top-3 right-4 z-20 flex items-center gap-0.5",
+          "rounded-md border border-border-default bg-surface-elevated p-0.5",
           "transition-opacity duration-(--duration-fast) ease-out",
           forcedOpen
             ? "opacity-100"

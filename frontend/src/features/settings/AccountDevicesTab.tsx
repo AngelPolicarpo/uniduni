@@ -1,3 +1,4 @@
+import { Headphones, Mic, Music, TriangleAlert, Video } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
@@ -5,7 +6,7 @@ import { Slider } from "../../components/ui/Slider";
 import { Toggle } from "../../components/ui/Toggle";
 import { SettingsSection } from "./SettingsLayout";
 import { escolhaValida, useDispositivos } from "../../live/dispositivos";
-import { motivoDoErroDeCamera } from "../../live/camera";
+import { useTesteDeDispositivo } from "./useTesteDeDispositivo";
 import { criarDetectorDeVoz } from "../../live/vad";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -15,8 +16,21 @@ import { useVoiceStore } from "../../store/voiceStore";
  * RMS da trilha capturada (Épico 4), não um número inventado — um medidor falso não mede
  * nada e ainda convence a pessoa de que o microfone funciona quando não funciona.
  */
-function LevelMeter({ level }: { level: number }) {
-  const pct = Math.max(0, Math.min(100, Math.round(level * 100)));
+function LevelMeter({ stream, volume }: { stream: MediaStream | null; volume: number }) {
+  const [nivel, setNivel] = useState(0);
+  useEffect(() => {
+    if (!stream) return;
+    const detector = criarDetectorDeVoz(stream);
+    if (!detector) return;
+    const timer = window.setInterval(() => setNivel(detector.nivel()), 100);
+    return () => {
+      window.clearInterval(timer);
+      detector.encerrar();
+    };
+  }, [stream]);
+
+  // O ganho na chamada é volume / 100. O medidor mostra a porcentagem após esse ganho.
+  const pct = stream ? Math.max(0, Math.min(100, Math.round(nivel * volume))) : 0;
   return (
     // `<meter>` nativo, e não `<div role="meter">`: a faixa e o valor saem dos atributos
     // do próprio elemento, então a leitura assistiva não depende de três `aria-*`
@@ -41,51 +55,32 @@ function LevelMeter({ level }: { level: number }) {
   );
 }
 
-/**
- * §10, 3.1 — a prévia da câmera escolhida, ligada por um gesto e desligada ao sair.
- *
- * É o irmão do "Testar microfone", e faz duas coisas de uma vez: mostra o que a câmera está
- * vendo (a única forma honesta de responder "é esta mesmo?") e **destrava os nomes reais**
- * da lista — sem permissão de vídeo o Chromium devolve `label` vazio, e todas as câmeras da
- * máquina se chamam "Câmera 1", "Câmera 2".
- *
- * A trilha é parada ao fechar: uma tela de configuração não tem por que deixar a luz da
- * câmera acesa, e é a mesma postura de `autorizar` em `live/dispositivos.ts`.
- */
-function PreviaDeCamera({ deviceId, onErro }: { deviceId: string; onErro: (m: string) => void }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-
+function AvisoDeTeste({ erro }: { erro: string }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let vivo = true;
-    let stream: MediaStream | null = null;
-    const md = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
-    if (md === undefined) {
-      onErro("Esta janela não tem acesso a dispositivos de mídia.");
-      return;
-    }
-    void md
-      .getUserMedia({ video: deviceId === "default" ? true : { deviceId: { exact: deviceId } } })
-      .then((s) => {
-        // Fechar a prévia enquanto a permissão ainda estava aberta: o stream chega depois do
-        // desmonte, e sem isto a câmera ficaria ligada sem ninguém olhando.
-        if (!vivo) {
-          for (const t of s.getTracks()) t.stop();
-          return;
-        }
-        stream = s;
-        if (videoRef.current !== null) {
-          videoRef.current.srcObject = s;
-          void videoRef.current.play().catch(() => undefined);
-        }
-      })
-      .catch((e: unknown) => {
-        if (vivo) onErro(motivoDoErroDeCamera(e));
-      });
-    return () => {
-      vivo = false;
-      for (const t of stream?.getTracks() ?? []) t.stop();
-    };
-  }, [deviceId, onErro]);
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  return (
+    <div
+      ref={ref}
+      role="alert"
+      className="flex scroll-m-4 items-start gap-2 rounded-lg border border-border-subtle bg-conn-degraded/15 p-3 text-meta text-text-primary"
+    >
+      <TriangleAlert size={16} className="shrink-0 text-conn-degraded" aria-hidden="true" />
+      <span>{erro}</span>
+    </div>
+  );
+}
+
+function PreviaDeCamera({ stream }: { stream: MediaStream }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.srcObject = stream;
+    video.scrollIntoView?.({ block: "nearest" });
+    return () => { video.srcObject = null; };
+  }, [stream]);
 
   return (
     // eslint-disable-next-line jsx-a11y/media-has-caption -- prévia ao vivo da câmera local
@@ -96,7 +91,7 @@ function PreviaDeCamera({ deviceId, onErro }: { deviceId: string; onErro: (m: st
       muted
       aria-label="Prévia da câmera escolhida"
       // Espelhada, como em qualquer prévia da própria imagem: quem se olha espera um espelho.
-      className="aspect-video w-full scale-x-[-1] rounded-md bg-black object-cover"
+      className="aspect-video max-h-[42dvh] w-full scroll-m-4 scale-x-[-1] rounded-md bg-black object-contain"
     />
   );
 }
@@ -109,55 +104,11 @@ function PreviaDeCamera({ deviceId, onErro }: { deviceId: string; onErro: (m: st
 export function AccountDevicesTab() {
   const settings = useSettingsStore();
   const dispositivos = useDispositivos();
-  const [testing, setTesting] = useState(false);
-  const [nivelMic, setNivelMic] = useState(0);
+  const microfone = useTesteDeDispositivo("microphone", dispositivos.recarregar);
+  const camera = useTesteDeDispositivo("camera", dispositivos.recarregar);
+  const micId = escolhaValida(settings.microphoneId, dispositivos.microfones);
+  const cameraId = escolhaValida(settings.cameraId, dispositivos.cameras);
   const [capturandoTecla, setCapturandoTecla] = useState(false);
-  const [previa, setPrevia] = useState(false);
-  const [erroDeCamera, setErroDeCamera] = useState<string | null>(null);
-  const streamDeTeste = useRef<MediaStream | null>(null);
-  const detector = useRef<ReturnType<typeof criarDetectorDeVoz> | null>(null);
-  const nivelTimer = useRef<number | undefined>(undefined);
-
-  // O teste REAL: captura o microfone e mede o RMS com o mesmo detector do VAD da
-  // chamada. Sai daqui com a trilha parada — tela de configuração não deixa mic aberto.
-  useEffect(
-    () => () => {
-      window.clearInterval(nivelTimer.current);
-      detector.current?.encerrar();
-      streamDeTeste.current?.getTracks().forEach((t) => t.stop());
-    },
-    [],
-  );
-
-  async function alternarTeste() {
-    if (testing) {
-      window.clearInterval(nivelTimer.current);
-      detector.current?.encerrar();
-      detector.current = null;
-      streamDeTeste.current?.getTracks().forEach((t) => t.stop());
-      streamDeTeste.current = null;
-      setNivelMic(0);
-      setTesting(false);
-      return;
-    }
-    await dispositivos.autorizar("microphone");
-    const md = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
-    if (md === undefined) return;
-    const proc = useSettingsStore.getState().processamentoVoz;
-    const stream = await md.getUserMedia({
-      audio: {
-        echoCancellation: proc,
-        noiseSuppression: proc,
-        autoGainControl: proc,
-      },
-    });
-    streamDeTeste.current = stream;
-    detector.current = criarDetectorDeVoz(stream);
-    setTesting(true);
-    nivelTimer.current = window.setInterval(() => {
-      setNivelMic(detector.current?.nivel() ?? 0);
-    }, 100);
-  }
 
   // A captura da tecla do push-to-talk: enquanto ativa, a PRÓXIMA tecla vira o atalho
   // (Esc cancela). O ouvinte vive em useEffect — mutar textContent do botão fora do
@@ -176,14 +127,17 @@ export function AccountDevicesTab() {
 
   return (
 <>
-  <SettingsSection title="Entrada">
+  <SettingsSection icon={Mic} title="Entrada">
     <Select
       label="Microfone"
-      value={escolhaValida(settings.microphoneId, dispositivos.microfones)}
+      value={micId}
       options={dispositivos.microfones}
-      onChange={(id) => settings.setDevice("microphone", id)}
-      {...(dispositivos.semRotulos("microphone")
-        ? { hint: "Autorize o microfone para ver os nomes dos dispositivos." }
+      onChange={(id) => {
+        settings.setDevice("microphone", id);
+        microfone.trocar(id);
+      }}
+      {...(!microfone.erro && dispositivos.semRotulos("microphone")
+        ? { hint: "Use “Testar microfone” para autorizar o acesso e ver os nomes." }
         : {})}
     />
     <Slider
@@ -193,20 +147,20 @@ export function AccountDevicesTab() {
       valueLabel={`${settings.inputVolume}%`}
     />
     <div className="flex items-center gap-3">
-      {/*
-        A permissão é pedida AQUI, não ao abrir a tela: testar o microfone é o
-        gesto que precisa dele, e é o que destrava os nomes reais na lista.
-      */}
-      <Button variant="secondary" size="sm" onClick={() => void alternarTeste()}>
-        {testing ? "Parar teste" : "Testar microfone"}
+      <Button variant="secondary" size="sm" onClick={() => microfone.alternar(micId)}>
+        {microfone.stream ? "Parar teste" : microfone.ativo ? "Cancelar teste" : "Testar microfone"}
       </Button>
-      <div className="flex-1">
-        <LevelMeter level={nivelMic} />
+      <div className="min-w-0 flex-1">
+        <LevelMeter stream={microfone.stream} volume={settings.inputVolume} />
       </div>
     </div>
+    <span role="status" className={microfone.ativo && !microfone.stream ? "text-meta text-text-secondary" : "sr-only"}>
+      {microfone.stream ? "Teste de microfone em andamento." : microfone.ativo ? "Aguardando acesso ao microfone…" : ""}
+    </span>
+    {microfone.erro && <AvisoDeTeste erro={microfone.erro} />}
   </SettingsSection>
 
-  <SettingsSection title="Saída">
+  <SettingsSection icon={Headphones} title="Saída">
     <Select
       label="Saída de áudio"
       value={escolhaValida(settings.outputId, dispositivos.saidas)}
@@ -222,9 +176,8 @@ export function AccountDevicesTab() {
   </SettingsSection>
 
   {/* Épico 4 — voz, música e push-to-talk: preferências LOCAIS de captura.
-      Nada disto atravessa o fio; vale para a próxima chamada (o teste de mic
-      aplica na hora). */}
-  <SettingsSection title="Voz e música">
+      O teste usa o processamento selecionado ao iniciar a captura. */}
+  <SettingsSection icon={Music} title="Voz e música">
     <Toggle
       checked={settings.processamentoVoz}
       onChange={(v) => settings.setProcessamentoVoz(v)}
@@ -266,47 +219,29 @@ export function AccountDevicesTab() {
     )}
   </SettingsSection>
 
-  <SettingsSection title="Vídeo">
+  <SettingsSection icon={Video} title="Vídeo">
     <Select
       label="Câmera"
-      value={escolhaValida(settings.cameraId, dispositivos.cameras)}
+      value={cameraId}
       options={dispositivos.cameras}
       onChange={(id) => {
         settings.setDevice("camera", id);
-        // Trocar de câmera com a prévia aberta reabre a prévia na câmera nova;
-        // o erro da anterior não vale mais para esta.
-        setErroDeCamera(null);
+        camera.trocar(id);
       }}
-      {...(dispositivos.semRotulos("camera")
-        ? { hint: "Autorize a câmera para ver os nomes dos dispositivos." }
+      {...(!camera.erro && dispositivos.semRotulos("camera")
+        ? { hint: "Use “Testar câmera” para autorizar o acesso e ver os nomes." }
         : {})}
     />
-    {/*
-      A permissão é pedida AQUI, no gesto que precisa dela — mesma regra do
-      microfone. É este botão que faz as câmeras terem nome na lista acima.
-    */}
     <div className="flex items-center gap-3">
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => {
-          setErroDeCamera(null);
-          setPrevia((v) => !v);
-          if (!previa) void dispositivos.autorizar("camera");
-        }}
-      >
-        {previa ? "Parar prévia" : "Testar câmera"}
+      <Button variant="secondary" size="sm" onClick={() => camera.alternar(cameraId)}>
+        {camera.stream ? "Parar prévia" : camera.ativo ? "Cancelar prévia" : "Testar câmera"}
       </Button>
+      <span role="status" className={camera.ativo && !camera.stream ? "text-meta text-text-secondary" : "sr-only"}>
+        {camera.stream ? "Prévia da câmera ativa." : camera.ativo ? "Aguardando acesso à câmera…" : ""}
+      </span>
     </div>
-    {previa && (
-      <PreviaDeCamera
-        deviceId={escolhaValida(settings.cameraId, dispositivos.cameras)}
-        onErro={setErroDeCamera}
-      />
-    )}
-    {erroDeCamera !== null && (
-      <p className="text-meta text-feedback-danger">{erroDeCamera}</p>
-    )}
+    {camera.stream && <PreviaDeCamera stream={camera.stream} />}
+    {camera.erro && <AvisoDeTeste erro={camera.erro} />}
   </SettingsSection>
 </>
   );

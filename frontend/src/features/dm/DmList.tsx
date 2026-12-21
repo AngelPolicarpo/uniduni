@@ -1,3 +1,4 @@
+import { destinoDm, useTemRascunho } from "../../store/rascunhos";
 import { useState } from "react";
 import { Check, Clock, Shield, UserPlus } from "lucide-react";
 
@@ -50,6 +51,7 @@ function abrir(conversationId: string) {
 }
 
 function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: boolean }) {
+  const rascunho = useTemRascunho(destinoDm(item.conversationId));
   const bloqueada = item.state === "blocked";
   const menu = useContextMenu();
   const gesto = useGestoDeContexto(menu.abrirNoPonto);
@@ -65,7 +67,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
         onClick={() => abrir(item.conversationId)}
         aria-current={ativa ? "true" : undefined}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left",
+          "flex w-full items-start gap-2 rounded-md px-2 py-2.5 text-left",
           "transition-colors duration-(--duration-fast) ease-out",
           /*
             Era `hover:bg-surface-hover` e `bg-surface-active`: nomes que §5.1 não
@@ -97,7 +99,9 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
             na própria linha, com ícone e texto (§5.4: cor nunca é pista única). Nunca
             "recusado": recusa, bloqueio e ausência são indistinguíveis (L-28).
           */}
-          {item.state === "pending-out" ? (
+          {rascunho && !ativa && item.state === "accepted" ? (
+            <span className="truncate pl-10 text-meta font-semibold text-accent-readable">Rascunho</span>
+          ) : item.state === "pending-out" ? (
             // "Pedido enviado · aguardando resposta" não cabe nos 240px ao lado da hora (sobram
             // ~110px), e o corte comia a parte que importa. A frase inteira vai no título.
             <span
@@ -111,15 +115,18 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
             item.lastMessage && (
               // `pl-10` = a largura do avatar `md` (32px) mais o gap de 8px do `DmPeerLabel`:
               // o trecho alinha com o nome, não com a foto.
-              <span className="truncate pl-10 text-meta text-text-tertiary">
+              <span className={cn(
+                "truncate pl-10 text-meta",
+                item.unread.count > 0 ? "font-semibold text-text-primary" : "text-text-secondary",
+              )}>
                 {item.lastMessage.excerpt ?? "Mensagem apagada"}
               </span>
             )
           )}
         </span>
-        <span className="flex shrink-0 flex-col items-end gap-0.5">
+        <span className="flex shrink-0 flex-col items-end gap-1 pt-1.5">
           {item.lastMessage && (
-            <span className="text-caption text-text-tertiary tabular-nums">
+            <span className="text-meta text-text-tertiary tabular-nums">
               {formatClock(new Date(item.lastMessage.ts))}
             </span>
           )}

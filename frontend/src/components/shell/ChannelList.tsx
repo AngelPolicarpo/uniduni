@@ -545,19 +545,21 @@ export function ChannelList({
         </button>
       </header>
 
-      <button
-        type="button"
-        className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-md border border-border-default bg-surface-app px-2.5 py-2 text-meta text-text-secondary hover:border-border-strong hover:text-text-primary"
-        onClick={() => openSearch("community")}
-        aria-keyshortcuts="Control+k"
-        aria-label="Buscar na comunidade"
-      >
-        <Search size={15} aria-hidden="true" />
-        Buscar
-        <kbd className="ml-auto rounded-sm border border-border-default bg-surface-sidebar px-1.5 text-caption tracking-normal whitespace-nowrap text-text-tertiary" aria-hidden="true">
+      <div className="relative mx-3 mt-3 shrink-0">
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 rounded-md border border-border-default bg-surface-app px-2.5 py-2 text-meta text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+          onClick={() => openSearch("community")}
+          aria-keyshortcuts="Control+k"
+          aria-label="Buscar na comunidade"
+        >
+          <Search size={15} aria-hidden="true" />
+          Buscar
+        </button>
+        <kbd className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded-sm border border-border-default bg-surface-sidebar px-1.5 text-caption tracking-normal whitespace-nowrap text-text-tertiary" aria-hidden="true">
           Ctrl K
         </kbd>
-      </button>
+      </div>
 
       <nav
         ref={lista}

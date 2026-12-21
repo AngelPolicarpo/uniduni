@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FilterField } from "../../components/ui/FilterField";
+import { normalize } from "../../lib/normalize";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
@@ -7,7 +9,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Tabs } from "../../components/ui/Tabs";
 import { TextField } from "../../components/ui/TextField";
 import { Toggle } from "../../components/ui/Toggle";
-import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import { SettingsRow } from "./SettingsLayout";
 import { api } from "../../ipc/api";
 import { numeroDaCor, numeroMaisProximo } from "../../ipc/cores";
 import { ColorPicker } from "../../components/ui/ColorPicker";
@@ -24,6 +26,7 @@ import type { Community, Member, Permission, Role, RoleColor } from "../../domai
 import { PROIBIDAS_NO_BASE } from "../../domain/permissoes";
 
 export interface RoleEditorProps {
+  novo?: boolean;
   community: Community;
   /** Cargo em edição — o rascunho é dele, e trocar de cargo o descarta. */
   selected: Role;
@@ -53,6 +56,7 @@ export interface RoleEditorProps {
  * lista descarta o que não foi salvo, e é por isso que ele carrega o próprio `roleId`.
  */
 export function RoleEditor({
+  novo = false,
   community,
   selected,
   membersWithRole,
@@ -66,6 +70,15 @@ export function RoleEditor({
   onBack,
   onDeleted,
 }: RoleEditorProps) {
+  const nome = useRef<HTMLInputElement>(null);
+  const aguardandoNome = useRef(novo);
+  useEffect(() => {
+    if (aguardandoNome.current && !ocupado && nome.current && !nome.current.disabled) {
+      aguardandoNome.current = false;
+      nome.current.focus();
+      nome.current.select();
+    }
+  }, [ocupado]);
   const dicaHost = dicaSemHost(useHostStatus(community));
   const showToast = useToastStore((state) => state.showToast);
   /**
@@ -91,6 +104,15 @@ export function RoleEditor({
     : podeMexer
       ? null
       : "Este cargo está acima do seu na hierarquia";
+  const [filtro, setFiltro] = useState("");
+  const termo = normalize(filtro.trim());
+  const grupos = PERMISSION_GROUPS.map((group) => ({
+    ...group,
+    permissions: group.permissions.filter((permission) =>
+      normalize(`${group.label} ${permission.label}`).includes(termo),
+    ),
+  })).filter((group) => group.permissions.length > 0);
+
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [rascunho, setRascunho] = useState<{
     roleId: string;
@@ -184,29 +206,60 @@ export function RoleEditor({
     <>
   <div
     className={cn(
-      "flex min-w-0 flex-1 flex-col gap-4",
-      !mobileEditing && "hidden tablet:flex",
+      "@container flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-pb-16 pr-2",
+      !mobileEditing && "hidden min-[900px]:flex",
     )}
   >
     <button
       type="button"
       onClick={onBack}
-      className="self-start text-meta text-text-secondary tablet:hidden"
+      className="self-start text-meta text-text-secondary min-[900px]:hidden"
     >
       ← Todos os cargos
     </button>
 
-    <TextField
-      label="Nome do cargo"
-      value={draft.name}
-      onChange={(value) => setRascunho({ ...draft, name: value })}
-      limiteCp={32}
-      showCounter
-      error={
-        draft.name.trim() === "" ? "O cargo precisa de um nome" : undefined
-      }
-      disabled={motivoBloqueio !== null}
-    />
+    <div className="grid shrink-0 items-start gap-4 @min-[472px]:grid-cols-[minmax(0,1fr)_280px]">
+      <TextField
+        ref={nome}
+        label="Nome do cargo"
+        value={draft.name}
+        onChange={(value) => setRascunho({ ...draft, name: value })}
+        limiteCp={32}
+        showCounter
+        error={
+          draft.name.trim() === "" ? "O cargo precisa de um nome" : undefined
+        }
+        disabled={motivoBloqueio !== null}
+      />
+
+      {/*
+        §6.4.2 (emenda de 2026-12-08) — as sete cores de cargo, mais a personalizada. O
+        rascunho muda ao arrastar; só "Salvar" escreve. A personalizada avisa quando fica
+        escura demais como texto, e nas conversas o nome é clareado até ler.
+      */}
+      <ColorPicker
+        label="Cor"
+        amostras={AMOSTRAS_DE_CARGO}
+        value={
+          draft.colorRgb !== undefined
+            ? { tipo: "livre", hex: draft.colorRgb }
+            : { tipo: "curada", id: draft.color }
+        }
+        onChange={(escolha) =>
+          setRascunho(
+            escolha.tipo === "livre"
+              ? { ...draft, colorRgb: escolha.hex }
+              : { ...draft, color: escolha.id as RoleColor, colorRgb: undefined },
+          )
+        }
+        aviso={{
+          fundo: TINTA_ESCURA,
+          minimo: CONTRASTE_DO_NOME,
+          texto: "Pouco contraste com o fundo escuro: nas conversas, o nome de quem tem este cargo aparece clareado para continuar legível.",
+        }}
+        disabled={motivoBloqueio !== null}
+      />
+    </div>
 
     {motivoBloqueio !== null && (
       <p className="rounded-md border border-border-default bg-surface-primary p-3 text-meta text-text-secondary">
@@ -214,39 +267,11 @@ export function RoleEditor({
       </p>
     )}
 
-    {/*
-      §6.4.2 (emenda de 2026-12-08) — as sete cores de cargo, mais a personalizada. O
-      rascunho muda ao arrastar; só "Salvar" escreve. A personalizada avisa quando fica
-      escura demais como texto, e nas conversas o nome é clareado até ler.
-    */}
-    <ColorPicker
-      label="Cor"
-      amostras={AMOSTRAS_DE_CARGO}
-      value={
-        draft.colorRgb !== undefined
-          ? { tipo: "livre", hex: draft.colorRgb }
-          : { tipo: "curada", id: draft.color }
-      }
-      onChange={(escolha) =>
-        setRascunho(
-          escolha.tipo === "livre"
-            ? { ...draft, colorRgb: escolha.hex }
-            : { ...draft, color: escolha.id as RoleColor, colorRgb: undefined },
-        )
-      }
-      aviso={{
-        fundo: TINTA_ESCURA,
-        minimo: CONTRASTE_DO_NOME,
-        texto: "Pouco contraste com o fundo escuro: nas conversas, o nome de quem tem este cargo aparece clareado para continuar legível.",
-      }}
-      disabled={motivoBloqueio !== null}
-    />
-
     <Toggle
-      checked={draft.mentionable}
+      checked={draft.mentionable ?? false}
       onChange={(mentionable) => setRascunho({ ...draft, mentionable })}
       label="Mencionável"
-      description="Permite escrever @cargo no composer."
+      description="Permite mencionar o cargo com @ nas mensagens."
       disabled={motivoBloqueio !== null}
     />
 
@@ -260,24 +285,36 @@ export function RoleEditor({
       ]}
     />
 
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="flex flex-col">
+      {section === "permissions" && (
+        <div className="mb-4">
+          <FilterField label="Buscar permissão" value={filtro} onChange={setFiltro} />
+          {grupos.length === 0 && (
+            <p role="status" className="mt-3 text-body text-text-secondary">Nenhuma permissão encontrada.</p>
+          )}
+        </div>
+      )}
       {section === "permissions" &&
-        PERMISSION_GROUPS.map((group) => (
-          <SettingsSection key={group.id} title={group.label}>
-            {group.permissions.map((permission) => {
-              const bloqueio = bloqueioDaPermissao(permission.id);
-              return (
-                <Checkbox
-                  key={permission.id}
-                  checked={marcadas.has(permission.id)}
-                  onChange={() => togglePermission(permission.id)}
-                  label={permission.label}
-                  disabled={bloqueio !== null}
-                  {...(bloqueio !== null ? { title: bloqueio } : {})}
-                />
-              );
-            })}
-          </SettingsSection>
+        grupos.map((group) => (
+          <fieldset key={group.id} className="mb-5 min-w-0 last:mb-0">
+            <legend className="mb-2 text-body-emphasis text-text-primary">{group.label}</legend>
+            <div className="grid gap-x-4 gap-y-1 @min-[440px]:grid-cols-2">
+              {group.permissions.map((permission) => {
+                const bloqueio = bloqueioDaPermissao(permission.id);
+                return (
+                  <Checkbox
+                    key={permission.id}
+                    className="min-h-8 rounded-md px-1 hover:bg-surface-elevated"
+                    checked={marcadas.has(permission.id)}
+                    onChange={() => togglePermission(permission.id)}
+                    label={permission.label}
+                    disabled={bloqueio !== null}
+                    {...(bloqueio !== null ? { title: bloqueio } : {})}
+                  />
+                );
+              })}
+            </div>
+          </fieldset>
         ))}
 
       {section === "members" && (
@@ -325,7 +362,7 @@ export function RoleEditor({
     )}
 
     {/* U-23 — salvamento explícito: sujo, carregando, e fora do ar com tooltip. */}
-    <div className="flex items-center gap-2">
+    <div className="sticky bottom-0 z-10 mt-auto flex flex-wrap items-center gap-2 border-t border-border-subtle bg-surface-primary py-2">
       <Button
         size="sm"
         onClick={salvar}
@@ -340,18 +377,17 @@ export function RoleEditor({
           Descartar
         </Button>
       )}
+      {canDelete && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto hover:bg-feedback-danger/10!"
+          onClick={() => setConfirmingDelete(true)}
+        >
+          <span className="text-feedback-danger">Deletar cargo</span>
+        </Button>
+      )}
     </div>
-
-    {canDelete && (
-      <Button
-        variant="danger"
-        size="sm"
-        className="self-start"
-        onClick={() => setConfirmingDelete(true)}
-      >
-        Deletar cargo
-      </Button>
-    )}
   </div>
 
   {confirmingDelete && (
