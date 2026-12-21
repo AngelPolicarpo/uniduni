@@ -17,11 +17,11 @@
 
 ## 0. Contexto
 
-> **Nota de estado — 2026-09-05.** O parágrafo abaixo descreve o repositório **em
-> 2026-08-11**, quando esta spec foi escrita, e virou histórico. O que mudou, e que vale
-> quando alguém for ler o resto deste documento:
+> **Nota de leitura — 2026-09-05, revista em 2026-12-21.** Esta spec foi escrita em
+> 2026-08-11, antes da implementação, e o texto dela ainda fala em mock, fixture e browser.
+> O produto de hoje é o descrito logo abaixo desta nota. Ao ler o resto do documento, vale:
 >
-> - **O frontend não é mais mockado.** Todo o dado de domínio — comunidades, canais,
+> - **O frontend não é mock.** Todo o dado de domínio — comunidades, canais,
 >   membros, mensagens, cargos, convites, log de moderação — vem do núcleo pela IPC-R
 >   (`frontend/src/live/sincronizacao.ts` e `adaptadores.ts`). `src/mocks/dataset.ts` guarda
 >   três constantes de produto e nenhuma fixture. Onde este documento diz "conteúdo
@@ -41,9 +41,15 @@
 > Tudo que é decisão de UX/UI — arquitetura de informação, design system, telas, fluxos,
 > estados — continua valendo, corrigido por `deltas-ux-v2.md` como o aviso acima diz.
 
-O "Comunidade P2P" é um app de comunidade (texto/voz/vídeo/tela) 100% P2P, sem servidor central — cada comunidade é hospedada pela máquina de quem a criou (`CLAUDE.md:1-5`). Hoje (2026-08-11) o repositório é um scaffold vazio: `frontend/src/App.tsx` é uma única `div` placeholder em fundo escuro (`bg-neutral-900 text-neutral-100`), sem componentes, rotas ou dados mockados — confirmado por leitura direta do código e pela consulta ao grafo de conhecimento do graphify (`graphify query`), que não extraiu nenhuma tela ou componente porque nenhum existe além de configuração de build. Não há backend real: `backend/` é só um README dizendo que a lógica P2P (Hyperswarm/Hypercore/Hyperdht) entra depois que o frontend, com dados mockados, estiver validado (`CLAUDE.md:33-35`, `backend/README.md:7-10`).
+O Uniduni é um app de comunidade (texto, voz, vídeo e tela) 100% P2P, sem servidor central: cada comunidade é hospedada pela máquina de quem a criou. É um produto publicado (versão 1.6.0 em 2026-12-21), com todas as fases do v1 implementadas (`docs/backend-v2.md` §29) e dividido em três partes:
 
-Este documento define exatamente o que esse frontend mockado deve ser, tela por tela e fluxo por fluxo, com dados simulados concretos, para que quem implementar não precise tomar decisões de UX/UI por conta própria.
+- **`core/`** — o núcleo e a rede: o estado da comunidade como `fold` de um log, a réplica em Hypercore/Corestore e a descoberta de pares por Hyperswarm (`core/src/l0/swarm/hyperswarm.ts`).
+- **`app/`** — o shell Electron: roda o núcleo num `utilityProcess`, liga o `HyperswarmBackend` à DHT e cuida do que é do sistema operacional, como captura de tela, seletor de arquivo e deep links.
+- **`frontend/`** — o renderer de produto: lê todo o dado de domínio do núcleo pela IPC-R e faz a mídia P2P em WebRTC, tanto nas comunidades quanto nas conversas diretas.
+
+O que continua aberto está em `docs/backlog.md`.
+
+Este documento define como esse frontend deve ser, tela por tela e fluxo por fluxo, com dados de referência concretos (§2), para que quem implementar não precise tomar decisões de UX/UI por conta própria.
 
 ### Decisões confirmadas com o usuário
 
