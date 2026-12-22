@@ -41,7 +41,7 @@
 > Tudo que é decisão de UX/UI — arquitetura de informação, design system, telas, fluxos,
 > estados — continua valendo, corrigido por `deltas-ux-v2.md` como o aviso acima diz.
 
-O Uniduni é um app de comunidade (texto, voz, vídeo e tela) 100% P2P, sem servidor central: cada comunidade é hospedada pela máquina de quem a criou. É um produto publicado (versão 1.6.0 em 2026-12-21), com todas as fases do v1 implementadas (`docs/backend-v2.md` §29) e dividido em três partes:
+O Uniduni é um app de comunidade (texto, voz, vídeo e tela) 100% P2P, sem servidor central: cada comunidade é hospedada pela máquina de quem a criou. É um produto publicado (versão 1.7.0 em 2026-12-22), com todas as fases do v1 implementadas (`docs/backend-v2.md` §29) e dividido em três partes:
 
 - **`core/`** — o núcleo e a rede: o estado da comunidade como `fold` de um log, a réplica em Hypercore/Corestore e a descoberta de pares por Hyperswarm (`core/src/l0/swarm/hyperswarm.ts`).
 - **`app/`** — o shell Electron: roda o núcleo num `utilityProcess`, liga o `HyperswarmBackend` à DHT e cuida do que é do sistema operacional, como captura de tela, seletor de arquivo e deep links.
