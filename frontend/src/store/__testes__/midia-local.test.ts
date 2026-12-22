@@ -231,3 +231,91 @@ describe("consentimento de relay voluntário (§15.4 / §15.5 / §17.7)", () => 
     expect(useVoiceStore.getState().relayDecisionByCommunity["c1"]).toBe(true);
   });
 });
+
+describe("Modo Música: um pedido por vez (§17.5, emenda de 2026-12-22)", () => {
+  type Desfecho = { erro: null | "recusada" };
+
+  /** A captura fica pendente até o teste responder, como com a caixa do sistema aberta. */
+  function comMusicaPendente() {
+    const { malha } = portas();
+    const respostas: Array<(d: Desfecho) => void> = [];
+    const definir = malha.definirMusica as unknown as ReturnType<typeof vi.fn>;
+    definir.mockImplementation((ligada: boolean) =>
+      ligada ? new Promise<Desfecho>((resolve) => respostas.push(resolve)) : Promise.resolve({ erro: null }),
+    );
+    useVoiceStore.setState({ musicaMutarMic: false });
+    useVoiceStore.getState().join(CANAL as never, EU);
+    const pedidos = () => definir.mock.calls.filter(([ligada]) => ligada === true).length;
+    return { definir, respostas, pedidos };
+  }
+  const voz = () => useVoiceStore.getState();
+
+  it("o segundo clique não abre outra captura, e a música que ligou fica ligada", async () => {
+    const { respostas, pedidos } = comMusicaPendente();
+    const primeiro = voz().toggleMusica();
+    const segundo = voz().toggleMusica();
+    expect(pedidos()).toBe(1);
+    expect(voz()).toMatchObject({ musicaPendente: true, musicaAtiva: false });
+
+    respostas[0]!({ erro: null });
+    await Promise.all([primeiro, segundo]);
+    expect(voz()).toMatchObject({ musicaPendente: false, musicaAtiva: true, musicaErro: null });
+  });
+
+  it("a recusa libera o botão, com o motivo", async () => {
+    const { respostas, pedidos } = comMusicaPendente();
+    const primeiro = voz().toggleMusica();
+    respostas[0]!({ erro: "recusada" });
+    await primeiro;
+    expect(voz()).toMatchObject({ musicaPendente: false, musicaAtiva: false });
+    expect(voz().musicaErro).toMatch(/recusada/i);
+
+    // Tentar de novo tira o erro antigo da tela já no clique.
+    void voz().toggleMusica();
+    expect(pedidos()).toBe(2);
+    expect(voz()).toMatchObject({ musicaPendente: true, musicaErro: null });
+  });
+
+  it("uma exceção no caminho também libera o botão", async () => {
+    const { definir } = comMusicaPendente();
+    definir.mockRejectedValueOnce(new Error("ponte caiu"));
+    await voz().toggleMusica();
+    expect(voz()).toMatchObject({ musicaPendente: false, musicaAtiva: false });
+    expect(voz().musicaErro).not.toBeNull();
+  });
+
+  it("sair da chamada com o pedido aberto: o que vier depois é desligado, e não anunciado", async () => {
+    const { definir, respostas } = comMusicaPendente();
+    const pedido = voz().toggleMusica();
+    voz().leave();
+    respostas[0]!({ erro: null });
+    await pedido;
+    expect(definir).toHaveBeenLastCalledWith(false);
+    expect(voz()).toMatchObject({ musicaPendente: false, musicaAtiva: false, musicaErro: null });
+  });
+});
+
+describe("o desfecho de uma transmissão que já foi parada não mexe na seguinte (2026-12-22)", () => {
+  it.each(["concluiu", "falhou"])("a primeira %s depois de a segunda começar", async (como) => {
+    const { tela } = portas();
+    const desfechos: Array<{ ok: (r: unknown) => void; erro: (e: unknown) => void }> = [];
+    (tela.apresentar as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise((ok, erro) => desfechos.push({ ok, erro })),
+    );
+    const voz = () => useVoiceStore.getState();
+    voz().join(CANAL as never, EU);
+    voz().startShare({ kind: "screen" });
+    voz().stopShare();
+    voz().startShare({ kind: "screen" });
+
+    if (como === "concluiu") desfechos[0]!.ok({ sessionId: "velha", sourceLabel: "Tela 1", comAudio: false });
+    else desfechos[0]!.erro(new Error("x"));
+    await new Promise((r) => setTimeout(r));
+    expect(voz().shares).toHaveLength(1);
+    expect(voz().shares[0]).toMatchObject({ sessionId: "", phase: "starting", motivoDaFalha: null });
+    expect(voz().shareSessionId).toBeNull();
+
+    desfechos[1]!.ok({ sessionId: "nova", sourceLabel: "Tela 2", comAudio: false });
+    await vi.waitFor(() => expect(voz().shares[0]).toMatchObject({ sessionId: "nova", phase: "live" }));
+  });
+});

@@ -20,6 +20,7 @@
     "smoke:atualizacao": "node scripts/smoke-atualizacao.mjs",
     "smoke:rede": "node scripts/smoke-rede.mjs",
     "dist": "npm run montar && electron-builder --config electron-builder.json --publish never",
+    "test:captura": "node --test scripts/captura.test.cjs",
     "dist:win": "npm run montar && electron-builder --config electron-builder.json --win --publish never",
     "dist:linux": "npm run montar && electron-builder --config electron-builder.json --linux --publish never",
     "smoke:voz": "node scripts/smoke-voz.mjs",

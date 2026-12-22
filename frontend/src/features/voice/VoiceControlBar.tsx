@@ -106,6 +106,7 @@ export function VoiceControlBar({
   const cameraPendente = useVoiceStore((state) => state.cameraPendente);
   const stopShare = useVoiceStore((state) => state.stopShare);
   const musicaAtiva = useVoiceStore((state) => state.musicaAtiva);
+  const musicaPendente = useVoiceStore((state) => state.musicaPendente);
   const toggleMusica = useVoiceStore((state) => state.toggleMusica);
 
   /*
@@ -196,8 +197,16 @@ export function VoiceControlBar({
     fazer.
   */}
   <Control
-    label={musicaAtiva ? "Desligar Modo Música" : "Modo Música (áudio do computador)"}
+    label={
+      musicaPendente
+        ? "Ligando Modo Música…"
+        : musicaAtiva
+          ? "Desligar Modo Música"
+          : "Modo Música (áudio do computador)"
+    }
     pressed={musicaAtiva}
+    // Como a câmera: entre o clique e o som pode haver a caixa do sistema.
+    inert={musicaPendente}
     onClick={() => void toggleMusica()}
     icon={
       musicaAtiva ? (

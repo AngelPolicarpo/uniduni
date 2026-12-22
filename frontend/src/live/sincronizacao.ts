@@ -35,10 +35,12 @@ import type {
 } from "../ipc/dto";
 import { selectCategories, selectChannel, useCommunityStore } from "../store/communityStore";
 import { useIdentityStore } from "../store/identityStore";
-import { useVoiceStore, cancelarTimeoutDeInicio, limparTodosTimeoutsDeTela } from "../store/voiceStore";
+import { useVoiceStore, limparTodosTimeoutsDeTela } from "../store/voiceStore";
 import { MalhaDeVoz, motivoDoErroDeMicrofone } from "./voz";
 import { acharMonitorDeSistema } from "./dispositivos";
 import { EstrelaDeTela } from "./tela";
+import { opcoesDeCaptura } from "./opcoesDeCaptura";
+import { capturarTela } from "./recusaDeCaptura";
 import { CameraDaChamada, motivoDoErroDeCamera } from "./camera";
 import {
   esquecerTelaRecebida,
@@ -1416,13 +1418,8 @@ function configurarVoz(): void {
             return;
           }
           console.log("[tela] vídeo recebido de", peerHex.slice(0, 8));
-          cancelarTimeoutDeInicio(daquele.sessionId);
           // A tela chegou: quem assiste sai de "Preparando compartilhamento…".
-          useVoiceStore.setState((st) => ({
-            shares: st.shares.map((s) =>
-              s.sessionId === daquele.sessionId ? { ...s, phase: "live" as const } : s,
-            ),
-          }));
+          useVoiceStore.getState().telaChegou(daquele.sessionId);
           useVoiceStore.getState().telaDoParChegou(peerHex);
           return;
         }
@@ -2126,35 +2123,6 @@ function configurarCamera(malha: MalhaDeVoz): void {
 }
 
 /**
- * §17.5 — o pedido de `getDisplayMedia`, e onde o "áudio só da janela escolhida" é dito.
- *
- * O main concede a captura de áudio; **de onde ela pode vir é dito aqui**, pelas opções que
- * o Screen Capture declara para isso:
- *
- * - `windowAudio: "window"` — o som do aplicativo capturado, e não o da máquina;
- * - `systemAudio: "exclude"` — e, explicitamente, **não** o da máquina. É esta a linha que
- *   impede a transmissão de virar "tudo o que toca aqui" quando a plataforma não sabe
- *   separar por janela: sem som a separar, a captura sobe muda, que é o desfecho honesto.
- *
- * Compartilhando a tela inteira não há janela a isolar, e a única leitura coerente de
- * "áudio" é o som do sistema — é o que se pede ali.
- *
- * As duas opções são do padrão e ainda não estão no `lib.dom` do TypeScript desta versão;
- * daí o `as`. Uma plataforma que não as conheça as ignora, e o `systemAudio` continua
- * valendo como o pedido mais forte que se pode fazer.
- */
-function opcoesDeCaptura(kind: "screen" | "window", audio: boolean): DisplayMediaStreamOptions {
-  if (!audio) return { video: true, audio: false };
-  return {
-    video: true,
-    audio: true,
-    ...(kind === "window"
-      ? { windowAudio: "window", systemAudio: "exclude" }
-      : { windowAudio: "exclude", systemAudio: "include" }),
-  } as DisplayMediaStreamOptions;
-}
-
-/**
  * §17.5 — a estrela de tela ligada ao store, no mesmo padrão da voz (§76.1).
  *
  * `EstrelaDeTela` fala captura e trilhas e **não conhece o store**; o `voiceStore` guarda o
@@ -2174,6 +2142,7 @@ function configurarTela(malha: MalhaDeVoz): void {
     {
       pares: () => malha.pares(),
       enviarTrilha: (par, track, stream) => malha.enviarTrilha(par, track, stream),
+      viaRelay: (par) => malha.viaRelay(par),
     },
     {
       declararSessao: async (a) => {
@@ -2182,13 +2151,13 @@ function configurarTela(malha: MalhaDeVoz): void {
         // navegador decide sozinho, e a ordem continua sendo garantida pelo `share.start`.
         await window.electron?.declareCaptureSession?.(a);
       },
-      capturar: ({ kind, audio }) =>
-        navigator.mediaDevices.getDisplayMedia(opcoesDeCaptura(kind, audio)),
+      capturar: ({ kind, audio }) => capturarTela(opcoesDeCaptura(kind, audio)),
     },
     {
       aoFalhar: (motivo) => useVoiceStore.getState().telaFalhou(motivo),
       aoEncerrarNaFonte: () => useVoiceStore.getState().stopShare(),
       aoMedir: (amostras) => useVoiceStore.getState().telaMediuSaude(amostras),
+      aoMudarSemCaminho: (pares) => useVoiceStore.getState().telaSemCaminho(pares),
     },
   );
 
@@ -2241,6 +2210,7 @@ function configurarTela(malha: MalhaDeVoz): void {
     definirQualidade: (sessionId, quality) => estrela.definirQualidade(sessionId, quality),
     definirCaptura: (a) => estrela.definirCaptura(a),
     perfilDeCaptura: () => estrela.perfilDeCaptura(),
+    viaRelay: (parHex) => malha.viaRelay(parHex),
   });
 
   /*
@@ -2270,12 +2240,7 @@ function configurarTela(malha: MalhaDeVoz): void {
     });
     // Se a trilha de tela já tiver chegado antes do evento share.started:
     if (telaRecebida(dado.presenterKey) !== null) {
-      cancelarTimeoutDeInicio(dado.sessionId);
-      useVoiceStore.setState((st) => ({
-        shares: st.shares.map((s) =>
-          s.sessionId === dado.sessionId ? { ...s, phase: "live" as const } : s,
-        ),
-      }));
+      useVoiceStore.getState().telaChegou(dado.sessionId);
       useVoiceStore.getState().telaDoParChegou(dado.presenterKey);
     }
     // Espectador: pedir entrada ao host. É ele que emite o ticket da sessão de tela e que

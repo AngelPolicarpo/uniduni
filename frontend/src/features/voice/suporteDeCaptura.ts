@@ -18,6 +18,19 @@ export interface SuporteDeCaptura {
    * não se sabe, e nada é escondido. Opcional porque a ponte pode ser de um shell anterior.
    */
   systemSourceTypes?: TipoDeCaptura[] | null;
+  /**
+   * O som do sistema vai sem o do próprio Uniduni (emenda de 2026-12-22). Ausente = não se
+   * sabe, e aí se diz que vai junto: avisar a mais custa menos do que a pessoa descobrir pelos
+   * outros.
+   */
+  excludesOwnAudio?: boolean;
+}
+
+/** O que o som do sistema leva, dito antes de alguém o ligar. */
+export function dicaDoSomDoSistema(suporte: SuporteDeCaptura | null): string {
+  return suporte?.excludesOwnAudio === true
+    ? "Tudo o que estiver tocando nesta máquina, menos as vozes da chamada."
+    : "Tudo o que estiver tocando nesta máquina, inclusive as vozes da chamada: quem assiste pode ouvir a si mesmo.";
 }
 
 /**

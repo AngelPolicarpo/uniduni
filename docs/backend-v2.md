@@ -5872,6 +5872,12 @@ O que fica no lugar:
 - A recusa é só da tela. Quem está atrás de NAT simétrico continua falando e sendo visto
   pela câmera; o que ele não faz é transformar o upload de quem hospeda em servidor de vídeo.
 
+**Emenda de 2026-12-22 — a recusa é dita aos dois lados.** Ela só existia no log: quem
+apresentava via a pessoa contada na audiência, e a pessoa não via imagem nem motivo. Quem
+apresenta passa a ler quem não recebe a tela; quem assiste lê que a conexão dele com quem
+compartilha não é direta. Cada lado olha o próprio `RTCStatsReport`: não há comando nem evento
+novo, e a regra da recusa não muda.
+
 **`REQUIRES POC` — G7/G8 (POC-V1).** O que precisa ser provado antes de implementar:
 demultiplexação STUN/UDX numa socket compartilhada; taxa de conexão direta por classe de
 NAT (full-cone, port-restricted, symmetric, CGNAT); latência e perda no caminho TURN; custo
@@ -6666,6 +6672,25 @@ depois.
 transformaria a escolha da pessoa no seu oposto — é a mesma disciplina de `E_MUSIC_UNSUPPORTED`
 na emenda de 2026-08-28, que recusa **nomeadamente** em vez de dar outra coisa.
 
+**Emenda de 2026-12-22 — no Electron, janela sobe muda em todas as plataformas.** A linha "uma
+janela" da tabela é o que o produto quer, e o `windowAudio`/`systemAudio` do renderer é como se
+pede isso a um navegador. No Electron 43.9.1 o pedido não chega ao áudio: com handler próprio,
+`electron_browser_context.cc` não lê essas opções e troca o `'loopback'` pelo som da **máquina**
+seja qual for a fonte. O main concedia loopback a janela no Windows, e quem ligava "só o som do
+aplicativo escolhido" transmitia tudo o que tocava ali. Agora o main só concede loopback a
+`screen`, em toda plataforma; `captureSupport.window` é `false`, e o seletor mostra o controle
+desligado, com o motivo e a saída (tela inteira). O som de janela volta quando houver como
+isolá-lo. Lido no fonte do Electron; **não medido** num Windows.
+
+**Emenda de 2026-12-22 — o som do sistema sai sem as vozes da chamada, onde dá.** "O som da
+máquina" inclui o que o próprio Uniduni toca: quem assistia ouvia a si mesmo de volta, com
+atraso. Toda captura com som, o Modo Música inclusive, passa a pedir `restrictOwnAudio`, e com
+ele o Electron troca o loopback por um que exclui o processo de áudio deste app. O Chromium 150
+só faz isso **do Windows 11 em diante**; no Windows 10 e no Linux o pedido é ignorado sem erro e
+as vozes continuam indo. `captureSupport.excludesOwnAudio` leva a diferença ao seletor, que a
+diz antes de a pessoa ligar o som. Lido no fonte do Chromium e do Electron, e o pedido foi aceito
+no Electron 43.9.1 em Linux; **não medido** num Windows.
+
 **Emenda de 2026-09-05 — sob seletor do sistema, o tipo que vale é o CONCEDIDO.** A tabela
 acima e a regra do loopback do item 3 do Modo Música (`screen` sim, `window` nunca) são
 regras sobre a fonte que a captura de fato usa. Onde a escolha é do
@@ -6733,6 +6758,39 @@ tipo" é resposta legítima para tela (a primária) e para o Modo Música; para 
 resposta nenhuma — a primeira que o sistema lista é tipicamente a janela **deste** app, e
 conceder uma janela que ninguém apontou é o defeito que o `sourceId` desta seção existe para
 fechar. Falha fechada, como todos os outros ramos do handler.
+
+**Emenda de 2026-12-22 — a recusa da captura diz o motivo.** Toda recusa do handler chega ao
+renderer como o mesmo `AbortError`, e o renderer lia `AbortError` como desistência: a janela
+que fechou, o núcleo que negou e a listagem que falhou terminavam em "Preparando…" piscando e
+nenhuma palavra.
+
+1. **O main guarda o desfecho de cada pedido** e o devolve em `captureOutcome`, lido pelo
+   renderer logo depois da rejeição. Declarar outra captura o zera. É diagnóstico: não autoriza
+   nada, e a ordem de `T-41` não muda.
+2. **Só a desistência é muda**, e ela só existe onde há caixa do sistema. Fechá-la faz
+   `getSources` **rejeitar**, com o mesmo erro de um portal que quebrou; os dois contam como
+   desistência, por não haver como separá-los. Toda outra recusa mostra o motivo, inclusive a
+   captura concedida que o sistema não conseguiu abrir.
+3. **O motivo sobrevive ao fim da sessão.** A falha encerra a sessão no host, e o
+   `share.stopped` chega antes da resposta de `share.stop`; quem apresenta mantém o erro na
+   tela em vez de apagar a transmissão junto com ele.
+4. **Uma falha não ocupa a vez.** Compartilhar de novo substitui a transmissão que falhou.
+   `E_ALREADY_SHARING` continua valendo para a que está começando ou no ar.
+
+**Emenda de 2026-12-22 — entre `share.started` e a primeira imagem.** `share.started` sai quando
+o host autoriza, e a ordem de `T-41` põe a captura depois: nesse intervalo a caixa do sistema
+está aberta, pelo tempo que a pessoa quiser. Três consequências:
+
+1. **Parar vale para o que a caixa responder depois.** Parar, recomeçar ou sair da chamada com a
+   caixa aberta descarta aquela escolha: a captura que ela ainda conceder é encerrada, e a
+   resposta dela não mexe na tentativa seguinte. Antes a tela podia ficar capturada sem nada na
+   interface que a parasse.
+2. **Quem assiste espera, sem erro.** Os 10 s sem a primeira imagem dizem que quem compartilha
+   pode estar escolhendo, e oferecem tentar de novo. "Demorou muito para responder" fica para
+   quem já recebia a tela, ocultou e pediu de volta: ali se sabe que ela existe. Um evento de
+   "captura pronta" diria isso com certeza, e seria método novo; não foi criado.
+3. **O Modo Música tem um pedido por vez.** O segundo clique, com a caixa aberta, abria outra
+   captura; o núcleo a recusava, e a recusa apagava a música que a primeira tinha ligado.
 
 **3. Quem autoriza.** O núcleo, por `capture.authorize{audio}` (§15.7, emenda de 2026-09-03),
 contra `voice_share_screen` — **a mesma permissão da tela, sem cargo novo**. Um
@@ -10120,6 +10178,17 @@ mas não dizia que elas pararam: o item 4 dela era falso, e numa conversa direta
 câmera ou parar a tela deixava o último quadro congelado do outro lado. Quem completa a
 câmera e a tela de uma DM é a emenda de 2026-12-07 de §17.2 — a presença vai na direção do
 m-line. Continua sem comando e sem notificação novos.
+
+**Emenda de 2026-12-22 — a fonte da tela de uma conversa direta é escolhida.** O produto pedia
+"a tela" e contava com o seletor do sistema, que só existe no Wayland: no Windows e no X11 ia a
+primeira tela da lista. A conversa usa o mesmo seletor da comunidade (§17.5), sem os perfis de
+qualidade, que continuam não existindo aqui. O som segue opt-in, nascendo desligado.
+
+- **Sem caminho, sem transmissão.** Com o caminho relayado (§17.3) a tela é recusada antes de se
+  perguntar qual, e o motivo aparece; e a captura que não abriu envio nenhum é encerrada. Numa
+  dupla não há outro espectador que a justifique.
+- **Desistir não é erro**, e desligar ou recomeçar com a caixa do sistema aberta descarta o que
+  ela responder depois, como em §17.5.
 
 ### 31.16 IPC-R
 

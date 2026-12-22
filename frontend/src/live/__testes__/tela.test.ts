@@ -76,6 +76,7 @@ function montar(
       if (t.kind === "video") envios.set(par, e);
       return e as unknown as EnvioDeTrilha;
     }),
+    viaRelay: vi.fn(async () => false),
   };
 
   const captura: FabricaDeCaptura = {
@@ -92,6 +93,7 @@ function montar(
     aoFalhar: vi.fn(),
     aoEncerrarNaFonte: vi.fn(),
     aoMedir: vi.fn(),
+    aoMudarSemCaminho: vi.fn(),
   };
 
   const estrela = new EstrelaDeTela(porta, malha, captura, eventos);
@@ -521,5 +523,86 @@ describe("§17.5 — a audiência não atropela a plateia nem a captura (2026-09
     // Em fila FIFO, `OUTRO` era encerrado pela lista do meio e reaberto pela seguinte.
     expect(r.encerrados).toEqual([]);
     expect(r.abertos.filter((p) => p === OUTRO)).toHaveLength(1);
+  });
+});
+
+describe("§17.5 — parar vale para o que ainda não começou (emenda de 2026-12-22)", () => {
+  it("parar enquanto o host responde: a caixa do sistema nem abre, e a sessão morre no host", async () => {
+    const { estrela, porta, captura, eventos } = montar();
+    let responder!: () => void;
+    (porta.start as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((resolve) => { responder = () => resolve({ sessionId: "sess-1" }); }),
+    );
+    const pedido = estrela.apresentar({ communityId: "c1", channelId: "ch", euHex: EU });
+    await vi.waitFor(() => expect(porta.start).toHaveBeenCalled());
+    const parada = estrela.parar();
+    responder();
+    await expect(pedido).rejects.toMatchObject({ name: "AbortError" });
+    await parada;
+    expect(captura.capturar).not.toHaveBeenCalled();
+    expect(porta.stop).toHaveBeenCalledWith({ sessionId: "sess-1" });
+    expect(eventos.aoFalhar).not.toHaveBeenCalled();
+  });
+
+  it("parar com a caixa aberta: o pedido não termina como transmissão", async () => {
+    const { estrela, captura, midia, track } = montar();
+    let escolher!: () => void;
+    (captura.capturar as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((resolve) => { escolher = () => resolve(midia); }),
+    );
+    const pedido = estrela.apresentar({ communityId: "c1", channelId: "ch", euHex: EU });
+    await vi.waitFor(() => expect(captura.capturar).toHaveBeenCalled());
+    const parada = estrela.parar();
+    escolher();
+    // Resolvido, quem chamou guardaria a imagem de uma captura que já acabou.
+    await expect(pedido).rejects.toMatchObject({ name: "AbortError" });
+    await parada;
+    expect(track.stop).toHaveBeenCalled();
+    expect(estrela.stream).toBeNull();
+  });
+});
+
+/**
+ * §17.3 (emenda de 2026-12-22) — recusar a tela por caminho relayado é regra desde agosto, e a
+ * recusa só existia no log: quem apresentava via a pessoa contada na audiência, e ela não via
+ * imagem nenhuma.
+ */
+describe("§17.3 — quem apresenta fica sabendo de quem não recebe a tela", () => {
+  async function comUmPeloRelay() {
+    const r = montar();
+    const relayados = new Set([ESPECTADOR]);
+    (r.malha.enviarTrilha as ReturnType<typeof vi.fn>).mockImplementation(async (par: string) =>
+      relayados.has(par) ? null : envioFalso({ rttMs: 20, lossPct: 0 }),
+    );
+    (r.malha.viaRelay as ReturnType<typeof vi.fn>).mockImplementation(async (par: string) => relayados.has(par));
+    await r.estrela.apresentar({ communityId: "c1", channelId: "ch", euHex: EU });
+    return { ...r, relayados };
+  }
+
+  it("avisa uma vez, e não a cada tique de 2 s", async () => {
+    const { estrela, eventos } = await comUmPeloRelay();
+    await estrela.atualizarEspectadores([ESPECTADOR, OUTRO]);
+    await estrela.atualizarEspectadores([ESPECTADOR, OUTRO]);
+    expect(eventos.aoMudarSemCaminho.mock.calls).toEqual([[[ESPECTADOR]]]);
+    expect(estrela.espectadores).toEqual([OUTRO]);
+  });
+
+  it.each(["o caminho passou a ser direto", "a pessoa saiu"])("o aviso some quando %s", async (como) => {
+    const { estrela, eventos, relayados } = await comUmPeloRelay();
+    await estrela.atualizarEspectadores([ESPECTADOR, OUTRO]);
+    if (como === "a pessoa saiu") await estrela.atualizarEspectadores([OUTRO]);
+    else {
+      relayados.clear();
+      await estrela.atualizarEspectadores([ESPECTADOR, OUTRO]);
+    }
+    expect(eventos.aoMudarSemCaminho).toHaveBeenLastCalledWith([]);
+  });
+
+  it("quem ainda está negociando não é anunciado: entra no próximo tique", async () => {
+    const { estrela, malha, eventos } = montar();
+    (malha.enviarTrilha as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    await estrela.apresentar({ communityId: "c1", channelId: "ch", euHex: EU });
+    await estrela.atualizarEspectadores([ESPECTADOR]);
+    expect(eventos.aoMudarSemCaminho).not.toHaveBeenCalled();
   });
 });

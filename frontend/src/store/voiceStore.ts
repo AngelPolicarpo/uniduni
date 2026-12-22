@@ -10,6 +10,7 @@ import type {
   VoiceParticipant,
 } from "../domain/types";
 import { type ShareViewerHealthDto } from "../ipc/api";
+import { motivoDaFalhaDeCaptura } from "../live/recusaDeCaptura";
 import { motivoDoErroDeMicrofone } from "../live/voz";
 
 /**
@@ -209,6 +210,19 @@ export interface ActiveShare extends ScreenShareSession {
   sessionId: string;
   phase: SharePhase;
   /**
+   * A imagem já chegou aqui alguma vez. Ausente = ainda não, e aí não se sabe se quem
+   * compartilha terminou de escolher a fonte: `share.started` sai antes da captura. É o que
+   * separa "esperando" de "a imagem se perdeu" quando o prazo estoura (emenda de 2026-12-22).
+   */
+  chegou?: boolean;
+  /** Só em `starting`, passado o prazo: por que ainda não há imagem. Ausente = "Preparando…". */
+  espera?: string | null;
+  /**
+   * Só na MINHA transmissão: quem está na audiência e não a recebe, porque o caminho até a
+   * pessoa é relayado e a tela não vai por ele (§17.3).
+   */
+  semCaminho?: readonly string[];
+  /**
    * §17.5 — quem assiste ocultou **esta** transmissão. É por sessão porque a decisão é por
    * sessão: com duas telas no canal, esconder uma não diz nada sobre a outra.
    *
@@ -284,6 +298,8 @@ export interface PortaDeTelaStore {
   /** §17.5 emendado — resolução e taxa de quadros da captura; local, sem host. */
   definirCaptura: (a: PerfilDeCaptura) => Promise<PerfilDeCaptura>;
   perfilDeCaptura: () => PerfilDeCaptura;
+  /** O caminho com esta pessoa é relayado? Então a tela dela não vem até aqui (§17.3). */
+  viaRelay?: (parHex: string) => Promise<boolean>;
 }
 
 /**
@@ -355,6 +371,8 @@ interface VoiceState {
    * não quer o microfone do ambiente junto — ligá-la muta o microfone de uma vez.
    */
   musicaAtiva: boolean;
+  /** Entre o clique e o desfecho da captura do Modo Música, que pode esperar a caixa do sistema. */
+  musicaPendente: boolean;
   musicaErro: string | null;
   musicaVolume: number;
   musicaMutarMic: boolean;
@@ -544,6 +562,10 @@ interface VoiceState {
 
   /** `share.started` (§15.5) — alguém começou a apresentar neste canal. */
   telaComecou: (a: { sessionId: string; presenterKey: string; channelId: string }) => void;
+  /** A imagem da tela de outra pessoa começou a chegar. */
+  telaChegou: (sessionId: string) => void;
+  /** §17.3 — quem está na audiência da MINHA tela e não tem caminho direto para recebê-la. */
+  telaSemCaminho: (pares: readonly string[]) => void;
   /** `share.stopped` (§15.5) — a sessão acabou, por quem apresenta ou por moderação. */
   telaParou: (sessionId: string) => void;
   /** `share.viewersChanged` (§15.5) — a audiência mudou de tamanho. */
@@ -584,21 +606,52 @@ let portaDeTela: PortaDeTelaStore | null = null;
 
 const timeoutsDeInicioDeTela = new Map<string, ReturnType<typeof setTimeout>>();
 
+/** §17.3 — o que se diz a quem assiste quando a tela não tem como chegar até aqui. */
+const TELA_NAO_VEM_POR_RELAY =
+  "Esta tela não chega até você: a conexão com quem compartilha não é direta, e a tela só vai por conexão direta. A voz e a câmera continuam.";
+
 /**
- * §17.5 / Lacuna 1 — timeout de início de transmissão de tela (10 s).
- * Impede que quem assiste fique preso em "Preparando compartilhamento…" indefinidamente.
+ * §17.5 / Lacuna 1 — o prazo da imagem (10 s) de quem assiste. Impede que "Preparando
+ * compartilhamento…" fique na tela indefinidamente sem dizer nada.
+ *
+ * **Estourar não é falha na primeira vez** (emenda de 2026-12-22). `share.started` sai quando o
+ * host autoriza, antes de a pessoa escolher a fonte, e ela leva o tempo que quiser: dizer
+ * "demorou muito para responder" era acusar um defeito que não havia, e que sumia sozinho
+ * quando a imagem chegava. Quem já viu esta imagem e a pediu de volta sabe que ela existe, e aí
+ * o silêncio é falha.
  */
 export function agendarTimeoutDeInicio(sessionId: string): void {
   cancelarTimeoutDeInicio(sessionId);
   const timer = setTimeout(() => {
     timeoutsDeInicioDeTela.delete(sessionId);
-    const state = useVoiceStore.getState();
-    const tela = state.shares.find((s) => s.sessionId === sessionId);
-    if (tela && tela.phase === "starting") {
-      useVoiceStore.getState().telaFalhou("A transmissão demorou muito para responder.", sessionId);
-    }
+    void prazoDaImagemEstourou(sessionId);
   }, 10_000);
   timeoutsDeInicioDeTela.set(sessionId, timer);
+}
+
+async function prazoDaImagemEstourou(sessionId: string): Promise<void> {
+  const esperando = () =>
+    useVoiceStore.getState().shares.find((s) => s.sessionId === sessionId && s.phase === "starting");
+  const tela = esperando();
+  if (tela === undefined) return;
+  const relay = (await portaDeTela?.viaRelay?.(tela.presenterId).catch(() => false)) ?? false;
+  // A imagem pode ter chegado, ou a pessoa ter tentado de novo, durante a pergunta.
+  if (esperando() === undefined || timeoutsDeInicioDeTela.has(sessionId)) return;
+  if (tela.chegou === true) {
+    useVoiceStore
+      .getState()
+      .telaFalhou(relay ? TELA_NAO_VEM_POR_RELAY : "A transmissão demorou muito para responder.", sessionId);
+    return;
+  }
+  const espera = relay
+    ? TELA_NAO_VEM_POR_RELAY
+    : "A imagem ainda não chegou. Quem compartilha pode estar escolhendo o que mostrar.";
+  useVoiceStore.setState((s) => ({
+    shares: comTela(s.shares, sessionId, (t) => ({ ...t, espera })),
+    // Pelo relay a imagem não vem nunca, e é ela que abriria a grade: sem isto a pessoa não
+    // saberia que há uma tela no ar que ela não vê.
+    expanded: s.expanded || relay,
+  }));
 }
 
 export function cancelarTimeoutDeInicio(sessionId: string): void {
@@ -633,6 +686,14 @@ let ultimoPedidoDeTela: {
   audio: boolean;
 } = { kind: "screen", sourceId: null, audio: false };
 
+/**
+ * Qual das minhas tentativas de transmitir é a corrente. Começar e parar a avançam; o desfecho
+ * de uma anterior chega quando a caixa do sistema dela fecha, e não vale nada (emenda de
+ * 2026-12-22). Valendo, desistir na caixa velha tirava da tela a transmissão nova, e a
+ * captura dela seguia sem palco nem botão de parar.
+ */
+let tentativaDeTela = 0;
+
 /* ─── Store ──────────────────────────────────────────────────────── */
 
 const CAPTURA_LIVRE: PerfilDeCaptura = { height: null, frameRate: null };
@@ -645,6 +706,17 @@ function minhaTela(shares: readonly ActiveShare[], localId: string | null): Acti
   if (localId === null) return undefined;
   const eu = localId.toLowerCase();
   return shares.find((s) => s.presenterId.toLowerCase() === eu);
+}
+
+/**
+ * A minha tela está no ar **ou começando**. É o que o botão de compartilhar precisa saber: só
+ * com o `sharingScreen` do roster, ele oferecia "Compartilhar tela" com a caixa do sistema
+ * aberta, e a segunda escolha sumia sem aviso (emenda de 2026-12-22). A que falhou não conta.
+ */
+export function minhaTelaEmCurso(s: Pick<VoiceState, "shares" | "localId" | "participants">): boolean {
+  const minha = minhaTela(s.shares, s.localId);
+  if (minha !== undefined) return minha.phase !== "failed";
+  return s.participants.some((p) => p.identityId === s.localId && p.sharingScreen);
 }
 
 /** Substitui UMA transmissão da lista, deixando as outras intactas. */
@@ -677,6 +749,7 @@ const IDLE = {
   consentRequest: null,
   // §17.5 (emenda de 2026-08-28) — Modo Música. Estado da chamada: morre com ela.
   musicaAtiva: false,
+  musicaPendente: false,
   musicaErro: null as string | null,
   // §16.4 — a fila é da chamada: morre com ela, como a música.
   fila: null as {
@@ -833,6 +906,7 @@ export const useVoiceStore = create<VoiceState>()(
           erroDeCamera: null,
           erroDeMicrofone: null,
           musicaAtiva: false,
+          musicaPendente: false,
           musicaErro: null,
           fila: null,
           motivoDaFila: null,
@@ -886,6 +960,7 @@ export const useVoiceStore = create<VoiceState>()(
           erroDeCamera: null,
           cameraPendente: false,
           musicaAtiva: false,
+          musicaPendente: false,
           musicaErro: null,
           shares: [],
           shareSessionId: null,
@@ -947,6 +1022,7 @@ export const useVoiceStore = create<VoiceState>()(
           erroDeCamera: null,
           cameraPendente: false,
           musicaAtiva: false,
+          musicaPendente: false,
           musicaErro: null,
           shares: [],
           shareSessionId: null,
@@ -1200,15 +1276,28 @@ export const useVoiceStore = create<VoiceState>()(
        * próprio com mistura cala só a voz, e a música segue.
        */
       toggleMusica: async () => {
+        // Um pedido por vez: dois cliques abriam duas capturas, o núcleo recusava a segunda, e
+        // a recusa dela apagava a música que a primeira tinha ligado (emenda de 2026-12-22).
+        if (get().musicaPendente) return;
         const ligar = !get().musicaAtiva;
         if (ligar) {
-          const r = await portaDeMalha?.definirMusica(true);
+          set({ musicaPendente: true, musicaErro: null });
+          // O volume salvo é de antes desta malha existir: sem dizê-lo, o controle mostrava um
+          // número e a música saía em 100% (emenda de 2026-12-22).
+          portaDeMalha?.definirVolumeMusica(get().musicaVolume);
+          const r = await portaDeMalha?.definirMusica(true).catch(() => ({ erro: "recusada" as const }));
+          // A chamada acabou com o pedido aberto (o fim dela zera a pendência): o que ele
+          // trouxe não tem onde tocar.
+          if (!get().musicaPendente) {
+            if (r?.erro === null) void portaDeMalha?.definirMusica(false).catch(() => undefined);
+            return;
+          }
           if (r === undefined || r.erro !== null) {
-            set({ musicaAtiva: false, musicaErro: motivoDaMusica(r?.erro) });
+            set({ musicaAtiva: false, musicaPendente: false, musicaErro: motivoDaMusica(r?.erro) });
             return;
           }
           const mutarMic = get().musicaMutarMic;
-          set({ musicaAtiva: true, musicaErro: null });
+          set({ musicaAtiva: true, musicaPendente: false, musicaErro: null });
           if (mutarMic && !get().selfMuted) get().toggleMute();
           return;
         }
@@ -1219,7 +1308,7 @@ export const useVoiceStore = create<VoiceState>()(
       /** Volume da música, 0–100 como os outros sliders; efeito imediato no grafo. */
       definirMusicaVolume: (volume: number) => {
         set({ musicaVolume: Math.max(0, Math.min(100, volume)) });
-        portaDeMalha?.definirVolumeMusica(get().musicaVolume / 100);
+        portaDeMalha?.definirVolumeMusica(get().musicaVolume);
       },
 
       /** Preferência US-02: ligada, muta o microfone na hora (a música não precisa de mic). */
@@ -1449,8 +1538,17 @@ export const useVoiceStore = create<VoiceState>()(
         if (!state.channelId || !state.communityId || !state.localId) return;
         // §17.5, 2026-08-26 — o canal aceita várias transmissões; o que não se repete é a
         // MINHA, porque a captura de tela desta instalação é uma só (`E_ALREADY_SHARING`).
-        if (minhaTela(state.shares, state.localId) !== undefined) return;
+        const minha = minhaTela(state.shares, state.localId);
+        // A que falhou não ocupa a vez: é o cartão do erro, sem sessão nem captura por trás.
+        // Barrada por ele, a escolha feita no seletor sumia sem aviso (emenda de 2026-12-22).
+        if (minha?.phase === "failed") {
+          get().stopShare();
+          get().startShare(a);
+          return;
+        }
+        if (minha !== undefined) return;
         const quality = a?.quality ?? "balanced";
+        const tentativa = ++tentativaDeTela;
         ultimoPedidoDeTela = {
           kind: a?.kind ?? "screen",
           sourceId: a?.sourceId ?? null,
@@ -1488,6 +1586,7 @@ export const useVoiceStore = create<VoiceState>()(
             ...ultimoPedidoDeTela,
           })
           .then(({ sessionId, sourceLabel, comAudio }) => {
+            if (tentativa !== tentativaDeTela) return;
             set((s) => {
               const minha = minhaTela(s.shares, s.localId);
               if (minha === undefined) return {};
@@ -1511,21 +1610,23 @@ export const useVoiceStore = create<VoiceState>()(
             });
           })
           .catch((e: unknown) => {
-            // Cancelar o seletor do sistema é `NotAllowedError` e NÃO é falha: a pessoa
-            // desistiu. Mostrar "falha ao transmitir" para uma desistência seria mentira.
-            const nome = (e as { name?: string })?.name;
-            if (nome === "NotAllowedError" || nome === "AbortError") {
+            if (tentativa !== tentativaDeTela) return;
+            // Desistir na caixa do sistema não é falha, e só isso fica calado: toda outra
+            // recusa diz o motivo (emenda de 2026-12-22).
+            const motivo = motivoDaFalhaDeCaptura(e);
+            if (motivo === null) {
               set((s) => ({
                 shares: s.shares.filter((t) => minhaTela([t], s.localId) === undefined),
                 shareSessionId: null,
               }));
               return;
             }
-            get().telaFalhou("Não foi possível iniciar a transmissão de tela.");
+            get().telaFalhou(motivo);
           });
       },
 
       stopShare: () => {
+        tentativaDeTela += 1;
         void portaDeTela?.parar().catch(() => undefined);
         set((state) => ({
           telaSeq: state.telaSeq + 1,
@@ -1624,6 +1725,7 @@ export const useVoiceStore = create<VoiceState>()(
             ...t,
             oculto: false,
             phase: "starting" as SharePhase,
+            espera: null,
             motivoDaFalha: null,
           })),
         }));
@@ -1658,6 +1760,7 @@ export const useVoiceStore = create<VoiceState>()(
           shares: comTela(s.shares, id, (t) => ({
             ...t,
             phase: "starting" as SharePhase,
+            espera: null,
             motivoDaFalha: null,
           })),
         }));
@@ -1712,8 +1815,39 @@ export const useVoiceStore = create<VoiceState>()(
             participants: state.participants.map((p) =>
               p.identityId.toLowerCase() === apresentador ? { ...p, sharingScreen: true } : p,
             ),
-            expanded: true,
+            // A grade **não** abre aqui: neste instante quem compartilha ainda está escolhendo
+            // a fonte, e pode desistir. Ela abre quando há imagem, em `telaChegou` (emenda de
+            // 2026-12-22).
           };
+        }),
+
+      /**
+       * A imagem chegou (§17.5, emenda de 2026-12-22). Abre a grade **na primeira vez**: a
+       * trilha se anuncia de novo depois de cada "Mostrar" e de cada queda de rede, e reabrir
+       * a chamada de quem a recolheu para ler um canal seria tomar a tela dela.
+       */
+      telaChegou: (sessionId) => {
+        cancelarTimeoutDeInicio(sessionId);
+        set((state) => {
+          const tela = state.shares.find((s) => s.sessionId === sessionId);
+          if (tela === undefined) return {};
+          return {
+            shares: comTela(state.shares, sessionId, (s) => ({
+              ...s,
+              phase: "live" as SharePhase,
+              chegou: true,
+              espera: null,
+            })),
+            expanded: state.expanded || tela.chegou !== true,
+          };
+        });
+      },
+
+      telaSemCaminho: (pares) =>
+        set((state) => {
+          const minha = minhaTela(state.shares, state.localId);
+          if (minha === undefined) return {};
+          return { shares: comTela(state.shares, minha.sessionId, (s) => ({ ...s, semCaminho: [...pares] })) };
         }),
 
       telaParou: (sessionId) => {
@@ -1722,6 +1856,18 @@ export const useVoiceStore = create<VoiceState>()(
         const encerrada = state.shares.find((s) => s.sessionId === sessionId);
         if (encerrada === undefined) return;
         const eraMinha = state.shareSessionId === sessionId;
+        // A minha já falhou, e este é o encerramento que a própria falha pediu ao host. O
+        // cartão com o motivo fica até a pessoa tentar de novo ou sair da chamada.
+        if (encerrada.phase === "failed" && minhaTela([encerrada], state.localId) !== undefined) {
+          set({
+            telaSeq: state.telaSeq + 1,
+            shareSessionId: null,
+            participants: state.participants.map((p) =>
+              p.identityId === state.localId ? { ...p, sharingScreen: false } : p,
+            ),
+          });
+          return;
+        }
         // **A sessão pode ter sido encerrada pelo HOST** — ban, kick, canal apagado, sweep
         // (§17.5/§18.1). Se eu era quem apresentava, limpar só o estado deixaria a captura
         // viva: a luz de "compartilhando tela" do sistema continuaria acesa, transmitindo

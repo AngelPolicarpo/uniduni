@@ -1,3 +1,4 @@
+import { CapturaRecusada, desistencia, motivoDaFalhaDeCaptura } from "./recusaDeCaptura";
 import type { EnvioDeTrilha } from "./voz";
 
 /**
@@ -42,6 +43,8 @@ export interface PortaDaMalhaDeTela {
     track: MediaStreamTrack,
     stream: MediaStream,
   ): Promise<EnvioDeTrilha | null>;
+  /** O caminho com este par é relayado? Então a tela não vai (§17.3). */
+  viaRelay(parHex: string): Promise<boolean>;
 }
 
 /**
@@ -63,18 +66,42 @@ export interface EventosDaTelaDaDm {
 }
 
 /**
- * §20.1 — o motivo, em português, de uma captura que não aconteceu.
+ * §20.1 — o motivo, em português, de uma captura que não aconteceu. `null` é desistência: a
+ * pessoa fechou a caixa do sistema ou parou antes de começar, e isso não é erro (emenda de
+ * 2026-12-22).
  *
- * `NotAllowedError` aqui tem duas origens que a pessoa não distingue e não precisa
- * distinguir: ela fechou o seletor, ou o main negou (§15.7). As duas pedem a mesma ação.
+ * Fora do Electron, `NotAllowedError` tem duas origens que o navegador não distingue: a pessoa
+ * fechou o seletor, ou a permissão está negada. As duas pedem a mesma ação.
  */
-export function motivoDoErroDeTela(e: unknown): string {
+export function motivoDoErroDeTela(e: unknown): string | null {
+  if (e instanceof CapturaRecusada) return motivoDaFalhaDeCaptura(e);
+  if (e instanceof TelaSemCaminho) {
+    return e.relay
+      ? "Sua tela não pode ser enviada: a conexão com esta pessoa não é direta, e a tela só vai por conexão direta. A voz e a câmera continuam."
+      : "Sua tela não chegou a ser enviada. Tente compartilhar de novo.";
+  }
   const nome = (e as { name?: string } | null)?.name ?? "";
+  if (nome === "AbortError") return null;
   if (nome === "NotAllowedError" || nome === "SecurityError") {
     return "A captura de tela não foi autorizada.";
   }
   if (nome === "NotFoundError") return "A fonte escolhida não está mais disponível.";
   return "Não foi possível compartilhar a tela.";
+}
+
+/**
+ * A tela não tem por onde sair. Numa dupla isso encerra o assunto: não há outro espectador, e
+ * capturar para ninguém manteria o indicador do sistema aceso sobre uma transmissão que o
+ * outro lado não recebe (§31.15, emenda de 2026-12-22).
+ */
+class TelaSemCaminho extends Error {
+  readonly relay: boolean;
+
+  constructor(relay: boolean) {
+    super(relay ? "caminho relayado (§17.3)" : "nenhum envio aberto");
+    this.name = "TelaSemCaminho";
+    this.relay = relay;
+  }
 }
 
 export class TelaDaDm {
@@ -84,6 +111,12 @@ export class TelaDaDm {
   #stream: MediaStream | null = null;
   #video: MediaStreamTrack | null = null;
   #envios: EnvioDeTrilha[] = [];
+  /**
+   * Sobe a cada `parar`. Desligar a chamada (ou começar de novo) com a caixa do sistema aberta
+   * precisa valer para o que a caixa responder depois: sem isto a captura subia sem chamada
+   * nenhuma (emenda de 2026-12-22).
+   */
+  #paradas = 0;
 
   constructor(
     malha: PortaDaMalhaDeTela,
@@ -117,14 +150,27 @@ export class TelaDaDm {
     sourceId?: string | null;
     audio: boolean;
   }): Promise<void> {
-    if (this.#video !== null) await this.parar();
+    await this.parar();
+    const paradas = this.#paradas;
+    const desistiu = () => paradas !== this.#paradas;
+
+    // Antes de perguntar qual tela: escolher para depois ouvir que ela não vai é pior do que
+    // saber já.
+    const relays = await Promise.all(this.#malha.pares().map((par) => this.#malha.viaRelay(par)));
+    if (relays.includes(true)) throw new TelaSemCaminho(true);
+
     await this.#captura.declararSessao({
       sessionId: a.conversationId,
       kind: a.kind,
       sourceId: a.sourceId ?? null,
       audio: a.audio,
     });
+    if (desistiu()) throw desistencia();
     const stream = await this.#captura.capturar({ kind: a.kind, audio: a.audio });
+    if (desistiu()) {
+      for (const t of stream.getTracks()) t.stop();
+      throw desistencia();
+    }
     const video = stream.getVideoTracks()[0] ?? null;
     if (video === null) {
       for (const t of stream.getTracks()) t.stop();
@@ -142,17 +188,21 @@ export class TelaDaDm {
     // transmissão não sobe, e isso é honesto — não há a quem mandar.
     const audioDaTela = stream.getAudioTracks()[0] ?? null;
     for (const par of this.#malha.pares()) {
-      const envio = await this.#malha.enviarTrilha(par, video, stream);
-      // `null` é a recusa de §17.3: caminho relayado não carrega tela. Vale igual aqui.
-      if (envio === null) {
-        log(`par ${par.slice(0, 8)} recusou a tela — caminho relayado (§17.3)`);
-        continue;
+      const abertos = [await this.#malha.enviarTrilha(par, video, stream)];
+      if (abertos[0] !== null && audioDaTela !== null) {
+        abertos.push(await this.#malha.enviarTrilha(par, audioDaTela, stream));
       }
-      this.#envios.push(envio);
-      if (audioDaTela !== null) {
-        const som = await this.#malha.enviarTrilha(par, audioDaTela, stream);
-        if (som !== null) this.#envios.push(som);
+      const envios = abertos.filter((e) => e !== null);
+      // Parou enquanto o m-line negociava: o `parar` já passou, e estes envios são de ninguém.
+      if (desistiu()) {
+        for (const e of envios) await e.encerrar().catch(() => undefined);
+        throw desistencia();
       }
+      this.#envios.push(...envios);
+    }
+    if (this.#envios.length === 0) {
+      await this.parar();
+      throw new TelaSemCaminho(false);
     }
     log(`transmitindo · '${video.label}'${audioDaTela === null ? " (sem som)" : " com som"}`);
   }
@@ -163,6 +213,7 @@ export class TelaDaDm {
    * esvaziar deixaria o par com o último quadro congelado.
    */
   async parar(): Promise<void> {
+    this.#paradas += 1;
     if (this.#video === null && this.#stream === null) return;
     if (this.#video !== null) this.#video.onended = null;
     for (const e of this.#envios) await e.encerrar().catch(() => undefined);

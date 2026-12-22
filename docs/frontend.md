@@ -448,7 +448,7 @@ Cada componente tem estados explícitos — nenhum é "estático" por padrão. L
 | **Tooltip** | Aparece após 500ms de hover, texto curto, nunca a única fonte de uma informação crítica. |
 | **Menu de contexto** | Acionado por botão direito ou botão "⋯" — em mensagem, membro, canal, comunidade. Itens variam por permissão (ver §10, Gestão de cargos e permissões / Moderação). **Emenda de 2026-12-10 (fatia de menus do plano de interface):** (1) **onde abre** — pelo botão direito ou long-press, no ponto do gesto, à direita e abaixo dele, virando para o outro lado do mesmo ponto quando não cabe e nunca saindo da janela; pelo "⋯", ancorado no botão; pela tecla Menu/Shift+F10, no canto do item focado. (2) **Teclado** — abre com o foco no primeiro item, ↑/↓ circulam, Home/End vão às pontas, Tab e Esc fecham e devolvem o foco a quem o tinha. O Esc fecha só o menu, nunca o painel ou a busca por baixo. (3) **Todo menu de contexto tem um gatilho visível ao foco** (§19.4): o "⋯" do item de canal e o "Desafixar" recebem Tab, e o cabeçalho de categoria ganha "⋯" com os mesmos itens do botão direito. (4) **"Copiar texto"** entra no menu da mensagem, logo antes de "Copiar link da mensagem": copia a seleção feita dentro da mensagem ("Copiar seleção") ou o conteúdo inteiro, e some quando a mensagem não tem texto. É leitura, e fica também com a escrita suspensa (2.1, item 3). (5) **Fora dos menus do produto**, o botão direito mostra o menu de edição do sistema: Recortar/Copiar/Colar/Selecionar tudo num campo de texto, Copiar sobre uma seleção, e nada no resto. |
 | **Dropdown menu** | Seleção de opção única (ex.: dispositivo de microfone em Configurações). |
-| **Modal / Dialog** | Confirmação (ação destrutiva sempre passa por aqui) e formulário (criar comunidade, criar convite, criar cargo). Fecha com `Esc`, clique no scrim, ou botão explícito — nunca só clique-fora silencioso em formulários com dado não salvo (pede confirmação de descarte). |
+| **Modal / Dialog** | Confirmação (ação destrutiva sempre passa por aqui) e formulário (criar comunidade, criar convite, criar cargo). Fecha com `Esc`, clique no scrim, ou botão explícito — nunca só clique-fora silencioso em formulários com dado não salvo (pede confirmação de descarte). **Emenda de 2026-12-22:** o clique no scrim não vale nos primeiros 500ms nem como segundo clique de um duplo clique — quem clicava duas vezes no botão via o modal abrir e fechar num piscar. |
 | **Painel deslizante** | Membros, busca, thread, configurações — desliza da direita, `duration-base`, um de cada vez (abrir um fecha outro que estava aberto no mesmo slot). |
 | **Toast** | Canto inferior direito, empilha até 3, some sozinho em 4s (exceto erro, que fica até dispensado manualmente). **Emenda de 2026-12-10:** com um compositor na tela, a pilha sobe para logo acima dele — continua no canto inferior direito, sem cobrir enviar e emoji. |
 | **Tabs** | Usado em Configurações (Geral / Cargos / Moderação), no painel do canal (Fixados / Arquivos / Links — §9, 2.1.2) e nas sub-abas de moderação (3.3). |
@@ -808,6 +808,12 @@ Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma
 - **Uma linha só** (mais espaço horizontal disponível que no Desktop): à esquerda, stack de avatares (24px cada, máximo 3 + badge "+N") + ao lado, nome do canal (`text-body-emphasis`) e, numa segunda linha de texto pequena abaixo, nome da comunidade em `text-tertiary` — mesma regra condicional (só mostra se a comunidade da chamada for diferente da ativa). À direita, só 2 controles — **mudo** e **sair** — cada um com área de toque de 44px (convenção de touch target mínimo) mesmo com ícone visualmente menor; ensurdecer/câmera/compartilhar ficam só na vista expandida (2.3), pra não lotar uma barra estreita com alvos de toque pequenos demais.
 - Toque em qualquer área fora dos 2 botões expande pra 2.3 em tela cheia.
 
+**Emenda de 2026-12-22.** O que o painel ou a barra já tinham aberto, o seletor de fonte e a
+confirmação de saída, continua quando a grade abre sozinha. **Modo Música** mostra "Ligando…"
+entre o clique e o som, e ignora cliques nesse intervalo; o volume mostrado é o que toca, também
+ao ligar e ao trocar de microfone. **Compartilhar tela** já oferece parar enquanto a transmissão
+está começando, e parar ali cancela a tentativa.
+
 **Anel de fala ativa — visível mesmo recolhido**, nos avatares da stack do Mobile: mesmo token de cor/animação do anel expandido (2.3, `presence-online` com pulse, §5.4), só escalado para o tamanho menor. Mantém a regra de acessibilidade já estabelecida — forma + movimento, não só cor — mesmo em miniatura. O badge de overflow "+N" nunca recebe anel, por não representar uma pessoa específica.
 
 #### 2.3.2 Câmera
@@ -850,6 +856,22 @@ Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma
 > transmissão e não volta sozinha quando o anúncio dela chega de novo. É o controle de custo
 > de quem assiste a várias telas ao mesmo tempo, que continuam sem teto
 > (`backend-v2.md` §17.5).
+
+> **Emenda de 2026-12-22 — a transmissão que não começou diz por quê.** No lugar do vídeo, o
+> motivo e "Tentar novamente", que repete a mesma fonte; compartilhar de novo pela barra ou
+> pelo painel abre o seletor e troca o erro pela tentativa nova. Só quem fecha a caixa do
+> sistema não vê erro. Som: "Transmitir o áudio da janela" fica desligado e manda usar Tela
+> inteira, porque o som de uma janela ainda não se separa do da máquina (`backend-v2.md` §17.5).
+> O áudio do sistema diz se leva as vozes da chamada junto: só o Windows 11 sabe tirá-las.
+
+> **Emenda de 2026-12-22 — a grade abre com a imagem, e não com o anúncio.** Quando outra pessoa
+> começa a compartilhar, ela ainda está escolhendo o quê, e pode desistir: a grade recolhida só
+> abre quando a primeira imagem chega, e uma vez por transmissão. Passados 10 s sem imagem,
+> "Preparando…" dá lugar a "A imagem ainda não chegou. Quem compartilha pode estar escolhendo o
+> que mostrar.", com "Tentar novamente" e sem tom de erro. **Sem conexão direta a tela não vai**
+> (`backend-v2.md` §17.3), e os dois lados leem isso: quem apresenta, numa faixa com o nome de
+> quem não recebe; quem assiste, no lugar da imagem, com a grade abrindo para dizê-lo.
+
 **Estados:**
 - Iniciando ("Preparando compartilhamento…").
 - Ativo, modo estrela (≤5 espectadores) — sem nós intermediários ainda, badge não é expandível nem pro apresentador.

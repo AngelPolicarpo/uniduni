@@ -71,6 +71,13 @@ export function ScreenShareStage({
   const [ajustesAbertos, setAjustesAbertos] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  // §17.3 — a tela só vai por conexão direta. Quem apresenta não tem como perceber sozinho:
+  // a pessoa continua na chamada, falando, e conta na audiência.
+  const semCaminho = (share.semCaminho ?? []).map((chave) => {
+    const membro = findMember(communityId, chave);
+    return membro ? rotuloDoMembro(membro) : "Uma pessoa";
+  });
+
   const presenter = findMember(communityId, share.presenterId);
   const presenterName = presenter ? rotuloDoMembro(presenter) : "Participante";
 
@@ -127,6 +134,13 @@ export function ScreenShareStage({
           Ninguém está assistindo agora
         </StatusBanner>
       )}
+      {isPresenter && aoVivo && semCaminho.length > 0 && (
+        <StatusBanner tone="degraded" inset>
+          {semCaminho.length === 1
+            ? `${semCaminho[0]} não recebe sua tela: a conexão entre vocês não é direta, e a tela só vai por conexão direta.`
+            : `${new Intl.ListFormat("pt-BR").format(semCaminho)} não recebem sua tela: a conexão com essas pessoas não é direta, e a tela só vai por conexão direta.`}
+        </StatusBanner>
+      )}
 
       <div
         // Mexer o ponteiro é o gesto que traz os controles de volta; sair da área os
@@ -143,7 +157,19 @@ export function ScreenShareStage({
           fullscreen && !controles && "cursor-none",
         )}
       >
-        {share.phase === "starting" && (
+        {share.phase === "starting" && share.espera && (
+          <div className="flex max-h-full flex-col items-center gap-3 overflow-y-auto p-6 text-center">
+            <Monitor size={24} strokeWidth={2} aria-hidden="true" className="text-text-tertiary" />
+            <p role="status" className="max-w-md text-body text-text-secondary">
+              {share.espera}
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => retryShare(share.sessionId)}>
+              Tentar novamente
+            </Button>
+          </div>
+        )}
+
+        {share.phase === "starting" && !share.espera && (
           <p role="status" className="flex items-center gap-2 p-4 text-body text-text-secondary">
             <LoaderCircle className="shrink-0 text-accent-readable motion-safe:animate-spin" size={20} aria-hidden="true" />
             Preparando compartilhamento…

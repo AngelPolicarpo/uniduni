@@ -47,6 +47,7 @@ function portaFalsa() {
     definirQualidade: vi.fn(async () => true),
     definirCaptura: vi.fn(async (a: { height: number | null; frameRate: number | null }) => a),
     perfilDeCaptura: vi.fn(() => ({ height: 1080, frameRate: 60 })),
+    viaRelay: vi.fn(async (_parHex: string) => false),
   };
   useVoiceStore.getState().configurarTela(porta as unknown as PortaDeTelaStore);
   return porta;
@@ -137,19 +138,80 @@ describe("§94.3 — a falha de quem assiste é da transmissão que ele assiste"
     expect(porta.assistir).not.toHaveBeenCalled();
   });
 
-  it("timeout de 10s transiciona transmissão em 'starting' para 'failed' (§17.5 / Lacuna 1)", async () => {
+  /**
+   * `share.started` sai quando o host autoriza, e quem compartilha ainda está com a caixa do
+   * sistema aberta. Dizer "demorou muito para responder" acusava um defeito que não havia.
+   */
+  it("10 s sem a primeira imagem é espera, e não falha (§17.5 / Lacuna 1, emenda de 2026-12-22)", async () => {
     vi.useFakeTimers();
     try {
       telaDeOutro();
-      expect(tela("dele")?.phase).toBe("starting");
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(tela("dele")?.espera).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
 
-      vi.advanceTimersByTime(10_000);
+      expect(tela("dele")).toMatchObject({ phase: "starting", motivoDaFalha: null });
+      expect(tela("dele")?.espera).toMatch(/pode estar escolhendo/i);
 
-      expect(tela("dele")?.phase).toBe("failed");
-      expect(tela("dele")?.motivoDaFalha).toBe("A transmissão demorou muito para responder.");
+      // A imagem chegando limpa a espera, sem passar por erro nenhum.
+      useVoiceStore.getState().telaChegou("dele");
+      expect(tela("dele")).toMatchObject({ phase: "live", espera: null });
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("'Tentar novamente' durante a espera entra de novo, com o prazo do começo", async () => {
+    vi.useFakeTimers();
+    try {
+      const porta = telaDeOutro();
+      await vi.advanceTimersByTimeAsync(10_000);
+      useVoiceStore.getState().retryShare("dele");
+      expect(porta.assistir).toHaveBeenCalledWith("dele");
+      expect(tela("dele")).toMatchObject({ phase: "starting", espera: null });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(tela("dele")?.espera).toMatch(/pode estar escolhendo/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sem conexão direta a espera diz por que a tela não vem, e a grade abre para dizer", async () => {
+    vi.useFakeTimers();
+    try {
+      const porta = telaDeOutro();
+      porta.viaRelay.mockResolvedValue(true);
+      useVoiceStore.getState().setExpanded(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(porta.viaRelay).toHaveBeenCalledWith(OUTRO);
+      expect(tela("dele")?.espera).toMatch(/não é direta/i);
+      expect(useVoiceStore.getState().expanded).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a grade abre com a imagem, e não com o anúncio de quem ainda está escolhendo", () => {
+    portaFalsa();
+    useVoiceStore.getState().configurarVoz(null);
+    useVoiceStore.getState().join(CANAL as never, EU);
+    useVoiceStore.getState().setExpanded(false);
+    const voz = () => useVoiceStore.getState();
+
+    voz().telaComecou({ sessionId: "dele", presenterKey: OUTRO, channelId: CANAL.id });
+    expect(voz().expanded).toBe(false);
+    // Quem desistiu na caixa do sistema não deixa a chamada aberta para trás.
+    voz().telaParou("dele");
+    expect(voz().expanded).toBe(false);
+
+    voz().telaComecou({ sessionId: "dele-2", presenterKey: OUTRO, channelId: CANAL.id });
+    voz().telaChegou("dele-2");
+    expect(voz().expanded).toBe(true);
+
+    // A trilha se anuncia de novo a cada queda de rede: quem recolheu a chamada já escolheu.
+    voz().setExpanded(false);
+    voz().telaChegou("dele-2");
+    expect(voz().expanded).toBe(false);
   });
 
   it("telaDoParChegou incrementa telaSeq para que os ouvintes no React reajam", () => {

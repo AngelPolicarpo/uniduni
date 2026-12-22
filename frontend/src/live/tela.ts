@@ -33,6 +33,7 @@ import {
   type ShareQualityDto,
   type ShareViewerHealthDto,
 } from "../ipc/api";
+import { desistencia, motivoDaFalhaDeCaptura } from "./recusaDeCaptura";
 import type { EnvioDeTrilha } from "./voz";
 
 /**
@@ -58,6 +59,8 @@ export interface PortaDaMalha {
     track: MediaStreamTrack,
     stream: MediaStream,
   ): Promise<EnvioDeTrilha | null>;
+  /** O caminho com este par é relayado? É o que faz `enviarTrilha` recusar a tela (§17.3). */
+  viaRelay(parHex: string): Promise<boolean>;
 }
 
 /** A superfície de §15.4 que a tela usa. */
@@ -112,6 +115,11 @@ export interface EventosDaTela {
   aoEncerrarNaFonte: () => void;
   /** Saúde por espectador, medida aqui e consolidada pelo núcleo (§17.5). */
   aoMedir?: (amostras: readonly ShareViewerHealthDto[]) => void;
+  /**
+   * §17.3 (emenda de 2026-12-22) — quem está na audiência e não recebe a tela porque o caminho
+   * é relayado. Só quando a lista muda; vazia quando o último passou a receber ou saiu.
+   */
+  aoMudarSemCaminho?: (pares: readonly string[]) => void;
 }
 
 /**
@@ -191,6 +199,15 @@ export class EstrelaDeTela {
    * que é exatamente a semântica que "parar e começar de novo" pede.
    */
   #fila: Promise<unknown> = Promise.resolve();
+  /**
+   * Sobe a cada `parar`, na hora do pedido e não na vez dele na fila. É como `#apresentar`
+   * descobre que a pessoa já desistiu enquanto a caixa do sistema estava aberta: sem isto a
+   * escolha feita na caixa antiga valia para uma transmissão que não existe mais (emenda de
+   * 2026-12-22). A limpeza não é dele: há sempre um `#parar` logo atrás na fila.
+   */
+  #paradas = 0;
+  /** A audiência sem caminho direto, como foi avisada por último. */
+  #semCaminho: readonly string[] = [];
 
   constructor(
     porta: PortaDeTela,
@@ -250,7 +267,18 @@ export class EstrelaDeTela {
     /** Pedir o som da fonte junto. Opt-in: som de máquina não se transmite por descuido. */
     audio?: boolean;
   }): Promise<{ sessionId: string }> {
-    return this.#enfileirar(() => this.#apresentar(a));
+    const paradas = this.#paradas;
+    return this.#enfileirar(() => this.#apresentar(a, () => paradas !== this.#paradas));
+  }
+
+  /**
+   * Diz o motivo ANTES de encerrar a sessão no host. O `share.stop` volta como
+   * `share.stopped` antes da própria resposta, e quem o recebe tira a transmissão da tela:
+   * avisada só pela rejeição de `apresentar`, a falha não acharia mais onde aparecer.
+   */
+  #avisarFalha(e: unknown): void {
+    const motivo = motivoDaFalhaDeCaptura(e);
+    if (motivo !== null) this.#eventos.aoFalhar(motivo);
   }
 
   /**
@@ -263,15 +291,19 @@ export class EstrelaDeTela {
     return proxima;
   }
 
-  async #apresentar(a: {
-    communityId: string;
-    channelId: string;
-    euHex: string;
-    quality?: ShareQualityDto;
-    kind?: "screen" | "window";
-    sourceId?: string | null;
-    audio?: boolean;
-  }): Promise<{ sessionId: string }> {
+  async #apresentar(
+    a: {
+      communityId: string;
+      channelId: string;
+      euHex: string;
+      quality?: ShareQualityDto;
+      kind?: "screen" | "window";
+      sourceId?: string | null;
+      audio?: boolean;
+    },
+    desistiu: () => boolean,
+  ): Promise<{ sessionId: string }> {
+    if (desistiu()) throw desistencia();
     const quality = a.quality ?? "balanced";
     log(`share.start em ${a.channelId} · perfil ${quality}`);
 
@@ -299,24 +331,33 @@ export class EstrelaDeTela {
       sourceId: a.sourceId ?? null,
       audio,
     });
+    // Parou enquanto o host respondia: abrir a caixa do sistema seria perguntar à toa.
+    if (desistiu()) throw desistencia();
 
     // 3. Agora, e só agora, a tela.
     try {
       this.#stream = await this.#captura.capturar({ kind, audio });
     } catch (e) {
       log("getDisplayMedia FALHOU", e);
+      // De uma tentativa abandonada não se avisa: o cartão do erro cairia sobre a seguinte.
+      if (!desistiu()) this.#avisarFalha(e);
       await this.#porta.stop({ sessionId: r.sessionId }).catch(() => undefined);
       this.#sessionId = null;
       await this.#captura.declararSessao({ sessionId: null, kind: "screen", sourceId: null, audio: false });
       throw e;
     }
+    // Parou com a caixa aberta, e a caixa concluiu assim mesmo. O `#parar` que vem atrás na
+    // fila para estas trilhas; o que não pode é esta captura se anunciar como transmissão.
+    if (desistiu()) throw desistencia();
     const track = this.#stream.getVideoTracks()[0] ?? null;
     if (track === null) {
       log("captura sem trilha de vídeo — encerrando a sessão");
+      const erro = new Error("captura sem trilha de vídeo");
+      this.#avisarFalha(erro);
       // O corpo, não a porta: já estamos DENTRO da fila, e reentrar nela esperaria a si
       // mesmo para sempre.
       await this.#parar();
-      throw new Error("captura sem trilha de vídeo");
+      throw erro;
     }
     this.#track = track;
     // A trilha de áudio pode simplesmente não vir: §17.5 pede o som DA FONTE, e nem toda
@@ -402,6 +443,7 @@ export class EstrelaDeTela {
       entrando.push(this.#servir(par, track, stream));
     }
     await Promise.all(entrando);
+    await this.#avisarSemCaminho([...vivos].filter((par) => !this.#espectadores.has(par)), track);
 
     const saindo: Promise<void>[] = [];
     for (const [par, e] of [...this.#espectadores]) {
@@ -416,6 +458,21 @@ export class EstrelaDeTela {
       );
     }
     await Promise.all(saindo);
+  }
+
+  /**
+   * Dos que ficaram sem envio, quais é o relay que impede (§17.3). O resto está negociando e
+   * entra no próximo tique; anunciá-lo como impedido seria mentira.
+   */
+  async #avisarSemCaminho(semEnvio: readonly string[], track: MediaStreamTrack): Promise<void> {
+    const relays = await Promise.all(
+      semEnvio.map((par) => this.#malha.viaRelay(par).catch(() => false)),
+    );
+    if (this.#track !== track) return;
+    const agora = semEnvio.filter((_, i) => relays[i]).sort();
+    if (agora.join() === this.#semCaminho.join()) return;
+    this.#semCaminho = agora;
+    this.#eventos.aoMudarSemCaminho?.(agora);
   }
 
   /** Um espectador novo: vídeo, áudio no mesmo `msid` e o bitrate do perfil base. */
@@ -557,6 +614,7 @@ export class EstrelaDeTela {
 
   /** Encerra a apresentação: para a captura, os envios e a sessão no host. */
   async parar(): Promise<void> {
+    this.#paradas += 1;
     return this.#enfileirar(() => this.#parar());
   }
 
@@ -566,6 +624,7 @@ export class EstrelaDeTela {
     // A audiência que ainda não foi aplicada é desta sessão e morre com ela: aplicá-la
     // depois seria servir a plateia velha da apresentação seguinte.
     this.#audienciaPendente = null;
+    this.#semCaminho = [];
     // Em paralelo: encerrar é uma operação por conexão, e em fila o fechamento da
     // apresentação demorava o tamanho da plateia.
     await Promise.all(

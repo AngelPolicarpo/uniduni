@@ -840,6 +840,34 @@ describe("enviarTrilha — a estrela de tela pega carona na conexão da voz (§1
     expect(reservados(pc).voz.sender.track).not.toBe(som);
   });
 
+  it("`viaRelay` responde o mesmo que `enviarTrilha` usa para recusar", async () => {
+    const r = await comChamada();
+    const pc = r.criadas[0]! as unknown as { getStats: ReturnType<typeof vi.fn> };
+    expect(await r.malha.viaRelay(PAR)).toBe(false);
+    expect(await r.malha.viaRelay(ESTRANHO)).toBe(false);
+    pc.getStats.mockResolvedValueOnce(
+      relatorio([
+        { type: "candidate-pair", state: "succeeded", nominated: true, localCandidateId: "L", remoteCandidateId: "R" },
+        { id: "L", type: "local-candidate", candidateType: "host" },
+        { id: "R", type: "remote-candidate", candidateType: "relay" },
+      ]),
+    );
+    expect(await r.malha.viaRelay(PAR.toUpperCase())).toBe(true);
+  });
+
+  it("um envio abandonado que se encerra tarde não esvazia a tela que veio depois", async () => {
+    const r = await comChamada();
+    const tela = reservados(r.criadas[0]!).tela;
+    const primeira = { kind: "video" } as MediaStreamTrack;
+    const segunda = { kind: "video" } as MediaStreamTrack;
+    const velho = (await r.malha.enviarTrilha(PAR, primeira, {} as MediaStream))!;
+    const novo = (await r.malha.enviarTrilha(PAR, segunda, {} as MediaStream))!;
+    await velho.encerrar();
+    expect(tela.sender.track).toBe(segunda);
+    await novo.encerrar();
+    expect(tela.sender.track).toBeNull();
+  });
+
   it("volta a `stable` sem nada represado não gera oferta à toa", async () => {
     const r = await comChamada();
     const pc = r.criadas[0]! as unknown as { onsignalingstatechange: (() => void) | null };

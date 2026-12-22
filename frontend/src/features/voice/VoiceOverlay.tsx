@@ -24,7 +24,7 @@ import {
   useHasChannelPermission,
   useRotuloDeMembro,
 } from "../../store/communityStore";
-import { useVoiceStore } from "../../store/voiceStore";
+import { minhaTelaEmCurso, useVoiceStore } from "../../store/voiceStore";
 
 /**
  * 2.3 Canal de voz — grade de participantes, fala ativa, mute/deafen e
@@ -50,6 +50,7 @@ export function VoiceOverlay() {
   const fixadoId = useVoiceStore((state) => state.fixadoId);
   const setExpanded = useVoiceStore((state) => state.setExpanded);
   const startShare = useVoiceStore((state) => state.startShare);
+  const sharing = useVoiceStore(minhaTelaEmCurso);
   // §16.4 (emenda de 2026-08-28) — a fila de karaokê e suas ações.
   const fila = useVoiceStore((state) => state.fila);
   const motivoDaFila = useVoiceStore((state) => state.motivoDaFila);
@@ -116,7 +117,6 @@ export function VoiceOverlay() {
   if (!channel || !community || !communityId || !localId) return null;
 
   const local = participants.find((p) => p.identityId === localId);
-  const sharing = Boolean(local?.sharingScreen);
   // Reconectando (B48) desenha como conectando: a grade é só quem está voltando.
   const connecting = stage === "connecting" || stage === "reconnecting";
 

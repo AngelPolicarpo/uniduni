@@ -32,6 +32,7 @@ cd app
 npm run build
 npm run typecheck
 xvfb-run -a npm run smoke:fechamento   # ao encostar em app/src/main, app/src/preload ou no guarda de saída do renderer
+npm run test:captura                   # idem, só a decisão do main (rode o build antes); sem display
 xvfb-run -a npm run smoke:captura      # ao encostar no caminho de captura de tela
 xvfb-run -a npm run smoke:voz          # ao encostar em frontend/src/live/voz.ts, sincronizacao.ts, ou mídia do núcleo
 xvfb-run -a npm run smoke:clipboard    # ao encostar no handler de permissão ou em frontend/src/lib/copiar.ts

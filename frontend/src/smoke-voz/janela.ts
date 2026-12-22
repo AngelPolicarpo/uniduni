@@ -235,6 +235,7 @@ const estrela = new EstrelaDeTela(
   {
     pares: () => malha.pares(),
     enviarTrilha: (par, track, stream) => malha.enviarTrilha(par, track, stream),
+    viaRelay: (par) => malha.viaRelay(par),
   },
   {
     // O main deste smoke não tem `setDisplayMediaRequestHandler`: a captura é local.
@@ -277,6 +278,7 @@ const telaDm = new TelaDaDm(
   {
     pares: () => malhaDm.pares(),
     enviarTrilha: (par, track, stream) => malhaDm.enviarTrilha(par, track, stream),
+    viaRelay: (par) => malhaDm.viaRelay(par),
   },
   {
     // O main deste smoke não tem `setDisplayMediaRequestHandler`: a captura é local.

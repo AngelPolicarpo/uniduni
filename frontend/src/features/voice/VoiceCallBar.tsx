@@ -136,7 +136,7 @@ export function VoiceCallBar() {
   );
   const guard = useLeaveVoiceGuard();
 
-  if (!channel || !community || !communityId || expanded) return null;
+  if (!channel || !community || !communityId) return null;
 
   const local = participants.find((p) => p.identityId === localId);
   // Sufixo só quando a chamada é de outra comunidade — na própria, seria
@@ -148,58 +148,62 @@ export function VoiceCallBar() {
 
   return (
     <>
-      <div
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-40 flex h-16 items-center gap-3",
-          "border-t border-border-subtle bg-surface-elevated p-3",
-          "tablet:hidden",
-        )}
-      >
-        <button
-          type="button"
-          onClick={() => setExpanded(true)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      {/* A grade abre sozinha quando chega a tela de alguém; a confirmação de saída que já
+          estava aberta fica, como no `VoicePanel` (emenda de 2026-12-22 a 2.3.1). */}
+      {!expanded && (
+        <div
+          className={cn(
+            "fixed inset-x-0 bottom-0 z-40 flex h-16 items-center gap-3",
+            "border-t border-border-subtle bg-surface-elevated p-3",
+            "tablet:hidden",
+          )}
         >
-          <ParticipantStack
-            communityId={communityId}
-            participants={participants}
-          />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-body-emphasis text-text-primary">
-              {channel.name}
-            </span>
-            {otherCommunity && (
-              <span className="truncate text-meta text-text-tertiary">
-                {otherCommunity}
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          >
+            <ParticipantStack
+              communityId={communityId}
+              participants={participants}
+            />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-body-emphasis text-text-primary">
+                {channel.name}
               </span>
-            )}
-          </span>
-          <span className="sr-only">{expandLabel}</span>
-        </button>
+              {otherCommunity && (
+                <span className="truncate text-meta text-text-tertiary">
+                  {otherCommunity}
+                </span>
+              )}
+            </span>
+            <span className="sr-only">{expandLabel}</span>
+          </button>
 
-        {/* Só mudo e sair: ensurdecer/câmera/compartilhar ficam na vista
-            expandida, para não lotar a barra de alvos pequenos. */}
-        <BarControl
-          touch
-          label={local?.muted ? "Ativar microfone" : "Silenciar microfone"}
-          pressed={local?.muted}
-          onClick={toggleMute}
-          icon={
-            local?.muted ? (
-              <MicOff size={20} strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <Mic size={20} strokeWidth={2} aria-hidden="true" />
-            )
-          }
-        />
-        <BarControl
-          touch
-          danger
-          label="Sair da chamada"
-          onClick={guard.requestLeave}
-          icon={<PhoneOff size={20} strokeWidth={2} aria-hidden="true" />}
-        />
-      </div>
+          {/* Só mudo e sair: ensurdecer/câmera/compartilhar ficam na vista
+              expandida, para não lotar a barra de alvos pequenos. */}
+          <BarControl
+            touch
+            label={local?.muted ? "Ativar microfone" : "Silenciar microfone"}
+            pressed={local?.muted}
+            onClick={toggleMute}
+            icon={
+              local?.muted ? (
+                <MicOff size={20} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Mic size={20} strokeWidth={2} aria-hidden="true" />
+              )
+            }
+          />
+          <BarControl
+            touch
+            danger
+            label="Sair da chamada"
+            onClick={guard.requestLeave}
+            icon={<PhoneOff size={20} strokeWidth={2} aria-hidden="true" />}
+          />
+        </div>
+      )}
 
       <LeaveVoiceConfirm guard={guard} />
     </>

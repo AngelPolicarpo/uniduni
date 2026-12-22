@@ -15,7 +15,7 @@
 import { app, BrowserWindow, Menu, MessageChannelMain, desktopCapturer, dialog, nativeTheme, session, shell, utilityProcess, ipcMain, powerSaveBlocker, type UtilityProcess } from 'electron';
 import { atenderPedidoDeCaptura, executarComPrazo, seletorDoSistema, suporteDeCaptura } from './captura';
 import { resolverBackendDeSenha, responderCofre } from './cofre';
-import type { DeclaracaoDeCaptura } from './captura';
+import type { DeclaracaoDeCaptura, DesfechoDaCaptura } from './captura';
 import path from 'node:path';
 import fs from 'node:fs';
 
@@ -149,6 +149,8 @@ let utility: UtilityProcess | null = null;
 let sessaoDeCapturaDeclarada: string | null = null;
 
 let capturaDeclarada: DeclaracaoDeCaptura = { kind: 'screen', sourceId: null, audio: false, mode: 'share' };
+/** Como terminou o último pedido de captura; `null` desde a declaração até ele ser atendido. */
+let desfechoDaCaptura: DesfechoDaCaptura | null = null;
 const decisoesDeCaptura = new Map<string, Array<(d: { allowed: boolean; sourceTypes: readonly string[]; audio: boolean }) => void>>();
 
 /**
@@ -951,7 +953,7 @@ function createWindow(): void {
    * `captureToken` → `getDisplayMedia`) deixaria de ser verificável em qualquer lugar.
    *
    * Falha fechada em todos os ramos: sem sessão declarada, sem núcleo, sem decisão dentro do
-   * prazo ou sem fonte disponível, `callback({})` nega a captura.
+   * prazo ou sem fonte disponível, a captura é negada e o motivo fica em `captureOutcome`.
    */
   mainWindow.webContents.session.setDisplayMediaRequestHandler(
     /*
@@ -970,7 +972,8 @@ function createWindow(): void {
           getSources: (opts) => desktopCapturer.getSources(opts as Parameters<typeof desktopCapturer.getSources>[0]),
           seletorDoSistema: () => seletorDoSistema(),
         },
-        (concessao) => {
+        (concessao, desfecho) => {
+          desfechoDaCaptura = desfecho;
           /*
            * §17.5/`T-41` — **a declaração vale por UMA captura.** Ela é o endereço da
            * pergunta que este handler acabou de fazer ao núcleo; guardá-la depois de
@@ -981,7 +984,10 @@ function createWindow(): void {
            * ela é daqui. Quem transmite de novo declara de novo — é o que `tela.ts` faz.
            */
           sessaoDeCapturaDeclarada = null;
-          callback(concessao);
+          // Recusar é `null`, e não `{}`: com `{}` o Electron também nega, mas LANÇA aqui dentro
+          // ("Video was requested, but no video stream was provided"). O tipo declarado não
+          // prevê o `null`, daí o `as`.
+          callback(concessao.video === undefined ? (null as unknown as Electron.Streams) : concessao);
         },
       );
     },
@@ -1186,6 +1192,8 @@ ipcMain.handle('setVoiceActive', (_e, active: unknown) => {
 ipcMain.handle('declareCaptureSession', (_e, arg: unknown) => {
   const a = (arg ?? {}) as { sessionId?: unknown; kind?: unknown; sourceId?: unknown; audio?: unknown; mode?: unknown };
   sessaoDeCapturaDeclarada = typeof a.sessionId === 'string' && a.sessionId.length > 0 ? a.sessionId : null;
+  // Declarar é o começo de outra captura: o desfecho da anterior não responde por ela.
+  desfechoDaCaptura = null;
   capturaDeclarada = {
     ...(a.mode === 'music' ? { mode: 'music' as const } : { mode: 'share' as const }),
     kind: a.kind === 'window' ? 'window' : 'screen',
@@ -1198,6 +1206,12 @@ ipcMain.handle('declareCaptureSession', (_e, arg: unknown) => {
       `${capturaDeclarada.audio ? ' + áudio' : ''})`,
   );
 });
+
+/**
+ * §17.5 (emenda de 2026-12-22) — como terminou a última captura pedida, para o renderer dizer
+ * o motivo. `null` = nenhum pedido chegou ao handler desde a última declaração.
+ */
+ipcMain.handle('captureOutcome', () => desfechoDaCaptura);
 
 /**
  * §17.5 — as fontes que a pessoa pode escolher, para o seletor do produto.
@@ -1254,7 +1268,7 @@ ipcMain.handle('listCaptureSources', async (_e, arg: unknown) => {
  * O que ESTA plataforma faz com captura — a UI pergunta antes de desenhar o seletor.
  *
  * Três coisas, e as três mudam a tela: se há áudio para oferecer (o loopback existe no
- * Windows e no Linux, e no Linux só para tela — ver `audioDaCaptura`), de quem é a escolha da
+ * Windows e no Linux, e só para tela — ver `audioDaCaptura`), de quem é a escolha da
  * fonte — nossa, ou do `xdg-desktop-portal` (ver `seletorDoSistema`) — e, onde ela é do
  * sistema, que tipos a caixa dele oferece (emenda de 2026-12-07, B32).
  */

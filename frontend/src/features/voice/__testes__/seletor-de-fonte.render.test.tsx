@@ -52,3 +52,41 @@ it.each(["ausente", "incompleta"])("usa o navegador com a ponte do Electron %s",
     kind: "screen", quality: "balanced", sourceId: null, audio: false,
   });
 });
+
+it("no Windows, a janela não oferece som e diz por quê; a tela inteira oferece", async () => {
+  vi.stubGlobal("electron", {
+    captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false }),
+    listCaptureSources: async ({ kind }: { kind: CaptureSource["kind"] }) => [fonte(kind, "Fonte")],
+  });
+  const compartilhar = vi.fn();
+  render(<ShareSourceModal onSelect={compartilhar} onClose={vi.fn()} />);
+  const daTela = await screen.findByRole("switch", { name: /áudio do sistema/ });
+  await waitFor(() => expect(daTela.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(daTela);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Uma janela" }));
+  const daJanela = screen.getByRole("switch", { name: /áudio da janela/ });
+  expect(daJanela.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText(/use Tela inteira/)).toBeTruthy();
+  expect(screen.queryByText(/Só o som do aplicativo/)).toBeNull();
+
+  fireEvent.click(await screen.findByRole("radio", { name: "Fonte" }));
+  fireEvent.click(screen.getByRole("button", { name: "Compartilhar" }));
+  expect(compartilhar).toHaveBeenCalledWith({
+    kind: "window", quality: "balanced", sourceId: "window:1", audio: false,
+  });
+});
+
+it.each([
+  [true, /menos as vozes da chamada/],
+  [false, /inclusive as vozes da chamada/],
+  // Shell anterior: não se sabe, e avisar a mais custa menos.
+  [undefined, /inclusive as vozes da chamada/],
+])("o som do sistema diz se leva as vozes da chamada (excludesOwnAudio %s)", async (excludesOwnAudio, frase) => {
+  vi.stubGlobal("electron", {
+    captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false, excludesOwnAudio }),
+    listCaptureSources: async ({ kind }: { kind: CaptureSource["kind"] }) => [fonte(kind, "Fonte")],
+  });
+  render(<ShareSourceModal onSelect={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText(frase)).toBeTruthy();
+});

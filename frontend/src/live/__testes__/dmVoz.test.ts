@@ -25,6 +25,7 @@ const malha = vi.hoisted(() => ({
   removerVideoLocal: vi.fn<() => Promise<void>>(),
   pares: vi.fn<() => string[]>(),
   enviarTrilha: vi.fn<(p: string, t: unknown, s: unknown) => Promise<unknown>>(),
+  viaRelay: vi.fn<(p: string) => Promise<boolean>>(),
 }));
 /** §17.5/`T-41` — a declaração ao main. A ordem contra a captura é o que o teste afirma. */
 const declarar = vi.hoisted(() => vi.fn<(a: unknown) => Promise<void>>());
@@ -53,6 +54,7 @@ vi.mock("../voz", () => ({
     removerVideoLocal = malha.removerVideoLocal;
     pares = malha.pares;
     enviarTrilha = malha.enviarTrilha;
+    viaRelay = malha.viaRelay;
   },
 }));
 
@@ -151,6 +153,7 @@ beforeEach(() => {
   declarar.mockResolvedValue(undefined);
   malha.pares.mockReturnValue([PAR]);
   malha.enviarTrilha.mockResolvedValue({ encerrar: async () => undefined });
+  malha.viaRelay.mockResolvedValue(false);
   vi.stubGlobal("navigator", {
     mediaDevices: {
       getUserMedia: captura.getUserMedia,
@@ -532,6 +535,144 @@ describe("§31.15 (emenda de 2026-09-03) — a tela da DM é a malha de dois", (
     expect(s.telaLigada).toBe(false);
     // O slot de `falha` é o de §99, e `faixaDeChamada` cola L-29 nele.
     expect(s.falha).toBeNull();
+  });
+
+  it("no Electron, a recusa diz o motivo que o main deu (§17.5, emenda de 2026-12-22)", async () => {
+    await chamadaDePe();
+    const ponte = window.electron as unknown as Record<string, unknown>;
+    ponte.captureOutcome = async () => "sem-fonte";
+    captura.getDisplayMedia.mockRejectedValue(
+      Object.assign(new Error("Invalid capture constraints"), { name: "AbortError" }),
+    );
+    await iniciarTela({ kind: "screen", audio: false });
+    delete ponte.captureOutcome;
+    expect(useDmCallStore.getState().erroDeTela).toBe("O sistema não ofereceu nada para transmitir.");
+  });
+
+  it("desistir na caixa do sistema não é erro, e leva embora o erro da tentativa anterior", async () => {
+    await chamadaDePe();
+    const ponte = window.electron as unknown as Record<string, unknown>;
+    const desfecho = vi.fn(async () => "sem-fonte");
+    ponte.captureOutcome = desfecho;
+    captura.getDisplayMedia.mockRejectedValue(
+      Object.assign(new Error("Invalid capture constraints"), { name: "AbortError" }),
+    );
+    await iniciarTela({ kind: "screen", audio: false });
+    expect(useDmCallStore.getState().erroDeTela).not.toBeNull();
+    desfecho.mockResolvedValue("seletor-cancelado");
+    await iniciarTela({ kind: "screen", audio: false });
+    delete ponte.captureOutcome;
+    expect(useDmCallStore.getState().erroDeTela).toBeNull();
+    expect(useDmCallStore.getState().telaLigada).toBe(false);
+  });
+
+  it("a fonte escolhida é a que se declara ao main", async () => {
+    await chamadaDePe();
+    await iniciarTela({ kind: "window", sourceId: "window:7:0", audio: false });
+    expect(declarar).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "window", sourceId: "window:7:0" }),
+    );
+  });
+
+  it("o som do próprio Uniduni fica de fora do som da tela", async () => {
+    await chamadaDePe();
+    await iniciarTela({ kind: "screen", audio: true });
+    expect(captura.getDisplayMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ audio: { restrictOwnAudio: true }, systemAudio: "include" }),
+    );
+  });
+
+  /* §17.3 — emenda de 2026-12-22: numa dupla, não ter caminho é não ter transmissão. */
+
+  it("pelo relay, diz que a tela não vai ANTES de perguntar qual", async () => {
+    await chamadaDePe();
+    malha.viaRelay.mockResolvedValue(true);
+    await iniciarTela({ kind: "screen", audio: false });
+    expect(captura.getDisplayMedia).not.toHaveBeenCalled();
+    expect(useDmCallStore.getState().erroDeTela).toMatch(/não é direta/i);
+    expect(useDmCallStore.getState().telaLigada).toBe(false);
+  });
+
+  it("captura que não achou a quem ir para, em vez de ficar no ar para ninguém", async () => {
+    await chamadaDePe();
+    const track = trilhaFalsa();
+    captura.getDisplayMedia.mockResolvedValue({ ...streamFalso("captura", track), getAudioTracks: () => [] });
+    malha.enviarTrilha.mockResolvedValue(null);
+    await iniciarTela({ kind: "screen", audio: false });
+    expect(track.stop).toHaveBeenCalled();
+    expect(useDmCallStore.getState().telaLigada).toBe(false);
+    expect(useDmCallStore.getState().erroDeTela).toMatch(/não chegou a ser enviada/i);
+  });
+
+  /** Uma caixa do sistema aberta, que o teste responde quando quiser. */
+  function caixaAberta() {
+    const track = trilhaFalsa();
+    let escolher!: () => void;
+    captura.getDisplayMedia.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          escolher = () => resolve({ ...streamFalso("captura", track), getAudioTracks: () => [] });
+        }),
+    );
+    return { track, escolher: () => escolher() };
+  }
+
+  it("desligar com a caixa do sistema aberta: escolher depois não captura nada", async () => {
+    await chamadaDePe();
+    const caixa = caixaAberta();
+    const pedido = iniciarTela({ kind: "screen", audio: false });
+    await vi.waitFor(() => expect(captura.getDisplayMedia).toHaveBeenCalled());
+    await desligar();
+    caixa.escolher();
+    await pedido;
+    expect(caixa.track.stop).toHaveBeenCalled();
+    expect(malha.enviarTrilha).not.toHaveBeenCalled();
+    const s = useDmCallStore.getState();
+    expect([s.telaLigada, s.erroDeTela]).toEqual([false, null]);
+    expect(telaDoApresentador()).toBeNull();
+  });
+
+  it("desligar antes de a caixa abrir: ela nem abre", async () => {
+    await chamadaDePe();
+    let declarada!: () => void;
+    declarar.mockImplementationOnce(() => new Promise((resolve) => { declarada = resolve; }));
+    const pedido = iniciarTela({ kind: "screen", audio: false });
+    await vi.waitFor(() => expect(declarar).toHaveBeenCalled());
+    await desligar();
+    declarada();
+    await pedido;
+    expect(captura.getDisplayMedia).not.toHaveBeenCalled();
+  });
+
+  it("desligar enquanto o m-line negocia encerra o envio que chega atrasado", async () => {
+    await chamadaDePe();
+    const encerrar = vi.fn(async () => undefined);
+    let abrir!: () => void;
+    malha.enviarTrilha.mockImplementationOnce(
+      () => new Promise((resolve) => { abrir = () => resolve({ encerrar }); }),
+    );
+    const pedido = iniciarTela({ kind: "screen", audio: false });
+    await vi.waitFor(() => expect(malha.enviarTrilha).toHaveBeenCalled());
+    await desligar();
+    abrir();
+    await pedido;
+    expect(encerrar).toHaveBeenCalled();
+    expect(useDmCallStore.getState().telaLigada).toBe(false);
+  });
+
+  it("recomeçar com a caixa velha aberta: vale a nova, e a velha é descartada", async () => {
+    await chamadaDePe();
+    const velha = caixaAberta();
+    const primeiro = iniciarTela({ kind: "screen", audio: false });
+    await vi.waitFor(() => expect(captura.getDisplayMedia).toHaveBeenCalledTimes(1));
+    await iniciarTela({ kind: "screen", audio: false });
+    const noAr = telaDoApresentador();
+    expect(noAr).not.toBeNull();
+    velha.escolher();
+    await primeiro;
+    expect(velha.track.stop).toHaveBeenCalled();
+    expect(telaDoApresentador()).toBe(noAr);
+    expect(useDmCallStore.getState().telaLigada).toBe(true);
   });
 
   it("desligar a chamada para a captura: o indicador do sistema não fica aceso para ninguém", async () => {

@@ -269,7 +269,8 @@ console.log('\no som da captura, e quem o decide:');
 const { audioDaCaptura } = await import(`file://${CAPTURA}`);
 for (const [plataforma, tipo, concedido, esperado, porque] of [
   ['win32', 'screen', true, 'loopback', 'som concedido numa tela inteira é o som do sistema'],
-  ['win32', 'window', true, 'loopback', 'som concedido numa janela — o isolamento é do pedido, §17.5'],
+  // Emenda de 2026-12-22: o `windowAudio` do renderer não chega ao loopback do Electron.
+  ['win32', 'window', true, undefined, 'janela no Windows também sobe MUDA: o loopback é o som da máquina'],
   ['win32', 'screen', false, undefined, 'som NEGADO pelo núcleo sobe a captura muda, não a derruba'],
   // Emenda de 2026-09-03: o loopback do Electron não é só do Windows — o Linux o concede
   // pelo monitor do sink padrão, por dentro do Chromium. Mas é o som da MÁQUINA: numa

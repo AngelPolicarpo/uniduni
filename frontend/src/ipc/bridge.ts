@@ -106,6 +106,13 @@ export interface PonteElectron {
     audio?: boolean;
   }): Promise<void>;
   /**
+   * §17.5 (emenda de 2026-12-22) — como o main terminou o último pedido de captura
+   * (`DesfechoDaCaptura`, em `app/src/main/captura.ts`); `null` se nenhum chegou a ele.
+   * Opcional porque a ponte pode ser de um shell anterior. Quem o lê é
+   * `live/recusaDeCaptura.ts`.
+   */
+  captureOutcome?(): Promise<string | null>;
+  /**
    * §17.5 — as fontes capturáveis, para o seletor do produto. Opcional porque a ponte pode
    * ser de um shell anterior; sem ela o seletor cai no caminho do navegador, que pergunta
    * sozinho — nunca numa lista inventada.
@@ -117,6 +124,7 @@ export interface PonteElectron {
    * `xdg-desktop-portal` já é a escolha da fonte — a lista do produto não aparece ali, mas o
    * TIPO (tela ou janela) continua sendo escolhido aqui (emenda de 2026-12-07, B32).
    * `systemSourceTypes` é o que a caixa do sistema oferece; `null` = não se sabe.
+   * `excludesOwnAudio`: o som do sistema vai sem as vozes da chamada (emenda de 2026-12-22).
    */
   captureSupport?(): Promise<{
     screen: boolean;
@@ -124,6 +132,7 @@ export interface PonteElectron {
     platform: string;
     systemPicker: boolean;
     systemSourceTypes?: Array<"screen" | "window"> | null;
+    excludesOwnAudio?: boolean;
   }>;
   /** Atualizações automáticas (§25.7, T-42) */
   getUpdateStatus?(): Promise<UpdateStatus>;

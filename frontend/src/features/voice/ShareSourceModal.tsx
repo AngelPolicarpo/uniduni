@@ -14,7 +14,12 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { Toggle } from "../../components/ui/Toggle";
 import type { CaptureSource } from "../../ipc/bridge";
 import type { ShareQuality } from "../../store/voiceStore";
-import { tipoOferecido, type SuporteDeCaptura, type TipoDeCaptura } from "./suporteDeCaptura";
+import {
+  dicaDoSomDoSistema,
+  tipoOferecido,
+  type SuporteDeCaptura,
+  type TipoDeCaptura,
+} from "./suporteDeCaptura";
 
 /**
  * §17.5 — **o seletor de fonte do produto**: o que transmitir, com que som e em que perfil.
@@ -55,17 +60,16 @@ const QUALIDADES: Array<{ id: ShareQuality; label: string; hint: string }> = [
  * O áudio é opt-in e o texto muda com o tipo, porque a promessa muda com o tipo: numa
  * janela existe o que isolar, numa tela inteira não existe — e prometer "só desta janela"
  * ao compartilhar o monitor seria anunciar um recorte que ninguém faz.
+ *
+ * Hoje nenhuma plataforma isola o som de uma janela (§17.5, emenda de 2026-12-22), e o main
+ * responde `window: false` em todas: a dica da janela só aparece quando houver como. A da tela
+ * inteira depende do sistema, que pode ou não tirar as vozes da chamada (`dicaDoSomDoSistema`).
  */
-const AUDIO_COPY: Record<Tipo, { label: string; hint: string }> = {
-  window: {
-    label: "Transmitir o áudio da janela",
-    hint: "Só o som do aplicativo escolhido; o resto da máquina não vai junto.",
-  },
-  screen: {
-    label: "Transmitir o áudio do sistema",
-    hint: "Tudo o que estiver tocando nesta máquina.",
-  },
+const AUDIO_LABEL: Record<Tipo, string> = {
+  window: "Transmitir o áudio da janela",
+  screen: "Transmitir o áudio do sistema",
 };
+const DICA_DO_SOM_DA_JANELA = "Só o som do aplicativo escolhido; o resto da máquina não vai junto.";
 
 export interface ShareSourceModalProps {
   onSelect: (a: {
@@ -75,9 +79,14 @@ export interface ShareSourceModalProps {
     audio: boolean;
   }) => void;
   onClose: () => void;
+  /**
+   * `false` na conversa direta: §31.15 não tem perfil de qualidade (com um espectador, quem
+   * adapta é o `transport-cc` da conexão), e oferecê-lo prometeria um controle que não existe.
+   */
+  comQualidade?: boolean;
 }
 
-export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
+export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: ShareSourceModalProps) {
   const [kind, setKind] = useState<Tipo>("screen");
   const [quality, setQuality] = useState<ShareQuality>("balanced");
   const [audio, setAudio] = useState(false);
@@ -171,8 +180,9 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
 
   /**
    * A plataforma entrega áudio de captura? A pergunta é do main porque a resposta é do
-   * sistema: o loopback do Electron é do Windows. Onde não há, o controle aparece
-   * desligado e dizendo por quê — melhor que um botão que liga e não faz som.
+   * sistema: o loopback do Electron é do Windows e do Linux, e só para tela inteira. Onde
+   * não há, o controle aparece desligado e dizendo por quê — melhor que um botão que liga e
+   * não faz som.
    */
   const audioDisponivel = suporte === null ? false : suporte[kind];
   const audioEfetivo = audio && audioDisponivel;
@@ -328,35 +338,37 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
           régua da esquerda quebrar duas vezes na mesma altura da tela.
         */}
         <div className="divide-y divide-border-subtle rounded-md border border-border-subtle bg-surface-primary">
-          <fieldset className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
-            <legend className="sr-only">Qualidade</legend>
-            <div>
-              <span className="text-body-emphasis text-text-primary">Qualidade</span>
-              <p role="status" className="text-meta text-text-secondary">
-                {QUALIDADES.find((q) => q.id === quality)?.hint}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {QUALIDADES.map((q) => (
-                <button
-                  key={q.id}
-                  type="button"
-                  aria-pressed={quality === q.id}
-                  onClick={() => setQuality(q.id)}
-                  title={q.hint}
-                  className={cn(
-                    "rounded-full border px-3 py-1.5 text-meta",
-                    "transition-colors duration-(--duration-fast) ease-out",
-                    quality === q.id
-                      ? "border-accent-readable bg-accent-muted-bg text-accent-readable"
-                      : "border-border-default text-text-secondary hover:border-border-strong",
-                  )}
-                >
-                  {q.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          {comQualidade && (
+            <fieldset className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
+              <legend className="sr-only">Qualidade</legend>
+              <div>
+                <span className="text-body-emphasis text-text-primary">Qualidade</span>
+                <p role="status" className="text-meta text-text-secondary">
+                  {QUALIDADES.find((q) => q.id === quality)?.hint}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {QUALIDADES.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    aria-pressed={quality === q.id}
+                    onClick={() => setQuality(q.id)}
+                    title={q.hint}
+                    className={cn(
+                      "rounded-full border px-3 py-1.5 text-meta",
+                      "transition-colors duration-(--duration-fast) ease-out",
+                      quality === q.id
+                        ? "border-accent-readable bg-accent-muted-bg text-accent-readable"
+                        : "border-border-default text-text-secondary hover:border-border-strong",
+                    )}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
 
           <div className="flex items-start gap-3 px-3 py-2.5">
             {audioEfetivo ? (
@@ -379,11 +391,13 @@ export function ShareSourceModal({ onSelect, onClose }: ShareSourceModalProps) {
                 checked={audioEfetivo}
                 onChange={setAudio}
                 disabled={!audioDisponivel}
-                label={AUDIO_COPY[kind].label}
+                label={AUDIO_LABEL[kind]}
                 description={
                   audioDisponivel
-                    ? AUDIO_COPY[kind].hint
-                    : "Esta plataforma não entrega áudio junto com a captura de tela."
+                    ? kind === "window" ? DICA_DO_SOM_DA_JANELA : dicaDoSomDoSistema(suporte)
+                    : kind === "window" && suporte?.screen === true
+                      ? "O som de uma janela ainda não pode ser separado do resto da máquina. Para transmitir com som, use Tela inteira."
+                      : "Esta plataforma não entrega áudio junto com a captura de tela."
                 }
               />
             </div>

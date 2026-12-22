@@ -31,12 +31,14 @@ vi.mock("../../../live/dm", async (original) => ({
 vi.mock("../../../live/dmVoz", async (original) => ({
   ...(await original<typeof import("../../../live/dmVoz")>()),
   desligar: vi.fn(async () => undefined),
+  iniciarTela: vi.fn(async () => undefined),
+  pararTela: vi.fn(async () => undefined),
 }));
 
 import { RascunhosDaConta } from "../../../components/shell/RascunhosDaConta";
 import { DmComposer } from "../DmComposer";
 import { enviarMensagem, abrirConversa, aceitarConversa, apagarMensagem, carregarAnexo, esquecerConversa } from "../../../live/dm";
-import { desligar } from "../../../live/dmVoz";
+import { desligar, iniciarTela, pararTela } from "../../../live/dmVoz";
 import { DmAttachmentCard } from "../DmAttachmentCard";
 import { DmCallPanel } from "../DmCallPanel";
 import { DmConversationView } from "../DmConversationView";
@@ -160,6 +162,55 @@ describe("chamada que falhou não oferece câmera nem tela (§129.1, `acoesDeVid
     expect(screen.queryByRole("button", { name: "Ligar a câmera" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Compartilhar a tela" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Desligar" }).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * §31.15 (emenda de 2026-12-22) — a fonte é escolhida aqui. O menu de antes contava com "o
+ * seletor do sistema", que no Windows e no X11 não existe: ia a primeira tela da lista.
+ */
+describe("compartilhar a tela numa conversa direta escolhe a fonte", () => {
+  const fontes = [
+    { id: "screen:0:0", kind: "screen", name: "Monitor 1", thumbnail: null, appIcon: null, displayId: null },
+    { id: "screen:1:0", kind: "screen", name: "Monitor 2", thumbnail: null, appIcon: null, displayId: null },
+  ];
+  beforeEach(() => {
+    vi.mocked(iniciarTela).mockClear();
+    vi.mocked(pararTela).mockClear();
+    vi.stubGlobal("electron", {
+      captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false }),
+      listCaptureSources: async ({ kind }: { kind: string }) => fontes.filter((f) => f.kind === kind),
+    });
+    useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA });
+    useDmCallStore.setState({ conversationId: CONVERSA, estado: "na-chamada" });
+    render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("o segundo monitor é escolhível, o som nasce desligado e não há perfil de qualidade", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compartilhar a tela" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Monitor 2" }));
+    expect(screen.queryByText("Qualidade")).toBeNull();
+    expect(iniciarTela).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Compartilhar" }));
+    expect(iniciarTela).toHaveBeenCalledWith({ kind: "screen", sourceId: "screen:1:0", audio: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("no ar, o mesmo botão para — sem perguntar nada", () => {
+    act(() => useDmCallStore.setState({ telaLigada: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Parar de compartilhar a tela" }));
+    expect(pararTela).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a chamada que cai leva a escolha aberta, e ela não volta na chamada seguinte", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compartilhar a tela" }));
+    await screen.findByRole("radio", { name: "Monitor 1" });
+    act(() => useDmCallStore.setState({ conversationId: null, estado: "fora" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => useDmCallStore.setState({ conversationId: CONVERSA, estado: "na-chamada" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

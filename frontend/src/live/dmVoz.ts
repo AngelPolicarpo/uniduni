@@ -13,6 +13,8 @@ import {
   guardarTelaRecebida,
 } from "./telaStreams";
 import { TelaDaDm, motivoDoErroDeTela } from "./dmTela";
+import { opcoesDeCaptura } from "./opcoesDeCaptura";
+import { capturarTela } from "./recusaDeCaptura";
 import { MalhaDeVoz, motivoDoErroDeMicrofone, type OrigemDaTrilha } from "./voz";
 import { useDmCallStore } from "../store/dmCallStore";
 import { useIdentityStore } from "../store/identityStore";
@@ -327,6 +329,7 @@ const tela = new TelaDaDm(
   {
     pares: () => malha.pares(),
     enviarTrilha: (par, track, stream) => malha.enviarTrilha(par, track, stream),
+    viaRelay: (par) => malha.viaRelay(par),
   },
   {
     // §17.5/`T-41` — declarar ANTES de capturar. Fora do Electron não há main; o navegador
@@ -334,8 +337,7 @@ const tela = new TelaDaDm(
     declararSessao: async (a) => {
       await window.electron?.declareCaptureSession?.(a);
     },
-    capturar: ({ kind, audio }) =>
-      navigator.mediaDevices.getDisplayMedia(opcoesDeCapturaDaDm(kind, audio)),
+    capturar: ({ kind, audio }) => capturarTela(opcoesDeCaptura(kind, audio)),
   },
   {
     aoEncerrarNaFonte: () => {
@@ -345,22 +347,6 @@ const tela = new TelaDaDm(
     },
   },
 );
-
-/**
- * §17.5 — o "áudio só da janela escolhida", dito pelas opções que o Screen Capture declara
- * para isso. É a mesma decisão da comunidade, e pela mesma razão: sem separar por janela, a
- * captura sobe **muda**, que é o desfecho honesto — nunca "tudo o que toca aqui".
- */
-function opcoesDeCapturaDaDm(kind: "screen" | "window", audio: boolean): DisplayMediaStreamOptions {
-  if (!audio) return { video: true, audio: false };
-  return {
-    video: true,
-    audio: true,
-    ...(kind === "window"
-      ? { windowAudio: "window", systemAudio: "exclude" }
-      : { windowAudio: "exclude", systemAudio: "include" }),
-  } as DisplayMediaStreamOptions;
-}
 
 /**
  * Começa a compartilhar. Só com a chamada de pé, pela mesma razão da câmera: o m-line 2 vive
@@ -373,11 +359,15 @@ export async function iniciarTela(a: {
 }): Promise<void> {
   const estado = useDmCallStore.getState();
   if (estado.estado !== "na-chamada" || estado.conversationId === null) return;
+  // O erro da tentativa anterior não é desta: desistir agora deixaria a faixa velha na tela.
+  useDmCallStore.setState({ erroDeTela: null });
   try {
     await tela.iniciar({ conversationId: estado.conversationId, ...a });
   } catch (e) {
-    // Nunca lança para a UI: uma captura recusada é desfecho previsto (§20.1).
-    useDmCallStore.getState().telaFalhou(motivoDoErroDeTela(e));
+    // Nunca lança para a UI: uma captura recusada é desfecho previsto (§20.1), e desistir na
+    // caixa do sistema não é nem isso — fica calado (emenda de 2026-12-22).
+    const motivo = motivoDoErroDeTela(e);
+    if (motivo !== null) useDmCallStore.getState().telaFalhou(motivo);
     return;
   }
   guardarTelaDoApresentador(tela.stream);
@@ -436,8 +426,12 @@ export async function desligar(): Promise<void> {
   // A câmera é dispositivo desta máquina e ninguém a apaga por ela: sair da chamada sem isto
   // deixaria a luz acesa para ninguém. Vem antes de `malha.sair()` porque `desligar` ainda
   // precisa da malha para tirar a trilha das conexões.
-  await camera.desligar().catch(() => undefined);
-  await tela.parar().catch(() => undefined);
+  // As duas são pedidas já: com a caixa do sistema aberta, é o pedido de parar que faz a tela
+  // descartar o que ela responder depois (emenda de 2026-12-22 de §31.15).
+  await Promise.all([
+    camera.desligar().catch(() => undefined),
+    tela.parar().catch(() => undefined),
+  ]);
   esquecerTodasAsCameras();
   esquecerTodasAsTelas();
   await malha.sair().catch(() => undefined);

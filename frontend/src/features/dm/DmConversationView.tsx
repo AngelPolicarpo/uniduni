@@ -7,8 +7,6 @@ import {
   MoreVertical,
   Phone,
   PhoneOff,
-  MonitorUp,
-  MonitorX,
   Video,
   VideoOff,
 } from "lucide-react";
@@ -20,6 +18,7 @@ import { StatusBanner } from "../../components/ui/StatusBanner";
 import { cn } from "../../lib/cn";
 import { MESSAGE_GROUP_WINDOW_MS, formatFileSize } from "../../lib/format";
 import { destinoDm, useCampoRascunho } from "../../store/rascunhos";
+import { DmBotaoDeTela } from "./DmBotaoDeTela";
 import { DmComposer } from "./DmComposer";
 import { DmDialogosDaConversa } from "./DmDialogosDaConversa";
 import { DmPessoaCard } from "./DmPessoaCard";
@@ -54,9 +53,7 @@ import {
   definirMudo,
   desligar,
   desligarCamera,
-  iniciarTela,
   ligarCamera,
-  pararTela,
 } from "../../live/dmVoz";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useDmStore } from "../../store/dmStore";
@@ -109,7 +106,6 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const cameraLigada = useDmCallStore((s) => s.cameraLigada);
   const erroDeCamera = useDmCallStore((s) => s.erroDeCamera);
   const erroDeMicrofone = useDmCallStore((s) => s.erroDeMicrofone);
-  const telaLigada = useDmCallStore((s) => s.telaLigada);
   const erroDeTela = useDmCallStore((s) => s.erroDeTela);
   const daConversa = chamadaId === conversa.conversationId;
   // Emenda de 2026-09-13 — a chamada que chega tem cartão próprio, por cima de tudo. Aqui,
@@ -118,7 +114,6 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const emVozComunitaria = useVoiceStore((s) => s.channelId !== null);
 
   const [menuAberto, setMenuAberto] = useState(false);
-  const [menuTela, setMenuTela] = useState(false);
   const [dialogo, setDialogo] = useState<DialogoDaConversa | null>(null);
   // Emenda de 2026-12-10 — o nome no cabeçalho abre o cartão de quem é a pessoa.
   const [cartao, setCartao] = useState<DOMRect | null>(null);
@@ -315,52 +310,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
             )}
           </Button>
         )}
-        {/*
-          §31.15 — compartilhar a tela. Um botão, sem seletor de perfil: a adaptação de banda
-          é do `transport-cc` da própria conexão, e oferecer `high`/`balanced`/`low` aqui
-          prometeria um controle que não existe numa malha de dois.
-        */}
-        {acoesVideo.includes("tela") && (
-          <div className="relative shrink-0">
-            <Button
-              variant="icon"
-              size="sm"
-              onClick={() => (telaLigada ? void pararTela() : setMenuTela((a) => !a))}
-              aria-label={telaLigada ? "Parar de compartilhar a tela" : "Compartilhar a tela"}
-              aria-pressed={telaLigada}
-              {...(telaLigada ? {} : { "aria-haspopup": "menu" as const, "aria-expanded": menuTela })}
-            >
-              {telaLigada ? (
-                <MonitorX size={16} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <MonitorUp size={16} strokeWidth={2} aria-hidden="true" />
-              )}
-            </Button>
-            {/*
-              §17.5 (emenda de 2026-09-03) — **o som é opt-in e nasce `false`**. Não há
-              seletor de fonte aqui (o do sistema resolve isso), mas escolher levar o som da
-              máquina não pode ser efeito colateral de clicar em "compartilhar": capturar o
-              som de uma máquina é o tipo de coisa que ninguém deve descobrir depois. São dois
-              itens em vez de um botão, e nenhum perfil de qualidade — §31.15 os remove.
-            */}
-            <Menu
-              open={menuTela}
-              onClose={() => setMenuTela(false)}
-              items={[
-                {
-                  id: "tela",
-                  label: "Compartilhar a tela",
-                  onSelect: () => void iniciarTela({ kind: "screen", audio: false }),
-                },
-                {
-                  id: "tela-som",
-                  label: "Compartilhar a tela com o som",
-                  onSelect: () => void iniciarTela({ kind: "screen", audio: true }),
-                },
-              ]}
-            />
-          </div>
-        )}
+        {acoesVideo.includes("tela") && <DmBotaoDeTela />}
         {acoesChamada.includes("desligar") && (
           <Button
             variant="icon"

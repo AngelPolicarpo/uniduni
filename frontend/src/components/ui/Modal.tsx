@@ -6,6 +6,9 @@ import { cn } from "../../lib/cn";
 /** Casado com `--duration-base` (§5.9) — animação de saída do modal. */
 const EXIT_MS = 180;
 
+/** O prazo de duplo clique padrão do Windows. */
+const DUPLO_CLIQUE_MS = 500;
+
 /**
  * 360px (confirmação) · 440px (0.3) · 480px (0.4) — §7 — e 720px, a tela
  * grande de configurações com tabs verticais (§10, 3.1/3.1b).
@@ -57,6 +60,7 @@ export function Modal({
 }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const exitTimer = useRef<number | undefined>(undefined);
+  const abertoEm = useRef(0);
   const [closing, setClosing] = useState(false);
 
   // Lidos dentro de listeners nativos, que não enxergam o estado do render.
@@ -76,6 +80,7 @@ export function Modal({
     if (!dialog) return;
     if (open && !dialog.open) {
       dialog.showModal();
+      abertoEm.current = performance.now();
       // O autoFocus do React roda quando o diálogo ainda está fechado. Só depois
       // de showModal() o campo pode receber o cursor. Sem alvo, anunciar o título.
       const inicial = dialog.querySelector<HTMLElement>("[data-foco-inicial]:enabled, [autofocus]:enabled");
@@ -162,7 +167,12 @@ export function Modal({
 
     /** Clique no scrim: o alvo é o próprio `<dialog>`, não o conteúdo. */
     function handleClick(event: MouseEvent) {
-      if (event.target === dialog) requestClose();
+      if (event.target !== dialog) return;
+      // O segundo clique de um duplo clique no botão que abriu o modal cai aqui: o scrim já
+      // cobre o botão, e o modal abria e fechava num piscar. `detail` é a contagem do sistema;
+      // o prazo pega o duplo clique em que a mão andou, que chega como dois cliques.
+      if (event.detail > 1 || performance.now() - abertoEm.current < DUPLO_CLIQUE_MS) return;
+      requestClose();
     }
 
     dialog.addEventListener("cancel", handleCancel);

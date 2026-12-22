@@ -7,7 +7,39 @@ import { Popover } from "../Popover";
 import { Button } from "../Button";
 import { TextField } from "../TextField";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("o segundo clique de quem abriu o modal não o fecha; um clique no scrim, depois, fecha", () => {
+  vi.useFakeTimers();
+  const fechar = vi.fn();
+  render(<Modal open title="Compartilhar tela" onClose={fechar}>Conteúdo</Modal>);
+  const scrim = screen.getByRole("dialog", { name: "Compartilhar tela" });
+
+  // A mão andou entre os dois cliques: o sistema conta dois cliques simples.
+  vi.advanceTimersByTime(150);
+  fireEvent.click(scrim, { detail: 1 });
+  // Duplo clique lento, já fora do prazo, mas ainda contado como duplo pelo sistema.
+  vi.advanceTimersByTime(600);
+  fireEvent.click(scrim, { detail: 2 });
+  vi.advanceTimersByTime(1_000);
+  expect(fechar).not.toHaveBeenCalled();
+
+  fireEvent.click(scrim, { detail: 1 });
+  vi.advanceTimersByTime(1_000);
+  expect(fechar).toHaveBeenCalledOnce();
+});
+
+it("Esc fecha o modal que acabou de abrir", () => {
+  vi.useFakeTimers();
+  const fechar = vi.fn();
+  render(<Modal open title="Compartilhar tela" onClose={fechar}>Conteúdo</Modal>);
+  fireEvent(screen.getByRole("dialog", { name: "Compartilhar tela" }), new Event("cancel", { cancelable: true }));
+  vi.advanceTimersByTime(1_000);
+  expect(fechar).toHaveBeenCalledOnce();
+});
 
 it("Esc na confirmação não dispensa também o perfil", () => {
   const fecharPerfil = vi.fn();

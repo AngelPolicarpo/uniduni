@@ -797,6 +797,11 @@ export class MalhaDeVoz {
   #destinoLocal: MediaStreamAudioDestinationNode | null = null;
   /** O stream de sistema do Modo Música — quem o guarda é que consegue re-misturar ao trocar de microfone. */
   #streamDeSistema: MediaStream | null = null;
+  /**
+   * Volume da música, 0..1. Fica aqui e não só no grafo: cada mistura nasce em 1, e ligar a
+   * música ou trocar de microfone monta outra (emenda de 2026-12-22 de §17.5).
+   */
+  #volumeDaMusica = 1;
   #volumeEntrada = 100;
 
   constructor(
@@ -1411,6 +1416,7 @@ export class MalhaDeVoz {
       const mistura = this.#fabricaDeMixador(deEntrada);
       if (mistura === null) return false;
       this.#mistura = mistura;
+      mistura.definirGanhoSistema(this.#volumeDaMusica);
     }
     /*
      * A anterior só é parada quando é OUTRA. `trocarMicrofone` remonta a mistura com a
@@ -1431,8 +1437,9 @@ export class MalhaDeVoz {
     return true;
   }
 
-  /** Volume da música (0..1) — passa direto para o nó de ganho do grafo. */
+  /** Volume da música (0..1): vai para o nó de ganho do grafo, o atual e os próximos. */
   definirVolumeMusica(g: number): void {
+    this.#volumeDaMusica = g;
     this.#mistura?.definirGanhoSistema(g);
   }
 
@@ -1635,6 +1642,9 @@ export class MalhaDeVoz {
         return { rttMs: bruto.rttMs, lossPct };
       },
       encerrar: async () => {
+        // O m-line é um só, e outra tela pode já estar nele: um envio abandonado que se encerra
+        // tarde esvaziaria a que veio depois (emenda de 2026-12-22 de §17.5).
+        if (sender.track !== track) return;
         // Esvaziar, não remover: o m-line fica negociado. Quem assiste NÃO fica sabendo por
         // aqui — o `replaceTrack(null)` não produz `mute` (§17.2, emenda de 2026-12-07). Numa
         // comunidade quem avisa é o `share.stopped` do host; numa conversa direta, a direção.
@@ -2505,6 +2515,15 @@ export class MalhaDeVoz {
   #desarmarPrazo(): void {
     if (this.#prazo !== null) clearTimeout(this.#prazo);
     this.#prazo = null;
+  }
+
+  /**
+   * O caminho com este par é relayado? É a pergunta que `enviarTrilha` faz antes de mandar a
+   * tela (§17.3), aberta para quem precisa **dizer** que ela não vai (emenda de 2026-12-22).
+   */
+  async viaRelay(parHex: string): Promise<boolean> {
+    const par = this.#pares.get(parHex.toLowerCase());
+    return par !== undefined && (await this.#viaRelay(par));
   }
 
   /**

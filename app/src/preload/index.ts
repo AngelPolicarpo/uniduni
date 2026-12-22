@@ -17,6 +17,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 import type { UpdateStatus } from '../main/atualizacao';
+import type { DesfechoDaCaptura } from '../main/captura';
 import type { ResumoDaConta } from '../main/contas';
 
 type DeepLink = { route: string; code?: string; ref?: string; key?: string };
@@ -40,6 +41,8 @@ export interface CaptureSource {
 export interface CaptureSupport {
   screen: boolean;
   window: boolean;
+  /** O som do sistema vai sem as vozes da chamada (só Windows 11 — ver `main/captura.ts`). */
+  excludesOwnAudio: boolean;
   platform: string;
   /**
    * `true` = **o sistema escolhe a fonte**, e listar aqui abriria a caixa dele. O seletor
@@ -158,6 +161,13 @@ contextBridge.exposeInMainWorld('electron', {
     await ipcRenderer.invoke('declareCaptureSession', arg);
   },
   /**
+   * §17.5 (emenda de 2026-12-22) — por que a captura terminou como terminou. O erro do
+   * `getDisplayMedia` é o mesmo `AbortError` para toda recusa do main; o motivo vem por aqui.
+   */
+  captureOutcome: async (): Promise<DesfechoDaCaptura | null> => {
+    return (await ipcRenderer.invoke('captureOutcome')) as DesfechoDaCaptura | null;
+  },
+  /**
    * §17.5 — as fontes que o seletor do produto mostra. Listar não é capturar: a miniatura
    * é pintada nesta máquina e a ordem de `T-41` continua valendo no `getDisplayMedia`.
    */
@@ -259,6 +269,7 @@ declare global {
         sourceId?: string | null;
         audio?: boolean;
       }): Promise<void>;
+      captureOutcome(): Promise<DesfechoDaCaptura | null>;
       listCaptureSources(arg: { kind: 'screen' | 'window' }): Promise<CaptureSource[]>;
       captureSupport(): Promise<CaptureSupport>;
       getUpdateStatus(): Promise<UpdateStatus>;

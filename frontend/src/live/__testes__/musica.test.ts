@@ -380,4 +380,13 @@ describe("Modo Música na malha — mixagem, replaceTrack e o mudo em dois níve
     malha.definirVolumeMusica(0.3);
     expect(mixador.definirGanhoSistema).toHaveBeenCalledWith(0.3);
   });
+
+  it("o volume escolhido antes vale para o grafo que nasce depois (emenda de 2026-12-22)", async () => {
+    const mixador = mixadorFalso(trilhaFalsa("mistura"));
+    const { malha } = montar(trilhaFalsa("mic-original"), () => mixador);
+    await malha.entrar({ communityId: "c1", channelId: "ch", euHex: EU, microfoneId: "default", agora: 1_000 });
+    malha.definirVolumeMusica(0.3);
+    await malha.ativarMusica({ getAudioTracks: () => [trilhaFalsa("loopback")] } as unknown as MediaStream);
+    expect(mixador.definirGanhoSistema).toHaveBeenLastCalledWith(0.3);
+  });
 });

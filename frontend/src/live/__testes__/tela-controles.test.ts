@@ -61,6 +61,7 @@ function comTela(papel: "apresentador" | "espectador") {
         viewerCount: 1,
         quality: "balanced",
         phase: "live",
+        chegou: true,
         sourceLabel: "",
         comAudio: false,
         motivoDaFalha: null,
