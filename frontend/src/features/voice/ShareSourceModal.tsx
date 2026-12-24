@@ -317,14 +317,11 @@ export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: Sha
                 ? "Preparando…"
                 : semTipo
                   ? "Captura indisponível"
-                  : kind === "window" ? "Escolha uma janela na próxima etapa" : "Escolha uma tela na próxima etapa"}
+                  : `O ${suporte.systemPicker ? "sistema" : "navegador"} vai pedir que você escolha ${kind === "window" ? "a janela" : "a tela"}`}
             </p>
-            {suporte !== null && !semTipo && (
+            {suporte !== null && !semTipo && janelaForaDoSistema && (
               <p className="max-w-sm text-body text-text-secondary [@media(max-height:550px)]:max-w-none [@media(max-height:550px)]:text-meta">
-                {suporte.systemPicker
-                  ? "Ao clicar em Compartilhar, você poderá escolher o que transmitir na janela do sistema."
-                  : "O navegador vai pedir que você escolha o que transmitir."}
-                {janelaForaDoSistema && " Este sistema só permite transmitir a tela inteira."}
+                Este sistema só permite transmitir a tela inteira.
               </p>
             )}
           </div>
@@ -396,8 +393,8 @@ export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: Sha
                   audioDisponivel
                     ? kind === "window" ? DICA_DO_SOM_DA_JANELA : dicaDoSomDoSistema(suporte)
                     : kind === "window" && suporte?.screen === true
-                      ? "O som de uma janela ainda não pode ser separado do resto do computador. Para transmitir com som, use Tela inteira."
-                      : "Esta plataforma não entrega áudio junto com a captura de tela."
+                      ? "Para transmitir com som, use Tela inteira."
+                      : "Indisponível neste sistema."
                 }
               />
             </div>
@@ -406,18 +403,17 @@ export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: Sha
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/*
-            O rodapé responde à pergunta do momento: enquanto falta escolher, ele diz o que
-            falta; escolhido, volta a dizer quem vai ver. Um botão desabilitado sem motivo
+            O rodapé diz o que falta enquanto falta escolher: um botão desabilitado sem motivo
             visível é a forma mais comum de tela travada sem explicação.
           */}
           <p className="min-w-0 flex-[1_1_10rem] text-meta text-text-tertiary">
             {semTipo
               ? "Este sistema não oferece nada para transmitir."
               : podeCompartilhar
-              ? "Quem está na chamada pode assistir."
-              : kind === "window"
-                ? "Escolha a janela que você quer transmitir."
-                : "Escolha a tela que você quer transmitir."}
+                ? null
+                : kind === "window"
+                  ? "Escolha uma janela"
+                  : "Escolha uma tela"}
           </p>
           <div className="ml-auto flex gap-2">
             <Button variant="secondary" onClick={onClose}>
@@ -505,7 +501,7 @@ function GradeDeFontes({
         </p>
         <p className="text-meta text-text-tertiary">
           {kind === "window"
-            ? "Abra o aplicativo que você quer mostrar e use Atualizar."
+            ? "Abra o aplicativo que você quer mostrar e clique em Atualizar."
             : "Verifique as permissões de gravação de tela do sistema."}
         </p>
       </div>

@@ -103,7 +103,7 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
     render(<Superficie />);
     fireEvent.click(screen.getByRole("button", { name: "Sair da chamada" }));
     telaDaBiaChega();
-    expect(screen.getByText(/Sair também encerra o compartilhamento/)).toBeTruthy();
+    expect(screen.getByText(/O compartilhamento da sua tela também será encerrado/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sair da chamada" })).toBeNull();
   });
 });
@@ -162,7 +162,7 @@ describe("quem não recebe a tela (§17.3)", () => {
 
   it("quem apresenta lê o nome de quem ficou sem ela", () => {
     const { rerender } = palco(transmissao({ semCaminho: [BIA] }), true);
-    expect(screen.getByText(/^Bia não recebe sua tela: a conexão entre vocês não é direta/)).toBeTruthy();
+    expect(screen.getByText(/^Bia não recebe sua tela, que só vai por conexão direta/)).toBeTruthy();
     rerender(<ScreenShareStage communityId={C} share={transmissao({ semCaminho: [BIA, CAIO] })} isPresenter />);
     expect(screen.getByText(/^Bia e Caio não recebem sua tela/)).toBeTruthy();
     rerender(<ScreenShareStage communityId={C} share={transmissao({ semCaminho: [] })} isPresenter />);
@@ -178,7 +178,7 @@ describe("quem não recebe a tela (§17.3)", () => {
     expect(screen.getByText("A imagem ainda não chegou.")).toBeTruthy();
     // Não é erro: nada aqui é `alert`.
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
   });
 });
 

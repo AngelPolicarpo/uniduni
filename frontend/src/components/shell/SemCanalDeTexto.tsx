@@ -32,7 +32,7 @@ export function SemCanalDeTexto({ community, inerte = false, className }: SemCan
 
   const historica = ehHistorica(community);
   const podeCriar = gerencia && !historica;
-  const { titulo, texto } = textoSemCanal({ temSala, podeCriar, historica, hostStatus });
+  const { titulo, texto } = textoSemCanal({ temSala, historica, hostStatus });
   const Icone = temSala ? Volume2 : Hash;
   const criar = (
     <Button
@@ -65,7 +65,7 @@ export function SemCanalDeTexto({ community, inerte = false, className }: SemCan
               <Icone size={32} strokeWidth={1.5} />
             </span>
             <h2 className="mt-5 text-heading-1 text-balance text-text-primary">{titulo}</h2>
-            <p className="mt-2 max-w-[420px] text-body text-pretty text-text-secondary">{texto}</p>
+            {texto && <p className="mt-2 max-w-[420px] text-body text-pretty text-text-secondary">{texto}</p>}
             {podeCriar && (
               <div className="mt-5">
                 {hostStatus === "online" ? (

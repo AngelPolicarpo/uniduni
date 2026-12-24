@@ -18,7 +18,7 @@ import { esquecerHerancaDaContaNova, guardarHerancaDaContaNova } from "../../sto
 import type { RespostaDeConta } from "../../ipc/bridge";
 import {
   TEXTO_MESMO_ENDERECO,
-  TEXTO_UMA_CONTA_ABERTA,
+  TEXTO_CONTAS_FECHADAS,
   nomeDaConta,
   ponteDeContas,
   useContasDoComputador,
@@ -138,7 +138,7 @@ export function ContasNesteComputador({
   return (
     <SettingsSection
       title="Contas neste computador"
-      description="Cada conta tem a própria identidade e as próprias comunidades. Só uma fica aberta por vez, e as outras ficam offline."
+      description="Só uma fica aberta por vez, e as outras ficam offline."
     >
       <ul ref={contas} className="flex flex-col gap-2" aria-label="Contas neste computador">
         {lista.map((c) => (
@@ -189,7 +189,7 @@ export function ContasNesteComputador({
         Adicionar conta
       </Button>
       <Detalhes resumo="O que acontece com as contas fechadas">
-        <p>{TEXTO_UMA_CONTA_ABERTA}</p>
+        <p>{TEXTO_CONTAS_FECHADAS}</p>
         <p>{TEXTO_MESMO_ENDERECO}</p>
       </Detalhes>
 
@@ -197,13 +197,12 @@ export function ContasNesteComputador({
         <Modal
           open
           onClose={desistir}
-          title="Trocar de conta sai da chamada"
+          title={saiDaChamada.pedido.tipo === "adicionar" ? "Sair da chamada para adicionar conta?" : "Sair da chamada para trocar de conta?"}
           size="sm"
         >
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
-              Você está {saiDaChamada.onde}. A outra conta abre fora dela, e esta sai da chamada
-              agora.
+              Você está {saiDaChamada.onde}.
             </p>
             <AcoesDoModal className="mt-2">
               <Button variant="secondary" onClick={desistir}>

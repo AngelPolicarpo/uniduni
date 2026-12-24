@@ -197,7 +197,7 @@ export class EstrelaDeTela {
    * **A fila de captura** — `apresentar` e `parar` nunca correm juntas.
    *
    * As duas são longas (o host decide, o main declara, o seletor do sistema espera a
-   * pessoa) e as duas escrevem `#stream`/`#track`/`#sessionId`. "Tentar novamente" chama
+   * pessoa) e as duas escrevem `#stream`/`#track`/`#sessionId`. "Tentar de novo" chama
    * as duas em sequência SÍNCRONA (`stopShare()` e depois `startShare()` no store, cada
    * uma disparando uma promessa que ninguém aguarda), e aí a corrida é a regra e não a
    * exceção: `parar()` lê `#stream` DEPOIS dos seus `await` e encontrava a captura NOVA —

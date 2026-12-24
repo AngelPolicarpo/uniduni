@@ -10,7 +10,7 @@ afterEach(() => vi.restoreAllMocks());
 it.each(["EACCES", "SQLITE_READONLY", "E_BAD_SIGNATURE"])("%s não chega à tela", (code) => {
   const console_ = vi.spyOn(console, "warn").mockImplementation(() => {});
   expect(motivoDaRecusa(code)).toBe(
-    "Algo deu errado no Uniduni. Tente de novo; se continuar, feche e abra o aplicativo.",
+    "Algo deu errado. Tente de novo. Se continuar, feche e abra o Uniduni.",
   );
   expect(console_).toHaveBeenCalledWith(expect.any(String), code);
 });

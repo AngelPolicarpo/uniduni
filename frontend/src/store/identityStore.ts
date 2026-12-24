@@ -88,7 +88,7 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
       if (anterior.presence === presence) return state;
       const porta = portaDeIdentidade;
       if (porta === null) {
-        useToastStore.getState().showToast("Sua presença não mudou: o Uniduni ainda está se reconectando", "error");
+        useToastStore.getState().showToast("Sua presença não mudou: o Uniduni ainda está se reconectando.", "error");
         return state;
       }
       void porta.definirPresenca(presence).catch((e: unknown) => reverter(anterior, "Sua presença não mudou", e));
@@ -102,7 +102,7 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
       const displayName = patch.displayName?.trim();
       const porta = portaDeIdentidade;
       if (porta === null) {
-        useToastStore.getState().showToast("A alteração não foi salva: o Uniduni ainda está se reconectando", "error");
+        useToastStore.getState().showToast("A alteração não foi salva: o Uniduni ainda está se reconectando.", "error");
         return state;
       }
       // §15.4 `identity.update` aceita os dois campos juntos. O `handle` sai da **chave**

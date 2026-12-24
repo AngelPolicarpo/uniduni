@@ -116,7 +116,7 @@ export function DmMessageList({
                     />
                   }
                   titulo={nomeDe(par)}
-                  detalhe="Este é o início da conversa de vocês."
+                  detalhe="Início da conversa"
                 />
               )}
             </TopoDoHistorico>

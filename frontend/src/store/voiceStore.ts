@@ -421,7 +421,7 @@ export interface PortaDeTelaStore {
   parar: () => Promise<void>;
   /**
    * §15.4 `share.join` — entrar como espectador. Existe aqui, e não só em
-   * `live/sincronizacao.ts`, porque **falhar ao entrar é reversível**: "Tentar novamente"
+   * `live/sincronizacao.ts`, porque **falhar ao entrar é reversível**: "Tentar de novo"
    * na tela de quem assiste tem de repetir o `share.join`, não a captura de quem apresenta.
    *
    * Devolve o motivo em português em vez de lançar, como a porta da câmera: uma recusa do
@@ -708,7 +708,7 @@ interface VoiceState {
   /** §17.5 — quem assiste liga e desliga a EXIBIÇÃO local de UMA tela, nunca a transmissão. */
   alternarVideoRecebido: (sessionId: string) => void;
   /**
-   * "Tentar novamente" — e o que se tenta depende de **quem eu sou nesta transmissão**.
+   * "Tentar de novo" — e o que se tenta depende de **quem eu sou nesta transmissão**.
    * Apresentador repete a captura inteira, com a mesma fonte; espectador repete o
    * `share.join`, que é a única coisa que falhou do lado dele. Sem essa distinção, o botão
    * que aparecia para quem assiste procurava a transmissão *dele* e não fazia nada.
@@ -763,7 +763,7 @@ const timeoutsDeInicioDeTela = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** §17.3 — o que se diz a quem assiste quando a tela não tem como chegar até aqui. */
 const TELA_NAO_VEM_POR_RELAY =
-  "Esta tela não chega até você: a conexão com quem compartilha não é direta, e a tela só vai por conexão direta. A voz e a câmera continuam.";
+  "Esta tela não chega até você: ela só vai por conexão direta. A voz e a câmera continuam.";
 
 /**
  * §17.5 / Lacuna 1 — o prazo da imagem (10 s) de quem assiste. Impede que "Preparando
@@ -825,7 +825,7 @@ export function limparTodosTimeoutsDeTela(): void {
 }
 
 /**
- * O último pedido de transmissão desta máquina — o que "Tentar novamente" repete.
+ * O último pedido de transmissão desta máquina — o que "Tentar de novo" repete.
  *
  * Sem isto, `retryShare` reenviava só o perfil de qualidade: a fonte escolhida sumia e a
  * retentativa caía na primeira fonte do tipo, que é exatamente o defeito que o seletor de
@@ -933,7 +933,7 @@ const IDLE = {
  * §20.1 — o desfecho NOMEADO de um `voice.join` que não saiu. O `.catch(() => failed)` que
  * existia descartava o código da recusa: `E_PERMISSION_DENIED` do host e o
  * `NotAllowedError` do sistema apareciam na tela como a mesma frase genérica de conexão —
- * e mandavam a pessoa clicar "Tentar novamente" contra uma recusa que não ia mudar.
+ * e mandavam a pessoa clicar "Tentar de novo" contra uma recusa que não ia mudar.
  */
 export function motivoDaEntrada(e: unknown): string {
   // A captura do microfone falha com `DOMException` (`name`), não com código de §20.2. Mas a
@@ -957,11 +957,11 @@ export function motivoDaEntrada(e: unknown): string {
       return "Esta comunidade foi encerrada.";
     // §17.4 (emenda de 2026-12-01, B38) — o limite que quem administra escolheu (§6.6).
     case "E_CHANNEL_FULL":
-      return "O canal está cheio: chegou ao limite de participantes que quem administra definiu.";
+      return "O canal está cheio.";
     // As três recusas de elegibilidade de §17.4 caíam na frase genérica de conexão e
     // mandavam a pessoa tentar de novo contra uma recusa que não muda com nova tentativa.
     case "E_TIMED_OUT":
-      return "Você está em timeout nesta comunidade e não pode entrar na chamada até ele acabar.";
+      return "Você está em timeout e só pode entrar na chamada quando ele acabar.";
     case "E_BANNED":
       return motivoDaRecusa("E_BANNED");
     case "E_NOT_MEMBER":
@@ -1283,7 +1283,7 @@ export const useVoiceStore = create<VoiceState>()(
                 ? ("connected" as VoiceStage)
                 : state.stage,
             // Ficar sozinho porque o outro saiu apaga o "não foi possível conectar": não
-            // há mais com quem falhar, e o banner com "Tentar novamente" ofereceria uma
+            // há mais com quem falhar, e o banner com "Tentar de novo" ofereceria uma
             // retentativa contra ninguém.
             motivoDaFalha: sozinho && state.stage === "failed" ? null : state.motivoDaFalha,
             participants: participantes.map((p) => {
@@ -1528,7 +1528,7 @@ export const useVoiceStore = create<VoiceState>()(
           useToastStore
             .getState()
             .showToast(
-              semVoz ? "É a sua vez no karaokê. Ative o microfone para cantar" : "É a sua vez no karaokê. Seu microfone está aberto",
+              semVoz ? "É a sua vez no karaokê. Ative o microfone para cantar." : "É a sua vez no karaokê. Seu microfone está aberto.",
               "warning",
             );
         }
@@ -1547,7 +1547,7 @@ export const useVoiceStore = create<VoiceState>()(
           set({
             motivoDaFila:
               code === "E_QUEUE_CLOSED"
-                ? "A fila está fechada pelo administrador."
+                ? "A fila está fechada."
                 : code === "E_SESSION_GONE"
                   ? "Entre na chamada para entrar na fila."
                   : code === "E_UNKNOWN_COMMAND"

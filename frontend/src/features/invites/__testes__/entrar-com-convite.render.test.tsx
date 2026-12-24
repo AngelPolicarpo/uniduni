@@ -44,7 +44,7 @@ function digitar(codigo: string) {
   confirmar(codigo);
 }
 function campo(): HTMLInputElement {
-  return screen.getByRole("textbox", { name: /link ou código de convite/ });
+  return screen.getByRole("textbox", { name: /link ou código do convite/i });
 }
 function confirmar(codigo: string) {
   fireEvent.change(campo(), { target: { value: codigo } });

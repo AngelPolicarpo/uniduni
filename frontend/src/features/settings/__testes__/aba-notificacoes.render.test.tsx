@@ -42,13 +42,14 @@ it("desligadas: os níveis ficam apagados e a tela diz por quê", () => {
   fireEvent.click(screen.getByRole("switch", { name: "Notificações" }));
   const grupo = screen.getByRole("group", { name: "Notificações de Estúdio Norte" });
   expect(within(grupo).getByRole("button", { name: "Nada" }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByText("Ligue as notificações para escolher o que cada comunidade avisa.")).toBeTruthy();
+  expect(screen.getByText("Ligue as notificações para escolher.")).toBeTruthy();
 });
 
-it("sem comunidade, a seção diz para que serve", () => {
+it("sem comunidade, a seção não aparece: não há o que escolher", () => {
   montar();
   render(<AccountNotificationsTab />);
-  expect(screen.getByText("Quando você entrar em uma comunidade, escolha aqui o que ela avisa.")).toBeTruthy();
+  expect(screen.getByRole("switch", { name: "Notificações" })).toBeTruthy();
+  expect(screen.queryByText("Por comunidade")).toBeNull();
 });
 
 it("a comunidade encerrada não oferece nível: ela não avisa mais", () => {

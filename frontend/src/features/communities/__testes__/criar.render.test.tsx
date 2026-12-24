@@ -30,11 +30,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const nome = () => screen.getByLabelText("Nome da comunidade");
+const nome = () => screen.getByLabelText("Nome");
 async function preencherECriar() {
   fireEvent.change(nome(), { target: { value: "Oficina" } });
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Criar e virar host" }));
+    fireEvent.click(screen.getByRole("button", { name: "Criar comunidade" }));
   });
 }
 
@@ -52,7 +52,7 @@ it("a recusa é da ação: frase junto dos botões, e o nome continua válido", 
   render(<CreateCommunityModal />);
   await preencherECriar();
   const aviso = screen.getByRole("alert");
-  expect(aviso.textContent).toMatch(/^Algo deu errado no Uniduni/);
+  expect(aviso.textContent).toMatch(/^Algo deu errado\. Tente de novo\./);
   expect(aviso.textContent).not.toContain("E_");
   expect(nome().getAttribute("aria-invalid")).toBeNull();
   expect(useUiStore.getState().overlay).toBe("create-community");

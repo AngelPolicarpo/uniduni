@@ -19,10 +19,9 @@ export function textosDaCopiaDivergente(nome: string, hospedoAqui: boolean): Tex
     return {
       titulo: `${nome} foi hospedada de dois computadores ao mesmo tempo`,
       corpo:
-        "Esta identidade abriu a comunidade neste computador e em outro, e as duas cópias " +
-        "divergiram. O que já está aqui continua legível, mas ninguém escreve até você " +
-        "escolher qual computador fica com ela: neste, “Continuar hospedando aqui”; no " +
-        "outro, “Excluir esta cópia”.",
+        "As duas cópias divergiram, e ninguém escreve até você escolher qual computador fica " +
+        "com a comunidade: neste, “Continuar hospedando aqui”; no outro, “Excluir esta cópia”. " +
+        "O que já está aqui continua legível.",
       botaoManter: "Continuar hospedando aqui",
       aposManter: `${nome} continua hospedada neste computador. Exclua a cópia do outro.`,
       confirmarManter: {
@@ -35,23 +34,22 @@ export function textosDaCopiaDivergente(nome: string, hospedoAqui: boolean): Tex
       confirmarExcluir:
         "As mensagens, os arquivos baixados e o histórico desta cópia saem deste " +
         "computador agora, junto com a hospedagem. A comunidade continua só no computador " +
-        "que ficou com ela. Isto não tem desfazer.",
+        "que ficou com ela. Não pode ser desfeito.",
     };
   }
   return {
     titulo: `As cópias de ${nome} divergiram`,
     corpo:
-      "Quem hospeda abriu esta comunidade em dois computadores ao mesmo tempo, e esta cópia " +
-      "não bate com a de outra pessoa. O que já está aqui continua legível; escrever fica " +
-      "suspenso. Quando quem hospeda tiver escolhido o computador que fica, use “Verificar " +
-      "de novo”: se este aviso voltar, esta cópia ficou para trás — exclua-a e peça um " +
-      "convite novo.",
+      "Quem hospeda abriu a comunidade em dois computadores ao mesmo tempo. O que já está aqui " +
+      "continua legível, mas não dá para escrever. Depois que a pessoa escolher o computador " +
+      "que fica, use “Verificar de novo”. Se este aviso voltar, esta cópia ficou para trás: " +
+      "exclua-a e peça um convite novo.",
     botaoManter: "Verificar de novo",
     aposManter: `Verificando ${nome} de novo. Se o aviso voltar, esta cópia ficou para trás.`,
     confirmarManter: { titulo: "", corpo: "" },
     confirmarExcluir:
       "As mensagens, os arquivos baixados e o histórico desta cópia saem deste computador " +
-      "agora. Para voltar à comunidade, você vai precisar de um convite novo. Isto não tem " +
-      "desfazer.",
+      "agora. Para voltar à comunidade, você vai precisar de um convite novo. Não pode " +
+      "ser desfeito.",
   };
 }

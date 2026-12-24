@@ -33,7 +33,7 @@ describe("§18.9 — a faixa da comunidade bifurcada", () => {
       const t = textosDaCopiaDivergente("Forquilha", hospedo);
       expect(t.corpo).toContain("continua legível");
       expect(`${t.titulo} ${t.corpo}`).not.toMatch(/perd/);
-      expect(t.confirmarExcluir).toContain("não tem desfazer");
+      expect(t.confirmarExcluir).toContain("Não pode ser desfeito.");
     }
   });
 });

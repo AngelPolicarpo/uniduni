@@ -262,7 +262,7 @@ describe("§9 2.3 — sair gravando pede confirmação", () => {
     fireEvent.click(screen.getByRole("button", { name: "sair" }));
     expect(leave).not.toHaveBeenCalled();
     const modal = screen.getByRole("dialog", { name: "Sair da chamada?" });
-    expect(modal.textContent).toContain("Sair descarta a gravação");
+    expect(modal.textContent).toContain("A gravação em andamento será descartada");
     fireEvent.click(within(modal).getByRole("button", { name: "Sair e descartar" }));
     expect(leave).toHaveBeenCalled();
   });

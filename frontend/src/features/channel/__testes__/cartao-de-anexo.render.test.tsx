@@ -80,7 +80,7 @@ describe("cartão de anexo", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cancelar download" }));
     expect(texto()).toContain("1,24 GB · Download cancelado");
-    expect(screen.getByRole("button", { name: "Baixar novamente" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Baixar de novo" })).toBeTruthy();
   });
 
   it("alguém cai no meio: o aviso conta pessoas e some quando a contagem muda", () => {
@@ -116,7 +116,7 @@ describe("cartão de anexo", () => {
     render(<AttachmentCard attachment={anexo()} />);
     expect(screen.getByRole("alert").textContent).toContain("corrompido");
     expect(screen.queryByRole("button", { name: "Abrir" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
     expect(api.blobDownload).toHaveBeenCalledTimes(2);
   });
 
@@ -124,9 +124,9 @@ describe("cartão de anexo", () => {
     api.blobDownload.mockRejectedValue(recusa("E_NO_PEERS"));
     render(<AttachmentCard attachment={anexo()} />);
     fireEvent.click(screen.getByRole("button", { name: "Baixar" }));
-    expect(await screen.findByText("Indisponível no momento: ninguém com este arquivo está online.")).toBeTruthy();
+    expect(await screen.findByText("Ninguém com este arquivo está online agora.")).toBeTruthy();
     expect(texto()).toContain("1,24 GB");
-    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
     expect(texto()).not.toMatch(/peer/i);
   });
 
@@ -136,7 +136,7 @@ describe("cartão de anexo", () => {
     fireEvent.click(screen.getByRole("button", { name: "Baixar" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Não foi possível começar o download.");
     expect(texto()).not.toContain("E_");
-    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
   });
 
   it("o que o Uniduni não abre sai com aviso de origem e só com “Mostrar na pasta” (§13.6 regra 2)", () => {

@@ -74,7 +74,7 @@ afterEach(cleanup);
 
 const aba = (nome: string) => fireEvent.click(screen.getByRole("tab", { name: nome }));
 const botao = (name: string | RegExp) => screen.getAllByRole("button", { name }).at(-1) as HTMLButtonElement;
-const nome = () => screen.getByLabelText("Nome do cargo") as HTMLInputElement;
+const nome = () => screen.getByLabelText("Nome") as HTMLInputElement;
 const linha = (id: string) => document.querySelector<HTMLButtonElement>(`[data-cargo="${id}"]`)!;
 const clicar = async (alvo: HTMLElement) => {
   await act(async () => {
@@ -97,7 +97,7 @@ describe("o cargo novo", () => {
 
     // Sem nome, o botão diz o que falta em vez de ficar mudo.
     await clicar(botao("Criar cargo"));
-    expect(screen.getByRole("alert").textContent).toBe("O cargo precisa de um nome");
+    expect(screen.getByRole("alert").textContent).toBe("O cargo precisa de um nome.");
     expect(document.activeElement).toBe(nome());
     expect(api.roleCreate).not.toHaveBeenCalled();
 
@@ -166,12 +166,12 @@ describe("o que está por salvar", () => {
     await clicar(linha("mod"));
     fireEvent.change(nome(), { target: { value: "Equipe" } });
     aba("Geral");
-    fireEvent.change(screen.getByLabelText("Nome da comunidade"), { target: { value: "Oficina nova" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Oficina nova" } });
     await clicar(botao("Fechar configurações"));
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("O que você mudou na identidade da comunidade e no cargo Moderação ainda não foi salvo.")).toBeTruthy();
     await clicar(botao("Continuar editando"));
-    expect((screen.getByLabelText("Nome da comunidade") as HTMLInputElement).value).toBe("Oficina nova");
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Oficina nova");
     await clicar(botao("Fechar configurações"));
     await clicar(botao("Descartar"));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -189,7 +189,7 @@ describe("o que está por salvar", () => {
   it("salvar manda só o que eu mexi: o que outra pessoa mudou no cargo continua valendo", async () => {
     abrir();
     await clicar(linha("mod"));
-    fireEvent.click(screen.getByRole("switch", { name: "Mencionável" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Permitir mencionar com @" }));
     act(() =>
       useCommunityStore.setState((s) => ({
         remote: { ...s.remote, roles: { ...s.remote.roles, mod: { ...CARGOS[2]!, name: "Guardiões" } } },
@@ -208,7 +208,7 @@ describe("excluir um cargo", () => {
     await clicar(linha("mod"));
     await clicar(botao("Excluir cargo"));
     const dialogo = screen.getByRole("dialog", { name: "Excluir o cargo Moderação?" });
-    expect(dialogo.textContent).toContain("2 pessoas perdem este cargo e o que ele permite. Elas continuam na comunidade.");
+    expect(dialogo.textContent).toContain("2 pessoas perdem este cargo e o que ele permite.");
     await clicar(botao("Excluir cargo"));
     expect(within(dialogo).getByRole("alert").textContent).toBe(motivoDaRecusa("E_HIERARCHY"));
 
@@ -295,7 +295,7 @@ describe("o que acontece enquanto a escrita está no ar", () => {
   it("a descrição da comunidade digitada depois do clique não some", async () => {
     const op = noAr(api.communityUpdate);
     render(<CommunitySettings community={comunidade} onClose={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText("Nome da comunidade"), { target: { value: "Oficina nova" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Oficina nova" } });
     await clicar(botao("Salvar alterações"));
     fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Marcenaria" } });
     await op.responder({ seq: 1 });
@@ -333,7 +333,7 @@ describe("o que acontece enquanto a escrita está no ar", () => {
     const op = noAr(api.communityUpdate);
     const onClose = vi.fn();
     render(<CommunitySettings community={comunidade} onClose={onClose} />);
-    fireEvent.change(screen.getByLabelText("Nome da comunidade"), { target: { value: "Oficina nova" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Oficina nova" } });
     await clicar(botao("Salvar alterações"));
     await clicar(botao("Fechar configurações"));
     expect(screen.queryByRole("dialog", { name: "Descartar as alterações?" })).toBeNull();

@@ -201,14 +201,13 @@ export function OnboardingScreen() {
           {phase !== "gate" && (
             <p className="mt-2 text-body text-text-secondary">
               {modo === "restaurar"
-                ? "Digite a frase secreta e escolha o arquivo do backup. Sua identidade e suas comunidades voltam para este computador."
-                : "É como as pessoas vão ver você. Não há cadastro nem senha: ela nasce e fica neste computador."}
+                ? "Sua identidade e suas comunidades voltam para este computador."
+                : "Não há cadastro nem senha: ela fica só neste computador."}
             </p>
           )}
 
           {phase === "gate" ? (
             <PortaoDoCofre
-              acao={modo}
               aceitando={aceitandoOCofre}
               onAceitando={setAceitandoOCofre}
               onVoltar={() => setPhase("editing")}
@@ -330,14 +329,14 @@ export function OnboardingScreen() {
               {modo === "restaurar" ? (
                 <Detalhes resumo="Perdi o arquivo ou a frase secreta">
                   <p>{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
-                  <p>Você pode criar uma identidade nova e pedir outro convite para cada comunidade.</p>
+                  <p>Você pode criar uma identidade nova e pedir outro convite de cada comunidade.</p>
                 </Detalhes>
               ) : (
                 <div className="flex gap-2 text-meta text-text-secondary">
                   <KeyRound size={16} strokeWidth={2} className="shrink-0" aria-hidden="true" />
                   <p>
-                    Não existe “esqueci minha senha”. Se este computador falhar, só um backup traz sua
-                    identidade de volta. Faça o seu em Configurações, na aba Minha conta.
+                    Se este computador falhar, só um backup traz sua identidade de volta. Faça o seu em
+                    Configurações, na aba Minha conta.
                   </p>
                 </div>
               )}

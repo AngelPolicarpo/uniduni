@@ -136,7 +136,7 @@ describe("o que a tela diz sem resultado", () => {
   it("com uma letra só, pede mais uma em vez de afirmar que não há nada", () => {
     const search = vi.spyOn(api, "search");
     buscar("a");
-    expect(screen.getByText("Continue digitando")).toBeTruthy();
+    expect(screen.getByText("Digite pelo menos duas letras")).toBeTruthy();
     expect(search).not.toHaveBeenCalled();
   });
 
@@ -146,7 +146,7 @@ describe("o que a tela diz sem resultado", () => {
       .mockRejectedValueOnce(new IpcCommandError({ code: "E_INTERNAL", message: "x" } as never))
       .mockResolvedValue({ ...VAZIO, messages: [mensagem("m1", "a gráfica fechou")] });
     const campo = buscar("gráfica");
-    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar de novo" }));
     expect(document.body.textContent).not.toMatch(/E_INTERNAL|Nada encontrado/);
     expect(await screen.findByRole("option")).toBeTruthy();
     expect(search).toHaveBeenCalledTimes(2);
@@ -158,7 +158,7 @@ describe("o que a tela diz sem resultado", () => {
     useConnectionStore.getState().setHostStatus("c", "offline");
     buscar("gráfica");
     expect(
-      await screen.findByText("Buscando só no histórico salvo neste computador — Oficina está offline"),
+      await screen.findByText("Buscando só no histórico salvo neste computador. Oficina está offline."),
     ).toBeTruthy();
   });
 });

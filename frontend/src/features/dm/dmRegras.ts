@@ -36,11 +36,11 @@ import type {
  * que ela tem. Prometer "apaga tudo" seria mentira verificável no disco.
  */
 export const TEXTO_ESQUECER_CONVERSA =
-  "Isto apaga as mensagens desta conversa deste computador e não pode ser desfeito.\n\n" +
+  "As mensagens desta conversa são apagadas deste computador. Não pode ser desfeito.\n\n" +
   "Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta como pedido, " +
   "sem as mensagens apagadas.\n\n" +
   "Uma marca mínima da conversa permanece no disco: sem ela, escrever de novo para esta " +
-  "pessoa corromperia a cópia que ela tem. Apagar tudo só é possível apagando a identidade.";
+  "pessoa corromperia a cópia que ela tem. Só apagar a identidade apaga tudo.";
 
 /**
  * Recusar um pedido é `dm.forget` sobre `pending-in` (U-33: as três ações do pedido são
@@ -49,10 +49,8 @@ export const TEXTO_ESQUECER_CONVERSA =
  * pensa em "apagar uma conversa" que nunca começou (emenda de 2026-12-10).
  */
 export const TEXTO_RECUSAR_PEDIDO =
-  "O pedido sai da sua lista e as mensagens que chegaram com ele são apagadas deste " +
-  "computador. A pessoa não é avisada.\n\n" +
-  "Recusar não é bloquear: se esta pessoa escrever de novo, o pedido volta, sem as " +
-  "mensagens apagadas.\n\n" +
+  "O pedido e as mensagens dele são apagados deste computador. A pessoa não é avisada.\n\n" +
+  "Recusar não é bloquear: se ela escrever de novo, o pedido volta.\n\n" +
   "Uma marca mínima do pedido permanece no disco: sem ela, uma conversa futura com esta " +
   "pessoa corromperia a cópia que ela tem.";
 
@@ -169,9 +167,8 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
       return {
         tone: "failed",
         texto:
-          "Este computador pode ter perdido parte do que você escreveu nesta conversa. " +
-          "Escrever fica suspenso até o próximo contato com a outra pessoa, que devolve o " +
-          "que faltar.",
+          "Este computador pode ter perdido parte do que você escreveu aqui. A escrita volta no " +
+          "próximo contato com a outra pessoa, que devolve o que faltar.",
         podeEscrever: false,
       };
     case "forked":
@@ -182,9 +179,9 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
       return {
         tone: "failed",
         texto:
-          "Esta conversa foi escrita deste computador e de outro com a mesma identidade, e a " +
-          "cópia daqui divergiu da que a outra pessoa tem. Aqui ela fica só para leitura: a " +
-          "conversa segue no computador cuja cópia bate com a dela.",
+          "Esta conversa foi escrita em dois computadores com a mesma identidade, e a cópia " +
+          "daqui não bate com a da outra pessoa. Aqui ela fica só para leitura e continua no " +
+          "outro computador.",
         podeEscrever: false,
       };
   }
@@ -217,18 +214,17 @@ export function composerDaConversa(
   // mesmo parágrafo duas vezes na tela.
   const parado = (motivo: string) => ({ visivel: true, habilitado: false, motivo });
   // Antes dos outros: os motivos deles dizem quando a escrita volta, e aqui ela não volta.
-  if (detalhe?.selfInvalid === true) return parado("Não dá mais para escrever nesta conversa.");
-  if (sync === "desynced") return parado("Escrever está suspenso até o próximo contato com a outra pessoa.");
-  if (sync === "forked") return parado("Neste computador, esta conversa é só para leitura.");
+  if (detalhe?.selfInvalid === true) return parado("Não dá mais para escrever nesta conversa");
+  if (sync === "desynced") return parado("A escrita volta no próximo contato com a outra pessoa");
+  if (sync === "forked") return parado("Neste computador, a conversa é só para leitura");
   if (detalhe?.partialInterpretation === true)
-    return parado("Atualize o Uniduni para voltar a escrever nesta conversa.");
+    return parado("Atualize o Uniduni para voltar a escrever");
   return { visivel: true, habilitado: true };
 }
 
 /** A faixa de quando a conversa tem registro que esta versão não sabe ler (§31.4). */
 export const TEXTO_CONVERSA_DESATUALIZADA =
-  "Parte desta conversa foi escrita numa versão mais nova do Uniduni e não aparece aqui. " +
-  "Atualize o Uniduni para ver tudo e voltar a escrever.";
+  "Parte desta conversa foi escrita numa versão mais nova do Uniduni e não aparece aqui.";
 
 /**
  * §31.7.4 — "um lado `invalid`: o outro segue. A conversa é legível pela metade e a UI diz qual
@@ -334,8 +330,8 @@ export function acoesDaConversa(state: DmConvState): AcaoDeConversa[] {
  */
 export function textoDoArmazenamentoDaConversa(nomeDoPar: string, tamanho: string): string {
   return (
-    `Esta conversa com ${nomeDoPar} já ocupa ${tamanho} neste computador, e o app não apaga nada sozinho. ` +
-    "Esquecer a conversa libera esse espaço; bloquear faz parar de receber o que chega."
+    `Esta conversa com ${nomeDoPar} já ocupa ${tamanho} neste computador, e o Uniduni não apaga nada sozinho. ` +
+    "Esquecer a conversa libera o espaço, e bloquear impede que mais mensagens cheguem."
   );
 }
 
@@ -679,8 +675,8 @@ export function rotuloDoPainelDeChamada(
  * não alcança.
  */
 export const TEXTO_NOVA_CONVERSA =
-  "A chave pública é o endereço da pessoa: não há busca nem diretório. Peça a chave a ela, " +
-  "que a encontra em Configurações, na aba Minha conta.";
+  "Não há busca de pessoas: peça a chave pública a quem você quer chamar. Ela fica em " +
+  "Configurações, na aba Minha conta.";
 
 /** A opção `shared-community` de §31.9 regra 5, como aparece em Configurações → Minha conta. */
 export const OPCAO_COMUNIDADE_EM_COMUM = "Só quem tem comunidade em comum";
@@ -696,8 +692,8 @@ export const OPCAO_COMUNIDADE_EM_COMUM = "Só quem tem comunidade em comum";
  * Cita a opção pelo nome que ela tem em Configurações, para dar para achá-la.
  */
 export const TEXTO_POLITICA_RESTRITA =
-  `Sua política de contato está em “${OPCAO_COMUNIDADE_EM_COMUM}”. ` +
-  "Isso não impede você de abrir a conversa, mas impede que pessoas de fora abram uma com você.";
+  `Sua política de contato é “${OPCAO_COMUNIDADE_EM_COMUM}”. ` +
+  "Você pode abrir a conversa, mas pessoas de fora não podem abrir uma com você.";
 
 /**
  * O que a conversa direta **é**, dito onde decide alguma coisa: no momento de abrir.
@@ -709,8 +705,7 @@ export const TEXTO_POLITICA_RESTRITA =
  * (§31.11, **L-26**) sem que ninguém tenha bloqueado ninguém.
  */
 export const TEXTO_ENTREGA_QUANDO_ONLINE =
-  "As mensagens vão direto do seu computador para o da outra pessoa, sem host no meio: elas " +
-  "chegam quando vocês estiverem online ao mesmo tempo.";
+  "As mensagens só chegam quando vocês dois estão online ao mesmo tempo.";
 
 export type ChaveColada =
   | { readonly ok: true; readonly peerKey: string; readonly jaExiste: string | null }
@@ -1022,8 +1017,7 @@ export function acaoDeConversaCom(
 /** O texto da confirmação de pedir: o que acontece do outro lado, e até quando. */
 export function textoDoPedidoDeConversa(nome: string): string {
   return (
-    `${nome} vai receber um pedido e decide se aceita. Até lá, o que você escrever ` +
-    "aparece como não entregue."
+    `${nome} decide se aceita. Até lá, o que você escrever aparece como não entregue.`
   );
 }
 
@@ -1035,8 +1029,7 @@ export function textoDoPedidoDeConversa(nome: string): string {
  */
 export function textoDeRetomarConversa(nome: string): string {
   return (
-    `Você esqueceu a conversa com ${nome}. Ela volta sem as mensagens apagadas: aceita, se ` +
-    "vocês já conversavam ou se o pedido tinha sido dela; senão, como um pedido seu, à espera " +
-    "de resposta."
+    "A conversa volta sem as mensagens apagadas: aceita, se vocês já conversavam ou se o " +
+    `pedido era de ${nome}; senão, como um pedido seu.`
   );
 }

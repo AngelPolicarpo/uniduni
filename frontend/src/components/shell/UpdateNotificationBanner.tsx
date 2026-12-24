@@ -53,7 +53,7 @@ export function UpdateNotificationBanner() {
       <p className="min-w-0 flex-1 tabular-nums">
         {status.status === "available" && `A versão ${versao} está disponível.`}
         {status.status === "downloading" && `Baixando a versão ${versao}: ${status.percent}%`}
-        {status.status === "ready" && `A versão ${versao} está pronta. Reinicie o Uniduni para usar.`}
+        {status.status === "ready" && `A versão ${versao} está pronta para instalar.`}
         {status.status === "error" &&
           `Não foi possível baixar a versão ${versao}. ${motivoDaFalhaDeAtualizacao(status.message)}`}
       </p>

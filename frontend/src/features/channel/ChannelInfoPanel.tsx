@@ -129,9 +129,7 @@ function Fixados({ channel, indoPara, aoIr }: AbaProps) {
       falha="Não foi possível carregar as mensagens fixadas."
       vazio={
         <EmptyState icon={Pin} title="Nenhuma mensagem fixada">
-          {podeFixar
-            ? "Abra o menu de uma mensagem e escolha “Fixar mensagem” para encontrá-la aqui."
-            : "As mensagens fixadas neste canal aparecem aqui."}
+          {podeFixar ? "Fixe uma mensagem pelo menu dela." : undefined}
         </EmptyState>
       }
     >
@@ -212,13 +210,9 @@ function Arquivos({ channel, indoPara, aoIr }: AbaProps) {
         falha="Não foi possível carregar os arquivos deste canal."
         vazio={
           termo === "" ? (
-            <EmptyState icon={FileText} title="Nenhum arquivo por aqui">
-              Os arquivos compartilhados neste canal aparecem aqui.
-            </EmptyState>
+            <EmptyState icon={FileText} title="Nenhum arquivo neste canal" />
           ) : (
-            <EmptyState icon={SearchX} title="Nenhum arquivo com esse nome">
-              Busque por parte do nome ou limpe a busca para ver todos.
-            </EmptyState>
+            <EmptyState icon={SearchX} title="Nenhum arquivo com esse nome" />
           )
         }
       >
@@ -246,7 +240,7 @@ function Links({ channel, indoPara, aoIr }: AbaProps) {
 
   async function copiar(url: string) {
     if (await copiarTexto(url)) showToast("Link copiado", "success");
-    else showToast("Não foi possível copiar o link", "error");
+    else showToast("Não foi possível copiar o link.", "error");
   }
 
   return (
@@ -255,9 +249,7 @@ function Links({ channel, indoPara, aoIr }: AbaProps) {
       quantos={acervo.itens?.length ?? 0}
       falha="Não foi possível carregar os links deste canal."
       vazio={
-        <EmptyState icon={Link2} title="Nenhum link por aqui">
-          Os links compartilhados neste canal aparecem aqui.
-        </EmptyState>
+        <EmptyState icon={Link2} title="Nenhum link neste canal" />
       }
     >
       {acervo.itens?.map(({ messageId, at, author, url: bruta, host }) => {

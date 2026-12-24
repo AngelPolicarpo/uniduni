@@ -68,7 +68,7 @@ Funciona com as permissões normais do usuário, sem exigir elevação para admi
 
 1. A interface está em português do Brasil. Não é necessário login externo.
    Preencha **Nome de exibição**, escolha **Criar identidade** e depois
-   **Criar uma comunidade**. Envie uma mensagem no canal de texto.
+   **Criar comunidade**. Envie uma mensagem no canal de texto.
 2. Para testar a rede, use dois PCs conectados à internet. No primeiro, use
    **Convidar pessoas** e crie um convite. Mantenha o aplicativo aberto.
    No segundo, crie outra identidade e use **Entrar com convite**.

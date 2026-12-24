@@ -173,13 +173,13 @@ export function FilaKaraokê({
           {podeModerar && (
             <>
               <AcaoDeFila
-                label="A plateia gostou: somar 1 minuto ao turno"
+                label="Somar 1 minuto ao turno"
                 onClick={() => void moderar({ action: "addTime", seconds: 60 })}
               >
                 <Timer size={16} strokeWidth={2} aria-hidden="true" />
               </AcaoDeFila>
               <AcaoDeFila
-                label="Pular a vez de quem está no palco"
+                label="Pular a vez"
                 tone="warning"
                 onClick={() => void moderar({ action: "skip" })}
               >

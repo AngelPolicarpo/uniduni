@@ -3,11 +3,15 @@ import type { Invite } from "../../domain/types";
 
 /** Delta U-04 — texto obrigatório, e a razão de o código de terceiros não aparecer. */
 export const TEXTO_U04 =
-  "Só quem criou um convite consegue ver o código dele. Isso é o que impede alguém de emitir convites em nome de outra pessoa.";
+  "Só quem criou um convite vê o código dele. Isso impede que alguém emita convites em nome de outra pessoa.";
 
-/** Delta U-05 — a tela declara que não há aprovação manual, e o que fazer se o link vazar. */
+/**
+ * Delta U-05 — a tela declara que não há aprovação manual, e o que fazer se o link vazar. Fica
+ * no diálogo, e não na seção: todo convite passa por ele, inclusive o de "Convidar pessoas" no
+ * rail, que o abre direto.
+ */
 export const TEXTO_U05 =
-  "Não há aprovação manual: quem tem o link entra direto. Se um link vazar, revogue o convite.";
+  "Quem tem o link entra direto, sem aprovação. Se ele vazar, revogue o convite.";
 
 const usosPorExtenso = (n: number) => `${n} ${n === 1 ? "uso" : "usos"}`;
 

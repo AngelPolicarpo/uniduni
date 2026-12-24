@@ -42,14 +42,14 @@ export function desistencia(): Error {
   return Object.assign(new Error("a transmissão foi parada antes de começar"), { name: "AbortError" });
 }
 
-const NAO_AUTORIZADA = "A captura de tela não foi autorizada. Tente novamente.";
+const NAO_AUTORIZADA = "A captura de tela não foi autorizada. Tente de novo.";
 
 const FRASES: Record<string, string> = {
   "sem-sessao": NAO_AUTORIZADA,
   "nucleo-negou": NAO_AUTORIZADA,
   "fonte-nao-autorizada": NAO_AUTORIZADA,
   "janela-sem-fonte": "Nenhuma janela foi escolhida. Compartilhe de novo e escolha uma.",
-  // "Tentar novamente" repete a MESMA fonte, e ela não volta: a saída é escolher outra.
+  // "Tentar de novo" repete a MESMA fonte, e ela não volta: a saída é escolher outra.
   "fonte-sumiu": "O que você escolheu não está mais aberto. Compartilhe de novo e escolha outra fonte.",
   "sem-fonte": "O sistema não ofereceu nada para transmitir.",
 };

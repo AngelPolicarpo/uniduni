@@ -22,7 +22,7 @@ describe("§11.4 — o relógio do host atrás do log", () => {
   it("a frase diz o que aconteceu, o que o app fez e o que fazer", () => {
     const t = textoDoRelogioAtrasado("Vale do Código", 2 * 3_600_000);
     expect(t).toContain("O relógio deste computador está 2 horas atrás do último registro de Vale do Código.");
-    expect(t).toContain("A comunidade continua aceitando mensagens");
+    expect(t).toContain("as mensagens novas saem com o horário desse registro");
     expect(t).toContain("Acerte a data e a hora do sistema.");
   });
 });

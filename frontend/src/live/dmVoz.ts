@@ -445,7 +445,7 @@ export async function chamar(conversationId: string): Promise<void> {
   const store = useDmCallStore.getState();
   if (store.conversationId !== null && store.conversationId !== conversationId) {
     // §15.4 "voz é uma só".
-    avisar("Você já está numa chamada", "error");
+    avisar("Você já está numa chamada.", "error");
     return;
   }
   // §15.4 "voz é uma só": iniciar ou atender chamada de DM encerra chamada de comunidade ativa.

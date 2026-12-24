@@ -56,8 +56,8 @@ function TypeOption({ type, active, disabled, onSelect }: TypeOptionProps) {
   );
 }
 
-const EFEITO_DO_MODO: Record<SpeechMode, string> = {
-  free: "Todo mundo na chamada pode deixar o microfone aberto.",
+/** "Fala livre" se explica pelo nome; os outros dois mudam quem pode falar. */
+const EFEITO_DO_MODO: Partial<Record<SpeechMode, string>> = {
   queue: "Uma pessoa fala por vez, na ordem da fila.",
   admins: "Só quem pode silenciar os outros deixa o microfone aberto.",
 };
@@ -113,7 +113,7 @@ export function ChannelForm({
         {!lockType && (
           <div className="flex flex-col gap-2">
             <span className="text-meta font-semibold text-text-secondary">
-              Tipo de canal
+              Tipo
             </span>
             <div
               role="radiogroup"
@@ -145,20 +145,14 @@ export function ChannelForm({
 
         <div className="grid items-start gap-6 @min-[560px]:grid-cols-2">
           <TextField
-            label="Nome do canal"
+            label="Nome"
             value={value.name}
             onChange={(name) => onChange({ name })}
             onBlur={onBlurName}
             error={errors.name}
             // A prévia do slug é a explicação do que vai acontecer, e some quando
             // o campo está em erro para não competir com a mensagem (§12).
-            hint={
-              isText && resolved.length > 0
-                ? `Vai aparecer como #${resolved}`
-                : !isText
-                  ? "Canal de voz mantém maiúsculas e espaços."
-                  : undefined
-            }
+            hint={isText && resolved.length > 0 ? `Vai aparecer como #${resolved}` : undefined}
             placeholder={isText ? "Ex.: Ajuda Design" : "Ex.: Sala de Estudos"}
             limiteCp={NAME_MAX}
             counterWarningAt={NAME_MAX - 4}
@@ -242,7 +236,7 @@ export function ChannelForm({
                   })
                 }
                 error={errors.queueTurnSeconds}
-                hint="Quem pode silenciar os outros consegue dar mais tempo antes de acabar."
+                hint="Quem pode silenciar os outros pode estender o turno."
                 inputMode="numeric"
                 maxLength={4}
                 autoComplete="off"
@@ -258,7 +252,10 @@ export function ChannelForm({
               value={value.maxParticipants}
               onChange={(raw) => onChange({ maxParticipants: raw })}
               error={errors.maxParticipants}
-              hint="Vazio: sem limite. Baixar o limite não tira ninguém da chamada, e quem gerencia canais entra mesmo com a sala cheia."
+              placeholder="Sem limite"
+              hint={`Quem gerencia canais entra mesmo com a sala cheia.${
+                lockType ? " Baixar o limite não tira ninguém da chamada." : ""
+              }`}
               inputMode="numeric"
               maxLength={5}
               autoComplete="off"
@@ -275,8 +272,8 @@ export function ChannelForm({
                 acabouDeLigar.current = readOnly;
                 onChange({ readOnly });
               }}
-              label="Somente-leitura"
-              description="Só os cargos que você escolher postam aqui, como num canal de avisos."
+              label="Somente leitura"
+              description="Só os cargos escolhidos podem postar."
               disabled={disabled}
             />
 
@@ -308,7 +305,7 @@ export function ChannelForm({
                 </div>
                 {value.canPostRoleIds.length === 0 ? (
                   <p role="alert" className="mt-2 text-meta text-feedback-danger">
-                    Selecione ao menos um cargo com permissão para postar.
+                    Selecione pelo menos um cargo.
                   </p>
                 ) : base !== undefined && podemPostar.has(base.id) ? (
                   <p role="status" className="mt-2 text-meta text-feedback-warning">

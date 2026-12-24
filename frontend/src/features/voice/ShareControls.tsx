@@ -87,8 +87,8 @@ export function ShareControls({
             // apresenta vê a audiência real. Quem aperta precisa saber as duas coisas.
             title={
               oculto
-                ? "Volta a receber esta tela"
-                : "Para de receber esta tela e economiza sua conexão. Quem transmite deixa de contar você"
+                ? "Voltar a receber esta tela"
+                : "Você para de receber esta tela e economiza conexão"
             }
             leadingIcon={
               oculto ? (

@@ -98,7 +98,7 @@ describe("o host não deixou entrar", () => {
       await recusar(codigo);
       expect(titulo()).toBe("Não foi possível entrar na chamada");
       expect(screen.getByRole("alert").textContent).toMatch(motivo);
-      expect(botao("Tentar novamente")).toBeNull();
+      expect(botao("Tentar de novo")).toBeNull();
       fireEvent.click(botao("Fechar")!);
       expect(voz().channelId).toBeNull();
     });
@@ -108,7 +108,7 @@ describe("o host não deixou entrar", () => {
     await recusar("E_CHANNEL_FULL");
     expect(titulo()).toBe("Não foi possível entrar na chamada");
     expect(screen.getByRole("alert").textContent).toContain("O canal está cheio");
-    fireEvent.click(botao("Tentar novamente")!);
+    fireEvent.click(botao("Tentar de novo")!);
     expect(entrar).toHaveBeenCalledTimes(2);
     expect(voz().stage).toBe("connecting");
     expect(voz().participants.map((p) => p.identityId)).toEqual([EU]);
@@ -189,7 +189,7 @@ describe("o que é queda continua sendo queda", () => {
   it("o pedido que não chegou ao host oferece tentar de novo, sem controles de uma chamada que não há", async () => {
     await recusar("E_HOST_UNAVAILABLE");
     expect(titulo()).toBe("Falha na conexão");
-    expect(botao("Tentar novamente")).toBeTruthy();
+    expect(botao("Tentar de novo")).toBeTruthy();
     expect(botao("Fechar")).toBeTruthy();
     expect(botao(/microfone/i)).toBeNull();
   });
@@ -199,7 +199,7 @@ describe("o que é queda continua sendo queda", () => {
     voz().falhouAoConectar("Não foi possível chegar às outras pessoas.");
     render(<VoiceOverlay />);
     expect(titulo()).toBe("Falha na conexão");
-    expect(botao("Tentar novamente")).toBeTruthy();
+    expect(botao("Tentar de novo")).toBeTruthy();
     expect(botao("Sair da chamada")).toBeTruthy();
     expect(botao("Fechar")).toBeNull();
     expect(renderHook(() => useIsInVoiceChannel(CANAL.id)).result.current).toBe(true);
@@ -214,7 +214,7 @@ describe("a chamada que o host encerrou", () => {
     voz().encerradaPeloHost();
     render(<VoiceOverlay />);
     expect(titulo()).toBe("Chamada encerrada");
-    expect(botao("Tentar novamente")).toBeNull();
+    expect(botao("Tentar de novo")).toBeNull();
     expect(botao(/microfone/i)).toBeNull();
     expect(botao("Fechar")).toBeTruthy();
   });
@@ -247,6 +247,6 @@ describe("a chamada que o host encerrou", () => {
     voz().join(CANAL as never, EU);
     voz().encerradaPeloHost("A chamada de voz foi encerrada.");
     render(<VoiceOverlay />);
-    expect(botao("Tentar novamente")).toBeTruthy();
+    expect(botao("Tentar de novo")).toBeTruthy();
   });
 });

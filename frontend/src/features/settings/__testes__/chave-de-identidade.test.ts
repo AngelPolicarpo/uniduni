@@ -20,7 +20,7 @@ const CHAVE = "ab".repeat(32);
 describe("U-34 / L-24 — o texto da chave pública convida a entregá-la", () => {
   it("diz que é endereço e que não há busca: as duas metades de L-24", () => {
     expect(TEXTO_CHAVE_PUBLICA).toContain("seu endereço");
-    expect(TEXTO_CHAVE_PUBLICA).toContain("não existe busca de pessoas");
+    expect(TEXTO_CHAVE_PUBLICA).toContain("não há busca de pessoas");
   });
 
   it("NÃO desaconselha entregar a chave pública — um aviso ali deixaria a pessoa inalcançável", () => {
@@ -33,7 +33,7 @@ describe("U-34 / L-24 — o texto da chave pública convida a entregá-la", () =
 
   it("a frase do dispositivo é da chave PRIVADA, e ela se nomeia", () => {
     expect(TEXTO_CHAVE_PRIVADA).toContain("chave privada");
-    expect(TEXTO_CHAVE_PRIVADA).toContain("nunca sai dele");
+    expect(TEXTO_CHAVE_PRIVADA).toContain("só sai deste computador no backup");
     // A ambiguidade que U-34 corrige: a frase do dispositivo não pode estar no texto da
     // pública, que está por construção na DHT e no log de toda comunidade da pessoa.
     expect(TEXTO_CHAVE_PUBLICA).not.toContain("só neste dispositivo");

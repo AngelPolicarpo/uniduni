@@ -3,7 +3,7 @@
  * 3.1 → Minha conta (emenda de 2026-12-22): a identidade primeiro, o que se sabe do backup, o
  * que fica legível no disco (U-28, L-2) e a recusa da remoção dita onde a pessoa está.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../../testes/dialogoJsdom";
@@ -30,7 +30,7 @@ import { useUiStore } from "../../../store/uiStore";
 import { useContasDoComputador } from "../../contas/contasDoComputador";
 import { AccountIdentityTab } from "../AccountIdentityTab";
 import { AccountSettings } from "../AccountSettings";
-import { TEXTO_EM_CLARO_NO_DISCO, TITULO_SEM_COFRE } from "../chaveDeIdentidade";
+import { TEXTO_EM_CLARO_NO_DISCO, SEM_COFRE } from "../chaveDeIdentidade";
 
 const EU: Identity = {
   id: "a".repeat(64),
@@ -154,7 +154,7 @@ describe("U-01 — o que se sabe do backup", () => {
     useSettingsStore.setState({ ultimoBackup: { em, comunidades: ["c1"] } });
     const { rerender } = render(<AccountIdentityTab identity={EU} />);
     expect(screen.getByText("Último backup em 12 mar 2026")).toBeTruthy();
-    expect(screen.getByText(/leva todas as suas comunidades/)).toBeTruthy();
+    expect(screen.getByText(/Inclui todas as suas comunidades/)).toBeTruthy();
 
     comunidades({ id: "c1" }, { id: "c2" });
     rerender(<AccountIdentityTab identity={EU} />);
@@ -187,13 +187,13 @@ describe("U-28 e L-2 — o que fica legível neste computador", () => {
     useSessao.setState({ status: { keystore: "secure" } as CoreStatus });
     render(<AccountIdentityTab identity={EU} />);
     expect(screen.getByText(TEXTO_EM_CLARO_NO_DISCO)).toBeTruthy();
-    expect(screen.queryByText(TITULO_SEM_COFRE)).toBeNull();
+    expect(screen.queryByText(SEM_COFRE)).toBeNull();
   });
 
   it("sem o cofre, o aviso permanente no lugar da promessa que seria falsa", () => {
     useSessao.setState({ status: { keystore: "insecure-fallback" } as CoreStatus });
     render(<AccountIdentityTab identity={EU} />);
-    expect(screen.getByText(TITULO_SEM_COFRE)).toBeTruthy();
+    expect(screen.getByText(SEM_COFRE)).toBeTruthy();
     expect(screen.queryByText(/fica protegida pelo cofre/)).toBeNull();
   });
 
@@ -210,30 +210,31 @@ describe("U-28 e L-2 — o que fica legível neste computador", () => {
 });
 
 describe("remover a conta", () => {
+  const dialogo = () => screen.getByRole("dialog", { name: "Remover esta conta deste computador?" });
   function abrir() {
     render(<AccountIdentityTab identity={EU} />);
-    fireEvent.click(screen.getByRole("button", { name: "Remover esta conta deste computador" }));
     fireEvent.click(screen.getByRole("button", { name: "Remover conta" }));
+    fireEvent.click(within(dialogo()).getByRole("button", { name: "Remover conta" }));
   }
 
   it("a recusa aparece no diálogo, que continua aberto", async () => {
     vi.mocked(api.identityWipe).mockRejectedValue(new IpcCommandError({ code: "E_STORAGE_FULL", message: "" }));
     abrir();
     expect((await screen.findByText(/espaço em disco/)).getAttribute("role")).toBe("alert");
-    expect(screen.getByRole("button", { name: "Remover conta" })).toBeTruthy();
+    expect(dialogo()).toBeTruthy();
   });
 
   it("desistir na caixa do sistema fecha sem aviso", async () => {
     vi.mocked(api.identityWipe).mockRejectedValue(new IpcCommandError({ code: "E_CANCELLED", message: "" }));
     abrir();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Remover conta" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("comunidade hospedada que já foi encerrada não entra na conta do que se perde", () => {
     comunidades({ id: "c1", isHostedByMe: true, endedAt: 1 });
     render(<AccountIdentityTab identity={EU} />);
-    fireEvent.click(screen.getByRole("button", { name: "Remover esta conta deste computador" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remover conta" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

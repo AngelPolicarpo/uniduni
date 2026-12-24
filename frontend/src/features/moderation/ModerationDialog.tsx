@@ -171,12 +171,12 @@ export function ModerationDialog({
         <p className="text-body text-text-secondary">
           {kind === "ban" &&
             (jaSaiu
-              ? `${targetLabel} não entra mais com esta identidade. As mensagens que enviou somem, mas voltam se você revogar o banimento.`
-              : `${targetLabel} sai da comunidade e não entra mais com esta identidade. As mensagens que enviou somem, mas voltam se você revogar o banimento. Convites que tiver criado param de valer.`)}
+              ? `${targetLabel} não entra mais com esta identidade. As mensagens somem e voltam se você revogar o banimento.`
+              : `${targetLabel} sai da comunidade e não entra mais com esta identidade. As mensagens somem e voltam se você revogar o banimento. Os convites que criou param de valer.`)}
           {kind === "kick" &&
-            `${targetLabel} sai da comunidade agora, mas pode voltar com um convite válido. Convites que tiver criado param de valer.`}
+            `${targetLabel} sai da comunidade, mas pode voltar com outro convite. Os convites que criou param de valer.`}
           {kind === "timeout" &&
-            `${targetLabel} fica sem enviar mensagens nem falar em voz durante o período escolhido.`}
+            `${targetLabel} fica sem escrever nem falar durante o período escolhido.`}
         </p>
 
         {kind === "timeout" && (
@@ -197,8 +197,8 @@ export function ModerationDialog({
           rows={2}
           hint={
             kind === "timeout"
-              ? "Fica registrado no log de auditoria."
-              : "Fica registrado no log de auditoria, e a pessoa também vê."
+              ? "Aparece no log de auditoria."
+              : "Aparece no log de auditoria e para a pessoa."
           }
         />
 
@@ -210,8 +210,7 @@ export function ModerationDialog({
               <p>A pessoa ainda pode voltar com outra identidade e um novo convite.</p>
               {/* L-7 (§6.12) — declaração obrigatória, e obrigatoriamente aqui. */}
               <p>
-                O que já chegou ao computador de {targetLabel} continua lá: banir só impede que
-                chegue mais.
+                O que já chegou ao computador de {targetLabel} continua lá.
               </p>
             </div>
           </div>

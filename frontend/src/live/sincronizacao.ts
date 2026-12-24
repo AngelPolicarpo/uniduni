@@ -896,7 +896,7 @@ function avisarDoCanalExcluido(communityId: string, itens: readonly OutboxItem[]
   for (const [canal, n] of porCanal) {
     const quantas = n === 1 ? "1 mensagem não foi enviada" : `${n} mensagens não foram enviadas`;
     const onde = nome === undefined ? canal : `${canal} de ${nome}`;
-    useToastStore.getState().showToast(`${quantas}: ${onde} não existe mais`, "error");
+    useToastStore.getState().showToast(`${quantas}: ${onde} não existe mais.`, "error");
   }
 }
 
@@ -1083,7 +1083,7 @@ function configurarEscritaDeMensagem(): void {
  * O núcleo reinicia no meio da chamada (epoch novo): a sessão de voz dele morre sem
  * evento nenhum — ela é efêmera (§6.16) — e o renderer continuava mostrando a chamada
  * de pé, surdo e mudo. No resync de §15.2(4d) com chamada ativa, reexecuta o
- * `voice.join` idempotente (nova sessão), que é o mesmo caminho do "Tentar novamente".
+ * `voice.join` idempotente (nova sessão), que é o mesmo caminho do "Tentar de novo".
  *
  * Só no `epoch`: `stale` é uma janela de eventos estourada (§15.1 r.5) e `recarregar` é
  * boot ou comunidade nova — refazer a chamada ali derrubaria quem está nela sem motivo.
@@ -2405,7 +2405,7 @@ function configurarTela(malha: MalhaDeVoz): void {
       await estrela.parar();
     },
     /**
-     * "Tentar novamente" e "Mostrar" de quem assiste: repetem o `share.join` e nada mais.
+     * "Tentar de novo" e "Mostrar" de quem assiste: repetem o `share.join` e nada mais.
      *
      * Depois do `join`, o vigia de vídeo da malha é rearmado para aquele apresentador: quem
      * mostra logo depois de ocultar volta a receber antes de os bytes pararem de crescer
@@ -2633,7 +2633,7 @@ export async function iniciarSincronizacao(): Promise<void> {
 }
 
 /**
- * "Tentar novamente" da tela de falha (§15.2). O boot que estourou o prazo deixou o produto
+ * "Tentar de novo" da tela de falha (§15.2). O boot que estourou o prazo deixou o produto
  * sem assinatura nenhuma — quem reconecta precisa passar pelo MESMO caminho, senão a tela
  * volta a desenhar sobre um renderer surdo.
  */

@@ -12,10 +12,10 @@ export function LeaveVoiceConfirm({ guard }: { guard: LeaveVoiceGuard }) {
   if (!guard.confirming || perde === null) return null;
   const frases: string[] = [];
   if (perde.compartilhamento)
-    frases.push("Você está compartilhando sua tela. Sair também encerra o compartilhamento.");
+    frases.push("O compartilhamento da sua tela também será encerrado.");
   if (perde.gravacao)
     frases.push(
-      "Você está gravando o áudio do canal. Sair descarta a gravação: o arquivo só é salvo quando você para de gravar.",
+      "A gravação em andamento será descartada. Para salvar o arquivo, pare de gravar antes de sair.",
     );
 
   return (

@@ -1,6 +1,5 @@
 import { Star, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { Tooltip } from "../../components/ui/Tooltip";
 import { useFindMember, rotuloOuChave } from "../../store/communityStore";
 import { useShareHealth, type ActiveShare, type ShareQuality } from "../../store/voiceStore";
 
@@ -59,12 +58,10 @@ export function ShareStatusChips({
           dizendo QUANTOS assistem, que é a informação de que quem apresenta precisa;
           o "de 8" prometia uma vaga que ninguém mais conta.
         */}
-        <Tooltip label="Quem está na chamada pode assistir" side="top">
-          <span className={cn(SELO, "text-text-secondary")}>
-            {share.viewerCount}{" "}
-            {share.viewerCount === 1 ? "espectador" : "espectadores"}
-          </span>
-        </Tooltip>
+        <span className={cn(SELO, "text-text-secondary")}>
+          {share.viewerCount}{" "}
+          {share.viewerCount === 1 ? "espectador" : "espectadores"}
+        </span>
 
         {isPresenter && share.sourceLabel !== "" && (
           <span className={cn(SELO, "max-w-full truncate text-text-tertiary")}>
@@ -79,12 +76,10 @@ export function ShareStatusChips({
           defeito na conexão de quem assiste.
         */}
         {isPresenter && aoVivo && share.comAudio && (
-          <Tooltip label="O som da fonte vai junto com a imagem" side="top">
-            <span className={cn(SELO, "inline-flex items-center gap-1.5 text-text-secondary")}>
-              <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
-              Com áudio
-            </span>
-          </Tooltip>
+          <span className={cn(SELO, "inline-flex items-center gap-1.5 text-text-secondary")}>
+            <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
+            Com áudio
+          </span>
         )}
       </div>
 

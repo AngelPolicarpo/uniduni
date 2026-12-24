@@ -35,6 +35,8 @@ export interface AvisoDeContraste {
 
 export interface ColorPickerProps {
   label: string;
+  /** O título logo acima já diz o mesmo: o rótulo fica só para o leitor de tela. */
+  rotuloOculto?: boolean;
   amostras: readonly AmostraDeCor[];
   value: EscolhaDeCor;
   onChange: (escolha: EscolhaDeCor) => void;
@@ -52,6 +54,7 @@ const LADO_DA_AREA = 160;
 
 export function ColorPicker({
   label,
+  rotuloOculto = false,
   amostras,
   value,
   onChange,
@@ -119,7 +122,7 @@ export function ColorPicker({
   return (
     // Bloqueado apaga as cores que não valem, e só elas: o rótulo e a cor em uso continuam legíveis.
     <div className="flex flex-col gap-2">
-      <p id={`${id}-rotulo`} className="text-meta font-semibold text-text-secondary">
+      <p id={`${id}-rotulo`} className={rotuloOculto ? "sr-only" : "text-meta font-semibold text-text-secondary"}>
         {label}
       </p>
 

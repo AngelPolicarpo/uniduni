@@ -14,13 +14,11 @@ import { useSessao } from "../../live/sessao";
  * `insecure-fallback → secure` acontece no boot, sem perguntar).
  */
 export function PortaoDoCofre({
-  acao,
   aceitando,
   onAceitando,
   onVoltar,
   onAceito,
 }: {
-  acao: "criar" | "restaurar";
   /** O aceite está sendo registrado. É da tela, que também tem uma porta de saída para fechar. */
   aceitando: boolean;
   onAceitando: (aceitando: boolean) => void;
@@ -63,21 +61,17 @@ export function PortaoDoCofre({
         Este sistema não tem um cofre de chaves
       </h2>
       <p className="text-meta text-text-secondary">
-        É nele que o Uniduni guarda sua identidade. Sem o cofre, quem tiver acesso aos arquivos deste
-        computador consegue copiá-la e se passar por você.
+        Sem ele, quem tiver acesso aos arquivos deste computador consegue copiar sua identidade e se
+        passar por você.
       </p>
       <p className="text-meta text-text-secondary">
         No Linux, ele costuma ser o GNOME Keyring ou o KWallet. Se você ativar um depois, o Uniduni
-        passa a usá-lo sozinho.
+        passa a usá-lo.
       </p>
       <Checkbox
         checked={aceite}
         onChange={setAceite}
-        label={
-          acao === "restaurar"
-            ? "Entendo os riscos e quero restaurar a identidade assim mesmo."
-            : "Entendo os riscos e quero criar a identidade assim mesmo."
-        }
+        label="Entendo os riscos"
       />
       {erro !== undefined && (
         <p role="alert" className="text-meta text-feedback-danger">
@@ -89,7 +83,7 @@ export function PortaoDoCofre({
           Voltar
         </Button>
         <Button variant="danger" size="sm" disabled={!aceite} loading={aceitando} onClick={() => void aceitar()}>
-          Aceitar e continuar
+          Continuar
         </Button>
       </div>
     </div>

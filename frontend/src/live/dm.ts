@@ -393,7 +393,7 @@ function avisar(erro: unknown, quando: string): void {
       : code !== undefined && MOTIVO_VALE_NA_DIRETA.has(code)
         ? motivoDaRecusa(code)
         : null;
-  useToastStore.getState().showToast(motivo === null ? quando : `${quando}. ${motivo}`, "error");
+  useToastStore.getState().showToast(motivo === null ? `${quando}.` : `${quando}. ${motivo}`, "error");
 }
 
 /**

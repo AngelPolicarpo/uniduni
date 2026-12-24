@@ -54,8 +54,8 @@ export function RelayConsentModal() {
     >
       <div className="flex flex-col gap-4">
         <p className="text-body text-text-secondary">
-          Sua conexão pode retransmitir chamadas de outras pessoas desta
-          comunidade, usando um pouco do seu upload. Isso não afeta as suas.
+          Sua conexão pode retransmitir chamadas de outras pessoas desta comunidade. Isso usa um
+          pouco do seu upload e não afeta as suas chamadas.
         </p>
         {/*
           §17.7 — o motivo vem do host (`relay.consentRequested{reason}`). L-14 exige dizer

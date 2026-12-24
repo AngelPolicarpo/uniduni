@@ -136,7 +136,7 @@ const esc = () =>
 describe("editar canal — salvar faz o que a tela diz", () => {
   it("ligar somente-leitura num canal aberto marca quem modera, e salvar tranca os outros", async () => {
     montar({ kind: "edit-channel", channelId: "geral" });
-    fireEvent.click(screen.getByRole("switch", { name: "Somente-leitura" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Somente leitura" }));
     expect([caixa("Fundadora").checked, caixa("Moderação").checked, caixa(/^Membros/).checked]).toEqual([true, true, false]);
     expect(botao("Salvar alterações").disabled).toBe(false);
     await clicar(botao("Salvar alterações"));
@@ -151,7 +151,7 @@ describe("editar canal — salvar faz o que a tela diz", () => {
     const rolar = vi.fn();
     Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: rolar });
     montar({ kind: "edit-channel", channelId: "geral" });
-    fireEvent.click(screen.getByRole("switch", { name: "Somente-leitura" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Somente leitura" }));
     expect(rolar).toHaveBeenCalledWith({ block: "nearest", behavior });
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     vi.unstubAllGlobals();
@@ -159,7 +159,7 @@ describe("editar canal — salvar faz o que a tela diz", () => {
 
   it("com o cargo de todos marcado, diz que o canal continua aberto", () => {
     montar({ kind: "edit-channel", channelId: "geral" });
-    fireEvent.click(screen.getByRole("switch", { name: "Somente-leitura" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Somente leitura" }));
     fireEvent.click(caixa(/^Membros/));
     expect(screen.getByText("Todo mundo tem o cargo Membros. Com ele marcado, o canal continua aberto.")).toBeTruthy();
   });
@@ -176,18 +176,18 @@ describe("editar canal — salvar faz o que a tela diz", () => {
 
   it("canal de voz não tem somente-leitura", () => {
     montar({ kind: "edit-channel", channelId: "Sala" });
-    expect(screen.queryByRole("switch", { name: "Somente-leitura" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Somente leitura" })).toBeNull();
   });
 });
 
 describe("nada do que foi mexido some calado", () => {
   it("Esc com edição pergunta, e continuar devolve o que estava escrito", async () => {
     montar({ kind: "edit-channel", channelId: "geral" });
-    digitar("Nome do canal", "conversa");
+    digitar("Nome", "conversa");
     esc();
     const pergunta = screen.getByRole("dialog", { name: "Descartar as alterações?" });
     await clicar(within(pergunta).getByRole("button", { name: "Continuar editando" }));
-    expect((screen.getByLabelText("Nome do canal") as HTMLInputElement).value).toBe("conversa");
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("conversa");
     await clicar(botao("Cancelar"));
     await clicar(within(screen.getByRole("dialog", { name: "Descartar as alterações?" })).getByRole("button", { name: "Descartar" }));
     expect(useUiStore.getState().channelDialog).toBeNull();
@@ -196,23 +196,23 @@ describe("nada do que foi mexido some calado", () => {
 
   it("salvar uma aba não fecha por cima do que a outra tem por salvar", async () => {
     montar({ kind: "edit-channel", channelId: "geral" });
-    digitar("Nome do canal", "conversa");
+    digitar("Nome", "conversa");
     fireEvent.click(screen.getByRole("tab", { name: "Permissões" }));
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Enviar mensagens" })).getByRole("radio", { name: "Negar" }));
     await clicar(botao("Salvar permissões"));
     expect(api.overwriteSet).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("tab", { name: "Visão geral" }).getAttribute("aria-selected")).toBe("true");
-    expect((screen.getByLabelText("Nome do canal") as HTMLInputElement).value).toBe("conversa");
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("conversa");
     expect(botao("Salvar alterações").disabled).toBe(false);
   });
 
   it("desistir de excluir volta para o editor, com a edição", async () => {
     montar({ kind: "edit-channel", channelId: "geral" });
-    digitar("Nome do canal", "conversa");
+    digitar("Nome", "conversa");
     await clicar(botao("Excluir canal"));
     await clicar(within(screen.getByRole("dialog", { name: "Excluir #geral?" })).getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("dialog", { name: "Excluir #geral?" })).toBeNull();
-    expect((screen.getByLabelText("Nome do canal") as HTMLInputElement).value).toBe("conversa");
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("conversa");
   });
 
   it("canal recusado depois da categoria nova: tentar de novo não cria outra categoria", async () => {
@@ -220,7 +220,7 @@ describe("nada do que foi mexido some calado", () => {
       throw recusa("E_LIMIT_EXCEEDED");
     });
     montar({ kind: "create-channel" });
-    digitar("Nome do canal", "regras");
+    digitar("Nome", "regras");
     escolher("Categoria", "__new__");
     digitar("Nome da nova categoria", "Eventos");
     await clicar(botao("Criar canal"));
@@ -234,15 +234,15 @@ describe("nada do que foi mexido some calado", () => {
 describe("criar canal", () => {
   it("sair do nome vazio para escolher Voz não acusa erro", () => {
     montar({ kind: "create-channel" });
-    fireEvent.blur(screen.getByLabelText("Nome do canal"));
+    fireEvent.blur(screen.getByLabelText("Nome"));
     fireEvent.click(screen.getByRole("radio", { name: "Voz" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("o somente-leitura ligado antes de virar Voz não vai junto", async () => {
     montar({ kind: "create-channel" });
-    digitar("Nome do canal", "Lobby");
-    fireEvent.click(screen.getByRole("switch", { name: "Somente-leitura" }));
+    digitar("Nome", "Lobby");
+    fireEvent.click(screen.getByRole("switch", { name: "Somente leitura" }));
     fireEvent.click(screen.getByRole("radio", { name: "Voz" }));
     await clicar(botao("Criar canal"));
     expect(api.channelCreate).toHaveBeenCalledTimes(1);
@@ -251,7 +251,7 @@ describe("criar canal", () => {
 
   it("host fora do ar: o motivo está escrito, não só no botão desligado", () => {
     montar({ kind: "create-channel" }, { hostStatus: "offline" });
-    digitar("Nome do canal", "regras");
+    digitar("Nome", "regras");
     expect(botao("Criar canal").disabled).toBe(true);
     expect(screen.getByText("A estrutura de canais só muda com o host conectado.")).toBeTruthy();
   });
@@ -299,7 +299,7 @@ describe("excluir categoria", () => {
     montar({ kind: "delete-category", categoryId: "cat1" });
     await clicar(botao("Excluir categoria"));
     expect(api.categoryDelete).toHaveBeenCalledWith({ communityId: C, categoryId: "cat1", moveChannelsTo: "cat2" });
-    expect(avisos().at(-1)).toBe("A categoria Geral foi excluída. Os canais dela foram para Jogos");
+    expect(avisos().at(-1)).toBe("A categoria Geral foi excluída. Os canais dela foram para Jogos.");
   });
 
   it("vazia sai direto, pela forma que não apaga canal criado no mesmo instante", async () => {
@@ -363,7 +363,7 @@ describe("o que outra pessoa muda com o editor aberto", () => {
   it("aparece nele, não vira alteração minha, e fechar não pergunta nada", () => {
     montar({ kind: "edit-channel", channelId: "geral" });
     mudarCanal("geral", { name: "praça" });
-    expect((screen.getByLabelText("Nome do canal") as HTMLInputElement).value).toBe("praça");
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("praça");
     expect(botao("Salvar alterações").disabled).toBe(true);
     esc();
     expect(screen.queryByRole("dialog", { name: "Descartar as alterações?" })).toBeNull();
@@ -426,7 +426,7 @@ it("mexer em Permissões enquanto a Visão geral salva não se perde: o editor f
   let responder = (_v: unknown) => {};
   api.channelUpdate.mockReturnValueOnce(new Promise((r) => (responder = r)));
   montar({ kind: "edit-channel", channelId: "geral" });
-  digitar("Nome do canal", "conversa");
+  digitar("Nome", "conversa");
   await clicar(botao("Salvar alterações"));
   await clicar(screen.getByRole("tab", { name: "Permissões" }));
   await clicar(within(screen.getByRole("radiogroup", { name: "Enviar mensagens" })).getByRole("radio", { name: "Negar" }));
@@ -438,7 +438,7 @@ it("mexer em Permissões enquanto a Visão geral salva não se perde: o editor f
 describe("um link aberto de fora com algo por salvar", () => {
   it("espera a resposta: continuar fica no editor, descartar fecha e segue o link", async () => {
     montar({ kind: "edit-channel", channelId: "geral" });
-    digitar("Nome do canal", "conversa");
+    digitar("Nome", "conversa");
     const ir = vi.fn();
     const pergunta = () => screen.getByRole("dialog", { name: "Descartar as alterações?" });
 
@@ -446,7 +446,7 @@ describe("um link aberto de fora com algo por salvar", () => {
     expect(pergunta().textContent).toContain("O link que você abriu fecha esta janela.");
     await clicar(within(pergunta()).getByRole("button", { name: "Continuar editando" }));
     expect(ir).not.toHaveBeenCalled();
-    expect((screen.getByLabelText("Nome do canal") as HTMLInputElement).value).toBe("conversa");
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("conversa");
 
     act(() => useUiStore.getState().pedirATela(ir));
     await clicar(within(pergunta()).getByRole("button", { name: "Descartar" }));
@@ -458,7 +458,7 @@ describe("um link aberto de fora com algo por salvar", () => {
     let responder = (_v: unknown) => {};
     api.channelUpdate.mockReturnValueOnce(new Promise((r) => (responder = r)));
     montar({ kind: "edit-channel", channelId: "geral" });
-    digitar("Nome do canal", "conversa");
+    digitar("Nome", "conversa");
     await clicar(botao("Salvar alterações"));
     const ir = vi.fn();
     act(() => useUiStore.getState().pedirATela(ir));

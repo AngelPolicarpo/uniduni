@@ -86,15 +86,15 @@ export function CommunityIdentitySection({
   }
 
   return (
-    <SettingsSection title="Identidade da comunidade">
+    <SettingsSection title="Identidade">
       <TextField
-        label="Nome da comunidade"
+        label="Nome"
         value={draft.name}
         onChange={(name) => mudar({ name })}
         limiteCp={40}
         showCounter
         counterWarningAt={36}
-        error={nomeCurto ? "O nome precisa de pelo menos 2 caracteres" : undefined}
+        error={nomeCurto ? "O nome precisa ter pelo menos 2 caracteres." : undefined}
       />
       <AvatarPicker
         name={draft.name}

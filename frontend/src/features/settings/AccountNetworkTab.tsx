@@ -66,7 +66,7 @@ export function AccountNetworkTab() {
               Configuração de rede não padrão ativa
             </p>
             <p className="mt-1 text-meta text-text-secondary">
-              Estes valores vieram do ambiente ou da linha de comando com que o app foi aberto, e não desta tela:
+              Estes valores vieram do ambiente ou da linha de comando:
             </p>
             <ul className="mt-2 list-disc pl-5 text-meta text-text-secondary">
               {settings.redeForaDoPadrao.map((chave) => (
@@ -74,7 +74,7 @@ export function AccountNetworkTab() {
               ))}
             </ul>
             <p className="mt-2 text-meta text-text-tertiary">
-              Se não foi você quem configurou, alguém com acesso a este computador configurou.
+              Se não foi você, foi alguém com acesso a este computador.
             </p>
           </div>
         </div>
@@ -97,9 +97,9 @@ export function AccountNetworkTab() {
             aria-hidden="true"
           />
           <div className="min-w-0">
-            <p className="text-body-emphasis text-text-primary">Configuração ajustada ao abrir o app</p>
+            <p className="text-body-emphasis text-text-primary">Configuração ajustada ao abrir o Uniduni</p>
             <p className="mt-1 text-meta text-text-secondary">
-              Estes valores estavam fora do que o app aceita, e ele usou outro no lugar:
+              Estes valores não são aceitos, e o Uniduni usou outros no lugar:
             </p>
             <ul className="mt-2 list-disc break-words pl-5 text-meta text-text-secondary">
               {settings.configInvalida.map((i) => (
@@ -107,7 +107,7 @@ export function AccountNetworkTab() {
               ))}
             </ul>
             <p className="mt-2 text-meta text-text-tertiary">
-              A configuração é lida só quando o app abre: corrija ou apague o valor e reabra o app para este aviso sumir.
+              Para este aviso sumir, corrija ou apague o valor e abra o Uniduni de novo.
             </p>
           </div>
         </div>
@@ -147,7 +147,7 @@ export function AccountNetworkTab() {
         </SettingsSection>
       )}
 
-      <SettingsSection title="Diagnóstico" description="Como esta rede afeta suas chamadas agora.">
+      <SettingsSection title="Diagnóstico">
         <SettingsStatus
           icon={
             medindo ? (
@@ -187,7 +187,7 @@ export function AccountNetworkTab() {
         </SettingsStatus>
         {leitura !== null && settings.diagnosticFailed && (
           <p role="alert" className="text-meta text-feedback-danger">
-            Não foi possível medir agora, e este resultado é o anterior. Tente de novo em instantes.
+            Não foi possível medir agora. Este resultado é o anterior.
           </p>
         )}
       </SettingsSection>

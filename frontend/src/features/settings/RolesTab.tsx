@@ -246,7 +246,7 @@ export function RolesTab({ community, rascunhos, setRascunhos, acompanhar }: Rol
           <p className="shrink-0 text-meta text-text-secondary">
             {semHost
               ? `A ordem dos cargos ${dicaSemHost(hostStatus)}.`
-              : "Um cargo só modera e edita os que estão abaixo dele. Arraste para mudar a ordem."}
+              : "Cada cargo só modera e edita os que estão abaixo dele."}
           </p>
         )}
       </div>

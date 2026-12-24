@@ -38,7 +38,7 @@ it("é um grupo de escolha única, com uma opção marcada", () => {
 it("o custo de restringir está na descrição da própria opção", () => {
   render(<DmContactPolicySection />);
   const id = emComum().getAttribute("aria-describedby")!;
-  expect(document.getElementById(id)!.textContent).toContain("Ninguém de fora consegue falar com você pela primeira vez");
+  expect(document.getElementById(id)!.textContent).toContain("Com as outras pessoas, só você pode começar a conversa.");
 });
 
 it("uma parada de Tab, e a seta troca a escolha", async () => {

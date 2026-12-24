@@ -156,7 +156,7 @@ describe("Fechar enquanto o impacto é medido (U-06)", () => {
     expect(main.fechou).toBe(false);
 
     await passar(PRAZO_DA_LEITURA_MS);
-    expect(screen.getByRole("dialog", { name: "Fechar o app agora?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Fechar o Uniduni agora?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fechar mesmo assim" }));
     expect(main.fechou).toBe(true);
   });

@@ -99,7 +99,7 @@ describe("o começo da conversa", () => {
   it("toda carregada: o topo traz a pessoa e diz que ali é o início", () => {
     mostrar([mensagem(1, par, "oi")]);
     const titulo = screen.getByRole("heading", { name: "Bia" });
-    expect(titulo.parentElement?.textContent).toContain("Este é o início da conversa de vocês.");
+    expect(titulo.parentElement?.textContent).toContain("Início da conversa");
   });
 
   it("com página anterior a carregar, não afirma que é o início", () => {

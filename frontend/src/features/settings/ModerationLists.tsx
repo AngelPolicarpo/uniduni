@@ -29,17 +29,16 @@ export function ModerationBans({ community, registros, lido, podeDesfazer }: Lis
   const { emCurso, semHost, desfazer, motivo } = useDesfazer(community, podeDesfazer);
   return (
     <div className="flex flex-col gap-3">
-      {/* Nota de honestidade fixa, nunca escondida num tooltip (§10). */}
-      <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-        Banir impede a entrada com esta identidade específica. Como não há autoridade central, a
-        pessoa pode tecnicamente voltar com uma identidade nova através de outro convite.
-      </p>
+      {/* Nota de honestidade, nunca escondida num tooltip (§10). Sem banidos, ela não fala de ninguém. */}
+      {registros.length > 0 && (
+        <p className="text-meta text-text-secondary">
+          O banimento vale para a identidade: a pessoa ainda pode voltar com outra e um novo convite.
+        </p>
+      )}
       {motivo}
       {registros.length === 0 ? (
         lido ? (
-          <EmptyState icon={ShieldOff} title="Nenhum banimento ativo">
-            {`Quem for banido de ${community.name} aparece aqui.`}
-          </EmptyState>
+          <EmptyState icon={ShieldOff} title="Nenhum banimento ativo" />
         ) : (
           <Esperando />
         )
@@ -81,9 +80,7 @@ export function ModerationTimeouts({ community, registros, lido, podeDesfazer }:
       {motivo}
       {registros.length === 0 ? (
         lido ? (
-          <EmptyState icon={TimerOff} title="Nenhum timeout ativo">
-            {`Quando alguém receber um timeout em ${community.name}, você verá aqui quanto tempo falta para terminar.`}
-          </EmptyState>
+          <EmptyState icon={TimerOff} title="Nenhum timeout ativo" />
         ) : (
           <Esperando />
         )

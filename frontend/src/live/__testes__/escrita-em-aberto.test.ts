@@ -8,7 +8,7 @@
  *
  * - a reação sumia com "Não foi possível reagir", a op era entregue, todo mundo via a reação
  *   menos quem reagiu — e o chip não voltava, porque o aceite chegava para um alvo esquecido;
- * - o envio virava "falhou" e "Tentar novamente", sem `opId`, mandava uma mensagem NOVA: a
+ * - o envio virava "falhou" e "Tentar de novo", sem `opId`, mandava uma mensagem NOVA: a
  *   comunidade recebia duas.
  *
  * O que se afirma: a escrita fica EM ABERTO, com o otimismo de pé e sem aviso, até uma leitura
@@ -19,7 +19,7 @@
  * Verificado por mutação, cada uma derrubando ao menos um caso: tratar `E_CORE_RESTARTED` como
  * recusa (volta o toast falso e o chip some); ignorar `lidaEm` (a leitura velha condena a
  * escrita que entrou); ignorar `canais` (a fila de outra comunidade a condena); não adotar o
- * `opId` (o "Tentar novamente" depois de um descarte volta a mandar mensagem nova); ignorar
+ * `opId` (o "Tentar de novo" depois de um descarte volta a mandar mensagem nova); ignorar
  * `accepted` (a reação aceita vira falha); tirar `undoPorRef` de `temOtimismo` (o apagar
  * descartado fica escondido para sempre); e marcar a leitura DEPOIS da consulta em
  * `sincronizarFila` (a resposta da consulta que já estava a caminho julga a falha).
@@ -148,7 +148,7 @@ describe("B18 — reação em voo quando o núcleo reinicia", () => {
       vivas: new Set(), desfeitas: [], canais: CANAIS, opIds: new Map(), aceitas: [], lidaEm: marcarLeituraDaFila(),
     });
     expect(tela()[0]!.reactions).toEqual([]);
-    expect(avisos()).toEqual(["Não foi possível reagir à mensagem (o Uniduni reiniciou antes de registrar)"]);
+    expect(avisos()).toEqual(["Não foi possível reagir à mensagem: o Uniduni reiniciou antes de registrar."]);
     expect(useMessageStore.getState().emAbertoPorRef[refDe(c.reagir)]).toBeUndefined();
   });
 
@@ -173,7 +173,7 @@ describe("B18 — reação em voo quando o núcleo reinicia", () => {
     useMessageStore.getState().toggleReaction(msg("m1"), "👍", EU);
     await assentar();
     expect(tela()[0]!.reactions).toEqual([]);
-    expect(avisos()).toEqual(["Não foi possível reagir à mensagem (seu cargo não tem permissão para esta ação)"]);
+    expect(avisos()).toEqual(["Não foi possível reagir à mensagem: seu cargo não tem permissão para esta ação."]);
   });
 });
 
@@ -259,7 +259,7 @@ describe("B18 — o prazo estourado e os vizinhos", () => {
       vivas: new Set(), desfeitas: [{ ref, motivo: "descartada (expired)" }], canais: CANAIS,
     });
     expect(tela()[0]!.deleted).not.toBe(true);
-    expect(avisos()).toEqual(["Não foi possível apagar a mensagem (esperou tempo demais para chegar a quem hospeda)"]);
+    expect(avisos()).toEqual(["Não foi possível apagar a mensagem: esperou tempo demais para chegar a quem hospeda."]);
   });
 
   it("as escritas de estrutura não mandam mais tentar de novo às cegas", () => {

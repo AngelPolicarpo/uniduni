@@ -275,7 +275,7 @@ export function SearchFilterBar({
         icon={<User size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
         onClear={() => setFilters((f) => ({ ...f, authorId: undefined }))}
         titulo="Buscar autor"
-        vazio="Ninguém com esse nome."
+        vazio="Ninguém com esse nome"
         escolhida={filters.authorId}
         onEscolher={(authorId) => setFilters((f) => ({ ...f, authorId }))}
         opcoes={() =>
@@ -304,7 +304,7 @@ export function SearchFilterBar({
         icon={<Hash size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
         onClear={() => setFilters((f) => ({ ...f, channelId: undefined }))}
         titulo="Buscar canal"
-        vazio="Nenhum canal com esse nome."
+        vazio="Nenhum canal com esse nome"
         escolhida={filters.channelId}
         onEscolher={(channelId) => setFilters((f) => ({ ...f, channelId }))}
         opcoes={() =>

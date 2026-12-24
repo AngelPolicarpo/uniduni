@@ -500,7 +500,7 @@ Abaixo de 780px, o formulário ocupa uma única coluna de até 470px. A área de
 **Objetivo:** primeiro estado do shell quando `comunidades.length === 0` — orientar a única decisão possível (entrar ou criar).
 A barra lateral mantém conversas e o botão + no topo. No rodapé, só o avatar com o indicador de presença. O avatar abre as configurações da conta. Ao passar o ponteiro ou focar pelo teclado, a dica mostra o nome e “Configurações de conta”. Durante uma chamada, aparecem também os controles de microfone e áudio.
 
-O painel “Sua primeira comunidade” explica a hospedagem local e oferece “Criar uma comunidade” (0.4) e “Entrar com convite” (0.3). Abaixo de 640px, os botões ficam empilhados. O painel desaparece quando a primeira comunidade entra na lista.
+O painel “Sua primeira comunidade” oferece “Criar comunidade” (0.4) e “Entrar com convite” (0.3). Abaixo de 640px, os botões ficam empilhados. O painel desaparece quando a primeira comunidade entra na lista.
 
 ### 0.3 Entrar via convite + preview
 
@@ -1517,7 +1517,7 @@ Padrão geral por trás das variações já listadas em cada tela (§7-10) — m
 
 **Loading:** primeira carga de uma lista usa skeleton no formato do conteúdo real (nunca spinner de tela cheia depois da primeira renderização do shell). Ação pontual (enviar, confirmar, salvar) mostra loading no próprio controle que disparou, nunca um overlay bloqueando a tela inteira.
 
-**Empty:** sempre com ícone/ilustração simples, uma frase explicando o motivo (nunca só "Nada aqui"), e uma ação primária quando existe uma óbvia. O texto sempre nomeia o que está faltando especificamente (canal, resultado de busca, cargo) — nunca um empty state genérico reaproveitado sem adaptar a frase.
+**Empty:** sempre com ícone/ilustração simples, uma frase explicando o motivo (nunca só "Nada aqui"), e uma ação primária quando existe uma óbvia. O texto sempre nomeia o que está faltando especificamente (canal, resultado de busca, cargo) — nunca um empty state genérico reaproveitado sem adaptar a frase. **Emenda de 2026-12-24:** a frase só entra quando diz algo que o título não diz: o motivo, ou o caminho que não está à vista (“Fixe uma mensagem pelo menu dela.”). “Nenhum banimento ativo” se basta. O título continua nomeando o que falta, e a ação primária continua existindo quando é óbvia.
 
 **Error:** erro de validação de formulário é inline, junto ao campo, nunca só um toast genérico. Erro de ação (ex.: falha ao entrar em voz) é banner ou toast com ação de recuperação nomeada ("Tentar novamente"), nunca só "Algo deu errado".
 
@@ -1589,6 +1589,12 @@ Validação inline, em tempo real onde é barato (contadores de caractere) e no 
 - **Painéis deslizantes** (membros/busca/thread/configurações) ocupam sempre o mesmo slot à direita — abrir um fecha o outro que estava aberto ali, nunca empilham.
 - **Um verbo por ato (emenda de 2026-12-22):** *apagar* mensagem · *excluir* canal, categoria, cargo e cópia de comunidade · *remover* foto, anexo, filtro, cargo de um membro, pessoa da chamada e conta deste computador · *revogar* convite e banimento · *encerrar* e *sair* da comunidade. "Deletar" saiu da interface: a mesma mensagem era "Deletar mensagem" no menu e "Mensagem apagada" no lugar dela, e cargo se deletava enquanto canal se excluía.
 - **A tela fala de pessoas e de computadores, não das peças do sistema (emenda de 2026-12-22):** "pessoas conectadas", não peers nem pares; "a cópia deste computador", não réplica nem log; "o Uniduni", não núcleo, shell ou processo; "banimento", não "o ban". "Host" é o estado da conexão, e a pessoa é "quem hospeda". Ficam o que o texto obrigatório dos deltas fixa e os termos que a própria tela explica (relay, thread, timeout, log de auditoria).
+- **Todo texto justifica a presença dele (emenda de 2026-12-24).** A tela fica com o que a pessoa precisa ler e perde o que ela já vê: descrição que repete o título, instrução de controle comum e explicação de como funciona por dentro. Consequência, limite, privacidade, segurança e comportamento que surpreende **continuam escritos**, com todos os fatos dos textos obrigatórios dos deltas. O que some da vista mas nomeia um controle fica no nome acessível.
+  - **Pontuação.** Sem ponto final: título, subtítulo curto, botão, item de menu, rótulo, placeholder, dica curta, status, vazio de uma linha e confirmação curta em toast (“Link copiado”). Com ponto: explicação, descrição de configuração, erro (no campo, na ação e no toast) e todo texto de mais de uma frase. Título que pergunta leva “?”. Travessão não entra em frase de tela.
+  - **Vocabulário.** “De novo”, nunca “novamente” (“Tentar de novo”); “o Uniduni” e “este computador”, nunca “o app”, “o aplicativo” ou “aparelho”; “Somente leitura”, sem hífen; o irreversível se diz “Não pode ser desfeito.”
+  - **Rótulo dentro do contexto.** Num diálogo ou seção que já nomeia o objeto, o campo é “Nome” ou “Tipo”, não “Nome do canal”. O botão que confirma repete o verbo e o objeto: “Criar comunidade”, “Encerrar comunidade”.
+  - **Motivo de recusa em toast** vem depois de dois-pontos, não entre parênteses: “Não foi possível reagir à mensagem: seu cargo não tem permissão para esta ação.”
+  - **Frases citadas antes desta data.** Onde esta spec cita uma redação anterior, valem estas regras e a redação do código; os textos obrigatórios têm a nova em `deltas-ux-v2.md`, na linha de cada um.
 
 ## 16. Responsividade
 

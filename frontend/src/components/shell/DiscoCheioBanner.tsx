@@ -58,8 +58,8 @@ export function DiscoCheioBanner() {
       />
       <p className="min-w-0 flex-1">
         {recuperando
-          ? "Espaço liberado. O Uniduni está reabrindo o armazenamento."
-          : "O disco deste computador está cheio e o Uniduni parou de gravar. Libere espaço: ele volta sozinho."}
+          ? "Espaço liberado. O Uniduni está voltando a gravar."
+          : "O disco está cheio, e o Uniduni parou de gravar. Libere espaço e ele volta sozinho."}
         {aindaCheio && !recuperando && <strong className="font-semibold"> Ainda sem espaço.</strong>}
       </p>
 

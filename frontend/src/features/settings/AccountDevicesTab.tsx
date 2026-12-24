@@ -200,7 +200,7 @@ export function AccountDevicesTab() {
       checked={settings.processamentoVoz}
       onChange={(v) => settings.setProcessamentoVoz(v)}
       label="Reduzir eco e ruído"
-      description="Deixa a conversa mais limpa, mas pode abafar a voz de quem canta com o Modo Música. Nesse caso, desligue."
+      description="Pode abafar a voz de quem canta com o Modo Música."
     />
     <div className="flex flex-col gap-1">
       <Slider
@@ -211,8 +211,7 @@ export function AccountDevicesTab() {
       />
       {/* 100% é o limiar mais baixo (`sincronizacao.ts`); a frase antiga dizia o contrário. */}
       <p className="text-meta text-text-tertiary">
-        Se o anel em volta da sua foto acende com o barulho do ambiente, diminua. Se não acende quando você fala,
-        aumente.
+        Diminua se o anel da sua foto acender com o barulho do ambiente.
       </p>
     </div>
     <Toggle
@@ -245,7 +244,7 @@ export function AccountDevicesTab() {
           </span>
         </div>
         <p role="status" className={teclaEscreve ? "text-meta text-text-secondary" : "sr-only"}>
-          {teclaEscreve ? "Num campo de texto, esta tecla escreve e não abre o microfone. F2 e Ctrl abrem." : ""}
+          {teclaEscreve ? "Num campo de texto, esta tecla escreve em vez de abrir o microfone. F2 e Ctrl abrem sempre." : ""}
         </p>
       </div>
     )}

@@ -177,7 +177,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
   }
 
   function motivoDaLinha(p: Permission): string | null {
-    if (!minhas.has(p)) return canal === null ? "Você não tem esta permissão nesta categoria" : "Você não tem esta permissão neste canal";
+    if (!minhas.has(p)) return "Você não tem esta permissão aqui";
     return null;
   }
 
@@ -186,7 +186,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
       {canal !== null &&
         (sincronizado ? (
           <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            Sincronizado com a categoria {nomeDaCategoria}. Mudar algo aqui faz este canal ter permissões próprias.
+            Sincronizado com {nomeDaCategoria}. Se você mudar algo aqui, o canal passa a ter permissões próprias.
           </p>
         ) : (
           <div className="flex flex-col gap-2 rounded-md border border-border-default bg-surface-sidebar p-3 tablet:flex-row tablet:items-center tablet:justify-between">
@@ -287,8 +287,8 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
             ) : (
               <p className="mb-2 text-meta text-text-secondary">
                 {canal === null
-                  ? "Vale nos canais que seguem esta categoria. Em Herdar, fica o que o cargo já pode na comunidade."
-                  : "Vale só neste canal. Em Herdar, fica o que o cargo já pode na comunidade."}
+                  ? "Vale nos canais que seguem esta categoria. “Herdar” mantém o que o cargo já pode na comunidade."
+                  : "“Herdar” mantém o que o cargo já pode na comunidade."}
               </p>
             )}
             {/* Os ícones das linhas ganham nome aqui, uma vez, em vez de repetido em cada uma. */}
@@ -316,7 +316,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
                   notas={[
                     motivo,
                     baseProibida ? "O cargo base não pode receber esta permissão" : null,
-                    somenteLeitura ? "Somente-leitura também vale aqui" : null,
+                    somenteLeitura ? "O canal também é somente leitura" : null,
                   ]}
                   onChange={(estado) => {
                     setToques((t) => ({ ...t, [selecionado.id]: { ...t[selecionado.id], [p]: estado } }));
@@ -352,7 +352,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
         >
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
-              As permissões próprias de {nomeDoEscopo} são descartadas e o canal passa a seguir as de {nomeDaCategoria}.
+              As permissões próprias do canal serão descartadas.
             </p>
             <AcoesComMotivo recusa={recusa} className="mt-2">
               <Button variant="secondary" onClick={() => setConfirmandoSync(false)} disabled={salvando} autoFocus>

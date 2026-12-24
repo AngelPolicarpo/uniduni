@@ -21,7 +21,7 @@ export function atrasoPorExtenso(ms: number): string {
 export function textoDoRelogioAtrasado(nomeDaComunidade: string, atrasoMs: number): string {
   return (
     `O relógio deste computador está ${atrasoPorExtenso(atrasoMs)} atrás do último registro de ${nomeDaComunidade}. ` +
-    "A comunidade continua aceitando mensagens, carimbadas com o horário do último registro até o relógio alcançá-lo. " +
+    "Até ele alcançar, as mensagens novas saem com o horário desse registro. " +
     "Acerte a data e a hora do sistema."
   );
 }

@@ -23,7 +23,7 @@ export const CAIXA_POR_COMANDO: Readonly<Record<string, CaixaDeConfirmacao>> = {
     // "Conta: <nome> (@handle)", lida do registro pelo main (`detalheDaCaixa`).
     titulo: 'Remover esta conta deste computador?',
     detalhe:
-      'A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não há desfazer.',
+      'A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não pode ser desfeito.',
     botao: 'Remover conta',
     escopo: null,
   },

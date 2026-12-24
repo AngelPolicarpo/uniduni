@@ -297,9 +297,7 @@ export function MembersPanel({ community, onClose, filtroInicial = "" }: Members
           )}
 
           {!carregando && groups.length === 0 && offline.length === 0 && buscando && (
-            <EmptyState icon={UserRoundSearch} title="Nenhum membro encontrado">
-              Tente outra parte do nome, o apelido ou o identificador.
-            </EmptyState>
+            <EmptyState icon={UserRoundSearch} title="Nenhum membro encontrado" />
           )}
 
           {groups.map(({ role, members }) => (

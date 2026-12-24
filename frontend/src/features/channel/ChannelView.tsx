@@ -31,19 +31,19 @@ import type { Channel, Community } from "../../domain/types";
 type MotivoSomenteLeitura = "cargo" | "permissao" | "historico" | "desatualizado" | "bifurcada" | "versao-diferente";
 
 const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
-  cargo: "Só moderadores podem postar aqui",
+  cargo: "Seu cargo não pode postar neste canal",
   // §9 2.1 (emenda de 2026-12-11) — `send_messages` negado no canal ou na categoria.
   permissao: "Você não pode enviar mensagens neste canal",
   // O cabeçalho de U-16/U-17 logo acima diz por quê; aqui basta não prometer o que não há.
   // Antes esta faixa dizia "Só moderadores podem postar aqui" também numa comunidade
   // encerrada ou de que a pessoa foi removida, onde ninguém posta.
   historico: "Não dá mais para escrever nesta comunidade",
-  desatualizado: "Escrever aqui está suspenso até você atualizar o aplicativo",
+  desatualizado: "Atualize o Uniduni para voltar a escrever",
   // §16.3 — o núcleo não sabe qual dos dois lados está atrás; "atualize" seria falso quando
   // é o host.
-  "versao-diferente": "Escrever aqui está suspenso até as versões ficarem iguais",
+  "versao-diferente": "A escrita volta quando as versões ficarem iguais",
   // §18.9 (emenda de 2026-12-02, B70) — a faixa acima diz quem escolhe e como.
-  bifurcada: "Escrever aqui está suspenso até a escolha da cópia que fica",
+  bifurcada: "A escrita volta depois da escolha da cópia que fica",
 };
 
 export interface ChannelViewProps {
@@ -133,9 +133,8 @@ export function ChannelView({
       {/* §7.2 regra 5 (emenda de 2026-11-30, B72) — "seu cliente está desatualizado". */}
       {desatualizado && (
         <StatusBanner tone="degraded">
-          Seu aplicativo está desatualizado para esta comunidade: parte dela foi escrita por
-          uma versão mais nova do Uniduni e não pode ser lida aqui. Atualize para voltar a
-          escrever.
+          Seu Uniduni está desatualizado: parte desta comunidade foi escrita por uma versão mais
+          nova e não pode ser lida aqui.
         </StatusBanner>
       )}
 
@@ -147,8 +146,8 @@ export function ChannelView({
           comunidade aparecia "offline", com o compositor aberto e cada envio descartado. */}
       {versaoDiferente && (
         <StatusBanner tone="degraded">
-          Este aplicativo e o de quem hospeda {community.name} usam versões diferentes do
-          Uniduni. Dá para ler o que já está aqui, mas não escrever, até as duas ficarem iguais.
+          Você e quem hospeda {community.name} usam versões diferentes do Uniduni. Dá para ler o que
+          já está aqui, mas não escrever.
         </StatusBanner>
       )}
 
@@ -161,16 +160,13 @@ export function ChannelView({
 
       {!removida && hostStatus === "offline" && (
         <StatusBanner tone="offline">
-          {community.name} está offline — mostrando histórico salvo neste
-          computador
+          {community.name} está offline. Você vê o histórico salvo neste computador.
           {/* A fila é durável (premissa 5): ao reabrir o app com pendências,
               a contagem é o que confirma que elas não se perderam. */}
           {queuedCount > 0 &&
-            ` · ${queuedCount} ${
-              queuedCount === 1
-                ? "mensagem sua aguardando envio"
-                : "mensagens suas aguardando envio"
-            }`}
+            ` ${queuedCount} ${
+              queuedCount === 1 ? "mensagem sua aguarda envio" : "mensagens suas aguardam envio"
+            }.`}
         </StatusBanner>
       )}
       {/* E o `reconnecting` some junto: quem foi removido não está reconectando com

@@ -187,12 +187,12 @@ describe("a mensagem que ainda não saiu", () => {
     useMessageStore.setState({ errosPorRef: { "bolha-1": "descartada (expired)" } });
     render(linha);
     expect(document.body.textContent).toContain("Não foi possível enviar");
-    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
     expect(screen.getByRole("button", { name: "Descartar" })).toBeTruthy();
     cleanup();
     useMessageStore.setState({ opIdPorRef: { "bolha-1": "op-1" } });
     render(linha);
-    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
   });
 });
 
@@ -200,7 +200,7 @@ describe("§9 2.1 — a lista do canal", () => {
   it("sem página ainda: skeleton, não \"ninguém enviou mensagem\"", () => {
     render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
     expect(screen.getByRole("status", { name: "Carregando mensagens de #geral" })).toBeTruthy();
-    expect(document.body.textContent).not.toContain("Ninguém enviou mensagem");
+    expect(document.body.textContent).not.toContain(`Este é o início de #${canal.name}`);
   });
 
   it("a primeira leitura falhou: diz e oferece de novo", () => {
@@ -214,7 +214,7 @@ describe("§9 2.1 — a lista do canal", () => {
   it("canal lido de verdade vazio continua dizendo que é o início", () => {
     useMessageStore.setState({ remoteMessages: { [canal.id]: [] }, paginaPorCanal: { [canal.id]: { estado: "ok", temMais: false } } });
     render(<MessageList channel={canal} readOnly={false} onReply={() => {}} />);
-    expect(document.body.textContent).toContain("Ninguém enviou mensagem");
+    expect(document.body.textContent).toContain(`Este é o início de #${canal.name}`);
   });
 
   it("com histórico antes: o botão do teclado pede a página anterior", () => {

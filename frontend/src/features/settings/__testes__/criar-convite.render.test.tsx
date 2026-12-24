@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 async function criar() {
-  await clicar(botao("Criar novo convite"));
+  await clicar(botao("Criar convite"));
   fireEvent.change(screen.getByRole("combobox", { name: "Expiração" }), { target: { value: "7" } });
   fireEvent.change(screen.getByRole("combobox", { name: "Limite de usos" }), { target: { value: "10" } });
   await clicar(botao("Criar convite"));
@@ -98,7 +98,7 @@ describe("o convite criado", () => {
   });
 
   it("dois cliques no mesmo quadro criam um convite só", async () => {
-    await clicar(botao("Criar novo convite"));
+    await clicar(botao("Criar convite"));
     await act(async () => {
       fireEvent.click(botao("Criar convite"));
       fireEvent.click(botao("Criar convite"));
@@ -123,7 +123,7 @@ it("\"Convidar pessoas\" abre o formulário por cima das Configurações, e só 
   await clicar(botao("Concluir"));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Convite criado" })).toBeNull());
   // O foco volta para junto da lista, e o convite novo é o primeiro dela.
-  expect(document.activeElement).toBe(botao("Criar novo convite"));
+  expect(document.activeElement).toBe(botao("Criar convite"));
   expect(screen.getAllByText(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/).map((e) => e.textContent)).toEqual([NOVO.code, ANTIGO.code]);
 
   await clicar(screen.getByRole("tab", { name: "Cargos" }));

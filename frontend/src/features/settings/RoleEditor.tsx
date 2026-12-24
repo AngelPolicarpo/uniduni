@@ -122,7 +122,7 @@ export function RoleEditor({
   const grupos = PERMISSION_GROUPS.map((group) => ({
     ...group,
     permissions: group.permissions.filter((permission) =>
-      normalize(`${group.label} ${permission.label} ${O_QUE_PERMITE[permission.id]}`).includes(termo),
+      normalize(`${group.label} ${permission.label} ${O_QUE_PERMITE[permission.id] ?? ""}`).includes(termo),
     ),
   })).filter((group) => group.permissions.length > 0);
 
@@ -219,20 +219,20 @@ export function RoleEditor({
         {bloqueado && (
           <p className="flex items-start gap-2 rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
             <Lock size={16} strokeWidth={2} aria-hidden="true" className="mt-px shrink-0 text-text-tertiary" />
-            {motivoBloqueio}. Você continua vendo o que ele concede.
+            {motivoBloqueio}.
           </p>
         )}
 
         <TextField
           ref={campoDoNome}
-          label="Nome do cargo"
+          label="Nome"
           value={campos.name}
           onChange={(name) => mudar({ name })}
           limiteCp={32}
           showCounter
           autoFocus={novo}
           error={
-            semNome && (!novo || tentouCriar) ? "O cargo precisa de um nome" : undefined
+            semNome && (!novo || tentouCriar) ? "O cargo precisa de um nome." : undefined
           }
           disabled={bloqueado}
         />
@@ -260,7 +260,7 @@ export function RoleEditor({
           aviso={{
             fundo: FUNDO_DO_NOME,
             minimo: CONTRASTE_DO_NOME,
-            texto: "Pouco contraste com o fundo escuro: nas conversas, o nome de quem tem este cargo aparece clareado para continuar legível.",
+            texto: "Pouco contraste com o fundo escuro. Nas conversas, o nome aparece clareado para continuar legível.",
           }}
           disabled={bloqueado}
         />
@@ -268,8 +268,7 @@ export function RoleEditor({
         <Toggle
           checked={campos.mentionable}
           onChange={(mentionable) => mudar({ mentionable })}
-          label="Mencionável"
-          description="Permite mencionar o cargo com @ nas mensagens."
+          label="Permitir mencionar com @"
           disabled={bloqueado}
         />
 
@@ -290,13 +289,13 @@ export function RoleEditor({
           <div className="flex flex-col gap-4 pb-2">
             {selected.isDefault && !bloqueado && (
               <p className="text-meta text-text-secondary">
-                Todo mundo tem este cargo. Por isso, permissão de gestão ou moderação nele fica
-                desligada: ela valeria para a comunidade inteira.
+                Todo mundo tem este cargo, por isso ele não recebe permissões de gestão nem de
+                moderação.
               </p>
             )}
             <FilterField label="Buscar permissão" value={filtro} onChange={setFiltro} />
             {grupos.length === 0 && (
-              <p role="status" className="text-body text-text-secondary">Nenhuma permissão encontrada.</p>
+              <p role="status" className="text-body text-text-secondary">Nenhuma permissão encontrada</p>
             )}
             {grupos.map((group) => (
               <fieldset key={group.id} className="min-w-0">
@@ -308,7 +307,7 @@ export function RoleEditor({
                     return (
                       <Checkbox
                         key={id}
-                        className={cn("rounded-md px-2 py-1.5", !inerte && "hover:bg-surface-elevated")}
+                        className={cn("rounded-md px-2 py-1.5", !inerte && "text-text-primary! hover:bg-surface-elevated")}
                         checked={marcadas.has(id)}
                         onChange={() => togglePermission(id)}
                         label={label}
@@ -413,8 +412,8 @@ export function RoleEditor({
             {membersWithRole.length === 0
               ? "Ninguém tem este cargo."
               : membersWithRole.length === 1
-                ? "1 pessoa perde este cargo e o que ele permite. Ela continua na comunidade."
-                : `${membersWithRole.length} pessoas perdem este cargo e o que ele permite. Elas continuam na comunidade.`}{" "}
+                ? "1 pessoa perde este cargo e o que ele permite."
+                : `${membersWithRole.length} pessoas perdem este cargo e o que ele permite.`}{" "}
             As permissões dele nos canais também são excluídas. Não pode ser desfeito.
           </p>
           <AcoesComMotivo

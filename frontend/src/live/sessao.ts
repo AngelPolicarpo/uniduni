@@ -39,7 +39,7 @@ interface Sessao {
 
   iniciar(): Promise<void>;
   recarregar(origem?: MotivoResync): Promise<void>;
-  /** "Tentar novamente" da tela de falha — o mesmo caminho do resync, a pedido de quem olha. */
+  /** "Tentar de novo" da tela de falha — o mesmo caminho do resync, a pedido de quem olha. */
   reconectar(): Promise<void>;
   criarIdentidade(arg: { displayName: string; avatarColor: number }): Promise<void>;
   aceitarCofreInseguro(): Promise<void>;
@@ -225,7 +225,7 @@ export const useSessao = create<Sessao>((set, get) => ({
   },
 
   /**
-   * "Tentar novamente" da tela de falha. Refaz o aperto de mão quando não há porta — é o
+   * "Tentar de novo" da tela de falha. Refaz o aperto de mão quando não há porta — é o
    * caso do boot que estourou o prazo — e daí em diante é o mesmo `recarregar` do resync.
    */
   async reconectar() {

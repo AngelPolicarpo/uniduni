@@ -53,7 +53,7 @@ export function AvatarPicker({ name, color, onChange, disabled, community, emoji
       )}
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex items-center justify-between">
-          <span className="text-body-emphasis">{community ? "Ícone da comunidade" : "Seu avatar"}</span>
+          <span className="text-body-emphasis">{community ? "Ícone" : "Avatar"}</span>
           <button
             type="button"
             aria-label="Gerar outra cor"
@@ -108,7 +108,6 @@ export function AvatarPicker({ name, color, onChange, disabled, community, emoji
             )}
           </>
         )}
-        {!community && <p className="mt-2.5 text-meta text-text-tertiary">Foto e outras cores ficam em Minha conta.</p>}
       </div>
     </fieldset>
   );

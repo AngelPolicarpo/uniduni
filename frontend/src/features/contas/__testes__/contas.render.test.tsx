@@ -12,7 +12,7 @@
  * conectada passa pelo modal" reprova; com `VoltarParaOutraConta` sem a condição
  * `aberta.resumo !== null`, "numa conta com identidade não há porta de volta" reprova.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../../testes/dialogoJsdom";
@@ -41,7 +41,7 @@ import { IpcCommandError } from "../../../ipc/frames";
 import { useSessao } from "../../../live/sessao";
 import { OnboardingScreen } from "../../onboarding/OnboardingScreen";
 import { VoltarParaOutraConta } from "../VoltarParaOutraConta";
-import { TEXTO_MESMO_ENDERECO, TEXTO_UMA_CONTA_ABERTA, useContasDoComputador } from "../contasDoComputador";
+import { TEXTO_MESMO_ENDERECO, TEXTO_CONTAS_FECHADAS, useContasDoComputador } from "../contasDoComputador";
 import { AccountIdentityTab } from "../../settings/AccountIdentityTab";
 
 const ANA: ContaNoComputador = {
@@ -130,7 +130,7 @@ describe("Contas neste computador", () => {
     expect(screen.getByText("Aberta")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Trocar para Bia" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Trocar para Ana" })).toBeNull();
-    expect(screen.getByText(TEXTO_UMA_CONTA_ABERTA)).toBeTruthy();
+    expect(screen.getByText(TEXTO_CONTAS_FECHADAS)).toBeTruthy();
     expect(screen.getByText(TEXTO_MESMO_ENDERECO)).toBeTruthy();
   });
 
@@ -155,7 +155,7 @@ describe("Contas neste computador", () => {
     useVoiceStore.setState({ channelId: "v1", communityId: "c1" });
     render(<ContasNesteComputador />);
     fireEvent.click(await screen.findByRole("button", { name: "Trocar para Bia" }));
-    const modal = await screen.findByRole("dialog", { name: "Trocar de conta sai da chamada" });
+    const modal = await screen.findByRole("dialog", { name: "Sair da chamada para trocar de conta?" });
     expect(modal.textContent).toContain("na chamada de sala");
     expect(p.trocar).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Sair e trocar" }));
@@ -225,7 +225,7 @@ describe("Voltar para <conta> na 0.1", () => {
     fireEvent.click(screen.getByRole("button", { name: "Criar identidade" }));
     fireEvent.click(await screen.findByRole("checkbox"));
     expect(voltar().disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
     expect(voltar().disabled).toBe(true);
     await act(async () => aceitar());
     expect(criarIdentidade).toHaveBeenCalledTimes(2);
@@ -241,7 +241,7 @@ describe("Voltar para <conta> na 0.1", () => {
   });
 });
 
-describe("Remover esta conta deste computador", () => {
+describe("Remover conta", () => {
   const identidade = {
     id: "eu",
     publicKey: "a".repeat(64),
@@ -253,11 +253,11 @@ describe("Remover esta conta deste computador", () => {
   it("nomeia o que deixa de existir para todos e oferece o backup antes", async () => {
     ponte([ANA, BIA]);
     render(<AccountIdentityTab identity={identidade} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remover esta conta deste computador" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remover conta" }));
     expect(screen.getByText("Remover esta conta deste computador?")).toBeTruthy();
     expect(
       screen.getByText(
-        "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que alguém assuma por sucessão ou que você restaure um backup.",
+        "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que alguém assuma a hospedagem ou que você restaure um backup.",
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fazer backup antes" }));
@@ -270,8 +270,8 @@ describe("Remover esta conta deste computador", () => {
     localStorage.setItem("comunidade-p2p:settings@padrao", "{}");
     localStorage.setItem("comunidade-p2p:settings@0123456789abcdef", "{}");
     render(<AccountIdentityTab identity={identidade} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remover esta conta deste computador" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remover conta" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remover conta" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remover conta" }));
     await waitFor(() => expect(api.identityWipe).toHaveBeenCalled());
     await waitFor(() => expect(localStorage.getItem("comunidade-p2p:settings@padrao")).toBeNull());
     expect(localStorage.getItem("comunidade-p2p:settings@0123456789abcdef")).toBe("{}");

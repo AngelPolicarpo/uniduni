@@ -82,7 +82,7 @@ function BotaoDeReconectar() {
         void reconectarSincronizacao().finally(() => setTentando(false));
       }}
     >
-      Tentar novamente
+      Tentar de novo
     </Button>
   );
 }
@@ -130,7 +130,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
     return (
       <Aviso
         titulo="Abra o Uniduni no computador"
-        texto={motivo ?? "Esta janela não está rodando dentro do aplicativo."}
+        texto={motivo ?? "Esta janela não está rodando dentro do Uniduni."}
       />
     );
   }
@@ -138,7 +138,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
     return (
       <Aviso
         titulo="O Uniduni não respondeu"
-        texto="Suas conversas estão guardadas neste computador, mas não foi possível abri-las agora. Tente de novo. Se não adiantar, feche e abra o aplicativo."
+        texto="Suas conversas estão guardadas neste computador. Tente de novo. Se não adiantar, feche e abra o Uniduni."
         detalhe={motivo}
         acao={<BotaoDeReconectar />}
       />

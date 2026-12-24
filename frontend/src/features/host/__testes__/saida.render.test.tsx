@@ -125,7 +125,7 @@ describe("ouvinte da saída do host (§132.5, §18.7)", () => {
     nucleoResponde([{ communityId: "c1", onlineCount: 2, inCallCount: 0, pendingReplication: 0 }]);
     render(<HostExitListener />);
     await pedirSaida();
-    expect(screen.getByText("Fechar o app desconecta 2 pessoas")).toBeTruthy();
+    expect(screen.getByText("Fechar o Uniduni desconecta 2 pessoas")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fechar mesmo assim" }));
     expect(confirmarSaida).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +148,7 @@ describe("ouvinte da saída do host (§132.5, §18.7)", () => {
       nucleoResponde([{ communityId: "c1", onlineCount: 5, inCallCount: 0, pendingReplication: 0 }]);
     });
     await pedirSaida();
-    expect(screen.getByText("Fechar o app desconecta 5 pessoas")).toBeTruthy();
+    expect(screen.getByText("Fechar o Uniduni desconecta 5 pessoas")).toBeTruthy();
     expect(cancelarSaida).toHaveBeenCalledTimes(2);
     expect(confirmarSaida).not.toHaveBeenCalled();
   });
@@ -159,11 +159,11 @@ describe("montagem na raiz, fora do guarda de conexão (§132.6)", () => {
     nucleoResponde([{ communityId: "c1", onlineCount: 1, inCallCount: 0, pendingReplication: 0 }]);
     render(<App />);
     await pedirSaida();
-    expect(screen.getByText("Fechar o app desconecta 1 pessoa")).toBeTruthy();
+    expect(screen.getByText("Fechar o Uniduni desconecta 1 pessoa")).toBeTruthy();
 
     act(() => {
       useDeeplinks.setState({ mensagem: { ref: "r".repeat(86), resultado: null } });
     });
-    expect(screen.getByText("Abrindo o link")).toBeTruthy();
+    expect(screen.getByText("Abrindo o link…")).toBeTruthy();
   });
 });

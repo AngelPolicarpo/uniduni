@@ -32,12 +32,11 @@ export function CartaoDeConvite({ codigo }: { codigo: string }) {
         aria-hidden="true"
         className="size-9 shrink-0 rounded-md bg-accent-muted-bg p-2 text-accent-readable"
       />
-      <div className="min-w-0 flex-1 basis-24">
-        <p className="text-body-emphasis text-text-primary">Convite para uma comunidade</p>
-        <p className="text-meta text-text-tertiary">Você vê qual é antes de entrar.</p>
-      </div>
+      <p className="min-w-0 flex-1 basis-24 text-body-emphasis text-text-primary">
+        Convite para uma comunidade
+      </p>
       <Button size="sm" className="px-3" onClick={() => abrirConvite(codigo)}>
-        Entrar
+        Ver convite
       </Button>
     </div>
   );

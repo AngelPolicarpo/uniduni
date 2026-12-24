@@ -23,5 +23,5 @@ it("fixar mensagem de um canal que acabou de sumir diz que o canal não existe m
   await vi.waitFor(() => expect(useMessageStore.getState().escrita).not.toBeNull());
   useMessageStore.getState().setPinned({ id: "m1", channelId: "sumiu", pinned: false, content: "" } as never, true);
   await vi.waitFor(() => expect(showToast).toHaveBeenCalled());
-  expect(showToast.mock.calls[0]![0]).toMatch(/\(esse canal não existe mais\)$/);
+  expect(showToast.mock.calls[0]![0]).toMatch(/: esse canal não existe mais\.$/);
 });

@@ -70,11 +70,11 @@ export function useTesteDeDispositivo(tipo: Tipo, recarregar: () => Promise<void
         const motivo = tipo === "camera" ? motivoDoErroDeCamera(e) : motivoDoErroDeMicrofone(e);
         const nome = (e as { name?: string } | null)?.name;
         if (nome === "NotAllowedError" || nome === "SecurityError") {
-          falhar(motivo + " Libere o acesso nas configurações de privacidade e tente novamente.");
+          falhar(motivo + " Libere o acesso nas configurações de privacidade e tente de novo.");
         } else if (nome === "NotReadableError" || nome === "AbortError") {
           falhar(motivo + " Feche o outro aplicativo ou escolha outro dispositivo.");
         } else {
-          falhar(motivo + " Confira a conexão e tente novamente.");
+          falhar(motivo + " Confira a conexão e tente de novo.");
         }
       }
     }

@@ -1,24 +1,24 @@
 import type { Permission } from "../../domain/types";
 
-/** O efeito de cada permissão (§9.1 de `backend-v2.md`), para quem vai marcá-la num cargo. */
-export const O_QUE_PERMITE: Record<Permission, string> = {
-  manage_community: "Mudar o nome, o ícone e a descrição, e revogar qualquer convite.",
-  manage_channels: "Criar, editar, mover e excluir canais e categorias.",
+/**
+ * O que o nome da permissão não diz (§9.1 de `backend-v2.md`): o que mais vem junto, até onde
+ * vai, o que não impede. A que se explica pelo nome fica sem descrição.
+ */
+export const O_QUE_PERMITE: Partial<Record<Permission, string>> = {
+  manage_community: "Mudar nome, ícone e descrição, e revogar qualquer convite.",
+  manage_channels: "Inclui as categorias.",
   // U-07 — texto obrigatório.
   view_audit_log:
-    "Esta permissão controla quem vê o log nesta interface. Como cada membro guarda uma cópia da comunidade, ela não é um segredo técnico.",
-  send_messages: "Escrever nos canais de texto e abrir threads.",
-  attach_files: "Enviar imagens e outros arquivos nas mensagens.",
-  add_reactions: "Reagir às mensagens com emoji.",
-  mention_everyone: "Avisar todo mundo de uma vez.",
-  pin_messages: "Fixar e desafixar mensagens nos canais.",
+    "Controla quem vê o log nesta interface. Não é um segredo técnico: cada membro guarda uma cópia da comunidade.",
+  send_messages: "Inclui abrir threads.",
+  mention_everyone: "Notifica todos os membros do canal.",
   manage_messages: "Apagar mensagens de outras pessoas.",
-  voice_speak: "Entrar nos canais de voz e falar neles.",
-  voice_mute_others: "Silenciar outras pessoas e cuidar da fila de fala nas chamadas.",
-  voice_share_screen: "Mostrar a tela e tocar o som do computador (Modo Música) nas chamadas.",
+  voice_speak: "Inclui entrar nos canais de voz.",
+  voice_mute_others: "Inclui comandar a fila de fala.",
+  voice_share_screen: "Inclui o Modo Música.",
   create_invite: "Criar convites e revogar os próprios.",
-  kick_members: "Tirar alguém da comunidade. A pessoa pode voltar com outro convite.",
-  ban_members: "Tirar alguém e impedir que volte com a mesma identidade. Também revoga banimentos.",
-  timeout_members: "Impedir alguém de escrever e de falar por um tempo.",
-  manage_roles: "Criar, editar e excluir cargos abaixo do seu, e dar ou tirar esses cargos das pessoas.",
+  kick_members: "A pessoa pode voltar com outro convite.",
+  ban_members: "Impede que a pessoa volte com a mesma identidade. Inclui revogar banimentos.",
+  timeout_members: "Impede a pessoa de escrever e de falar por um tempo.",
+  manage_roles: "Só os cargos abaixo do seu. Inclui dar e tirar esses cargos das pessoas.",
 };

@@ -115,7 +115,7 @@ export function DmMessageRow({
       icon: <Copy size={ICONE} strokeWidth={2} />,
       onSelect: () =>
         void copiarTexto(texto).then((ok) =>
-          showToast(ok ? "Texto copiado" : "Não foi possível copiar o texto", ok ? "success" : "error"),
+          showToast(ok ? "Texto copiado" : "Não foi possível copiar o texto.", ok ? "success" : "error"),
         ),
     });
   if (propria && !somenteLeitura) {
@@ -262,8 +262,8 @@ export function DmMessageRow({
           aoConfirmar={() => void apagarMensagem(mensagem.conversationId, mensagem.id)}
           aoFechar={() => setConfirmandoApagar(false)}
         >
-          A mensagem some da conversa dos dois ao sincronizar. No lugar dela fica “{TEXTO_MENSAGEM_APAGADA}”.
-          Não pode ser desfeito.
+          A mensagem some para vocês dois e dá lugar a “{TEXTO_MENSAGEM_APAGADA}”. Não pode ser
+          desfeito.
         </ApagarMensagem>
       )}
     </LinhaDaMensagem>

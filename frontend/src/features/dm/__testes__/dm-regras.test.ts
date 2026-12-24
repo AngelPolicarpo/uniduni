@@ -131,7 +131,7 @@ describe("§31.13 — os sete estados, e a igualdade que L-28 exige", () => {
     ];
     const bloqueiam = todos.filter((s) => faixaDeSincronizacao(s)?.podeEscrever === false);
     expect(bloqueiam.sort()).toEqual(["desynced", "forked"]);
-    expect(faixaDeSincronizacao("desynced")?.texto).toContain("suspenso");
+    expect(faixaDeSincronizacao("desynced")?.texto).toContain("A escrita volta");
     // §31.13 (B57, §103.1) — o append interrompido não perdeu nada; antes do contato não se
     // sabe, e a faixa não afirma a perda. A saída é o contato, sem ação da pessoa.
     expect(faixaDeSincronizacao("desynced")?.texto).toContain("pode ter perdido");
@@ -181,7 +181,7 @@ describe("U-33 — o composer, e a única exceção à regra de §15", () => {
   it("com o meu lado inválido (§31.7.4), nenhum outro motivo promete que a escrita volta", () => {
     for (const sync of ["synced", "desynced", "forked"] as const) {
       const c = composerDaConversa("accepted", sync, { partialInterpretation: true, selfInvalid: true });
-      expect(c).toEqual({ visivel: true, habilitado: false, motivo: "Não dá mais para escrever nesta conversa." });
+      expect(c).toEqual({ visivel: true, habilitado: false, motivo: "Não dá mais para escrever nesta conversa" });
     }
   });
 });
@@ -254,7 +254,7 @@ describe("§31.24 — os textos obrigatórios", () => {
     // Prometer "apaga tudo" seria mentira verificável: a linha de `dm_conversations`
     // sobrevive para sempre (§31.19 r. 2), senão escrever de novo produziria fork.
     expect(TEXTO_ESQUECER_CONVERSA).toContain("permanece no disco");
-    expect(TEXTO_ESQUECER_CONVERSA).toContain("não pode ser desfeito");
+    expect(TEXTO_ESQUECER_CONVERSA).toContain("Não pode ser desfeito.");
     // §31.9 regra 9 (B78) — esquecer não bloqueia, e quem esquece precisa saber disso.
     expect(TEXTO_ESQUECER_CONVERSA).toContain("volta como pedido");
   });
@@ -471,11 +471,11 @@ describe("§31.9 regra 5 — o custo da política de contato aparece na UI", () 
     for (const proibido of ["ele ", "ela ", "a outra pessoa não", "bloqueou"]) {
       expect(TEXTO_POLITICA_RESTRITA.toLowerCase()).not.toContain(proibido);
     }
-    expect(TEXTO_POLITICA_RESTRITA).toContain("impede que pessoas de fora abram uma com você");
+    expect(TEXTO_POLITICA_RESTRITA).toContain("pessoas de fora não podem abrir uma com você");
   });
 
   it("L-24 — o texto de abrir conversa diz que não há busca, porque não pode haver", () => {
-    expect(TEXTO_NOVA_CONVERSA).toContain("não há busca nem diretório");
+    expect(TEXTO_NOVA_CONVERSA).toContain("Não há busca de pessoas");
   });
 });
 
@@ -703,7 +703,6 @@ describe("U-33 (emenda de 2026-09-13) — o nome do contato, deste aparelho", ()
 
   it("o menu da conversa é o mesmo no cabeçalho e na lista, e segue o estado (§15)", () => {
     const ctx = {
-      temNomeLocal: false,
       muda: false,
       alternarMudo: () => {},
       desbloquear: () => {},
@@ -725,10 +724,10 @@ describe("U-33 (emenda de 2026-09-13) — o nome do contato, deste aparelho", ()
       "desbloquear",
       "esquecer",
     ]);
-    const renomear = itensDoMenuDaConversa({ ...ctx, state: "accepted", temNomeLocal: true }).find(
+    const renomear = itensDoMenuDaConversa({ ...ctx, state: "accepted" }).find(
       (i) => i.id === "renomear-contato",
     );
-    expect(renomear?.label).toBe("Mudar o nome do contato");
+    expect(renomear?.label).toBe("Renomear contato");
   });
 
   it("§13 — vazio ou só espaços remove o nome, não é erro", () => {
@@ -757,9 +756,9 @@ describe("§31.18 `P2P_DM_STORAGE_WARN_BYTES` — o aviso de armazenamento", () 
   it("diz quanto ocupa, que nada é apagado sozinho e o que cada saída faz", () => {
     const t = textoDoArmazenamentoDaConversa("Bia", "1.2 GB");
     expect(t).toContain("Esta conversa com Bia já ocupa 1.2 GB neste computador");
-    expect(t).toContain("o app não apaga nada sozinho");
-    expect(t).toContain("Esquecer a conversa libera esse espaço");
-    expect(t).toContain("bloquear faz parar de receber");
+    expect(t).toContain("o Uniduni não apaga nada sozinho");
+    expect(t).toContain("Esquecer a conversa libera o espaço");
+    expect(t).toContain("bloquear impede que mais mensagens cheguem");
   });
 });
 
@@ -818,7 +817,7 @@ describe("U-33 (emenda de 2026-12-10) — a conversa a partir da comunidade", ()
       }),
     ];
     for (const t of textos) expect(t.toLowerCase()).not.toContain("recus");
-    expect(textoDoPedidoDeConversa("Bia")).toContain("Bia vai receber um pedido e decide se aceita");
+    expect(textoDoPedidoDeConversa("Bia")).toContain("Bia decide se aceita");
     expect(textoDeRetomarConversa("Bia")).toContain("aceita");
     expect(textoDeRetomarConversa("Bia")).toContain("como um pedido seu");
   });

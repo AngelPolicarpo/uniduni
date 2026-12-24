@@ -36,13 +36,13 @@ it("com a grade recolhida, a vez avisa que o microfone abriu, uma vez só", () =
   expect(avisos()).toEqual([]);
   vezDe(EU);
   vezDe(EU, [BIA]);
-  expect(avisos()).toEqual(["É a sua vez no karaokê. Seu microfone está aberto"]);
+  expect(avisos()).toEqual(["É a sua vez no karaokê. Seu microfone está aberto."]);
 });
 
 it("quem estava com o microfone fechado é chamado a abrir", () => {
   useVoiceStore.setState({ selfMuted: true });
   vezDe(EU);
-  expect(avisos()).toEqual(["É a sua vez no karaokê. Ative o microfone para cantar"]);
+  expect(avisos()).toEqual(["É a sua vez no karaokê. Ative o microfone para cantar."]);
 });
 
 it("com a grade à vista, quem diz é o painel da fila", () => {

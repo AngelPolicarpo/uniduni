@@ -409,7 +409,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     const menu = screen.getByRole("menu", { name: "Ações da conversa com Bia" });
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Renomear contato" }));
     expect(screen.getByRole("dialog", { name: /nome/i })).toBeTruthy();
-    expect(screen.getByLabelText("Nome do contato")).toBeTruthy();
+    expect(screen.getByLabelText("Nome")).toBeTruthy();
   });
 
   it("o cabeçalho diz onde vocês se cruzam, e o nome abre o cartão com as comunidades e a chave", () => {
@@ -424,9 +424,9 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     expect(cartao.textContent).toContain(PAR);
     expect(cartao.textContent).toContain("@bia");
 
-    fireEvent.click(within(cartao).getByRole("button", { name: "Dar um nome a este contato" }));
+    fireEvent.click(within(cartao).getByRole("button", { name: "Renomear contato" }));
     expect(screen.queryByRole("dialog", { name: "Sobre Bia" })).toBeNull();
-    expect(screen.getByLabelText("Nome do contato")).toBeTruthy();
+    expect(screen.getByLabelText("Nome")).toBeTruthy();
   });
 
   it("o nome abre e fecha o cartão quantas vezes for, sem ler o evento depois que ele acabou", () => {
@@ -459,8 +459,8 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     const cartao = screen.getByRole("dialog", { name: "Sobre Prima" });
     expect(cartao.textContent).toContain("Nome do contato · só você vê");
     expect(cartao.textContent).toContain("Nome que a pessoa usa: Bia");
-    expect(cartao.textContent).toContain("Nenhuma. Vocês só se conhecem por esta conversa.");
-    expect(within(cartao).getByRole("button", { name: "Mudar o nome do contato" })).toBeTruthy();
+    expect(cartao.textContent).toContain("Comunidades em comumNenhuma");
+    expect(within(cartao).getByRole("button", { name: "Renomear contato" })).toBeTruthy();
   });
 });
 
@@ -475,12 +475,12 @@ describe("a mensagem da conversa direta tem a anatomia do canal (emenda de 2026-
     };
     pedir();
     expect(apagarMensagem).not.toHaveBeenCalled();
-    const modal = screen.getByRole("dialog", { name: "Apagar mensagem" });
+    const modal = screen.getByRole("dialog", { name: "Apagar mensagem?" });
     fireEvent.click(within(modal).getByRole("button", { name: "Cancelar" }));
     expect(apagarMensagem).not.toHaveBeenCalled();
 
     pedir();
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Apagar mensagem" })).getByRole("button", { name: "Apagar mensagem" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Apagar mensagem?" })).getByRole("button", { name: "Apagar mensagem" }));
     expect(apagarMensagem).toHaveBeenCalledWith(CONVERSA, "m1");
   });
 

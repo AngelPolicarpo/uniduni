@@ -157,7 +157,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
 
         {/*
           Emenda de 2026-12-10 — quem é a pessoa: o nome abre o cartão (as comunidades em
-          comum, a chave, "Dar um nome a este contato"), e a linha de baixo já diz onde vocês
+          comum, a chave, "Renomear contato"), e a linha de baixo já diz onde vocês
           se cruzam. O `handle` continua ao lado do nome (L-5).
         */}
         <DicaDoNome
@@ -230,7 +230,6 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
               label="Ações da conversa"
               items={itensDoMenuDaConversa({
                 state: conversa.state,
-                temNomeLocal: nomeLocal !== undefined,
                 muda: conversaMuda,
                 alternarMudo: (muda) => alternarMudoConversa(conversa.conversationId, muda),
                 desbloquear: () => void desbloquearConversa(conversa.conversationId),
@@ -354,7 +353,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
             <>
               <Ban size={16} strokeWidth={2} aria-hidden="true" className="shrink-0 text-text-tertiary" />
               <p className="min-w-0 flex-1 basis-60 text-body text-text-secondary">
-                Você bloqueou esta pessoa. A conversa continua aqui para ler.
+                Você bloqueou esta pessoa.
               </p>
               <Button
                 variant="secondary"
@@ -456,7 +455,7 @@ function SemMensagens({
           </p>
           {podeEscrever && conversa.state === "pending-out" && (
             <p className="max-w-sm text-body text-pretty text-text-secondary">
-              O que você escrever vai junto com o pedido e ajuda {nome} a decidir.
+              O que você escrever vai junto com o pedido.
             </p>
           )}
         </>

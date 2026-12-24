@@ -107,14 +107,14 @@ export interface HostExitDialogProps {
  * empacotada (premissa 1), que consegue cumpri-la de verdade.
  */
 export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm, acao = "fechar" }: HostExitDialogProps) {
-  const sujeito = acao === "trocar" ? "Trocar de conta" : "Fechar o app";
+  const sujeito = acao === "trocar" ? "Trocar de conta" : "Fechar o Uniduni";
   const totalOnline = impact.reduce((sum, item) => sum + item.online, 0);
   const totalEmChamada = impact.reduce((sum, item) => sum + item.inCall, 0);
   const totalPendente = impact.reduce((sum, item) => sum + (item.pendingReplication ?? 0), 0);
   const algoNaoMedido = impact.some((item) => item.pendingReplication === null);
 
   /*
-    O título conta gente, e só conta o que existe. "Fechar o app desconecta 0
+    O título conta gente, e só conta o que existe. "Fechar o Uniduni desconecta 0
     pessoas" era o que saía quando o único impacto era uma chamada — um número
     zero usado como argumento para não fechar o app.
 
@@ -134,7 +134,7 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
           // título passa a ser a pergunta que de fato está sendo feita.
           : acao === "trocar"
             ? "Trocar de conta agora?"
-            : "Fechar o app agora?";
+            : "Fechar o Uniduni agora?";
 
   return (
     <Modal open onClose={onClose} title={titulo} size="lg">

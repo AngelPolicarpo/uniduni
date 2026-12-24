@@ -100,7 +100,7 @@ describe("rail", () => {
     montar();
     await user.tab();
     await user.keyboard("{End}{Enter}");
-    await waitFor(() => expect(foco()).toContain("Criar uma comunidade"));
+    await waitFor(() => expect(foco()).toContain("Criar comunidade"));
     await user.keyboard("{ArrowDown}");
     expect(foco()).toContain("Entrar com convite");
     await user.keyboard("{Escape}");

@@ -36,8 +36,8 @@ export function CommunityDangerZone({
         {community.isHostedByMe ? (
           <>
             <p className="text-body text-text-secondary">
-              Você hospeda {community.name} neste computador. Quem hospeda não
-              sai da própria comunidade: para deixá-la, precisa encerrá-la.
+              Quem hospeda não pode sair da comunidade, só encerrá-la. Encerrar é permanente e
+              vale para todos os membros.
             </p>
             <Button
               variant="danger"
@@ -51,8 +51,7 @@ export function CommunityDangerZone({
         ) : (
           <>
             <p className="text-body text-text-secondary">
-              Sair tira {community.name} da sua lista de comunidades. Para
-              voltar, você precisa de um convite novo.
+              Para voltar, você vai precisar de um convite novo.
             </p>
             <Button
               variant="danger"
@@ -140,11 +139,8 @@ function EncerrarComunidadeModal({
     >
       <form className="flex flex-col gap-4" onSubmit={(event) => void encerrar(event)}>
         <p className="text-body text-text-secondary">
-          Isso desconecta todos os membros permanentemente. Não pode ser desfeito.
-        </p>
-        <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-          Ninguém mais escreve nem entra. O que cada pessoa já recebeu continua legível no
-          computador dela.
+          Ninguém mais entra nem escreve. O que cada pessoa já recebeu continua legível no computador
+          dela. Não pode ser desfeito.
         </p>
         <TextField
           label={`Digite “${palavra}” para confirmar`}

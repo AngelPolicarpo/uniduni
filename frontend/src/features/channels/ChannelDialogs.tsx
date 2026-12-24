@@ -160,12 +160,12 @@ function useExistingNames(communityId: string, exceptId?: string): string[] {
 }
 
 /** Zona de perigo dos dois editores, com a mesma forma da de 3.1b. */
-function ZonaDePerigo({ texto, children }: { texto: string; children?: ReactNode }) {
+function ZonaDePerigo({ texto, children }: { texto?: string; children?: ReactNode }) {
   return (
     <section className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-md border border-feedback-danger/40 bg-feedback-danger/5 p-4">
       <div className="min-w-0 flex-1">
         <h3 className="text-body-emphasis text-feedback-danger">Zona de perigo</h3>
-        <p className="mt-1 text-meta text-text-secondary">{texto}</p>
+        {texto !== undefined && <p className="mt-1 text-meta text-text-secondary">{texto}</p>}
       </div>
       {children}
     </section>
@@ -217,7 +217,7 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
     ocupado: creating,
     fechar: close,
     titulo: "Descartar este canal?",
-    texto: "O canal ainda não foi criado. Fechar agora descarta o que você preencheu.",
+    texto: "O que você preencheu será perdido.",
   });
 
   function patch(next: Partial<ChannelFormValue>) {
@@ -585,8 +585,8 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
                   ultimoDeTexto
                     ? "Toda comunidade precisa de pelo menos um canal de texto, e este é o único."
                     : channel.type === "text"
-                      ? "Excluir leva junto as mensagens do canal, para todo mundo."
-                      : "Excluir tira o canal da lista de todo mundo."
+                      ? "As mensagens do canal somem para todo mundo."
+                      : undefined
                 }
               >
                 {!ultimoDeTexto && (
@@ -705,15 +705,14 @@ function DeleteChannelDialog({
             : emChamada === 1
               ? `${euEstouNele ? "Você está" : "1 pessoa está"} em ${label} agora. Excluir encerra a chamada. Não pode ser desfeito.`
               : channel.type === "voice"
-                ? "O canal some da lista para todo mundo. Não pode ser desfeito."
+                ? "O canal some para todo mundo. Não pode ser desfeito."
                 : "As mensagens deste canal somem para todo mundo. Não pode ser desfeito."}
         </p>
 
         {/* Nota de honestidade P2P, no mesmo espírito da nota de banimento. */}
         {channel.type === "text" && (
           <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            Quem está offline só vê o canal sumir quando voltar. Até lá, a cópia no
-            computador dessa pessoa ainda tem as mensagens.
+            Quem está offline continua com a própria cópia das mensagens até voltar.
           </p>
         )}
 
@@ -795,7 +794,7 @@ function CategoryNameForm({
   return (
     <form className="flex flex-1 flex-col gap-6" onSubmit={(event) => void handleSubmit(event)}>
       <TextField
-        label="Nome da categoria"
+        label="Nome"
         value={name}
         onChange={(value) => {
           setName(value);
@@ -814,7 +813,7 @@ function CategoryNameForm({
       />
 
       {onExcluir !== undefined && (
-        <ZonaDePerigo texto="Excluir pergunta antes o que fazer com os canais dela.">
+        <ZonaDePerigo>
           <Button variant="danger" size="sm" disabled={salvando || parada !== null} onClick={onExcluir}>
             Excluir categoria
           </Button>
@@ -885,7 +884,7 @@ function EditCategoryModal({ community, category }: { community: Community; cate
           {comLista && (
             <Tabs
               items={[
-                { id: "nome", label: "Nome" },
+                { id: "nome", label: "Visão geral" },
                 { id: "permissoes", label: "Permissões" },
               ]}
               activeId={abas.ativa}
@@ -1064,7 +1063,7 @@ function DeleteCategoryDialog({
       showToast(
         excluirCanais || quantos === 0
           ? `A categoria ${category.name} foi excluída`
-          : `A categoria ${category.name} foi excluída. ${quantos === 1 ? "O canal dela foi" : "Os canais dela foram"} para ${nomeDoDestino}`,
+          : `A categoria ${category.name} foi excluída. ${quantos === 1 ? "O canal dela foi" : "Os canais dela foram"} para ${nomeDoDestino}.`,
         "success",
       );
       close();
@@ -1091,7 +1090,7 @@ function DeleteCategoryDialog({
             texto. Crie outra categoria com um canal antes de excluir esta.
           </p>
         ) : quantos === 0 ? (
-          <p className="text-body text-text-secondary">Ela está vazia, e nenhum canal muda.</p>
+          <p className="text-body text-text-secondary">A categoria está vazia. Não pode ser desfeito.</p>
         ) : (
           <div role="radiogroup" aria-label="O que fazer com os canais" className="flex flex-col gap-2">
             <Destino
@@ -1204,7 +1203,6 @@ function MoveChannelModal({ community, channel }: { community: Community; channe
           onChange={setDestino}
           disabled={movendo}
           options={outras.map((item) => ({ value: item.id, label: item.name }))}
-          hint="O canal entra no fim da categoria."
         />
         {previa !== null && <p className="text-meta text-text-secondary">{previa}</p>}
 

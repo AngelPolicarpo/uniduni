@@ -248,7 +248,7 @@ describe("B48 — o lugar na fila que a queda levou", () => {
   it("refazer a chamada contra um host que manteve a sessão devolve o lugar — e aí não há aviso", () => {
     porta(async () => undefined);
     naChamada({ fila: fila(OUTRA, [EU]) });
-    // "Tentar novamente" ou o epoch de B43: a mesma limpeza da fila desenhada.
+    // "Tentar de novo" ou o epoch de B43: a mesma limpeza da fila desenhada.
     useVoiceStore.getState().retryJoin();
     expect(useVoiceStore.getState().fila).toBeNull();
     useVoiceStore.getState().aplicarFila(fila(OUTRA, [EU]));

@@ -91,7 +91,7 @@ export function SearchResults(props: SearchResultsProps) {
     return (
       <Secao titulo="Canais recentes" id={LISTAS_IDS[1]}>
         {props.recentes.length === 0 ? (
-          <li className="px-2 py-2 text-body text-text-tertiary">Abra um canal para ele aparecer aqui.</li>
+          <li className="px-2 py-2 text-body text-text-tertiary">Nenhum canal recente</li>
         ) : (
           props.recentes.map((channel, i) => (
             <Opcao key={channel.id} {...opcao(i, { type: "channel", channel })}>
@@ -105,9 +105,7 @@ export function SearchResults(props: SearchResultsProps) {
   // "Nenhum resultado" para uma letra era falso: ninguém tinha procurado.
   if (props.curta)
     return (
-      <EmptyState icon={Search} title="Continue digitando">
-        A busca começa a partir de duas letras.
-      </EmptyState>
+      <EmptyState icon={Search} title="Digite pelo menos duas letras" />
     );
 
   if (searching) return <Procurando />;
@@ -117,10 +115,10 @@ export function SearchResults(props: SearchResultsProps) {
       <Aviso
         icon={CircleAlert}
         titulo="Não foi possível buscar agora"
-        texto={erro === "E_NO_PORT" ? motivoDaRecusa(erro) : "Tente de novo em instantes."}
+        texto={erro === "E_NO_PORT" ? motivoDaRecusa(erro) : undefined}
       >
         <Button variant="secondary" size="sm" onClick={props.onTentarDeNovo}>
-          Tentar novamente
+          Tentar de novo
         </Button>
       </Aviso>
     );
@@ -419,7 +417,7 @@ function Aviso({
 }: {
   icon: LucideIcon;
   titulo: string;
-  texto: string;
+  texto?: string | undefined;
   children?: ReactNode;
 }) {
   return (
@@ -439,7 +437,6 @@ function NadaEncontrado({ debounced, comFiltros, canalDoEscopo, onLimparFiltros,
     <Aviso
       icon={SearchX}
       titulo={termo === "" ? `Nada encontrado${onde} com estes filtros` : `Nada encontrado${onde} para “${termo}”`}
-      texto={comFiltros ? "Tente remover um filtro." : "Confira a grafia ou tente outra palavra."}
     >
       {comFiltros && (
         <Button variant="secondary" size="sm" onClick={onLimparFiltros}>

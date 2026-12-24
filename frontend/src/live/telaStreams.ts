@@ -40,7 +40,7 @@ export function guardarTelaRecebida(presenterHex: string, stream: MediaStream): 
  * está `live` (`live/sincronizacao.ts`), então toda tela nascia ao vivo e o prazo de
  * §17.5 — o único detector de "a transmissão não subiu" — era cancelado antes de existir
  * imagem. Uma tela que nunca chegasse virava retângulo preto permanente, sem erro e sem
- * "Tentar novamente". `esquecerTelaRecebida` também deixava de esquecer: o acesso seguinte
+ * "Tentar de novo". `esquecerTelaRecebida` também deixava de esquecer: o acesso seguinte
  * repunha o stream morto.
  *
  * Quem povoa o mapa é `aoChegarVideo`, que a malha dispara no `unmute` — isto é, quando há

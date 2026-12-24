@@ -60,8 +60,7 @@ export function ModerationTab({ community }: ModerationTabProps) {
     return (
       <div className="flex flex-col items-start gap-3">
         <p className="text-body text-text-secondary">
-          Seu cargo não dá acesso ao log, aos banidos nem aos timeouts de {community.name}. Peça a
-          quem cuida dos cargos.
+          Seu cargo não dá acesso ao log, aos banidos nem aos timeouts.
         </p>
         <Button variant="secondary" size="sm" onClick={() => void sincronizarModeracao(community.id)}>
           Tentar de novo

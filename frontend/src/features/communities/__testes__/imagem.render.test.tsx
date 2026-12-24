@@ -112,21 +112,21 @@ async function escolherImagem(rotulo = "Escolher imagem") {
 describe("ao criar", () => {
   it("a imagem escolhida aparece na prévia e vai no comando", async () => {
     render(<CreateCommunityModal />);
-    fireEvent.change(screen.getByLabelText("Nome da comunidade"), { target: { value: "Oficina" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Oficina" } });
     await escolherImagem();
     expect(fotos()).toEqual([`data:image/webp;base64,${EM_BASE64}`]);
     expect(criar).not.toHaveBeenCalled();
-    await clicar(botao("Criar e virar host"));
+    await clicar(botao("Criar comunidade"));
     expect(criar.mock.calls[0]![0]).toMatchObject({ name: "Oficina", iconImage: EM_BASE64 });
   });
 
   it("removida antes de criar, não vai", async () => {
     render(<CreateCommunityModal />);
-    fireEvent.change(screen.getByLabelText("Nome da comunidade"), { target: { value: "Oficina" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Oficina" } });
     await escolherImagem();
     await clicar(botao("Remover imagem"));
     expect(fotos()).toEqual([]);
-    await clicar(botao("Criar e virar host"));
+    await clicar(botao("Criar comunidade"));
     expect(criar.mock.calls[0]![0]).not.toHaveProperty("iconImage");
   });
 

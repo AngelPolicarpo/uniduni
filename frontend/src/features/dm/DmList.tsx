@@ -228,7 +228,6 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
         label={`Ações da conversa com ${nome}`}
         items={itensDoMenuDaConversa({
           state: item.state,
-          temNomeLocal: nomeLocal !== undefined,
           muda,
           alternarMudo: (m) => alternarMudo(item.conversationId, m),
           desbloquear: () => void desbloquearConversa(item.conversationId),
@@ -434,7 +433,7 @@ export function DmList({ className }: { className?: string }) {
           </div>
         ) : (
           <div className="flex flex-col items-center gap-2 px-2 py-8 text-center">
-            <p className="text-body text-text-tertiary">Nenhuma conversa ainda.</p>
+            <p className="text-body text-text-tertiary">Nenhuma conversa ainda</p>
             {/*
               O vazio aponta a saída: com **L-24** não há busca, e sem esta indicação a
               tela deixava a pessoa sem próximo passo nenhum. Do Tablet para cima quem a

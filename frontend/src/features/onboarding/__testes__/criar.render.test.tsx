@@ -65,7 +65,7 @@ describe("0.1 — o erro de nome", () => {
     fireEvent.change(screen.getByLabelText("Nome de exibição"), { target: { value: "Ana" } });
     fireEvent.click(screen.getByRole("button", { name: "Criar identidade" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Algo deu errado no Uniduni. Tente de novo; se continuar, feche e abra o aplicativo.",
+      "Algo deu errado. Tente de novo. Se continuar, feche e abra o Uniduni.",
     );
   });
 
@@ -80,9 +80,9 @@ describe("0.1 — o erro de nome", () => {
     await screen.findByRole("alert");
   });
 
-  it("o avatar aponta para Minha conta, em vez de dizer que não há foto", () => {
+  it("o avatar oferece as cores, sem dizer que não há foto", () => {
     render(<OnboardingScreen />);
     expect(screen.queryByText(/Sem upload de imagem/)).toBeNull();
-    expect(screen.getByText(/Foto e outras cores ficam em Minha conta/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dourado" })).toBeTruthy();
   });
 });

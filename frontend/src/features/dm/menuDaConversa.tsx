@@ -9,8 +9,6 @@ export type DialogoDaConversa = "bloquear" | "esquecer" | "recusar" | "editar-pe
 
 export interface ContextoDoMenuDaConversa {
   state: DmConvState;
-  /** Há nome do contato dado por mim (emenda de 2026-09-13)? Muda o rótulo de renomear. */
-  temNomeLocal: boolean;
   muda: boolean;
   alternarMudo: (muda: boolean) => void;
   desbloquear: () => void;
@@ -52,7 +50,7 @@ export function itensDoMenuDaConversa(c: ContextoDoMenuDaConversa): MenuItem[] {
       ? [
           {
             id: "renomear-contato",
-            label: c.temNomeLocal ? "Mudar o nome do contato" : "Renomear contato",
+            label: "Renomear contato",
             icon: <Pencil size={ICONE} strokeWidth={2} />,
             onSelect: () => c.abrir("renomear"),
           },

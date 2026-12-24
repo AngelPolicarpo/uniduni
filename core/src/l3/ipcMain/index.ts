@@ -89,7 +89,7 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
     // §15.3/§3.6 (emenda de 2026-12-08) — o wipe é da conta; o main acrescenta "Conta: …".
     titulo: 'Remover esta conta deste computador?',
     detalhe:
-      'A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não há desfazer.',
+      'A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não pode ser desfeito.',
     botao: 'Remover conta',
   },
   {

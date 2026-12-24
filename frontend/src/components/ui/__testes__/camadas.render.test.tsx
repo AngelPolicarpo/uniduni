@@ -65,11 +65,11 @@ it("a ação conserva o nome acessível enquanto carrega", () => {
 it("foca o campo de nome depois que o formulário fica visível", async () => {
   render(
     <Modal open title="Criar canal" onClose={() => {}}>
-      <TextField autoFocus label="Nome do canal" value="" onChange={() => {}} />
+      <TextField autoFocus label="Nome" value="" onChange={() => {}} />
     </Modal>,
   );
   await Promise.resolve();
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Nome do canal" }));
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Nome" }));
 });
 
 it("o popover só anima depois de medido: antes, a animação o mostrava no canto da tela", () => {

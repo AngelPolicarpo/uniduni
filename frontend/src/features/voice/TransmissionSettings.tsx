@@ -351,7 +351,7 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
           um interruptor seria prometer um controle que não existe.
         */}
         <p className="px-3 pt-1 pb-2 text-meta text-text-tertiary">
-          Se a conexão de alguém perder muitos dados, a qualidade baixa só para essa pessoa.
+          Se a conexão de alguém piorar, a qualidade baixa só para essa pessoa.
         </p>
       </div>
     );
@@ -382,7 +382,7 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
       ))}
       <Linha
         label="Personalizado"
-        descricao="Escolha resolução, quadros e banda"
+        descricao="Resolução, quadros e banda"
         onClick={() => setNivel("resolucao")}
         escolhida={modoAtivo === undefined}
       />

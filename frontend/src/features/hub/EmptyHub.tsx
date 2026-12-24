@@ -17,12 +17,9 @@ export function EmptyHub() {
           <h1 className="text-[26px] leading-8 font-bold tracking-tight">
             Sua primeira comunidade
           </h1>
-          <p className="mx-auto mt-2 max-w-[380px] text-body text-text-secondary">
-            Crie um espaço hospedado neste computador ou use um convite para entrar em uma comunidade.
-          </p>
           <div className="mt-6 flex flex-col justify-center gap-3 tablet:flex-row">
             <Button size="lg" onClick={openCreateCommunity} leadingIcon={<Plus size={18} />}>
-              Criar uma comunidade
+              Criar comunidade
             </Button>
             <Button
               variant="secondary"

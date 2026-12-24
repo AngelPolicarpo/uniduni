@@ -68,7 +68,7 @@ describe("área de conteúdo sem canal de texto", () => {
     montar({}, [sala], false);
     cleanup();
     render(<AppShell />, { wrapper: MemoryRouter });
-    expect(screen.getByRole("heading", { name: "Só canais de voz por aqui" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Só há canais de voz aqui" })).toBeTruthy();
   });
 
   it("quem gerencia canais cria o primeiro dali mesmo", () => {
@@ -78,10 +78,9 @@ describe("área de conteúdo sem canal de texto", () => {
     expect(useUiStore.getState().channelDialog).toEqual({ kind: "create-channel" });
   });
 
-  it("só com salas de voz, diz onde está a chamada", () => {
+  it("só com salas de voz, o título basta: a lista ao lado já as mostra", () => {
     montar({}, [sala], false);
-    expect(screen.getByRole("heading").textContent).toBe("Só canais de voz por aqui");
-    expect(screen.getByText("Escolha uma sala na lista para entrar na chamada.")).toBeTruthy();
+    expect(screen.getByRole("heading").textContent).toBe("Só há canais de voz aqui");
     expect(screen.queryByRole("button")).toBeNull();
   });
 

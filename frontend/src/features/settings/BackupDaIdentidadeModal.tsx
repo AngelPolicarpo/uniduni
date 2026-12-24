@@ -72,8 +72,7 @@ export function BackupDaIdentidadeModal({ onClose }: { onClose: () => void }) {
     >
       <form className="flex flex-col gap-4" onSubmit={(e) => void salvar(e)}>
         <p className="text-body text-text-secondary">
-          O arquivo leva sua identidade e as comunidades em que você está hoje. Só esta frase
-          secreta o abre.
+          O arquivo leva sua identidade e as comunidades em que você está hoje.
         </p>
         <TextField
           ref={campoDaFrase}

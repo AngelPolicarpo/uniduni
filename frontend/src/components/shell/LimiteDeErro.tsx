@@ -26,7 +26,7 @@ import {
  * e arrasta é a barra do produto. Um limite que a envolvesse trocaria a tela preta por uma
  * janela que também não dá para fechar.
  *
- * O botão primeiro é "Tentar novamente", não "recarregar": recarregar a janela é, por §15.2,
+ * O botão primeiro é "Tentar de novo", não "recarregar": recarregar a janela é, por §15.2,
  * a operação mais cara do produto — derruba as conexões P2P e paga a barreira de §18.7 — e
  * a tela diz isso ao lado do botão, porque §15.2 proíbe oferecê-la como se fosse barata. Um
  * render que falhou por estado transitório volta sem nada disso: `iniciarSincronizacao` tem
@@ -62,7 +62,7 @@ export class LimiteDeErro extends Component<{ children: ReactNode }, Estado> {
               tela cheia", que é o que esta é. */}
           <h1 className="text-heading-1 text-text-primary">Esta tela quebrou</h1>
           <p className="mt-2 text-body text-text-secondary">
-            O erro está abaixo. Nada foi perdido: o que já estava no disco continua lá.
+            Nada do que já estava salvo foi perdido.
           </p>
           <p className="mt-3 rounded-md border border-border-default bg-surface-sidebar p-3 text-left text-meta font-mono text-text-tertiary">
             {erro.message || String(erro)}
@@ -71,13 +71,13 @@ export class LimiteDeErro extends Component<{ children: ReactNode }, Estado> {
             <ChamadaQueContinua />
           </SemCascata>
           <div className="mt-5 flex justify-center gap-3">
-            <Button onClick={() => this.setState({ erro: null })}>Tentar novamente</Button>
+            <Button onClick={() => this.setState({ erro: null })}>Tentar de novo</Button>
             <Button variant="secondary" onClick={() => window.location.reload()}>
               Recarregar a janela
             </Button>
           </div>
           <p className="mt-2 text-meta text-text-tertiary">
-            Recarregar reconecta tudo do zero e encerra chamadas em andamento.
+            Recarregar encerra chamadas em andamento.
           </p>
         </div>
       </div>
@@ -88,7 +88,7 @@ export class LimiteDeErro extends Component<{ children: ReactNode }, Estado> {
 /**
  * A chamada que a falha deixou sem controles (`chamadaNaFalha.ts`). A malha, a captura e o
  * áudio não estão na árvore que caiu, então a chamada segue — e quem está nela precisa de
- * mudo e de saída sem depender de "Tentar novamente" dar certo.
+ * mudo e de saída sem depender de "Tentar de novo" dar certo.
  */
 function ChamadaQueContinua() {
   const voz = useVoiceStore((s) => s);
@@ -100,8 +100,7 @@ function ChamadaQueContinua() {
   return (
     <div className="mt-4 flex flex-col gap-3 text-left">
       <StatusBanner tone="degraded" inset>
-        Você continua na chamada: {oQueContinua(chamada).join(", ")}. Os controles dela estavam
-        nesta tela.
+        Você continua na chamada: {oQueContinua(chamada).join(", ")}.
       </StatusBanner>
       <div className="flex justify-center gap-3">
         <Button variant="secondary" size="sm" onClick={() => alternarMicrofoneNaFalha(chamada)}>

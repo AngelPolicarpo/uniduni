@@ -63,7 +63,7 @@ describe("sozinho na chamada — a chamada está de pé, não 'conectando'", () 
     useVoiceStore.getState().falhouAoConectar("Não foi possível estabelecer a conexão.");
     expect(useVoiceStore.getState().stage).toBe("failed");
 
-    // O outro saiu. O banner com "Tentar novamente" ofereceria retentativa contra ninguém.
+    // O outro saiu. O banner com "Tentar de novo" ofereceria retentativa contra ninguém.
     useVoiceStore.getState().aplicarRoster([{ keyHex: EU }]);
 
     const s = useVoiceStore.getState();

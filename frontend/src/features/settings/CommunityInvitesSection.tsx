@@ -15,7 +15,7 @@ import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import type { Community, Invite, Member } from "../../domain/types";
 import { CriarConviteModal } from "./CriarConviteModal";
-import { TEXTO_U04, TEXTO_U05, textoDaExpiracao, textoDosUsos } from "./textosDoConvite";
+import { TEXTO_U04, textoDaExpiracao, textoDosUsos } from "./textosDoConvite";
 
 function nomeDeQuemCriou(m: Member | undefined): string {
   return m ? rotuloDoMembro(m) : "Alguém";
@@ -96,16 +96,7 @@ export function CommunityInvitesSection({ community }: { community: Community })
 
   return (
     <>
-      {/*
-        As duas frases de apoio vão juntas na `description`. Separadas — uma no
-        slot da seção, a outra como primeiro filho — elas saíam com a mesma
-        forma (12px, `tertiary`) em dois níveis diferentes de espaçamento, e o
-        topo da seção lia como três linhas soltas de tamanhos parecidos.
-      */}
-      <SettingsSection
-        title="Convites"
-        description={`Só entra quem recebe um convite: a comunidade não aparece em nenhuma lista pública. ${TEXTO_U05}`}
-      >
+      <SettingsSection title="Convites">
         <p role="status" className="sr-only">
           {anuncio}
         </p>
@@ -120,12 +111,12 @@ export function CommunityInvitesSection({ community }: { community: Community })
           disabled={semHost}
           onClick={() => setCreatingInvite(true)}
         >
-          Criar novo convite
+          Criar convite
         </Button>
 
         {invites.length === 0 && (
           <p className="text-body text-text-tertiary">
-            Nenhum convite ativo. Crie um para alguém entrar.
+            Nenhum convite ativo
           </p>
         )}
 
@@ -150,7 +141,7 @@ export function CommunityInvitesSection({ community }: { community: Community })
                         if (codigo === undefined) return;
                         void copiarTexto(linkDeConvite(codigo)).then((ok) =>
                           showToast(
-                            ok ? "Link copiado" : "Não foi possível copiar o link",
+                            ok ? "Link copiado" : "Não foi possível copiar o link.",
                             ok ? "success" : "error",
                           ),
                         );

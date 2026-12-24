@@ -149,7 +149,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
             : null;
 
   const erro = corrompido
-    ? "O arquivo chegou corrompido. Baixe de novo ou peça que enviem outra vez."
+    ? "O arquivo chegou corrompido. Baixe de novo ou peça para enviarem outra vez."
     : falhou
       ? "Não foi possível começar o download."
       : recusa;
@@ -157,7 +157,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
     erro !== null
       ? null
       : semFonte
-        ? "Indisponível no momento: ninguém com este arquivo está online."
+        ? "Ninguém com este arquivo está online agora."
         : // §13.6 regra 2 — o que o Uniduni não abre (programas, inclusive) sai com aviso de origem.
           complete && !own && attachment.revealMode === "folder"
           ? "O Uniduni não abre este tipo de arquivo. Só abra pela pasta se você confia em quem enviou."
@@ -204,9 +204,9 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
             onClick={() => iniciar(daMensagem)}
           >
             {indisponivel || corrompido || falhou
-              ? "Tentar novamente"
+              ? "Tentar de novo"
               : cancelado
-                ? "Baixar novamente"
+                ? "Baixar de novo"
                 : parcial
                   ? "Retomar download"
                   : "Baixar"}

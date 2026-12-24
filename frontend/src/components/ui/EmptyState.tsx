@@ -3,7 +3,8 @@ import type { LucideIcon } from "lucide-react";
 interface EmptyStateProps {
   icon: LucideIcon;
   title: string;
-  children: string;
+  /** Só quando acrescenta algo ao título: o motivo, ou o que fazer. */
+  children?: string;
 }
 
 /** Para listas já carregadas, inclusive depois de aplicar um filtro. */
@@ -14,7 +15,7 @@ export function EmptyState({ icon: Icon, title, children }: EmptyStateProps) {
         <Icon size={25} strokeWidth={1.75} aria-hidden="true" />
       </div>
       <p className="text-heading-3 text-text-primary">{title}</p>
-      <p className="mt-1.5 text-body text-text-secondary">{children}</p>
+      {children && <p className="mt-1.5 text-body text-text-secondary">{children}</p>}
     </div>
   );
 }

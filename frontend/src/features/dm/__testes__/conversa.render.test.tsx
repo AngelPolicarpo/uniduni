@@ -163,7 +163,7 @@ describe("o rodapé diz o que dá para fazer em cada estado", () => {
     });
     render(<DmConversationView conversa={c} onBack={() => {}} />);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
-    expect(screen.getByText("Atualize o Uniduni para voltar a escrever nesta conversa.")).toBeTruthy();
+    expect(screen.getByText("Atualize o Uniduni para voltar a escrever")).toBeTruthy();
   });
 });
 
@@ -188,7 +188,7 @@ describe("um lado da conversa quebrou (§31.7.4): a tela diz qual metade", () =>
         "Esta conversa não aceita mais mensagens suas: o seu lado está com defeito. As de Bia não são afetadas.",
       ),
     ).toBeTruthy();
-    expect(screen.getByText("Não dá mais para escrever nesta conversa.")).toBeTruthy();
+    expect(screen.getByText("Não dá mais para escrever nesta conversa")).toBeTruthy();
     // Vazia, ela não convida a escrever.
     expect(screen.queryByText("Diga oi para Bia")).toBeNull();
   });

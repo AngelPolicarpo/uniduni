@@ -58,7 +58,7 @@ it("sair do botão desiste da escolha", () => {
 
 it("escolher uma tecla que escreve diz na hora que ela não abre o microfone num campo", () => {
   render(<AccountDevicesTab />);
-  const aviso = /não abre o microfone/;
+  const aviso = /escreve em vez de abrir o microfone/;
   expect(screen.queryByText(aviso)).toBeNull();
   const trocar = (key: string) => {
     fireEvent.click(screen.getByRole("button", { name: "Trocar tecla" }));

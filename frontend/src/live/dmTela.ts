@@ -77,7 +77,7 @@ export function motivoDoErroDeTela(e: unknown): string | null {
   if (e instanceof CapturaRecusada) return motivoDaFalhaDeCaptura(e);
   if (e instanceof TelaSemCaminho) {
     return e.relay
-      ? "Sua tela não pode ser enviada: a conexão com esta pessoa não é direta, e a tela só vai por conexão direta. A voz e a câmera continuam."
+      ? "Sua tela não pode ser enviada: ela só vai por conexão direta. A voz e a câmera continuam."
       : "Sua tela não chegou a ser enviada. Tente compartilhar de novo.";
   }
   const nome = (e as { name?: string } | null)?.name ?? "";

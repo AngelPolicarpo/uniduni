@@ -97,7 +97,7 @@ export function CreateCommunityModal() {
       setActiveCommunity(r.communityId);
       setActiveChannel(r.communityId, r.defaultChannelId);
       useUiStore.getState().abrirParaEscrever(r.defaultChannelId);
-      showToast(`${name.trim()} criada — você é o host`, "success");
+      showToast("Comunidade criada", "success");
       closeOverlay();
     } catch (e) {
       setFalha(motivoDaRecusa(codigoDoErro(e)));
@@ -121,7 +121,7 @@ export function CreateCommunityModal() {
     ocupado: phase === "creating",
     fechar: closeOverlay,
     titulo: "Descartar esta comunidade?",
-    texto: "Ela ainda não foi criada. Fechar agora descarta o nome, o ícone e a descrição.",
+    texto: "O que você preencheu será perdido.",
   });
 
   return (
@@ -135,7 +135,7 @@ export function CreateCommunityModal() {
       >
         <form className="flex flex-col gap-5" onSubmit={handleSubmit}>
           <TextField
-            label="Nome da comunidade"
+            label="Nome"
             value={name}
             onChange={setName}
             onBlur={aoSairDoCampo}
@@ -151,8 +151,7 @@ export function CreateCommunityModal() {
 
           {duplicateName && !error && (
             <p className="-mt-4 text-meta text-feedback-warning">
-              Você já participa de uma comunidade com este nome. Dá para criar
-              assim mesmo, mas vai ser difícil diferenciar as duas.
+              Você já participa de uma comunidade com este nome.
             </p>
           )}
 
@@ -174,7 +173,6 @@ export function CreateCommunityModal() {
             value={description}
             onChange={setDescription}
             onBlur={aoSairDoCampo}
-            placeholder="Do que essa comunidade trata?"
             limiteCp={DESCRIPTION_MAX}
             counterWarningAt={DESCRIPTION_WARNING_AT}
             showCounter
@@ -190,9 +188,8 @@ export function CreateCommunityModal() {
               aria-hidden="true"
             />
             <p className="text-meta text-text-secondary">
-              Esta comunidade fica hospedada neste computador. Se ele ficar
-              offline, outras pessoas não conseguem enviar novas mensagens até
-              você voltar.
+              A comunidade fica hospedada neste computador. Se ele ficar offline,
+              ninguém envia mensagens novas até você voltar.
             </p>
           </div>
 
@@ -217,7 +214,7 @@ export function CreateCommunityModal() {
               disabled={invalido !== undefined}
               loading={phase === "creating"}
             >
-              Criar e virar host
+              Criar comunidade
             </Button>
           </AcoesDoModal>
         </form>

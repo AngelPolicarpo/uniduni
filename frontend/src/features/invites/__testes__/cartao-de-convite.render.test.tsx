@@ -36,14 +36,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const texto = () => document.body.textContent ?? "";
-const entrar = () => screen.getByRole("button", { name: "Entrar" });
+const verConvite = () => screen.getByRole("button", { name: "Ver convite" });
 
 describe("o cartão", () => {
   it("aparece no canal e na conversa direta", () => {
     const { unmount } = render(
       <MessageContent message={{ content: LINK, mentions: [], edited: false } as unknown as Message} communityId="c1" />,
     );
-    expect(entrar()).toBeTruthy();
+    expect(verConvite()).toBeTruthy();
     unmount();
 
     const mensagem: DmMessageDto = {
@@ -55,7 +55,7 @@ describe("o cartão", () => {
       deleted: false,
     } as never;
     render(<DmMessageRow mensagem={mensagem} agrupada={false} agora={2} />);
-    expect(entrar()).toBeTruthy();
+    expect(verConvite()).toBeTruthy();
   });
 
   it("toma o lugar do link sozinho; numa frase, o que foi escrito fica", () => {
@@ -67,13 +67,13 @@ describe("o cartão", () => {
     expect(texto()).toContain(`entra aí ${LINK}`);
     rerender(<CorpoDaMensagem texto={`[a do trabalho](${LINK})`} editada={false} />);
     expect(texto()).toContain("a do trabalho");
-    expect(entrar()).toBeTruthy();
+    expect(verConvite()).toBeTruthy();
   });
 
   it("no máximo três por mensagem, e nenhum sem convite", () => {
     const links = ["1", "2", "3", "4"].map((n) => `uniduni://join/${n.repeat(16)}`).join(" ");
     const { rerender } = render(<CorpoDaMensagem texto={links} editada={false} />);
-    expect(screen.getAllByRole("button", { name: "Entrar" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Ver convite" })).toHaveLength(3);
     expect(texto()).toContain("4".repeat(16));
     rerender(<CorpoDaMensagem texto="oi" editada={false} />);
     expect(screen.queryByRole("button")).toBeNull();
@@ -92,7 +92,7 @@ it("só o clique pergunta a quem hospeda, e só a prévia entra", async () => {
   render(<CorpoDaMensagem texto={LINK} editada={false} />);
   expect(resolver).not.toHaveBeenCalled();
 
-  fireEvent.click(entrar());
+  fireEvent.click(verConvite());
   expect(useUiStore.getState()).toMatchObject({ overlay: "join-community", joinSource: "mensagem", destino: "dm" });
   render(<JoinCommunityOverlay layout="modal" />);
   expect(await screen.findByRole("button", { name: "Entrar em Oficina" })).toBeTruthy();

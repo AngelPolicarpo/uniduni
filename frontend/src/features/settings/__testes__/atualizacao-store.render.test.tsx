@@ -13,7 +13,7 @@ it("encaminha quem instalou pela Store à biblioteca sem oferecer o instalador d
   useUpdateStore.setState({ status: { status: "store" }, inicializado: true, appVersion: "1.6.0" });
   render(<AccountAboutTab />);
   expect(screen.getByText("Versão 1.6.0")).toBeTruthy();
-  expect(screen.getByText(/Microsoft Store gerencia/)).toBeTruthy();
+  expect(screen.getByText("Atualizado pela Microsoft Store")).toBeTruthy();
   expect(screen.queryByText(/GitHub/)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
 });

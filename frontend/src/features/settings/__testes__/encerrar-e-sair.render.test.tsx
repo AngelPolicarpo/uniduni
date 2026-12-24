@@ -93,7 +93,7 @@ describe("encerrar", () => {
 
   it("não promete que as pessoas perdem o histórico, porque não perdem (U-17)", () => {
     abrir();
-    expect(screen.getByText("Isso desconecta todos os membros permanentemente. Não pode ser desfeito.")).toBeTruthy();
+    expect(screen.getByText(/^Ninguém mais entra nem escreve\..*Não pode ser desfeito\.$/)).toBeTruthy();
     expect(screen.getByText(/O que cada pessoa já recebeu continua legível/)).toBeTruthy();
     expect(screen.queryByText(/perde/)).toBeNull();
   });

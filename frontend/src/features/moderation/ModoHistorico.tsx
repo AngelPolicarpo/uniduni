@@ -119,8 +119,7 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
               {motivo !== undefined && <>Motivo: {motivo}. </>}
               {/* L-7, repetida onde ela importa: o que já está aqui continua aqui, e é só
                   isso que resta — leitura, sem escrita e sem novidade. */}
-              O que já chegou continua legível neste computador. Nada novo chega, e nada seu
-              é enviado.
+              O que já chegou continua legível neste computador, mas nada novo chega nem é enviado.
             </p>
             {dias !== null && (
               <p className="mt-1 text-meta text-text-secondary">

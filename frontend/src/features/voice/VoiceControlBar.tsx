@@ -133,7 +133,7 @@ export function VoiceControlBar({
     label={
       !podeTransmitir
         ? channel.speechMode === "queue"
-          ? "Aguardando sua vez na fila (karaokê)"
+          ? "Aguardando sua vez na fila"
           : "O modo de fala deste canal não libera seu microfone"
         : local?.muted
           ? "Ativar microfone"
@@ -241,7 +241,7 @@ export function VoiceControlBar({
   />
   {gravacaoSuportada() && (
     <Control
-      label={gravando ? "Parar gravação (baixa o arquivo)" : "Gravar o áudio do canal (local)"}
+      label={gravando ? "Parar e salvar gravação" : "Gravar a chamada neste computador"}
       pressed={gravando}
       tone={gravando ? "warning" : "default"}
       onClick={() => {
@@ -249,7 +249,7 @@ export function VoiceControlBar({
           void pararGravacao().then((blob) => {
             setGravando(false);
             if (blob === null || blob.size === 0) {
-              showToast("A gravação não gerou arquivo", "error");
+              showToast("A gravação não gerou arquivo.", "error");
               return;
             }
             const url = URL.createObjectURL(blob);
@@ -262,7 +262,7 @@ export function VoiceControlBar({
             // erro de rede. Um tique de folga é o bastante — e não revogar seria o
             // vazamento equivalente do lado do blob.
             setTimeout(() => URL.revokeObjectURL(url), 60_000);
-            showToast("Gravação baixada", "success");
+            showToast("Gravação salva", "success");
           });
           return;
         }
@@ -270,8 +270,8 @@ export function VoiceControlBar({
         setGravando(comecou);
         showToast(
           comecou
-            ? "Gravando o áudio do canal neste computador"
-            : "Não foi possível gravar (ainda não há áudio da chamada para gravar)",
+            ? "Gravando a chamada neste computador"
+            : "Ainda não há áudio da chamada para gravar.",
           comecou ? "info" : "error",
         );
       }}

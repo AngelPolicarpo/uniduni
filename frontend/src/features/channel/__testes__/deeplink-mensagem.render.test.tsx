@@ -53,7 +53,7 @@ function chegaLink(resposta: ResolvedMessageLink, estado: "pronto" | "conectando
 describe("mensagem por deep link (§3.5, §132.1)", () => {
   it("antes de haver núcleo, a tela espera e não pergunta; com o núcleo pronto, pergunta uma vez", async () => {
     const resolve = chegaLink({ status: "deleted" }, "conectando");
-    expect(screen.getByText("Abrindo o link")).toBeTruthy();
+    expect(screen.getByText("Abrindo o link…")).toBeTruthy();
     expect(resolve).not.toHaveBeenCalled();
     act(() => {
       useSessao.setState({ estado: "pronto" } as never);
@@ -69,7 +69,7 @@ describe("mensagem por deep link (§3.5, §132.1)", () => {
     expect(useCommunityStore.getState().activeCommunityId).toBe("c1");
     expect(useCommunityStore.getState().activeChannelByCommunity.c1).toBe("ch1");
     expect(useUiStore.getState().highlightedMessageId).toBe("m1");
-    expect(screen.queryByText("Abrindo o link")).toBeNull();
+    expect(screen.queryByText("Abrindo o link…")).toBeNull();
   });
 
   it("`ok` com a mensagem fora do trecho carregado: espera as páginas dela para fechar", async () => {
@@ -81,7 +81,7 @@ describe("mensagem por deep link (§3.5, §132.1)", () => {
     });
     chegaLink({ status: "ok", communityId: "c1", channelId: "ch1", messageId: "m1", seq: 9 });
     await waitFor(() => expect(useCommunityStore.getState().activeChannelByCommunity.c1).toBe("ch1"));
-    expect(screen.getByText("Abrindo o link")).toBeTruthy();
+    expect(screen.getByText("Abrindo o link…")).toBeTruthy();
     expect(useUiStore.getState().highlightedMessageId).toBeNull();
 
     await act(async () => entregar({ messages: [], hasMore: false }));

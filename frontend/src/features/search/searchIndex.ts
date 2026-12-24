@@ -230,12 +230,12 @@ export function avisoDaBusca(
   if (motivo === "catching-up")
     return {
       tone: "reconnecting",
-      texto: "O histórico desta comunidade ainda está chegando. Podem aparecer mais resultados daqui a pouco.",
+      texto: "O histórico ainda está chegando. Podem aparecer mais resultados.",
     };
   if (hostStatus === "connecting" || hostStatus === "reconnecting")
     return { tone: "reconnecting", texto: `${SO_O_QUE_ESTA_AQUI}. Conectando a ${community.name}…` };
   if (hostStatus === "offline")
-    return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI} — ${community.name} está offline` };
+    return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI}. ${community.name} está offline.` };
   return {
     tone: "degraded",
     texto: "Parte do histórico ainda não chegou a este computador. Pode haver mais resultados.",

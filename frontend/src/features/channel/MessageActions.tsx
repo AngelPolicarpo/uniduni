@@ -113,12 +113,12 @@ export function MessageActions({
     // quem é membro o resolve (§15.6, `not-member` não revela nada).
     const link = linkDeMensagem(ref);
     if (await copiarTexto(link)) showToast("Link copiado", "success");
-    else showToast("Não foi possível copiar o link", "error");
+    else showToast("Não foi possível copiar o link.", "error");
   }
 
   async function handleCopyText(texto: string) {
     if (await copiarTexto(texto)) showToast("Texto copiado", "success");
-    else showToast("Não foi possível copiar o texto", "error");
+    else showToast("Não foi possível copiar o texto.", "error");
   }
 
   const items: MenuItem[] = [];
@@ -242,8 +242,8 @@ export function MessageActions({
           aoFechar={() => setConfirmingDelete(false)}
         >
           {/* U-20 (emenda de 2026-11-30): some o conteúdo, a linha fica marcada. */}
-          {isOwn ? "Sua mensagem" : `A mensagem de ${authorName}`} some da interface de todo mundo ao
-          sincronizar. No lugar dela fica “{TEXTO_MENSAGEM_APAGADA}”. Não pode ser desfeito.
+          {isOwn ? "Sua mensagem" : `A mensagem de ${authorName}`} some para todo mundo e dá lugar a
+          “{TEXTO_MENSAGEM_APAGADA}”. Não pode ser desfeito.
         </ApagarMensagem>
       )}
 

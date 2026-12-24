@@ -140,7 +140,7 @@ describe("§18 — o canal foi excluído com mensagens minhas na fila", () => {
     fila[B] = [item(B, "uma"), item(B, "duas"), item(B, "antiga", { state: "dropped", droppedReason: "channel-deleted" })];
     await mudouAFila(B);
     await descartar(B, ["uma", "duas"], "channel-deleted");
-    expect(avisos()).toEqual([["2 mensagens não foram enviadas: #geral de Vale do Código não existe mais", "error"]]);
+    expect(avisos()).toEqual([["2 mensagens não foram enviadas: #geral de Vale do Código não existe mais.", "error"]]);
     expect(tela(CANAL_B)).toEqual([]);
 
     await mudouAFila(B);
@@ -150,7 +150,7 @@ describe("§18 — o canal foi excluído com mensagens minhas na fila", () => {
   it("fala de uma só no singular", async () => {
     fila[A] = [item(A, "uma")];
     await descartar(A, ["uma"], "channel-deleted");
-    expect(avisos()).toEqual([["1 mensagem não foi enviada: #geral de Estúdio Norte não existe mais", "error"]]);
+    expect(avisos()).toEqual([["1 mensagem não foi enviada: #geral de Estúdio Norte não existe mais.", "error"]]);
   });
 
   it("quem excluiu o canal já leu o número no próprio aviso: a fila não repete", async () => {

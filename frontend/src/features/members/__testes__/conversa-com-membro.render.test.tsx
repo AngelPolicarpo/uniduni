@@ -146,7 +146,7 @@ describe("a confirmação do pedido", () => {
     const modal = confirmacao();
     expect(modal.textContent).toContain("Enviar pedido de conversa a Bia?");
     expect(modal.textContent).toContain("@bia");
-    expect(modal.textContent).toContain("Bia vai receber um pedido e decide se aceita");
+    expect(modal.textContent).toContain("Bia decide se aceita");
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(abrirConversaCom).not.toHaveBeenCalled();
     expect(useUiStore.getState().pedidoDeConversa).toBeNull();

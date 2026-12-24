@@ -119,13 +119,13 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     expect(screen.getByRole("button", { name: /Entrar em Oficina/ })).toBeTruthy();
   });
 
-  it("host inalcançável na resolução é desfecho com \"Tentar novamente\", que pergunta de novo", async () => {
+  it("host inalcançável na resolução é desfecho com \"Tentar de novo\", que pergunta de novo", async () => {
     const resolve = vi
       .spyOn(api, "inviteResolve")
       .mockRejectedValueOnce(recusa("E_TIMEOUT"))
       .mockResolvedValueOnce(PREVIA_OK);
     abrirPorLink(CODIGO);
-    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Oficina")).toBeTruthy();
     expect(resolve).toHaveBeenCalledTimes(2);
   });
@@ -159,7 +159,7 @@ describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 re
     // §20.3 regra 4 — nem o banner de erro com o código cru, nem a cara de host fora do ar.
     expect(screen.queryByText(/Não foi possível conferir este convite/)).toBeNull();
     expect(screen.queryByText(/E_RATE_LIMITED/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Oficina")).toBeTruthy();
     expect(resolve).toHaveBeenCalledTimes(2);
   });
@@ -201,7 +201,7 @@ describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 re
     vi.spyOn(api, "inviteResolve").mockResolvedValue({ status: "rate-limited" } as never);
     abrirPorLink(CODIGO);
     expect(await screen.findByText(/Não foi possível conferir este convite/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
   });
 });
 
@@ -254,7 +254,7 @@ describe("lista de convites (§133.3, U-04)", () => {
     expect(screen.getByText("Código não disponível neste computador")).toBeTruthy();
     expect(screen.queryByText(chave)).toBeNull();
     expect(screen.queryByRole("button", { name: /Copiar link do convite/ })).toBeNull();
-    expect(screen.getByText(/Só quem criou um convite consegue ver o código dele/)).toBeTruthy();
+    expect(screen.getByText(/Só quem criou um convite vê o código dele/)).toBeTruthy();
     // Sem código, o leitor de tela ouve de qual convite é pelo resto da linha.
     expect(screen.getByRole("button", { name: "Revogar convite de Alguém, 0 usos, sem expiração" })).toBeTruthy();
   });
@@ -262,8 +262,9 @@ describe("lista de convites (§133.3, U-04)", () => {
   it("U-05: a tela diz que não há aprovação manual e o que fazer se o link vazar", () => {
     semear([]);
     render(<CommunityInvitesSection community={comunidade} />);
-    expect(document.body.textContent).toContain(
-      "Não há aprovação manual: quem tem o link entra direto. Se um link vazar, revogue o convite.",
+    fireEvent.click(screen.getByRole("button", { name: "Criar convite" }));
+    expect(screen.getByRole("dialog", { name: "Criar convite" }).textContent).toContain(
+      "Quem tem o link entra direto, sem aprovação. Se ele vazar, revogue o convite.",
     );
   });
 

@@ -115,7 +115,7 @@ export function ThreadPanel({
               className="text-text-tertiary"
             />
             <p className="text-body text-text-secondary">
-              {readOnly || !podeEnviar || root.deleted || timeout !== null ? "Nenhuma resposta ainda" : "Escreva a primeira resposta"}
+              Nenhuma resposta ainda
             </p>
           </div>
         ) : (
@@ -140,8 +140,7 @@ export function ThreadPanel({
           // §9 2.2 regra 3 (emenda de 2026-11-30, B75): o `fold` recusa resposta a thread
           // de raiz apagada (R-8, §6.8). O composer que estava aqui era recusa certa.
           <p className="px-4 pb-4 text-meta text-text-tertiary">
-            A mensagem que abriu esta thread foi apagada. As respostas continuam
-            aqui, mas a thread não recebe novas.
+            A mensagem que abriu esta thread foi apagada, e ela não recebe novas respostas.
           </p>
         ) : thread.id.startsWith(THREAD_TEMPORARIA_PREFIXO) ? (
           // A criação ainda não foi projetada: responder agora seria op com

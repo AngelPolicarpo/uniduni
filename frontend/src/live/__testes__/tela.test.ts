@@ -360,7 +360,7 @@ describe("§17.5 — encerramento", () => {
 /**
  * §17.5 (emenda de 2026-09-06) — **apresentar e parar formam uma fila**.
  *
- * "Tentar novamente" é parar e começar, e a interface as dispara em sequência sem esperar
+ * "Tentar de novo" é parar e começar, e a interface as dispara em sequência sem esperar
  * a primeira: as duas são longas (o host decide, o main declara, o seletor espera a pessoa
  * responder) e as duas escrevem o mesmo `#stream`/`#track`/`#sessionId`. Entrelaçadas, o
  * `parar` que começou primeiro volta de seus `await` já com a captura NOVA à vista — para
@@ -390,7 +390,7 @@ describe("§17.5 — parar e apresentar não se atropelam (2026-09-06)", () => {
     const r = await comEncerramentoLento();
     const primeira = r.track;
 
-    // O gesto exato de "Tentar novamente": as duas promessas soltas, na mesma pilha.
+    // O gesto exato de "Tentar de novo": as duas promessas soltas, na mesma pilha.
     const parando = r.estrela.parar();
     const apresentando = r.estrela.apresentar({ communityId: "c1", channelId: "ch", euHex: EU });
     await Promise.all([parando, apresentando]);

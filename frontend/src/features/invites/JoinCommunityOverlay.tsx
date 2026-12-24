@@ -27,7 +27,7 @@ import { conviteNoTexto } from "./conviteNoTexto";
 const INVALID_MESSAGE = "Este convite não é válido ou expirou";
 /** U-03 — texto obrigatório do desfecho `unreachable`. */
 const UNREACHABLE_MESSAGE =
-  "Não foi possível falar com quem hospeda esta comunidade agora. O convite pode estar bom — tente de novo mais tarde.";
+  "Não foi possível falar com quem hospeda esta comunidade agora. O convite pode estar bom: tente de novo mais tarde.";
 const ENDED_MESSAGE = "Esta comunidade foi encerrada.";
 
 /** Recusa nomeada do fio: o código de §20 decide a tela e a frase. */
@@ -372,13 +372,12 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
     step === "input" ? (
       <form onSubmit={continuar}>
         <TextField
-          label="Cole um link ou código de convite"
+          label="Link ou código do convite"
           value={code}
           onChange={setCode}
           // De volta para corrigir, colar outro por cima não exige apagar este antes.
           onFocus={(evento) => evento.currentTarget.select()}
-          hint="Você poderá conferir a comunidade antes de entrar."
-          placeholder="X7K2-QM9F-RT4B-N8ZP ou link do convite"
+          placeholder="X7K2-QM9F-RT4B-N8ZP"
           autoFocus
           autoComplete="off"
           spellCheck={false}
@@ -423,7 +422,7 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
     <Modal
       open
       onClose={handleClose}
-      title="Entrar numa comunidade"
+      title="Entrar com convite"
       size="md"
     >
       {body}
@@ -767,7 +766,7 @@ function PreviewCard({
   function tentarDeNovo() {
     return (
       <Button size="lg" onClick={onRetry}>
-        Tentar novamente
+        Tentar de novo
       </Button>
     );
   }

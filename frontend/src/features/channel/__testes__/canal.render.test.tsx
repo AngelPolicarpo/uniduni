@@ -183,7 +183,7 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
     );
     expect(screen.getByText("O Uniduni não respondeu")).toBeTruthy();
     expect(screen.queryByText("conteúdo")).toBeNull();
-    const botao = screen.getByRole("button", { name: "Tentar novamente" });
+    const botao = screen.getByRole("button", { name: "Tentar de novo" });
     fireEvent.click(botao);
     expect(reconectarSincronizacao).toHaveBeenCalledTimes(1);
     // O rótulo continua no lugar e o botão ocupado não aceita outro clique (§17).
@@ -192,7 +192,7 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
     fireEvent.click(botao);
     expect(reconectarSincronizacao).toHaveBeenCalledTimes(1);
     await act(async () => soltarReconexao());
-    expect(screen.getByRole("button", { name: "Tentar novamente" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Tentar de novo" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("reconectando: a tela continua, com a faixa por cima — não volta à tela de conexão", () => {

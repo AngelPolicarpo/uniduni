@@ -194,15 +194,13 @@ export function CommunityRail() {
           items={[
             {
               id: "create",
-              label: "Criar uma comunidade",
-              description: "Você vira o host",
+              label: "Criar comunidade",
               icon: <Users size={20} strokeWidth={2} />,
               onSelect: openCreateCommunity,
             },
             {
               id: "join",
               label: "Entrar com convite",
-              description: "Cole um link ou código",
               icon: <Ticket size={20} strokeWidth={2} />,
               onSelect: () => openJoinCommunity("manual"),
             },

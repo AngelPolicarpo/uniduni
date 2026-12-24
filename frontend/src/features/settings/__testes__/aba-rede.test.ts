@@ -204,7 +204,7 @@ describe("os textos dizem o que a chave faz e o que não faz", () => {
     expect(t).toContain("vê o seu IP");
     expect(t).toContain("próxima chamada");
     expect(t).toContain("podem não conectar");
-    expect(t).toContain("nem no diagnóstico");
+    expect(t).toContain("esse servidor nunca é consultado");
   });
 
   it("vindo do ambiente, o aviso explica a trava; vazio, diz que o ambiente desligou", () => {
@@ -225,9 +225,9 @@ describe("os textos dizem o que a chave faz e o que não faz", () => {
 
   it("U-27: o texto obrigatório está no seletor de presença, junto do que continua valendo", () => {
     expect(AVISO_INVISIVEL_NA_REDE).toBe(
-      "Invisível esconde você da lista de membros. Ele não esconde que este computador está conectado à comunidade — isso é visível para quem participa da mesma rede de distribuição.",
+      "Invisível esconde você da lista de membros, mas não esconde que este computador está conectado à comunidade: isso é visível para quem participa da mesma rede de distribuição.",
     );
-    expect(TEXTO_PRESENCA_INVISIVEL).toContain("continua recebendo tudo normalmente");
+    expect(TEXTO_PRESENCA_INVISIVEL).toContain("continua recebendo tudo");
     expect(TEXTO_PRESENCA_INVISIVEL).toContain(AVISO_INVISIVEL_NA_REDE);
   });
 
@@ -268,15 +268,15 @@ describe("U-22 e L-18 — a integridade de cada comunidade", () => {
       "Quem hospeda confirmou 3 operações suas que não aparecem no histórico da comunidade.",
     );
     expect(textoDesmentidos(1)).toContain("Quem hospeda confirmou 1 operação sua que não aparece no histórico da comunidade.");
-    expect(textoDesmentidos(2)).toContain("O app volta a enviá-las.");
-    expect(textoDesmentidos(1)).toContain("O app volta a enviá-la.");
+    expect(textoDesmentidos(2)).toContain("O Uniduni volta a enviá-las.");
+    expect(textoDesmentidos(1)).toContain("O Uniduni volta a enviá-la.");
     expect(textoDesmentidos(2)).toContain("não para impedir");
   });
 
   it("L-18: diz o que indica e que é alarme, não defesa", () => {
     const t = textoAssinaturasInvalidas(2);
     expect(t).toContain("2 registros com assinatura inválida");
-    expect(t).toContain("alarme, não uma defesa");
+    expect(t).toContain("avisa, mas continua conectado");
     expect(textoAssinaturasInvalidas(1)).toContain("1 registro com assinatura inválida");
   });
 });

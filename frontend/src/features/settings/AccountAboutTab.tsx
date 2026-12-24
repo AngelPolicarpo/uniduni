@@ -48,11 +48,8 @@ export function AccountAboutTab() {
           </div>
         </div>
         <div className="bg-surface-sidebar px-5 py-3">
-          <p className="text-body text-text-secondary">
-            Voz, vídeo e mensagens em comunidades sem servidor central.
-          </p>
           {/* U-31, texto obrigatório. */}
-          <p className="mt-1 text-meta text-text-tertiary">
+          <p className="text-meta text-text-secondary">
             Este aplicativo roda em Windows e Linux. Não há versão para Mac.
           </p>
         </div>
@@ -60,17 +57,17 @@ export function AccountAboutTab() {
 
       <SettingsSection
         title="Atualizações"
-        description={
-          status.status === "store"
-            ? "Para procurar uma versão nova, abra a Microsoft Store e verifique as atualizações em Downloads ou na Biblioteca."
-            : "O Uniduni consulta as versões publicadas no GitHub. Você escolhe quando baixar e quando reiniciar."
-        }
+        {...(status.status === "store"
+          ? {}
+          : { description: "O Uniduni consulta o GitHub pouco depois de abrir e só baixa quando você pedir." })}
       >
         {status.status === "store" && (
           <SettingsStatus
             icon={<Store size={24} strokeWidth={2} className="text-text-secondary" />}
-            title="A Microsoft Store gerencia as atualizações desta instalação."
-          />
+            title="Atualizado pela Microsoft Store"
+          >
+            Para procurar uma versão nova, abra a loja em Downloads ou na Biblioteca.
+          </SettingsStatus>
         )}
 
         {status.status === "idle" && (
@@ -78,9 +75,7 @@ export function AccountAboutTab() {
             icon={<RefreshCw size={24} strokeWidth={2} className="text-text-secondary" />}
             title="Nenhuma busca feita ainda"
             action={procurar("Procurar atualizações")}
-          >
-            O Uniduni procura uma versão nova pouco depois de abrir.
-          </SettingsStatus>
+          />
         )}
 
         {status.status === "checking" && (
@@ -158,7 +153,7 @@ export function AccountAboutTab() {
               </Button>
             }
           >
-            O Uniduni encerra as conexões e reinicia. Envie as mensagens pendentes antes.
+            Reiniciar encerra as conexões e as chamadas em andamento.
           </SettingsStatus>
         )}
 

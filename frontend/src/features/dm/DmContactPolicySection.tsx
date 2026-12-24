@@ -31,8 +31,7 @@ const OPCOES = [
   {
     id: "shared-community" as const,
     titulo: OPCAO_COMUNIDADE_EM_COMUM,
-    detalhe:
-      "Ninguém de fora consegue falar com você pela primeira vez; só você pode abrir a conversa.",
+    detalhe: "Com as outras pessoas, só você pode começar a conversa.",
   },
 ];
 
@@ -47,9 +46,7 @@ export function DmContactPolicySection() {
   return (
     <SettingsSection
       title="Conversas diretas"
-      // Cada conta é um diretório de dados inteiro (ADR de várias contas): a escolha é dela,
-      // não do computador.
-      description="Quem pode abrir uma conversa com você. Vale só para esta conta."
+      description="Quem pode abrir uma conversa com você"
     >
       <div role="radiogroup" aria-label="Quem pode abrir uma conversa com você" className="flex flex-col gap-2">
         {OPCOES.map((opcao) => {

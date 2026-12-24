@@ -79,7 +79,7 @@ export function motivoDaSalaFechada(community: Community | undefined, hostStatus
 export function motivoSemEstrutura(community: Community, hostStatus: HostStatus): string {
   const porque = `a estrutura de canais ${dicaSemHost(hostStatus)}`;
   return hostStatus === "offline"
-    ? `${community.name} está offline — ${porque}`
+    ? `${community.name} está offline: ${porque}`
     : `${community.name}: ${porque}`;
 }
 
@@ -95,36 +95,26 @@ export function estruturaLida(community: Community): boolean {
 /** O que dizer na área de conteúdo quando a comunidade não tem canal de texto para abrir. */
 export function textoSemCanal(args: {
   temSala: boolean;
-  podeCriar: boolean;
   historica: boolean;
   hostStatus: HostStatus;
-}): { titulo: string; texto: string } {
-  const { temSala, podeCriar, historica, hostStatus } = args;
-  if (historica)
-    return { titulo: "Nada para ler aqui", texto: "Esta comunidade não tinha canal de texto." };
+}): { titulo: string; texto?: string } {
+  const { temSala, historica, hostStatus } = args;
+  if (historica) return { titulo: "Esta comunidade não tinha canal de texto" };
   if (temSala)
     return {
-      titulo: "Só canais de voz por aqui",
-      texto: hostStatus === "online" ? "Escolha uma sala na lista para entrar na chamada." : `${motivoSemVoz(hostStatus)}.`,
+      titulo: "Só há canais de voz aqui",
+      ...(hostStatus === "online" ? {} : { texto: `${motivoSemVoz(hostStatus)}.` }),
     };
   switch (hostStatus) {
     case "online":
-      return {
-        titulo: "Nenhum canal ainda",
-        texto: podeCriar
-          ? "Crie o primeiro canal para a conversa começar."
-          : "Os canais aparecem aqui assim que chegarem.",
-      };
+      return { titulo: "Nenhum canal ainda" };
     case "connecting":
     case "reconnecting":
-      return {
-        titulo: "Buscando os canais…",
-        texto: "Eles aparecem aqui assim que a conexão com quem hospeda for feita.",
-      };
+      return { titulo: "Buscando os canais…" };
     default:
       return {
         titulo: "Os canais ainda não chegaram",
-        texto: "Eles aparecem aqui quando este computador conseguir falar com quem hospeda.",
+        texto: "Eles aparecem quando quem hospeda ficar online.",
       };
   }
 }

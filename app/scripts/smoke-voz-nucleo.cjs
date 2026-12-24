@@ -333,7 +333,7 @@ async function cenario() {
   }, 45_000, 1_000);
   marca('TROCA_DE_CANAL', 'OK');
 
-  // 7. B reentra no MESMO canal (o "Tentar novamente" de §80): continua de pé, sem sobra.
+  // 7. B reentra no MESMO canal (o "Tentar de novo" de §80): continua de pé, sem sobra.
   await pedir('B', 'voz.entrar', { communityId: resgatado.communityId, channelId: voz2.channelId });
   await esperar('reentrada', async () => {
     const b = await pedir('B', 'voz.estado');

@@ -25,65 +25,61 @@ export function AccountNotificationsTab() {
           checked={settings.notificationsEnabled}
           onChange={settings.setNotificationsEnabled}
           label="Notificações"
-          description="Som nas mensagens novas e contador nas comunidades e conversas, só dentro do Uniduni. Chamadas sempre tocam."
+          description="Som e contador, só dentro do Uniduni. Chamadas sempre tocam."
         />
       </SettingsSection>
 
-      <SettingsSection
-        title="Por comunidade"
-        description={
-          communities.length === 0
-            ? "Quando você entrar em uma comunidade, escolha aqui o que ela avisa."
-            : settings.notificationsEnabled
-              ? "Escolha o que cada comunidade avisa."
-              : "Ligue as notificações para escolher o que cada comunidade avisa."
-        }
-      >
-        {communities.map((community) => {
-          const level =
-            settings.notificationByCommunity[community.id] ?? "all";
-          return (
-            <div
-              key={community.id}
-              className="flex items-center justify-between gap-4"
-            >
-              <span title={community.name} className="min-w-0 truncate text-body text-text-primary">
-                {community.name}
-              </span>
-              {/* O grupo tem nome: sem ele, o leitor de tela ouvia "Tudo, botão" sem saber de
-                  qual comunidade. */}
+      {communities.length > 0 && (
+        <SettingsSection
+          title="Por comunidade"
+          {...(settings.notificationsEnabled ? {} : { description: "Ligue as notificações para escolher." })}
+        >
+          {communities.map((community) => {
+            const level =
+              settings.notificationByCommunity[community.id] ?? "all";
+            return (
               <div
-                role="group"
-                aria-label={`Notificações de ${community.name}`}
-                className="flex shrink-0 gap-0.5 rounded-md border border-border-subtle bg-surface-app p-1"
+                key={community.id}
+                className="flex items-center justify-between gap-4"
               >
-                {LEVELS.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    aria-pressed={level === option}
-                    disabled={!settings.notificationsEnabled}
-                    onClick={() =>
-                      settings.setCommunityNotification(community.id, option)
-                    }
-                    className={cn(
-                      "rounded-sm px-2.5 py-1.5 text-meta",
-                      "transition-colors duration-(--duration-fast) ease-out",
-                      level === option
-                        ? "bg-accent-muted-bg font-semibold text-accent-readable"
-                        : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
-                      !settings.notificationsEnabled &&
-                        "cursor-not-allowed opacity-50",
-                    )}
-                  >
-                    {NOTIFICATION_LABEL[option]}
-                  </button>
-                ))}
+                <span title={community.name} className="min-w-0 truncate text-body text-text-primary">
+                  {community.name}
+                </span>
+                {/* O grupo tem nome: sem ele, o leitor de tela ouvia "Tudo, botão" sem saber de
+                    qual comunidade. */}
+                <div
+                  role="group"
+                  aria-label={`Notificações de ${community.name}`}
+                  className="flex shrink-0 gap-0.5 rounded-md border border-border-subtle bg-surface-app p-1"
+                >
+                  {LEVELS.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={level === option}
+                      disabled={!settings.notificationsEnabled}
+                      onClick={() =>
+                        settings.setCommunityNotification(community.id, option)
+                      }
+                      className={cn(
+                        "rounded-sm px-2.5 py-1.5 text-meta",
+                        "transition-colors duration-(--duration-fast) ease-out",
+                        level === option
+                          ? "bg-accent-muted-bg font-semibold text-accent-readable"
+                          : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
+                        !settings.notificationsEnabled &&
+                          "cursor-not-allowed opacity-50",
+                      )}
+                    >
+                      {NOTIFICATION_LABEL[option]}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </SettingsSection>
+            );
+          })}
+        </SettingsSection>
+      )}
     </>
   );
 }

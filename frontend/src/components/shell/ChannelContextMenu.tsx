@@ -98,7 +98,7 @@ export function ChannelContextMenu({
       onSelect: () => {
         const link = linkDeMensagem(ref);
         void copiarTexto(link).then((ok) =>
-          showToast(ok ? "Link copiado" : "Não foi possível copiar o link", ok ? "success" : "error"),
+          showToast(ok ? "Link copiado" : "Não foi possível copiar o link.", ok ? "success" : "error"),
         );
       },
     });

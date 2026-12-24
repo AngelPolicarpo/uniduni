@@ -75,7 +75,7 @@ export function VoiceCallBanners({
         <div className="flex flex-wrap justify-center gap-3">
           {(semChamada === null || semChamada.adiantaTentar) && (
             <Button leadingIcon={<RefreshCw size={16} aria-hidden="true" />} onClick={retryJoin}>
-              Tentar novamente
+              Tentar de novo
             </Button>
           )}
           {/* Sem chamada não há barra de controles, e era nela que morava o jeito de sair daqui. */}
@@ -155,7 +155,7 @@ export function VoiceCallBanners({
       {stage === "reconnecting" && (
         <StatusBanner tone="reconnecting" inset>
           <strong className="block text-body-emphasis">Reconectando à chamada…</strong>
-          A conexão com quem hospeda caiu. A chamada volta automaticamente quando a conexão for restabelecida.
+          A conexão com quem hospeda caiu. A chamada volta sozinha quando ela voltar.
         </StatusBanner>
       )}
     </>

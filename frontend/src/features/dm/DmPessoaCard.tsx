@@ -63,7 +63,7 @@ export function DmPessoaCard({ conversa, anchor, onClose, onRenomear }: DmPessoa
           <p className="text-caption text-text-tertiary uppercase">Comunidades em comum</p>
           {emComum === undefined ? null : emComum.length === 0 ? (
             <p className="mt-1 text-body text-text-secondary">
-              Nenhuma. Vocês só se conhecem por esta conversa.
+              Nenhuma
             </p>
           ) : (
             <ul className="mt-1.5 flex flex-col gap-1">
@@ -94,7 +94,7 @@ export function DmPessoaCard({ conversa, anchor, onClose, onRenomear }: DmPessoa
               onClick={() =>
                 void copiarTexto(peer.key).then((ok) =>
                   showToast(
-                    ok ? "Chave copiada" : "Não foi possível copiar a chave",
+                    ok ? "Chave copiada" : "Não foi possível copiar a chave.",
                     ok ? "success" : "error",
                   ),
                 )
@@ -106,14 +106,11 @@ export function DmPessoaCard({ conversa, anchor, onClose, onRenomear }: DmPessoa
         </div>
 
         {renomeia && (
-          <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-4">
+          <div className="border-t border-border-subtle pt-4">
             <Button variant="secondary" size="sm" fullWidth onClick={onRenomear}>
               <Pencil size={16} strokeWidth={2} aria-hidden="true" />
-              {nomeLocal !== undefined ? "Mudar o nome do contato" : "Dar um nome a este contato"}
+              Renomear contato
             </Button>
-            <p className="text-meta text-text-tertiary">
-              Só você vê este nome, e só neste aparelho.
-            </p>
           </div>
         )}
       </div>

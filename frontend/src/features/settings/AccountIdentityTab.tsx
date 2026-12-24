@@ -14,7 +14,7 @@ import {
   TEXTO_CHAVE_PUBLICA,
   TEXTO_EM_CLARO_NO_DISCO,
   TEXTO_SEM_COFRE,
-  TITULO_SEM_COFRE,
+  SEM_COFRE,
   chaveParaExibir,
 } from "./chaveDeIdentidade";
 import { useToastStore } from "../../store/toastStore";
@@ -178,7 +178,7 @@ export function AccountIdentityTab({
           {semCofre ? (
             <StatusBanner tone="degraded" inset>
               <span className="flex flex-col gap-1">
-                <strong className="font-semibold">{TITULO_SEM_COFRE}</strong>
+                <strong className="font-semibold">{SEM_COFRE}</strong>
                 <span className="text-text-secondary">{TEXTO_SEM_COFRE}</span>
               </span>
             </StatusBanner>
@@ -193,11 +193,10 @@ export function AccountIdentityTab({
 
       <DangerZone>
         <p className="text-body text-text-secondary">
-          Remover esta conta apaga deste computador a identidade, as comunidades e as mensagens
-          dela. As outras contas não são tocadas. Sem um backup, não há como recuperá-la.
+          Apaga deste computador a identidade, as comunidades e as mensagens desta conta.
         </p>
         <Button variant="danger" size="sm" onClick={() => setRemovendoConta(true)} className="self-start">
-          Remover esta conta deste computador
+          Remover conta
         </Button>
       </DangerZone>
 
@@ -214,9 +213,8 @@ export function AccountIdentityTab({
         <Modal open onClose={() => setRemovendoFoto(false)} title="Remover a foto de perfil?" size="sm">
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
-              A foto sai do seu perfil em todas as comunidades e conversas, e o avatar volta a
-              mostrar a cor. Quem já a recebeu continua com ela no histórico. Para usá-la de
-              novo, você escolhe o arquivo outra vez.
+              Ela sai de todas as comunidades e conversas, mas continua no histórico de quem já a
+              recebeu.
             </p>
             <AcoesDoModal className="mt-2">
               <Button variant="secondary" onClick={() => setRemovendoFoto(false)}>
@@ -319,10 +317,7 @@ function SecaoDoBackup({ onFazer }: { onFazer: () => void }) {
   const emDia = ultimo !== null && deFora === 0;
 
   return (
-    <SettingsSection
-      title="Backup da identidade"
-      description="Um arquivo, protegido por uma frase secreta, que traz sua identidade e suas comunidades de volta."
-    >
+    <SettingsSection title="Backup da identidade">
       <SettingsStatus
         icon={
           emDia ? (
@@ -341,9 +336,9 @@ function SecaoDoBackup({ onFazer }: { onFazer: () => void }) {
         }
       >
         {ultimo === null
-          ? "Se este computador falhar, só ele traz você de volta. Não existe “esqueci minha senha”."
+          ? "Se este computador falhar, só o backup traz sua identidade e suas comunidades de volta."
           : deFora === 0
-            ? "Ele leva todas as suas comunidades. Guarde o arquivo fora deste computador."
+            ? "Inclui todas as suas comunidades. Guarde o arquivo fora deste computador."
             : deFora === 1
               ? "1 comunidade ainda não está nele. Faça outro para incluí-la."
               : `${deFora} comunidades ainda não estão nele. Faça outro para incluí-las.`}
@@ -410,8 +405,8 @@ function RemoverConta({
     >
       <div className="flex flex-col gap-4">
         <p className="text-body text-text-secondary">
-          A conta {nome} será apagada deste computador, com as comunidades e as mensagens dela. Sem
-          um backup, não há como recuperá-la, e voltar a cada comunidade pede um convite novo.
+          A identidade, as comunidades e as mensagens de {nome} serão apagadas deste computador. Sem
+          um backup, não há como recuperá-las.
         </p>
         {hospedadas > 0 && (
           <p role="alert" className="text-body text-feedback-danger">

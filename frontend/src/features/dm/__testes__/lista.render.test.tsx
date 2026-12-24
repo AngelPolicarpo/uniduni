@@ -256,7 +256,7 @@ describe("carregando, vazia e falhou são três telas", () => {
   it("antes da primeira resposta não se diz que não há conversa", () => {
     render(<DmList />);
     expect(screen.getByRole("status", { name: "Carregando as conversas" })).toBeTruthy();
-    expect(screen.queryByText("Nenhuma conversa ainda.")).toBeNull();
+    expect(screen.queryByText("Nenhuma conversa ainda")).toBeNull();
   });
 
   it("a consulta que falhou oferece tentar de novo, e não apaga a lista que já havia", () => {
@@ -275,6 +275,6 @@ describe("carregando, vazia e falhou são três telas", () => {
   it("lista vazia de verdade diz que está vazia", () => {
     useDmStore.getState().setConversas([]);
     render(<DmList />);
-    expect(screen.getByText("Nenhuma conversa ainda.")).toBeTruthy();
+    expect(screen.getByText("Nenhuma conversa ainda")).toBeTruthy();
   });
 });

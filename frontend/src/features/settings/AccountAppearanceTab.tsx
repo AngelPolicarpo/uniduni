@@ -45,11 +45,9 @@ export function AccountAppearanceTab() {
   return (
     <>
       <SettingsSection title="Cor de destaque">
-        <p className="text-body text-text-secondary">
-          Personalize botões, links, seleções e menções. A escolha vale só para esta conta neste computador.
-        </p>
         <ColorPicker
-          label="Cor"
+          label="Cor de destaque"
+          rotuloOculto
           amostras={AMOSTRAS}
           value={escolhaDoDestaque(corDeDestaque)}
           onChange={(escolha) => setCorDeDestaque(destaqueDaEscolha(escolha))}
@@ -66,7 +64,7 @@ export function AccountAppearanceTab() {
         )}
       </SettingsSection>
 
-      <SettingsSection title="Prévia no tema escuro">
+      <SettingsSection title="Prévia">
         <div aria-hidden="true" className="overflow-hidden rounded-xl border border-border-default bg-surface-primary">
           <div className="flex items-center gap-2 border-b border-border-subtle bg-surface-sidebar px-4 py-3 text-body-emphasis">
             <Hash size={16} className="text-accent-readable" /> geral

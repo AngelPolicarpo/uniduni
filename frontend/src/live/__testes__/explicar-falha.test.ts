@@ -13,7 +13,7 @@ describe("explicarFalha", () => {
   });
   it.each(["E_NADA_DISSO", "E_INTERNAL", "EACCES"])("%s, sem frase própria, vira uma que cabe ali", (codigo) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(explicarFalha(codigo)).toBe("algo deu errado no Uniduni");
+    expect(explicarFalha(codigo)).toBe("algo deu errado");
   });
   it("o código sem frase vai para o console", () => {
     const console_ = vi.spyOn(console, "warn").mockImplementation(() => {});

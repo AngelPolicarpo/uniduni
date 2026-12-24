@@ -123,7 +123,7 @@ it("quem assiste pelo relay descobre pela malha", async () => {
   anunciar();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(malha.viaRelay).toHaveBeenCalledWith(BIA);
-  expect(daBia()?.espera).toMatch(/não é direta/i);
+  expect(daBia()?.espera).toMatch(/só vai por conexão direta/);
 });
 
 it("quem apresenta vê, na própria transmissão, quem não tem caminho", async () => {

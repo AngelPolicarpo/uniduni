@@ -106,7 +106,7 @@ describe("a dica de posição, como função da lista na tela", () => {
 describe("§14 — o novo entra no fim", () => {
   it("canal novo manda o último da categoria como vizinho", async () => {
     montar({ kind: "create-channel", categoryId: "cat1" });
-    fireEvent.change(screen.getByLabelText("Nome do canal"), { target: { value: "regras" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "regras" } });
     fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
     await waitFor(() => expect(api.channelCreate).toHaveBeenCalledTimes(1));
     expect(api.channelCreate).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "cat1", afterChannelId: "avisos" }));
@@ -114,7 +114,7 @@ describe("§14 — o novo entra no fim", () => {
 
   it("categoria nova manda a última categoria como vizinha", async () => {
     montar({ kind: "create-category" });
-    fireEvent.change(screen.getByLabelText("Nome da categoria"), { target: { value: "Arquivo" } });
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Arquivo" } });
     fireEvent.click(screen.getByRole("button", { name: "Criar categoria" }));
     await waitFor(() => expect(api.categoryCreate).toHaveBeenCalledTimes(1));
     expect(api.categoryCreate).toHaveBeenCalledWith({ communityId: C, name: "Arquivo", afterCategoryId: "cat2" });

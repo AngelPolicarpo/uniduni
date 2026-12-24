@@ -139,7 +139,7 @@ export function EmojiPicker({
     >
       <FilterField label="Buscar emoji" value={filtro} onChange={setFiltro} />
       {emojis.length === 0 && (
-        <p role="status" className="py-4 text-center text-meta text-text-secondary">Nenhum emoji encontrado.</p>
+        <p role="status" className="py-4 text-center text-meta text-text-secondary">Nenhum emoji encontrado</p>
       )}
       <div className="mt-2 grid gap-1" style={{ gridTemplateColumns: `repeat(${COLUNAS}, minmax(0, 1fr))` }}>
         {emojis.map(([emoji, nome]) => (

@@ -81,7 +81,7 @@ describe("a música acaba, e o microfone volta", () => {
   it.each([
     ["sair da chamada", () => voz().leave()],
     ["trocar de canal", () => voz().join(OUTRO as never, EU)],
-    ["Tentar novamente", () => voz().retryJoin()],
+    ["Tentar de novo", () => voz().retryJoin()],
     ["queda do host", () => void voz().perdeuOHost()],
     ["encerramento com motivo", () => voz().encerradaPeloHost("O canal desta chamada foi excluído.")],
     ["encerramento limpo", () => voz().encerradaPeloHost()],

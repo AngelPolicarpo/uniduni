@@ -69,8 +69,8 @@ describe("diálogo de moderação", () => {
   it("banir diz tudo o que acontece: saída, mensagens que voltam ao revogar (U-15), convites (R-10) e o que fica (L-7)", () => {
     abrir("ban");
     expect(texto()).toContain("Eva sai da comunidade e não entra mais com esta identidade.");
-    expect(texto()).toContain("As mensagens que enviou somem, mas voltam se você revogar o banimento.");
-    expect(texto()).toContain("Convites que tiver criado param de valer.");
+    expect(texto()).toContain("As mensagens somem e voltam se você revogar o banimento.");
+    expect(texto()).toContain("Os convites que criou param de valer.");
     expect(texto()).toContain("O que já chegou ao computador de Eva continua lá");
     expect(texto()).toContain("A pessoa ainda pode voltar com outra identidade e um novo convite.");
   });

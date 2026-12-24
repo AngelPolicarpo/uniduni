@@ -247,7 +247,7 @@ interface MessageState {
    * O pedido de envio que originou cada bolha, até o aceite.
    *
    * Sem `opId` — o comando falhou antes da resposta, ou o núcleo descartou a op (§11.7) — não
-   * existe envelope para `message.retry` reenviar (§11.3), e o botão "Tentar novamente" da
+   * existe envelope para `message.retry` reenviar (§11.3), e o botão "Tentar de novo" da
    * linha ficava clicando no vazio. Guardar o pedido é o que dá a esse botão o único
    * significado possível ali: enviar de novo.
    */
@@ -406,7 +406,7 @@ function semEmAberto(emAberto: MessageState["emAbertoPorRef"], ref: string): Mes
  *
  * Antes, os dois caíam na recusa comum: a reação sumia com "Não foi possível reagir", e a op
  * que tinha entrado na fila era entregue depois — todo mundo via a reação, menos quem reagiu.
- * No envio era pior: "Tentar novamente" sem `opId` mandava uma mensagem NOVA, e a comunidade
+ * No envio era pior: "Tentar de novo" sem `opId` mandava uma mensagem NOVA, e a comunidade
  * recebia duas.
  */
 /**
@@ -547,7 +547,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   }
 
   /**
-   * O despacho do envio, separado para o "Tentar novamente" de uma bolha SEM
+   * O despacho do envio, separado para o "Tentar de novo" de uma bolha SEM
    * `opId` poder repeti-lo. Cancelamento apaga a bolha; falha a deixa visível
    * com o motivo, que é o desfecho de §11.1.
    */
@@ -589,7 +589,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       // Com envelope na fila, o retry passa a ser o de §11.3 (o MESMO envelope).
       set((state) => ({ opIdPorRef: { ...state.opIdPorRef, [ref]: r.opId } }));
     } catch (e) {
-      // A bolha segue "enviando": dizer "falhou" aqui ofereceria "Tentar novamente" sobre uma
+      // A bolha segue "enviando": dizer "falhou" aqui ofereceria "Tentar de novo" sobre uma
       // op que pode estar na fila, e tentar de novo sem `opId` é mandar uma mensagem nova.
       if (deixouEmAberto(ref, entrada.channelId, e)) return;
       set((state) => ({
@@ -774,7 +774,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     }
     const canal = state.escrita;
     if (canal === null) {
-      useToastStore.getState().showToast(`Não foi possível descartar (${explicarFalha("E_NO_PORT")})`, "error");
+      useToastStore.getState().showToast(`Não foi possível descartar: ${explicarFalha("E_NO_PORT")}.`, "error");
       return;
     }
     canal
@@ -787,7 +787,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
           .showToast(
             codigo === "E_ALREADY_SENT"
               ? "A mensagem já saiu daqui e não pode mais ser descartada."
-              : `Não foi possível descartar (${explicarFalha(motivoDaFalha(e))})`,
+              : `Não foi possível descartar: ${explicarFalha(motivoDaFalha(e))}.`,
             "error",
           );
       });
@@ -966,7 +966,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       // Escrita sobre mensagem real (editar/apagar/fixar/reagir/thread): a recusa
       // desfaz o otimismo e avisa nomeado — nunca fica aplicada em silêncio.
       undo.desfazer();
-      useToastStore.getState().showToast(`Não foi possível ${undo.acao} (${explicarFalha(motivo)})`, "error");
+      useToastStore.getState().showToast(`Não foi possível ${undo.acao}: ${explicarFalha(motivo)}.`, "error");
       set((state) => {
         const undoPorRef = { ...state.undoPorRef };
         delete undoPorRef[ref];
@@ -1105,7 +1105,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         const opId = opIds?.get(ref);
         if (opId !== undefined) {
           set((s) => {
-            // Com envelope na fila, "Tentar novamente" é o reenvio do MESMO `opId` (§11.3).
+            // Com envelope na fila, "Tentar de novo" é o reenvio do MESMO `opId` (§11.3).
             return { opIdPorRef: { ...s.opIdPorRef, [ref]: opId }, emAbertoPorRef: semEmAberto(s.emAbertoPorRef, ref) };
           });
           continue;

@@ -37,11 +37,11 @@ afterEach(() => {
 it.each([
   ["E_LIMIT_EXCEEDED", "Esta comunidade já tem o máximo de convites ativos. Revogue um para criar outro."],
   ["E_HOST_UNAVAILABLE", "Sem conexão com quem hospeda agora."],
-  ["EACCES", "Algo deu errado no Uniduni. Tente de novo; se continuar, feche e abra o aplicativo."],
+  ["EACCES", "Algo deu errado. Tente de novo. Se continuar, feche e abra o Uniduni."],
 ])("criar recusado com %s diz o motivo, e o formulário continua aberto", async (code, frase) => {
   vi.spyOn(api, "inviteCreate").mockRejectedValue(recusa(code));
   render(<CommunityInvitesSection community={comunidade} />);
-  fireEvent.click(screen.getByRole("button", { name: "Criar novo convite" }));
+  fireEvent.click(screen.getByRole("button", { name: "Criar convite" }));
   const dialogo = screen.getByRole("dialog", { name: "Criar convite" });
   await act(async () => void fireEvent.click(within(dialogo).getByRole("button", { name: "Criar convite" })));
   expect(within(dialogo).getByRole("alert").textContent).toBe(frase);
@@ -71,5 +71,5 @@ it.each([
   render(<CommunityInvitesSection community={{ ...comunidade, connectionHealth: { ...comunidade.connectionHealth, hostStatus } }} />);
   expect(screen.getByText(motivo)).toBeTruthy();
   const desligado = (name: RegExp) => (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
-  expect([/^Criar novo/, /^Revogar/, /^Copiar link/].map(desligado)).toEqual([true, true, false]);
+  expect([/^Criar convite/, /^Revogar/, /^Copiar link/].map(desligado)).toEqual([true, true, false]);
 });

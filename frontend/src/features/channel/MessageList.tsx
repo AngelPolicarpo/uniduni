@@ -46,9 +46,6 @@ function ChannelEmptyState({ channel, readOnly }: { channel: Channel; readOnly: 
       {channel.topic && (
         <p className="mt-2 max-w-[420px] wrap-anywhere text-body text-text-secondary">{channel.topic}</p>
       )}
-      <p className="mt-2 max-w-[420px] text-body text-text-secondary">
-        Ninguém enviou mensagem neste canal ainda.
-      </p>
       {!readOnly && (
         <Button
           className="mt-5"

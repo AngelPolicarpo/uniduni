@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Button } from "../../components/ui/Button";
 import { AcoesDoModal, Modal } from "../../components/ui/Modal";
+import { Spinner } from "../../components/ui/Spinner";
 import { api } from "../../ipc/api";
 import type { ResolvedMessageLink } from "../../ipc/dto";
 import { useDeeplinks } from "../../live/deeplink";
@@ -78,7 +79,7 @@ export function DeepLinkMensagem() {
     if (resultado === null || resultado.status !== "not-synced") return;
     abrirComunidades();
     setActiveCommunity(resultado.communityId);
-    showToast("Esta mensagem ainda não chegou neste computador", "warning");
+    showToast("Esta mensagem ainda não chegou a este computador.", "warning");
     fechar();
   }, [resultado, abrirComunidades, setActiveCommunity, showToast, fechar]);
 
@@ -87,8 +88,8 @@ export function DeepLinkMensagem() {
   // Resolvendo (o link já foi aceito e a resposta é ⏱ contra o núcleo) ou indo até a mensagem.
   if (resultado === null || resultado.status === "ok") {
     return (
-      <Modal open onClose={fechar} title="Abrindo o link" size="sm">
-        <p className="text-body text-text-secondary">Um instante.</p>
+      <Modal open onClose={fechar} title="Abrindo o link…" size="sm">
+        <Spinner label="Abrindo o link" className="mx-auto size-6 text-accent-readable" />
       </Modal>
     );
   }
@@ -130,8 +131,7 @@ export function DeepLinkMensagem() {
   return (
     <Modal open onClose={fechar} title="Este link não abre aqui" size="sm">
       <p className="text-body text-text-secondary">
-        Este link é de uma comunidade da qual você não faz parte. Sem um convite não
-        há como entrar: não existe diretório público de comunidades.
+        Ele é de uma comunidade da qual você não faz parte. Para entrar, você precisa de um convite.
       </p>
       <AcoesDoModal className="mt-6">
         <Button variant="secondary" onClick={fechar}>

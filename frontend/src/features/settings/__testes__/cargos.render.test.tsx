@@ -173,9 +173,9 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
   it("cargo Fundador: nome, cor, mencionável e todas as permissões inertes, sem excluir", () => {
     semear(ADMIN);
     editor(CARGOS.fundador);
-    expect((screen.getByLabelText("Nome do cargo") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText(/O cargo Fundador não é editável/)).toBeTruthy();
-    expect(chave("Mencionável").disabled).toBe(true);
+    expect(chave("Permitir mencionar com @").disabled).toBe(true);
     for (const rotulo of ["Enviar mensagens", "Expulsar", "Banir", "Gerenciar cargos"]) {
       expect(caixa(rotulo).disabled).toBe(true);
     }
@@ -189,7 +189,7 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     semear(ADMIN);
     editor(CARGOS.chefia);
     expect(screen.getByText(/Este cargo está acima do seu na hierarquia/)).toBeTruthy();
-    expect((screen.getByLabelText("Nome do cargo") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Nome") as HTMLInputElement).disabled).toBe(true);
     expect(caixa("Enviar mensagens").disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Excluir cargo" })).toBeNull();
   });
@@ -234,7 +234,7 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     expect(screen.queryByRole("checkbox", { name: "Aplicar timeout" })).toBeNull();
     fireEvent.click(caixa("Expulsar"));
     fireEvent.change(busca, { target: { value: "xyz" } });
-    expect(screen.getByText("Nenhuma permissão encontrada.")).toBeTruthy();
+    expect(screen.getByText("Nenhuma permissão encontrada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Limpar busca" }));
     expect(caixa("Expulsar").checked).toBe(true);
     expect(caixa("Aplicar timeout").checked).toBe(true);

@@ -200,7 +200,6 @@ export function DmNovaConversaModal({
             setErro(null);
           }}
           {...(erro !== null ? { error: erro } : {})}
-          hint="64 caracteres. Espaços e quebras de linha são ignorados."
           placeholder="a1b2c3…"
           autoFocus
           spellCheck={false}
@@ -359,7 +358,7 @@ export function DmPerfilConversaModal({
             setErro(null);
           }}
           {...(erro !== null ? { error: erro } : {})}
-          hint="Como você aparecerá apenas nesta conversa direta (2 a 32 caracteres)."
+          hint="Vale só nesta conversa."
           placeholder="Seu nome"
           autoFocus
           autoComplete="off"
@@ -457,14 +456,14 @@ export function DmNomeDoContatoModal({
 
         <TextField
           className="mt-5"
-          label="Nome do contato"
+          label="Nome"
           value={texto}
           onChange={(v) => {
             setTexto(v);
             setErro(null);
           }}
           {...(erro !== null ? { error: erro } : {})}
-          hint="Só você vê este nome, e só neste aparelho. A pessoa não é avisada."
+          hint="Só você vê este nome, e só neste computador."
           placeholder={nomeDaPessoa}
           limiteCp={LIMITE_NOME_DO_CONTATO}
           showCounter

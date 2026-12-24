@@ -497,7 +497,7 @@ describe("a recusa diz o motivo, quando ele vale numa conversa de dois", () => {
     api.dmReact.mockRejectedValue(recusa("E_VERSION_UNSUPPORTED"));
     await reagir("c1", "m1", "👍", true);
     const texto = toast.showToast.mock.calls[0]?.[0] as string;
-    expect(texto).toMatch(/^Não foi possível reagir\. .*Atualize o Uniduni/);
+    expect(texto).toMatch(/^Não foi possível reagir\. .*versão mais nova do Uniduni/);
     expect(texto).not.toMatch(/comunidade/);
   });
 
@@ -506,7 +506,7 @@ describe("a recusa diz o motivo, quando ele vale numa conversa de dois", () => {
       toast.showToast.mockClear();
       api.dmReact.mockRejectedValue(recusa(code));
       await reagir("c1", "m1", "👍", true);
-      expect(toast.showToast).toHaveBeenCalledWith("Não foi possível reagir", "error");
+      expect(toast.showToast).toHaveBeenCalledWith("Não foi possível reagir.", "error");
     }
   });
 });
@@ -525,7 +525,7 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
     // Nada de `pending`/`failed`: os cinco estados de outbox não são declarados em §31.11
     // porque não podem ocorrer, e uma linha "falhou" seria um deles.
     expect(useDmStore.getState().porConversa["c1"]?.mensagens).toEqual([]);
-    expect(toast.showToast).toHaveBeenCalledWith("A mensagem não foi escrita", "error");
+    expect(toast.showToast).toHaveBeenCalledWith("A mensagem não foi escrita.", "error");
   });
 
   it("a edição recusada volta para quem editava: sem fila, só o editor ainda tem o texto", async () => {
@@ -562,7 +562,7 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
       "O Uniduni reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
       "warning",
     );
-    expect(toast.showToast).not.toHaveBeenCalledWith("A mensagem não foi escrita", "error");
+    expect(toast.showToast).not.toHaveBeenCalledWith("A mensagem não foi escrita.", "error");
   });
 
   // B65 (emenda de 2026-12-01) — a conversa direta grava no core desta máquina (§31.10); o

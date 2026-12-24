@@ -10,7 +10,7 @@
  *    estreita.
  * 2. **Falar com a sessão certa.** `telaFalhou` e `retryShare` procuravam sempre a MINHA
  *    transmissão. Para quem assiste ela não existe: o motivo da recusa sumia e o botão
- *    "Tentar novamente" não fazia nada.
+ *    "Tentar de novo" não fazia nada.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -98,7 +98,7 @@ describe("§94.3 — a falha de quem assiste é da transmissão que ele assiste"
     expect(porta.apresentar).toHaveBeenCalled();
   });
 
-  it("'Tentar novamente' de quem assiste repete o share.join, não a captura alheia", async () => {
+  it("'Tentar de novo' de quem assiste repete o share.join, não a captura alheia", async () => {
     const porta = telaDeOutro();
     useVoiceStore.getState().telaFalhou("Não foi possível entrar na transmissão.", "dele");
 
@@ -120,7 +120,7 @@ describe("§94.3 — a falha de quem assiste é da transmissão que ele assiste"
     expect(tela("dele")?.motivoDaFalha).toMatch(/não pode mais assistir/i);
   });
 
-  it("'Tentar novamente' de quem apresenta continua repetindo a captura", async () => {
+  it("'Tentar de novo' de quem apresenta continua repetindo a captura", async () => {
     const porta = portaFalsa();
     useVoiceStore.getState().configurarVoz(null);
     useVoiceStore.getState().join(CANAL as never, EU);
@@ -161,7 +161,7 @@ describe("§94.3 — a falha de quem assiste é da transmissão que ele assiste"
     }
   });
 
-  it("'Tentar novamente' durante a espera entra de novo, com o prazo do começo", async () => {
+  it("'Tentar de novo' durante a espera entra de novo, com o prazo do começo", async () => {
     vi.useFakeTimers();
     try {
       const porta = telaDeOutro();
@@ -184,7 +184,7 @@ describe("§94.3 — a falha de quem assiste é da transmissão que ele assiste"
       useVoiceStore.getState().setExpanded(false);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(porta.viaRelay).toHaveBeenCalledWith(OUTRO);
-      expect(tela("dele")?.espera).toMatch(/não é direta/i);
+      expect(tela("dele")?.espera).toMatch(/só vai por conexão direta/);
       expect(useVoiceStore.getState().expanded).toBe(true);
     } finally {
       vi.useRealTimers();

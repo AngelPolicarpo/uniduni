@@ -105,7 +105,7 @@ export function ScreenShareStage({
    * popover de ajustes está aberto — some-lo debaixo do próprio menu seria puxar o tapete
    * de quem está usando.
    *
-   * "Preparando…", a falha com "Tentar novamente" e o vídeo ocultado são o oposto: ali os
+   * "Preparando…", a falha com "Tentar de novo" e o vídeo ocultado são o oposto: ali os
    * botões são o conteúdo, e escondê-los deixaria a pessoa sem saída.
    */
   const podeSumir = exibindo && !ajustesAbertos;
@@ -140,8 +140,8 @@ export function ScreenShareStage({
       {isPresenter && aoVivo && semCaminho.length > 0 && (
         <StatusBanner tone="degraded" inset>
           {semCaminho.length === 1
-            ? `${semCaminho[0]} não recebe sua tela: a conexão entre vocês não é direta, e a tela só vai por conexão direta.`
-            : `${new Intl.ListFormat("pt-BR").format(semCaminho)} não recebem sua tela: a conexão com essas pessoas não é direta, e a tela só vai por conexão direta.`}
+            ? `${semCaminho[0]} não recebe sua tela, que só vai por conexão direta.`
+            : `${new Intl.ListFormat("pt-BR").format(semCaminho)} não recebem sua tela, que só vai por conexão direta.`}
         </StatusBanner>
       )}
 
@@ -167,7 +167,7 @@ export function ScreenShareStage({
               {share.espera}
             </p>
             <Button variant="secondary" size="sm" onClick={() => retryShare(share.sessionId)}>
-              Tentar novamente
+              Tentar de novo
             </Button>
           </div>
         )}
@@ -196,7 +196,7 @@ export function ScreenShareStage({
               com duas telas no canal, ele agia sempre sobre a minha.
             */}
             <Button variant="secondary" size="sm" onClick={() => retryShare(share.sessionId)}>
-              Tentar novamente
+              Tentar de novo
             </Button>
           </div>
         )}
@@ -234,7 +234,7 @@ export function ScreenShareStage({
             <EyeOff size={24} strokeWidth={2} aria-hidden="true" className="text-text-tertiary" />
             <p className="text-body text-text-secondary">Vídeo oculto</p>
             <p className="text-meta text-text-tertiary">
-              {presenterName} continua transmitindo — você deixou de receber esta tela.
+              {presenterName} continua transmitindo, mas você não recebe esta tela.
             </p>
           </div>
         )}

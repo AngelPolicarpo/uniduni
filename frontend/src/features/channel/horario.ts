@@ -18,7 +18,7 @@ export function marcaDeHorario(
   return {
     rotulo: "horário de chegada",
     detalhe:
-      `Quem escreveu marcou ${declarado}. A mensagem pode ter esperado na fila até quem ` +
-      "hospeda estar online, ou o relógio de quem escreveu estava errado.",
+      `Quem escreveu marcou ${declarado}. A mensagem pode ter esperado na fila, ou o relógio de ` +
+      "quem escreveu estava errado.",
   };
 }

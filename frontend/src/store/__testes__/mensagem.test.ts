@@ -129,7 +129,7 @@ describe("send — a bolha otimista e o quadro de §15.4", () => {
     await useMessageStore.getState().send({ communityId: COMUNIDADE, channelId: CANAL, content: "olá", mentions: [] });
     const state = useMessageStore.getState();
     const bolha = (state.sentByChannel[CANAL] ?? [])[0];
-    expect(explicarFalha(state.errosPorRef[bolha.id]!)).toBe("algo deu errado no Uniduni");
+    expect(explicarFalha(state.errosPorRef[bolha.id]!)).toBe("algo deu errado");
     expect(console_).toHaveBeenCalledWith(expect.any(String), falha);
     console_.mockRestore();
   });
@@ -309,7 +309,7 @@ describe("a mensagem que o núcleo descartou", () => {
     expect(canal.cancelar).not.toHaveBeenCalled();
   });
 
-  it("Tentar novamente manda outra mensagem igual, e a linha velha da fila não a condena", async () => {
+  it("Tentar de novo manda outra mensagem igual, e a linha velha da fila não a condena", async () => {
     const { canal, ref } = await descartada();
     canal.enviar.mockResolvedValue({ opId: "op-novo" });
     useMessageStore.getState().retrySend(ref);

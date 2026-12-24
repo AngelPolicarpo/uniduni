@@ -57,8 +57,7 @@ export function ModerationLog({
     <div className="flex flex-col gap-4">
       {/* U-07 — o texto literal mora na permissão, no editor de cargos; aqui é o mesmo, dito do log. */}
       <p className="text-meta text-text-secondary">
-        Só quem tem a permissão “Ver log de auditoria” vê esta lista. Como cada membro guarda uma
-        cópia da comunidade, ela não é um segredo técnico.
+        Esta lista só aparece para quem pode ver o log, mas os dados estão na cópia de cada membro.
       </p>
 
       <div className="@container">
@@ -116,14 +115,10 @@ export function ModerationLog({
         </div>
       ) : log.itens.length === 0 ? (
         semFiltro(filtros) ? (
-          <EmptyState icon={History} title="Nenhuma ação de moderação registrada ainda">
-            {`O que for feito em ${community.name} aparece aqui, com quem fez e quando.`}
-          </EmptyState>
+          <EmptyState icon={History} title="Nenhuma ação registrada" />
         ) : (
           <div className="flex flex-col items-center pb-8">
-            <EmptyState icon={History} title="Nenhum registro com estes filtros">
-              {`O log inteiro de ${community.name} foi consultado.`}
-            </EmptyState>
+            <EmptyState icon={History} title="Nenhum registro com estes filtros" />
             <Button
               variant="secondary"
               size="sm"

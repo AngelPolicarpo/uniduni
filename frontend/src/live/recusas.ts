@@ -19,10 +19,10 @@ const FRASES: Record<string, string> = {
   E_LIMIT_EXCEEDED: "A comunidade já chegou ao máximo permitido. Para criar mais, exclua o que não usa.",
   // §7.4 (emenda de 2026-12-11) — uma op nova dentro do `v = 3` (`category.move`) chega a um
   // host num binário anterior, que não a conhece e a recusa. Do lado de cá nada está errado.
-  E_UNKNOWN_KIND: "O host desta comunidade ainda usa uma versão anterior do Uniduni, que não aceita esta mudança.",
+  E_UNKNOWN_KIND: "Quem hospeda usa uma versão anterior do Uniduni, que não aceita esta mudança.",
 
   // Cargos (§15.4, role.* / member.set*)
-  E_PERMISSION_ESCALATION: "Você não pode dar a um cargo permissão que você mesmo não tem.",
+  E_PERMISSION_ESCALATION: "Você não pode dar a um cargo uma permissão que não tem.",
   E_HIERARCHY: "Esse cargo está no seu nível ou acima dele.",
   E_FOUNDER_IMMUTABLE: "O cargo de Fundador não pode ser alterado.",
   E_FOUNDER_TOP: "O Fundador fica sempre no topo.",
@@ -48,14 +48,14 @@ const FRASES: Record<string, string> = {
   E_RATE_LIMITED: "Ações demais em pouco tempo. Espere um instante.",
   E_VALIDATION: "Algum campo não foi aceito. Confira o que você preencheu e tente de novo.",
   E_NOT_FOUND: "Isso não existe mais. Alguém pode ter excluído agora há pouco.",
-  E_INTERNAL: "Algo deu errado no Uniduni. Tente de novo; se continuar, feche e abra o aplicativo.",
+  E_INTERNAL: "Algo deu errado. Tente de novo. Se continuar, feche e abra o Uniduni.",
   E_BUSY: "Quem hospeda está com muita coisa para processar. Tente de novo em instantes.",
   E_SWARM_DEGRADED: "Sem conexão com a rede agora.",
   E_PEER_UNREACHABLE: "Não foi possível alcançar a outra pessoa agora.",
   E_CLOCK_UNREASONABLE: "A data ou a hora deste computador está errada. Acerte o relógio e tente de novo.",
   // A porta com o processo que guarda os dados caiu e ainda não voltou (§15.2 passo 2).
   E_NO_PORT: "O Uniduni ainda está se reconectando. Tente de novo em instantes.",
-  E_UNKNOWN_COMMAND: "Parte do Uniduni ainda está na versão anterior. Feche e abra o aplicativo.",
+  E_UNKNOWN_COMMAND: "Parte do Uniduni ainda está na versão anterior. Feche-o e abra de novo.",
   // §15.2 passo 5 / §15.1 r. 6 (emenda de 2026-12-01, B18) — a resposta se perdeu, não a
   // ação: ela pode ter acontecido. "Tente de novo" convidava a repetir o que talvez já
   // estivesse feito; a tela relida (o reinício relê sozinho, o evento relê no prazo
@@ -71,10 +71,10 @@ const FRASES: Record<string, string> = {
   // sabe qual lado está atrás, e "atualize" seria falso quando é o host. A faixa do canal diz o
   // que fazer em cada caso.
   E_VERSION_UNSUPPORTED:
-    "Este aplicativo e esta comunidade estão em versões diferentes do Uniduni. Escrever aqui fica suspenso até elas ficarem iguais.",
+    "Você e esta comunidade usam versões diferentes do Uniduni. A escrita volta quando elas ficarem iguais.",
   // §18.9 (emenda de 2026-12-02, B70) — retentável: na fila, a mensagem espera a escolha.
   E_COMMUNITY_FORKED:
-    "As cópias desta comunidade divergiram. Escrever fica suspenso até quem hospeda escolher a cópia que fica.",
+    "As cópias desta comunidade divergiram. A escrita volta quando quem hospeda escolher a que fica.",
 
   // Mensagens (§15.4 message.*, §11.4; o catálogo de §20.2 em core/src/l1/errors/codes.ts)
   E_MESSAGE_DELETED: "A mensagem foi apagada.",
@@ -130,7 +130,7 @@ const DESCARTES: Record<string, string> = {
   kicked: "seu acesso a esta comunidade foi encerrado por expulsão",
   "permission-lost": "seu cargo perdeu a permissão para isso",
   expired: "esperou tempo demais para chegar a quem hospeda",
-  "client-outdated": "este aplicativo e esta comunidade estão em versões diferentes do Uniduni",
+  "client-outdated": "você e esta comunidade usam versões diferentes do Uniduni",
   cancelled: "o envio foi descartado",
 };
 
@@ -165,7 +165,7 @@ export const OFFLINE_HINT = "só muda com o host conectado";
  * mesma razão (a escrita não sai daqui), mas o host está conectado, e "só muda com o host
  * conectado" seria falso.
  */
-export const VERSION_HINT = "só muda quando este aplicativo e o de quem hospeda estiverem na mesma versão";
+export const VERSION_HINT = "só muda quando você e quem hospeda usarem a mesma versão do Uniduni";
 
 /**
  * §18.9 (emenda de 2026-12-02, B70) — com o log bifurcado nada se escreve, e o host pode estar
@@ -179,7 +179,7 @@ export const FORK_HINT = "só muda depois da escolha da cópia que fica";
  */
 export function motivoSemVoz(hostStatus: HostStatus): string {
   if (hostStatus === "incompatible")
-    return "Voz indisponível: este aplicativo e o de quem hospeda usam versões diferentes";
+    return "Voz indisponível: você e quem hospeda usam versões diferentes do Uniduni";
   if (hostStatus === "forked") return "Voz indisponível até a escolha da cópia que fica";
   return "Voz precisa do host conectado";
 }

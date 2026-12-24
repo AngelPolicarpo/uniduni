@@ -121,13 +121,8 @@ export function DmDestino({ className }: { className?: string }) {
               <Sparkle size={11} className="absolute bottom-2 left-4 text-accent-readable" />
             </div>
             <h2 className="text-heading-1 text-balance text-text-primary">
-              {semNenhuma ? "Comece uma conversa direta" : "Suas conversas"}
+              {semNenhuma ? "Comece uma conversa direta" : "Escolha uma conversa"}
             </h2>
-            <p className="mt-2 max-w-xs text-body text-pretty text-text-secondary">
-              {semNenhuma
-                ? "Use a chave pública de um contato para enviar seu primeiro pedido de conversa."
-                : "Escolha uma conversa na lista ou comece uma nova com a chave de um contato."}
-            </p>
             <Button
               className="mt-5"
               variant={semNenhuma ? "primary" : "secondary"}

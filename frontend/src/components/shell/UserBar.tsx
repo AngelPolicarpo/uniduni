@@ -180,11 +180,11 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
           <Control
             label={
               (desmutarBloqueado
-                ? "Aguardando vez ou sem permissão de fala neste canal"
+                ? "Você não pode falar agora neste canal"
                 : muted
                   ? "Ativar microfone"
                   : "Silenciar microfone") +
-              (erroDeMicrofone !== null ? ` — ${erroDeMicrofone}` : "")
+              (erroDeMicrofone !== null ? `. ${erroDeMicrofone}` : "")
             }
             alerta={erroDeMicrofone !== null}
             pressed={muted}

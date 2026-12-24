@@ -6,7 +6,6 @@ import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { Slider } from "../../components/ui/Slider";
 import { cn } from "../../lib/cn";
 import {
-  LADO_DA_FOTO,
   TIPOS_ACEITOS,
   ZOOM_MAXIMO,
   ZOOM_MINIMO,
@@ -27,8 +26,8 @@ const SETAS: Record<string, [number, number]> = {
   ArrowDown: [0, 1],
 };
 
-const TEXTO_FORMATO = "Este computador não conseguiu gerar a imagem em WebP. Tente outra.";
-const TEXTO_GRANDE = "Esta imagem tem detalhe demais para caber em 16 KB, mesmo reduzida. Tente aproximar ou outra imagem.";
+const TEXTO_FORMATO = "Não foi possível converter esta imagem. Tente outra.";
+const TEXTO_GRANDE = "Esta imagem tem detalhes demais, mesmo reduzida. Aproxime ou escolha outra.";
 const TEXTO_ABRIR = "Não foi possível abrir esta imagem. Use PNG, JPEG, WebP ou GIF.";
 
 /** De quem é a imagem: muda o que se diz, a forma da prévia e o que o botão faz. */
@@ -38,7 +37,6 @@ const POR_ALVO = {
     texto: "A foto aparece para quem está nas suas comunidades e conversas, mesmo com você offline.",
     arquivo: "Arquivo da foto",
     previa: "Prévia da foto. Arraste ou use as setas para ajustar o enquadramento.",
-    dica: "Arraste a foto para enquadrar.",
     confirmar: "Salvar",
     forma: "rounded-full",
   },
@@ -47,7 +45,6 @@ const POR_ALVO = {
     texto: "A imagem aparece para todos os membros, mesmo com o host offline.",
     arquivo: "Arquivo da imagem",
     previa: "Prévia da imagem. Arraste ou use as setas para ajustar o enquadramento.",
-    dica: "Arraste a imagem para enquadrar.",
     // Aqui nada é salvo ainda: quem salva é o formulário que abriu o modal.
     confirmar: "Usar",
     // A proporção do ícone aberto no rail: 12 px de raio em 48.
@@ -169,7 +166,7 @@ export function FotoDePerfilModal({
     <Modal open onClose={onClose} title={textos.titulo} size="sm">
       <div className="flex flex-col gap-4">
         <p className="text-body text-text-secondary">
-          {textos.texto} Ela é reduzida a {LADO_DA_FOTO} px e até 16 KB.
+          {textos.texto}
         </p>
 
         <input
@@ -231,7 +228,7 @@ export function FotoDePerfilModal({
           </p>
         ) : (
           imagem !== null && (
-            <p className="text-center text-meta text-text-tertiary">{textos.dica}</p>
+            <p className="text-center text-meta text-text-tertiary">Arraste para enquadrar.</p>
           )
         )}
 

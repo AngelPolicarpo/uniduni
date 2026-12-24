@@ -144,11 +144,11 @@ describe("ir até uma mensagem que não está entre as carregadas", () => {
   });
 });
 
-it("a thread sem resposta chama a escrever a primeira", () => {
+it("a thread sem resposta diz que ainda não há nenhuma", () => {
   useMessageStore.setState({
     remoteMessages: { [canal.id]: [mensagem(1, BIA, "raiz", { threadId: "t1" } as never)] },
     remoteThreads: { t1: { id: "t1", rootMessageId: "m1", channelId: canal.id } },
   } as never);
   render(<ThreadPanel channel={canal} rootMessageId="m1" readOnly={false} onClose={() => {}} />);
-  expect(screen.getByText("Escreva a primeira resposta")).toBeTruthy();
+  expect(screen.getByText("Nenhuma resposta ainda")).toBeTruthy();
 });

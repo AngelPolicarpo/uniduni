@@ -12,7 +12,7 @@ export const FRASE_MINIMA_CP = 8;
 
 /** U-01 — texto obrigatório: a frase não tem recuperação. */
 export const TEXTO_BACKUP_SEM_RECUPERACAO =
-  "Se você perder este arquivo e a frase secreta, a identidade não pode ser recuperada. Não existe conta, não existe servidor, não existe “esqueci minha senha”.";
+  "Sem o arquivo e a frase secreta, não há como recuperar a identidade. Não existe “esqueci minha senha”.";
 
 /** U-01 / L-4 — texto obrigatório no fluxo de backup e no de restauração. */
 export const TEXTO_BACKUP_DOIS_COMPUTADORES =

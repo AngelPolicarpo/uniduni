@@ -92,7 +92,7 @@ describe("o estado da chamada no painel recolhido", () => {
     vez("bb".repeat(32), [EU]);
     expect(screen.getByText("Você é o nº 1 da fila")).toBeTruthy();
     vez(EU, []);
-    expect(screen.getByText("É a sua vez, o palco é seu!")).toBeTruthy();
+    expect(screen.getByText("É a sua vez")).toBeTruthy();
   });
 
   it("sem a permissão da tela, não oferece a tela nem a música, que cobra a mesma", () => {

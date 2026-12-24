@@ -72,7 +72,7 @@ export function ProfileOwnSettings({
           }}
         >
           <TextField
-            label="Apelido nesta comunidade"
+            label="Apelido"
             value={nicknameDraft}
             onChange={setNicknameDraft}
             limiteCp={32}

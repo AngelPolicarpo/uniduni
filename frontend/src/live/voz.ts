@@ -427,8 +427,8 @@ export function motivoDaFalha(o: ObservacaoDoIce): MotivoDaFalha {
     return {
       codigo: "relay-falhou",
       texto:
-        "A conexão direta não fechou, e o relay, que é o caminho alternativo, também não levou a " +
-        "chamada. Tente novamente em instantes.",
+        "A conexão direta não fechou, e o relay também não levou a chamada. Tente de novo em " +
+        "instantes.",
     };
   }
 
@@ -439,7 +439,7 @@ export function motivoDaFalha(o: ObservacaoDoIce): MotivoDaFalha {
         codigo: "turn-nao-alocou",
         texto:
           "A conexão direta não fechou, o que é comum em rede móvel e em alguns provedores, e o " +
-          "relay não respondeu. Tente novamente em instantes ou em outra rede.",
+          "relay não respondeu. Tente de novo em instantes ou em outra rede.",
       };
     }
     return {
@@ -892,7 +892,7 @@ export class MalhaDeVoz {
     // A ordem importa: o host decide ANTES de qualquer captura. Ligar o microfone para
     // depois descobrir que a permissão de §9.1 não deixa entrar acende a luz à toa.
     log(`entrando em ${a.channelId} (geração ${geracao})`);
-    // A reentrada nasce LIMPA. Entrar de novo — trocar de canal, o "Tentar novamente" de
+    // A reentrada nasce LIMPA. Entrar de novo — trocar de canal, o "Tentar de novo" de
     // §80, o join depois de uma falha parcial — sem limpar deixava as RTCPeerConnection(s)
     // do join anterior negociando pelo MESMO `voice.signal`: ofertas cruzadas, candidates
     // de duas conexões misturados, a mesma voz tocando duas vezes e o microfone antigo
@@ -1923,7 +1923,7 @@ export class MalhaDeVoz {
    */
   #limparEstado(): void {
     // **A chamada anterior acabou, e quem tem objeto vivo precisa saber.** `aoSair` era
-    // disparado só por `sair()`; `entrar()` — trocar de canal, "Tentar novamente", a
+    // disparado só por `sair()`; `entrar()` — trocar de canal, "Tentar de novo", a
     // reentrada de B43 — passava por aqui calado, e o que a malha não possui ficava de pé:
     // os `<audio>` dos pares antigos, as telas e câmeras recebidas, a gravação local. O
     // resultado era avatar fantasma e vídeo congelado de uma sessão que o host já esqueceu.

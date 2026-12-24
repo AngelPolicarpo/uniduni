@@ -141,7 +141,7 @@ describe("§10 3.4 — a aba Permissões", () => {
   it("canal sincronizado: a faixa diz de onde vem, e a grade mostra a lista da categoria", () => {
     montar();
     abaPermissoes();
-    expect(screen.getByText(/Sincronizado com a categoria Geral\. Mudar algo aqui faz este canal ter permissões próprias\./)).toBeTruthy();
+    expect(screen.getByText(/Sincronizado com Geral\. Se você mudar algo aqui, o canal passa a ter permissões próprias\./)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Todos (cargo base)" }).getAttribute("aria-pressed")).toBe("true");
     // Texto: as seis de texto, nenhuma de voz.
     expect(screen.getAllByRole("radiogroup")).toHaveLength(6);
@@ -238,7 +238,7 @@ describe("§10 3.4 — a aba Permissões", () => {
     abaPermissoes();
     // Gerenciar mensagens: o moderador não tem.
     expect(opcao("Gerenciar mensagens", "Negar").disabled).toBe(true);
-    expect(within(linhaDe("Gerenciar mensagens")).getByText("Você não tem esta permissão neste canal")).toBeTruthy();
+    expect(within(linhaDe("Gerenciar mensagens")).getByText("Você não tem esta permissão aqui")).toBeTruthy();
     // Mencionar @everyone no cargo base: negar pode, permitir não.
     expect(opcao("Mencionar @everyone", "Negar").disabled).toBe(false);
     expect(opcao("Mencionar @everyone", "Permitir").disabled).toBe(true);
@@ -265,7 +265,7 @@ describe("§10 3.4 — a aba Permissões", () => {
   it("somente-leitura também aparece na linha de enviar", () => {
     montar({ canal: { readOnlyForRoleIds: ["base"] } });
     abaPermissoes();
-    expect(within(linhaDe("Enviar mensagens")).getByText("Somente-leitura também vale aqui")).toBeTruthy();
+    expect(within(linhaDe("Enviar mensagens")).getByText("O canal também é somente leitura")).toBeTruthy();
   });
 
   it("canal com lista própria: sincronizar pede confirmação nomeando a consequência", async () => {
@@ -277,7 +277,7 @@ describe("§10 3.4 — a aba Permissões", () => {
     expect(screen.getByRole("button", { name: "DJ" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Sincronizar com Geral" }));
     const dialogo = screen.getByRole("dialog", { name: "Sincronizar #avisos com Geral?" });
-    expect(within(dialogo).getByText(/As permissões próprias de #avisos são descartadas/)).toBeTruthy();
+    expect(within(dialogo).getByText(/As permissões próprias do canal serão descartadas/)).toBeTruthy();
     await act(async () => {
       fireEvent.click(within(dialogo).getByRole("button", { name: "Sincronizar" }));
     });
@@ -295,10 +295,10 @@ describe("§10 3.4 — a aba Permissões", () => {
 });
 
 describe("§10 3.4 — Editar categoria", () => {
-  it("tem Nome e Permissões; a categoria mostra as nove e salva no escopo dela", async () => {
+  it("tem Visão geral e Permissões; a categoria mostra as nove e salva no escopo dela", async () => {
     montar({ dialogo: { kind: "edit-category", categoryId: "cat1" } });
     expect(screen.getByRole("dialog", { name: "Editar categoria Geral" })).toBeTruthy();
-    expect(screen.getByLabelText("Nome da categoria")).toBeTruthy();
+    expect(screen.getByLabelText("Nome")).toBeTruthy();
     abaPermissoes();
     expect(screen.queryByText(/Sincronizado com a categoria/)).toBeNull();
     expect(screen.getAllByRole("radiogroup")).toHaveLength(9);

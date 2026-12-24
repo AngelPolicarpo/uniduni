@@ -122,8 +122,8 @@ function DeliveryStatus({
         <span>
           <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
           {hospedadaAqui
-            ? "Pendente — o disco deste computador está cheio"
-            : `Pendente — ${communityName} está sem espaço em disco; será enviada quando houver espaço`}
+            ? "Pendente: o disco deste computador está cheio"
+            : `Pendente: ${communityName} está sem espaço em disco`}
         </span>
         {message.deliveryState === "queued" && descartar}
       </p>
@@ -135,7 +135,7 @@ function DeliveryStatus({
       <p className={`${LINHA_DE_ENTREGA} text-text-tertiary`}>
         <span>
           <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
-          Pendente — será enviada quando {communityName} voltar
+          Pendente até {communityName} voltar
         </span>
         {descartar}
       </p>
@@ -161,7 +161,7 @@ function DeliveryStatus({
               parado === undefined ? "hover:text-text-primary" : "cursor-not-allowed text-text-disabled",
             )}
           >
-            Tentar novamente
+            Tentar de novo
           </button>
         )}
         {descartar}

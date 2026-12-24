@@ -298,7 +298,7 @@ describe('§15.4 — "voz é uma só" vale numa DM', () => {
     api.dmCallJoin.mockClear();
     await chamar("d".repeat(64));
     expect(api.dmCallJoin).not.toHaveBeenCalled();
-    expect(toast.showToast).toHaveBeenCalledWith("Você já está numa chamada", "error");
+    expect(toast.showToast).toHaveBeenCalledWith("Você já está numa chamada.", "error");
     expect(useDmCallStore.getState().conversationId).toBe(CONVERSA);
   });
 
@@ -723,7 +723,7 @@ describe("§31.15 (emenda de 2026-09-03) — a tela da DM é a malha de dois", (
     malha.viaRelay.mockResolvedValue(true);
     await iniciarTela({ kind: "screen", audio: false });
     expect(captura.getDisplayMedia).not.toHaveBeenCalled();
-    expect(useDmCallStore.getState().erroDeTela).toMatch(/não é direta/i);
+    expect(useDmCallStore.getState().erroDeTela).toMatch(/só vai por conexão direta/);
     expect(useDmCallStore.getState().telaLigada).toBe(false);
   });
 

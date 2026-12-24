@@ -102,10 +102,10 @@ describe("0.1 — restaurar a partir de um backup (U-01)", () => {
     aceitar.mockRejectedValue(recusa("E_STORAGE_FULL"));
     render(<OnboardingScreen />);
     abrirRestaurar("frase do cofre");
-    fireEvent.click(await screen.findByLabelText(/quero restaurar a identidade/));
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e continuar" }));
+    fireEvent.click(await screen.findByLabelText("Entendo os riscos"));
+    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
     expect((await screen.findByRole("alert")).textContent).toContain("espaço em disco");
-    expect(screen.getByRole("button", { name: "Aceitar e continuar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continuar" })).toBeTruthy();
     expect(importar).toHaveBeenCalledTimes(1);
   });
 
@@ -114,9 +114,9 @@ describe("0.1 — restaurar a partir de um backup (U-01)", () => {
     aceitar.mockResolvedValue(undefined);
     render(<OnboardingScreen />);
     abrirRestaurar("frase do cofre");
-    const caixa = await screen.findByLabelText("Entendo os riscos e quero restaurar a identidade assim mesmo.");
+    const caixa = await screen.findByLabelText("Entendo os riscos");
     fireEvent.click(caixa);
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
     await vi.waitFor(() => expect(importar).toHaveBeenCalledTimes(2));
     expect(importar).toHaveBeenLastCalledWith("frase do cofre");
     expect(aceitar).toHaveBeenCalledTimes(1);
