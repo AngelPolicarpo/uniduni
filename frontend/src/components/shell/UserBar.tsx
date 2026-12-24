@@ -37,8 +37,8 @@ function Control({ label, icon, onClick, pressed, inert = false, alerta = false 
         aria-label={label}
         aria-disabled={inert || undefined}
         className={cn(
-          // 44px de alvo de toque no Mobile, 32px onde há ponteiro (§9, 2.3.1).
-          "grid size-11 shrink-0 place-items-center rounded-md tablet:size-8",
+          // 44px de alvo de toque no Mobile, 28px onde há ponteiro: a sobra vira o vão entre eles.
+          "grid size-11 shrink-0 place-items-center rounded-md tablet:size-7",
           "transition-colors duration-(--duration-fast) ease-out",
           pressed
             ? "bg-feedback-danger/15 text-feedback-danger hover:bg-feedback-danger/25"
@@ -181,7 +181,8 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
 
       {/* Com a grade aberta, os três estão na barra dela: aqui ficam só quem eu sou e como apareço. */}
       {!naGrade && (
-        <>
+        // Encostados, o fundo vermelho de mudo e o de ensurdecido viravam um bloco só.
+        <div className={cn("flex shrink-0 gap-1.5", compacta ? "flex-col" : "ml-1")}>
           <Control
             label={
               (desmutarBloqueado
@@ -197,9 +198,9 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
             onClick={toggleMute}
             icon={
               muted ? (
-                <MicOff size={20} strokeWidth={2} aria-hidden="true" />
+                <MicOff size={18} strokeWidth={2} aria-hidden="true" />
               ) : (
-                <Mic size={20} strokeWidth={2} aria-hidden="true" />
+                <Mic size={18} strokeWidth={2} aria-hidden="true" />
               )
             }
           />
@@ -209,18 +210,18 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
             onClick={toggleDeafen}
             icon={
               deafened ? (
-                <HeadphoneOff size={20} strokeWidth={2} aria-hidden="true" />
+                <HeadphoneOff size={18} strokeWidth={2} aria-hidden="true" />
               ) : (
-                <Headphones size={20} strokeWidth={2} aria-hidden="true" />
+                <Headphones size={18} strokeWidth={2} aria-hidden="true" />
               )
             }
           />
           <Control
             label="Configurações de conta"
             onClick={() => openAccountSettings()}
-            icon={<Settings size={20} strokeWidth={2} aria-hidden="true" />}
+            icon={<Settings size={18} strokeWidth={2} aria-hidden="true" />}
           />
-        </>
+        </div>
       )}
 
       {/*
