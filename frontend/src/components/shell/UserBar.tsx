@@ -6,6 +6,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { PRESENCE_LABEL } from "../../lib/avatar";
 import { ProfilePopover } from "../../features/members/ProfilePopover";
 import { useControlesNaGrade } from "../../features/voice/controlesNaGrade";
+import { useDmCallStore } from "../../store/dmCallStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useUiStore } from "../../store/uiStore";
 import { selectCanTransmitIn, useCommunityStore } from "../../store/communityStore";
@@ -65,9 +66,8 @@ function Control({ label, icon, onClick, pressed, inert = false, alerta = false 
 export interface UserBarProps {
   className?: string;
   /**
-   * Hub vazio (0.2): não há lista de canais nem de conversas acima da barra,
-   * então ela vai para o pé do rail, na largura dele, e empilha o que mostrava
-   * em fileira.
+   * No Hub vazio (0.2), o avatar fica no pé do rail e abre as configurações.
+   * Os controles de áudio só aparecem durante uma chamada.
    */
   compacta?: boolean;
 }
@@ -77,15 +77,8 @@ export interface UserBarProps {
  * chamada, é o rodapé da lista: da cor dela, separado só por uma linha fina em cima.
  * Na cor do rail, ela lia como um bloco solto que cortava a lista.
  *
- * É a superfície permanente da identidade local: quem eu sou, como estou
- * aparecendo e os dois controles de áudio. Os dois valem **fora** da chamada
- * (preferência persistida no `voiceStore`) — sem isso, "entrar já mudo" não
- * existiria e o único lugar para desligar o microfone seria uma chamada em
- * curso.
- *
- * Substitui o avatar do rodapé do rail como porta de 3.1: o avatar sozinho
- * não dizia nome nem presença, e duas portas para a mesma tela na mesma
- * coluna seriam ruído.
+ * Nas listas de canais e conversas, os controles de áudio também valem fora
+ * da chamada. A preferência no `voiceStore` permite entrar com o microfone mudo.
  */
 export function UserBar({ className, compacta = false }: UserBarProps) {
   const identity = useIdentityStore((state) => state.identity);
@@ -97,8 +90,11 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
   const toggleMute = useVoiceStore((state) => state.toggleMute);
   const erroDeMicrofone = useVoiceStore((state) => state.erroDeMicrofone);
   const toggleDeafen = useVoiceStore((state) => state.toggleDeafen);
-  const inVoice = useVoiceStore((state) => state.channelId !== null);
   const voiceChannelId = useVoiceStore((state) => state.channelId);
+  const inVoice = voiceChannelId !== null;
+  const emChamadaDireta = useDmCallStore(
+    (state) => state.estado === "chamando" || state.estado === "na-chamada",
+  );
 
   // §17.4 (emenda de 2026-08-28) — fora de chamada, o mute é preferência local e sempre
   // vale. Em chamada, o modo de fala do canal (§6.6) gateia DESMUTAR: quem não tem
@@ -114,49 +110,47 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
   const desmutarBloqueado = voiceChannelId !== null && !podeTransmitir && muted;
 
   const naGrade = useControlesNaGrade();
+  const mostrarAudio = !naGrade && (!compacta || inVoice || emChamadaDireta);
   const [profile, setProfile] = useState<DOMRect | null>(null);
 
   if (!identity) return null;
+
+  const dica = compacta ? `${identity.displayName} · Configurações de conta` : identity.displayName;
 
   return (
     <div
       className={cn(
         "flex shrink-0",
         compacta
-          ? "w-18 flex-col items-center gap-1 bg-surface-app px-2 py-2"
+          ? "w-18 flex-col items-center gap-1 bg-surface-app px-2 pt-2 pb-3"
           : // A altura da barra da grade. A engrenagem fica no eixo do botão de sair.
             "h-16 items-center border-t border-border-subtle bg-surface-sidebar pr-2 pl-1 tablet:pr-3.5",
         className,
       )}
     >
-      {/*
-        O bloco todo abre o popover do próprio perfil (§8, 1.4): presença,
-        apelido e o caminho para 3.1 já moram lá. A engrenagem continua indo
-        direto, para quem quer as configurações e não o perfil.
-      */}
       <Tooltip
-        label={identity.displayName}
-        soSeCortado
-        side="top"
+        label={dica}
+        soSeCortado={!compacta}
+        side={compacta ? "right" : "top"}
         className={compacta ? "shrink-0" : "min-w-0 flex-1"}
       >
         <button
           type="button"
           onClick={(event) => {
-            // Sem comunidade (Hub vazio) não há popover de membro para abrir, e o clique não
-            // fazia nada: vai direto para 3.1, o mesmo destino que o popover ofereceria.
-            if (!activeCommunityId) {
+            if (compacta || !activeCommunityId) {
               openAccountSettings();
               return;
             }
             setProfile(event.currentTarget.getBoundingClientRect());
           }}
           aria-haspopup="dialog"
+          aria-label={compacta ? dica : undefined}
+          aria-description={compacta ? PRESENCE_LABEL[identity.presence] : undefined}
           className={cn(
-            "flex items-center rounded-md p-1 text-left",
+            "flex items-center text-left",
             "transition-colors duration-(--duration-fast) ease-out",
             "hover:bg-surface-primary active:bg-surface-elevated",
-            !compacta && "w-full min-w-0 gap-2",
+            compacta ? "size-11 justify-center rounded-full" : "w-full min-w-0 gap-2 rounded-md p-1",
           )}
         >
           <Avatar
@@ -168,21 +162,20 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
             presence={identity.presence}
             presenceRingClass={compacta ? "border-surface-app" : "border-surface-sidebar"}
           />
-          {/* No rail recolhido o nome não cabe em 72px — quem o diz é o tooltip
-              do avatar e o popover que este botão abre. */}
-          <span className={cn("flex min-w-0 flex-col", compacta && "sr-only")}>
-            <span data-nome className="truncate text-body-emphasis text-text-primary">
-              {identity.displayName}
+          {!compacta && (
+            <span className="flex min-w-0 flex-col">
+              <span data-nome className="truncate text-body-emphasis text-text-primary">
+                {identity.displayName}
+              </span>
+              <span className="truncate text-meta text-text-tertiary">
+                {PRESENCE_LABEL[identity.presence]}
+              </span>
             </span>
-            <span className="truncate text-meta text-text-tertiary">
-              {PRESENCE_LABEL[identity.presence]}
-            </span>
-          </span>
+          )}
         </button>
       </Tooltip>
 
-      {/* Com a grade aberta, os três estão na barra dela: aqui ficam só quem eu sou e como apareço. */}
-      {!naGrade && (
+      {mostrarAudio && (
         <div className={cn("flex shrink-0 tablet:gap-1.5", compacta ? "flex-col" : "ml-1")}>
           <Control
             label={
@@ -217,19 +210,17 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
               )
             }
           />
-          <Control
-            label="Configurações de conta"
-            onClick={() => openAccountSettings()}
-            icon={<Settings size={18} strokeWidth={2} aria-hidden="true" />}
-          />
+          {!compacta && (
+            <Control
+              label="Configurações de conta"
+              onClick={() => openAccountSettings()}
+              icon={<Settings size={18} strokeWidth={2} aria-hidden="true" />}
+            />
+          )}
         </div>
       )}
 
-      {/*
-        O popover é do meu perfil NESTA comunidade — apelido é por comunidade
-        (§2, Member). Sem comunidade ativa (Hub vazio) não há membro para
-        mostrar, e o caminho continua sendo a engrenagem.
-      */}
+      {/* O apelido do perfil pertence à comunidade ativa (§2, Member). */}
       {profile && activeCommunityId && (
         <ProfilePopover
           communityId={activeCommunityId}

@@ -175,7 +175,7 @@ Telas e painéis são organizados em 4 camadas. A camada muda como cada item é 
 Nada funciona sem isso: em P2P "conta" é um par de chaves local, não existe estado "deslogado navegando". **Emenda de 2026-12-08 (U-35):** um computador pode ter várias contas, uma aberta por vez; "Adicionar conta" leva a esta camada numa conta vazia, e trocar de conta recarrega o app inteiro na outra — a Camada 0 continua sem estado "deslogado".
 
 - **0.1 Onboarding / criar identidade local** — tela cheia, primeira coisa que qualquer instalação nova mostra.
-- **0.2 Hub vazio** — não é uma tela nova; é o *shell* (Camada 1) com o rail contendo só o botão "+" e conteúdo central sendo um CTA duplo (entrar via convite / criar comunidade). Existe sempre que `comunidades.length === 0`.
+- **0.2 Hub vazio** — não é uma tela nova; é o *shell* (Camada 1) com conversas, o botão "+" e o avatar na barra lateral e as opções de entrar ou criar uma comunidade no centro. Existe sempre que `comunidades.length === 0`.
 - **0.3 Entrar via convite + preview** — modal/tela sobreposta, acionável tanto do hub vazio quanto (via CTA persistente) de dentro do shell já povoado.
 - **0.4 Criar comunidade / virar host** — modal/tela sobreposta, acionável do hub vazio **e** de um botão "+" persistente no rail (não é um evento único do primeiro uso).
 
@@ -498,7 +498,9 @@ Abaixo de 780px, o formulário ocupa uma única coluna de até 470px. A área de
 ### 0.2 Hub vazio
 
 **Objetivo:** primeiro estado do shell quando `comunidades.length === 0` — orientar a única decisão possível (entrar ou criar).
-A barra lateral mantém conversas, o botão + e os controles da conta. O painel “Sua primeira comunidade” explica a hospedagem local e oferece “Criar uma comunidade” (0.4) e “Entrar com convite” (0.3). Abaixo de 640px, os botões ficam empilhados. O painel desaparece quando a primeira comunidade entra na lista.
+A barra lateral mantém conversas e o botão + no topo. No rodapé, só o avatar com o indicador de presença. O avatar abre as configurações da conta. Ao passar o ponteiro ou focar pelo teclado, a dica mostra o nome e “Configurações de conta”. Durante uma chamada, aparecem também os controles de microfone e áudio.
+
+O painel “Sua primeira comunidade” explica a hospedagem local e oferece “Criar uma comunidade” (0.4) e “Entrar com convite” (0.3). Abaixo de 640px, os botões ficam empilhados. O painel desaparece quando a primeira comunidade entra na lista.
 
 ### 0.3 Entrar via convite + preview
 
@@ -582,7 +584,7 @@ Os ícones de áudio silenciado ficam sobre o fundo da barra. O fundo vermelho a
 
 1. **Barra de título** de 28px, com a marca e o nome pequenos no canto esquerdo, alinhados aos ícones do rail: arrasta a janela, o duplo clique maximiza ou restaura, e à direita ficam minimizar, maximizar e fechar.
 2. **O rail** desce a janela inteira. O escudo de "sem o cofre do sistema" (3.1) fica no pé dele.
-3. **A barra de usuário** e o painel da chamada (2.3.1) são o rodapé da lista, e não da moldura: 240px, em `surface-sidebar`, a cor da lista, com uma linha `border-subtle` em cima de cada um. O nome que não cabe aparece inteiro no tooltip. No Hub vazio (0.2), sem lista, ela fica no pé do rail.
+3. **A barra de usuário** e o painel da chamada (2.3.1) são o rodapé da lista, e não da moldura: 240px, em `surface-sidebar`, a cor da lista, com uma linha `border-subtle` em cima de cada um. O nome que não cabe aparece inteiro no tooltip. No Hub vazio (0.2), o avatar no pé do rail dá acesso às configurações da conta.
 4. **Com a grade da chamada aberta** (2.3), a barra de usuário mostra só foto, nome e presença, e o clique neles continua abrindo o perfil. Mudo, ensurdecer e engrenagem estão nos controles da grade, e apareciam duas vezes na tela. Eles voltam quando a grade recolhe, porque o painel da chamada (2.3.1) não os tem, e quando a chamada cai.
 5. **Os controles da grade** têm a altura da barra de usuário (64px) e são sempre a última fileira, com a fila do karaokê e os ajustes de música acima deles: a linha de cima das duas é uma só, e os botões não saem do lugar. O fundo não é o mesmo: os controles ficam em `surface-primary`, como o cabeçalho da grade, e a barra na cor da lista, para cada coluna ter uma cor só de cima a baixo.
 6. **O destaque da lista** é do que está na tela. Com a grade aberta, a sala fica no verde de "ao vivo" com contorno, e o canal de texto que continua atrás perde o dele até a grade recolher.
