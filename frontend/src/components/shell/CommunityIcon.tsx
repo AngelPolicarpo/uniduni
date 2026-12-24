@@ -9,6 +9,7 @@ import { Menu } from "../ui/Menu";
 import type { PontoDeMenu } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useGestoDeContexto } from "../ui/useGestoDeContexto";
+import { useAvatarImage } from "../../store/avatarStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useCommunityUnread, useHasPermission } from "../../store/communityStore";
 import { useSettingsStore, type NotificationLevel } from "../../store/settingsStore";
@@ -76,6 +77,7 @@ export function CommunityIcon({
   const mentions = !notificacoesLigadas || nivel === "none" ? 0 : naoLidas.mentions;
   const unread = notificacoesLigadas && nivel === "all" ? naoLidas.unread : mentions > 0;
 
+  const imagem = useAvatarImage(community.iconImageId);
   const rotulo = partesDoRotulo(community.name, estado, { unread, mentions });
 
   /**
@@ -173,7 +175,15 @@ export function CommunityIcon({
             historica ? "grayscale" : offline && "grayscale-[35%]",
           )}
         >
-          {community.iconEmoji ? (
+          {imagem !== null ? (
+            // `rounded-[inherit]`: a imagem acompanha o botão, que vai de círculo a quadrado.
+            <img
+              src={imagem}
+              alt=""
+              draggable={false}
+              className="absolute inset-0 size-full rounded-[inherit] object-cover"
+            />
+          ) : community.iconEmoji ? (
             <span className="text-[22px]">{community.iconEmoji}</span>
           ) : (
             <Monogram name={community.name} />

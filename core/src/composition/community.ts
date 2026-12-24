@@ -42,6 +42,7 @@ import {
 } from '../l2/invites/index.ts';
 import type { CoreRuntime } from './boot.ts';
 import { hostRecordSigner, opCodecSignPort, storeCommunitySeed } from './ports.ts';
+import { imagemDeBase64 } from './structure.ts';
 
 /** Par Ed25519 qualquer — material de derivação local (log, blobs). */
 export type KeyPair = { readonly publicKey: Buffer; readonly secretKey: Buffer };
@@ -258,6 +259,8 @@ export type CreateCommunityInput = {
   readonly iconEmoji?: string;
   readonly iconColor?: number;
   readonly description?: string;
+  /** §6.4.2 (emenda de 2026-12-24) — WebP em base64; vai num `community.update` após a gênese. */
+  readonly iconImage?: string;
 };
 
 export type CreateCommunityResult =
@@ -293,6 +296,9 @@ export async function createCommunity(deps: CreateCommunityDeps, input: CreateCo
   if (input.description !== undefined && !checkCommunityDescription(input.description).ok) return { ok: false, code: 'E_VALIDATION', field: 'description' };
   const iconColor = input.iconColor ?? 0;
   if (!Number.isInteger(iconColor) || iconColor < 0 || iconColor > 255) return { ok: false, code: 'E_VALIDATION', field: 'iconColor' };
+
+  const imagem = input.iconImage === undefined ? undefined : imagemDeBase64(input.iconImage);
+  if (imagem === null) return { ok: false, code: 'E_VALIDATION', field: 'iconImage' };
 
   const communitySeed = randomBytes(32);
   const pairs = deriveCommunityKeyPairs(communitySeed);
@@ -370,6 +376,16 @@ export async function createCommunity(deps: CreateCommunityDeps, input: CreateCo
     // erro segue o mesmo (contrato de §15.4), mas a causa sai visível.
     console.error('[createCommunity] open/register falhou:', e);
     return { ok: false, code: 'E_INTERNAL' };
+  }
+
+  // §6.4.2 (emenda de 2026-12-24) — a gênese (R-27) não muda: a imagem é a primeira op depois
+  // dela. Falhar aqui não desfaz a comunidade, que já existe; ela fica com as iniciais sobre a
+  // cor, e a imagem pode ser escolhida de novo nas Configurações.
+  if (imagem !== undefined) {
+    const r = await deps.runtime.client
+      .submitSync(lote.communityId, { kindName: 'community.update', payload: { iconColor, iconImage: imagem } })
+      .catch((e: unknown) => ({ ok: false as const, code: String(e) }));
+    if (!r.ok) console.error('[createCommunity] a imagem não entrou:', r.code);
   }
 
   return { ok: true, communityId: lote.communityId, defaultChannelId: lote.defaultChannelId };

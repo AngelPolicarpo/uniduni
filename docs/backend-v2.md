@@ -911,6 +911,7 @@ por conta: `identity.wipe` leva a conta aberta a `(nenhuma)`, e o main a remove 
 | `name` | `string` | req | 2–40 code points |
 | `iconEmoji` | `string` | opt | 1–8 code points, ≤ 32 bytes |
 | `iconColor` | `enum` | req | Mesmo conjunto de `avatarColor`: `0..7` (§6.4.2) |
+| `iconImageId` | `string` | opt | Id da imagem (§6.4.2, emenda de 2026-12-24); presente, vale no lugar de `iconEmoji` e das iniciais. Os bytes ficam na `view.db` |
 | `description` | `string` | opt | ≤ 120 code points |
 | `createdAt` | `ms` | host | `hostTs` do registro `seq=0` |
 | `memberCount` | `int` | der | Membros ativos não banidos |
@@ -1164,6 +1165,24 @@ iguais na comunidade e na conversa direta:
 A validação estrita (`E_VALIDATION` em `avatarRgb`, `avatarImage` e `colorRgb`) é do comando
 (§15.4), não do `fold`. A cor de destaque do app é escolha **local** (`frontend.md` §5.3) e não
 passa pelo protocolo.
+
+**Emenda de 2026-12-24 — imagem da comunidade.** `community.update` (§7.4.5) ganha a extensão
+`opt<bytes> iconImage`, com o formato, o teto e o id da foto de perfil (regras 4 e 5 acima:
+ausente não muda, vazio remove, WebP até `AVATAR_IMAGE_MAX_BYTES` define, o resto é ignorado; o
+`DecisionState` guarda só `iconImageId`, e os bytes saem por `query.avatarImage`). O que é dela:
+
+1. **Vai sempre com `iconColor`** (regra 1): sem mudança de cor, o núcleo manda a corrente. Um
+   binário anterior aplica o registro como uma troca de cor para a mesma cor, e continua
+   desenhando o emoji ou as iniciais.
+2. **`community.create` e a gênese (R-27) não mudam.** `community.create` com `iconImage`
+   (§15.4) valida a imagem antes de criar qualquer coisa e a manda num `community.update` logo
+   depois da gênese. Se essa op falhar, a comunidade existe sem imagem, e o comando responde
+   sucesso.
+3. **A prévia do convite não a leva** (§12.3, §12.5): 16 KiB não cabem em
+   `PREMEMBER_MAX_FRAME_BYTES` (4 KiB, §12.6), e o teto é defesa de um canal aberto a
+   desconhecidos. Antes de entrar, a pessoa vê o ícone como antes.
+4. **A continuação a herda** (§18.8 passo 6): o lote estendido abre com um `community.update`
+   que leva a cor e a imagem da origem, quando ela tem imagem.
 
 ### 6.5 Category
 
@@ -1610,7 +1629,8 @@ Regras invioláveis:
    `channel.create`/`channel.update` (§6.6). **Emenda de 2026-12-08:** as seguintes são
    `colorRgb` de `role.create`/`role.update` e `avatarRgb · avatarImage` de `identity.update`
    (§6.4.2), e a mesma regra passa a valer no `dmCodec` (`DM_PAYLOAD_EXTENSIONS`), onde a
-   primeira é `avatarRgb · avatarImage` de `dm.profile` (§31.5).
+   primeira é `avatarRgb · avatarImage` de `dm.profile` (§31.5). **Emenda de 2026-12-24:**
+   `iconImage` de `community.update` (§6.4.2).
 2. **Leitor tolerante:** bytes sobrando no fim do payload são ignorados.
 3. **Escritor estrito:** o cliente só escreve `v` que conhece por inteiro.
 4. `v` desconhecido, `kind` desconhecido, ou payload que não decodifica → o registro é
@@ -1760,7 +1780,7 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 | `kind` | # | Payload | Perm. | Aud. |
 |---|---:|---|---|---|
 | `community.create` | 40 | `str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey · opt<str> originCommunityId · opt<u64> originFinalSeq` | — (gênese) | — |
-| `community.update` | 41 | `opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description` | `manage_community` | sim |
+| `community.update` | 41 | `opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage` | `manage_community` | sim |
 | `community.end` | 42 | `opt<str> reason` | host | sim |
 | `community.setSuccessors` | 43 | `arr<key> successorKeys` | host | sim |
 | `community.escrow` | 44 | `key targetKey · bytes wrappedSeed` | host | — |
@@ -2312,6 +2332,7 @@ mesmo fora do catálogo dela: o registro foi aceito, e esconder estado aceito é
 | `Role.name` | 1 | 32 | `trim`, NFKC | `.name` |
 | `Role.colorRgb`, `Identity.avatarRgb` | 0 | `COLOR_RGB_MAX` (`0xFFFFFF`) | inteiro `0x00RRGGBB`; só ao lado do campo base (§6.4.2). **Emenda de 2026-12-08:** extensão, como `maxParticipants` — a faixa vale no comando; o `fold` ignora o que estiver fora dela | `.colorRgb` / `.avatarRgb` |
 | `Identity.avatarImage` | 0 bytes (remove) | `AVATAR_IMAGE_MAX_BYTES` (16 384 bytes) | WebP (`RIFF····WEBP`); o resto é ignorado pelo `fold` (§6.4.2). **Emenda de 2026-12-08** | `.avatarImage` |
+| `Community.iconImage` | 0 bytes (remove) | `AVATAR_IMAGE_MAX_BYTES` (16 384 bytes) | O mesmo de `Identity.avatarImage` (§6.4.2). **Emenda de 2026-12-24** | `.iconImage` |
 | `Member.nickname` | 1 | 32 | `trim`; vazio ⇒ `null` (remover, não erro) | `.nickname` |
 | `Message.content` | 1 | 4000 code points / 16384 bytes | `trim` no fim; preserva quebra de linha | `.content` |
 | `Message.mentions` | 0 | 64 itens | ids duplicados colapsam | `.mentions` |
@@ -2666,7 +2687,7 @@ produziu o estado não pode herdá-lo.
 
 | Tabela | Colunas (tipo, restrição) | Índices |
 |---|---|---|
-| `communities` | `id TEXT NOT NULL` · `core_key BLOB NOT NULL` · `blobs_key BLOB NOT NULL` · `host_key BLOB NOT NULL` · `founder_key BLOB NOT NULL` · `name TEXT NOT NULL` · `icon_emoji TEXT` · `icon_color TEXT NOT NULL` · `description TEXT` · `created_at INT NOT NULL` · `member_count INT NOT NULL DEFAULT 0` · `ended_at INT` · `origin_community_id TEXT` · `successor_keys TEXT` — **PK `(community_id, id)`** | — |
+| `communities` | `id TEXT NOT NULL` · `core_key BLOB NOT NULL` · `blobs_key BLOB NOT NULL` · `host_key BLOB NOT NULL` · `founder_key BLOB NOT NULL` · `name TEXT NOT NULL` · `icon_emoji TEXT` · `icon_color TEXT NOT NULL` · `description TEXT` · `created_at INT NOT NULL` · `member_count INT NOT NULL DEFAULT 0` · `ended_at INT` · `origin_community_id TEXT` · `successor_keys TEXT` · `icon_image_id TEXT` · `icon_image BLOB` — **PK `(community_id, id)`**. **Emenda de 2026-12-24 (§6.4.2, versão 10):** as duas últimas são o id e os bytes da imagem; só o `community.update` as escreve | — |
 | `members` | `community_id TEXT` · `identity_key BLOB` · `display_name TEXT NOT NULL` · `avatar_color TEXT NOT NULL` · `nickname TEXT` · `blobs_core_key BLOB` · `joined_at INT NOT NULL` · `left_at INT` · `banned INT NOT NULL DEFAULT 0` · `timeout_until INT` · `storage_used_bytes INT NOT NULL DEFAULT 0` · `display_name_collision INT NOT NULL DEFAULT 0` · `avatar_rgb INT` · `avatar_image_id TEXT` · `avatar_image BLOB` — **PK `(community_id, identity_key)`**. **Emenda de 2026-12-08 (§6.4.2, versão 9):** as três últimas são a cor livre, o id e os bytes da foto; só o `identity.update` as escreve, e `member.join`/ban as zeram | `idx_members_active(community_id, left_at, banned)`; `idx_members_avatar(avatar_image_id) WHERE avatar_image_id IS NOT NULL` |
 | `member_roles` | `community_id` · `identity_key` · `role_id` — PK dos três | `idx_member_roles_role(community_id, role_id)` |
 | `roles` | `community_id TEXT` · `id TEXT` · `name` · `color` · `rank TEXT NOT NULL` · `permissions TEXT NOT NULL` (JSON) · `mentionable INT` · `is_founder INT` · `is_default INT` · `member_count INT` · `deleted_at INT` · `color_rgb INT` (cor livre, §6.4.2 — emenda de 2026-12-08, versão 9) — **PK `(community_id, id)`** | `idx_roles_rank(community_id, rank DESC)` |
@@ -3529,7 +3550,7 @@ código de novo pergunta ao host em vez de mostrar a prévia velha.
 
 | Desfecho | Devolve | Não devolve |
 |---|---|---|
-| `ok` | nome, ícone, cor, `memberCount`, quem convidou (nome + `handle`) | nada além disso |
+| `ok` | nome, ícone, cor, `memberCount`, quem convidou (nome + `handle`) | a imagem da comunidade (§6.4.2, emenda de 2026-12-24), e nada além do que está ao lado |
 | `already-member` | nome, ícone, cor | `memberCount`, convidador |
 | `banned` | **só** o nome da comunidade | contagem, convidador, ícone |
 | `invalid` / `unreachable` | nada | — |
@@ -4583,9 +4604,9 @@ quem escolheu ficar invisível não precisa de um aviso a cada tecla.
 
 | Comando | Argumento | Cl. | Resposta | Erros |
 |---|---|---|---|---|
-| `community.create` | `{name, iconEmoji?, iconColor, description?}` | standard | `{communityId, defaultChannelId}` — **`defaultChannelId` é o primeiro canal criado** (ordem de inserção do `DS` = ordem de aplicação do log; na gênese, #geral) | `E_VALIDATION`, `E_STORAGE_FULL`, `E_LIMIT_EXCEEDED` |
+| `community.create` | `{name, iconEmoji?, iconColor, description?, iconImage?}` — `iconImage` (emenda de 2026-12-24, §6.4.2): WebP em base64 | standard | `{communityId, defaultChannelId}` — **`defaultChannelId` é o primeiro canal criado** (ordem de inserção do `DS` = ordem de aplicação do log; na gênese, #geral) | `E_VALIDATION`, `E_STORAGE_FULL`, `E_LIMIT_EXCEEDED` |
 | `community.activate` | `{communityId \| null}` | standard | `{residency}` — troca o `residency` do `DS` (§8.1) | `E_NOT_FOUND` |
-| `community.update` ⏱ | `{communityId, name?, iconEmoji?, iconColor?, description?}` | standard | `{seq}` | `E_PERMISSION_DENIED`, `E_HOST_UNAVAILABLE`, `E_VALIDATION` |
+| `community.update` ⏱ | `{communityId, name?, iconEmoji?, iconColor?, description?, iconImage?: string \| null}` — `iconImage` (emenda de 2026-12-24, §6.4.2): WebP em base64 até `AVATAR_IMAGE_MAX_BYTES`; `null` ou `''` remove | standard | `{seq}` | `E_PERMISSION_DENIED`, `E_HOST_UNAVAILABLE`, `E_VALIDATION` |
 | `community.end` ⏱ | `{communityId, reason?}` | main-confirmed | `{seq, replicatedTo}` | `E_NOT_HOST`, `E_COMMUNITY_ENDED` |
 | `community.leave` | `{communityId}` | standard | `{leftLocally:true, opId, droppedQueued}` — efeito local imediato; o `kind` `member.leave` é enfileirado (exceção de §11.1, L-22) | `E_HOST_CANNOT_LEAVE` |
 | `community.setSuccessors` ⏱ | `{communityId, successorKeys[]}` | standard | `{seq}` — o núcleo appenda, **na mesma operação**, um `community.escrow` por sucessor (§18.8); sem eles a lista existe e ninguém assume | `E_NOT_HOST`, `E_VALIDATION` |
@@ -4918,7 +4939,7 @@ type CoreStatus = {
 | Query | Argumento | Resposta |
 |---|---|---|
 | `query.identity` | `{}` | `{key, displayName, handle, avatarColor, avatarRgb?, avatarImageId?, presence, createdAt} \| null` — `avatarRgb`/`avatarImageId` da emenda de 2026-12-08 (§6.4.2); a própria foto também vem por `query.avatarImage` |
-| `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation, clockSkewMs? }]` na ordem de entrada. **Emenda de 2026-12-01 (B82):** `clockSkewMs` é o atraso do relógio de §11.4, só em comunidade hospedada aqui e só em suspeita |
+| `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, iconImageId?, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation, clockSkewMs? }]` na ordem de entrada. **Emenda de 2026-12-01 (B82):** `clockSkewMs` é o atraso do relógio de §11.4, só em comunidade hospedada aqui e só em suspeita. **Emenda de 2026-12-24 (§6.4.2):** `iconImageId` é o id da imagem, também em `query.community`; os bytes vêm de `query.avatarImage` |
 | `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c). **Emenda de 2026-12-02 (B15):** `...community` é a ficha inteira de §6.2 — `description` e `iconEmoji` quando existem, `createdAt` e `memberCount` (membros `active`). A resposta trazia só parte: a descrição salva em Configurações voltava vazia ao formulário, e encerrar a comunidade pedia "Confirme mais uma vez: undefined pessoas perdem" |
 | `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite. **Emenda de 2026-12-11 (§9.6):** a categoria ganha `overwrites: [{roleId, allow: string[], deny: string[]}]`; o canal ganha `permissionsSynced: boolean`, `overwrites` (a lista própria, vazia quando sincronizado) e `myPermissions: string[]`, o efetivo de quem pergunta **naquele canal** pelos passos 1–6 de §9.6 — `readOnly` continua à parte, como antes |
 | `query.messages` | `{communityId, channelId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: MessageDto[], nextCursor?, hasMore, replication: ReplicationState }` |
@@ -4932,7 +4953,7 @@ type CoreStatus = {
 | `query.members` | `{communityId, filter?:{query?, roleId?, onlyOnline?}, cursor?, limit=100}` | `{ groups: [{ roleId, roleName, roleColor, roleColorRgb?, rank, members: (UserRef & {presence, joinedAt, roleIds})[] }], offlineCount, total, nextCursor? }` — `roleColorRgb`: emenda de 2026-12-08 (§6.4.2) |
 | `query.member` | `{communityId, identityKey}` | `{ ...UserRef, roleIds, roles: [{id,name,color,colorRgb?,rank}], joinedAt, presence, banned, timeoutUntil?, canModerate, canKick, canBan, canTimeout, canSetRoles, storageUsedBytes }` |
 | `query.roles` | `{communityId}` | `{ roles: [{ id, name, color, colorRgb?, rank, permissions, mentionable, isFounder, isDefault, memberCount }] }` ordenado por `rank DESC` — `colorRgb`: emenda de 2026-12-08 (§6.4.2) |
-| `query.avatarImage` — **emenda de 2026-12-08** | `{imageId}` | `{ base64 }` — os bytes WebP da foto (§6.4.2). Endereçada por conteúdo e sem escopo: qualquer linha de `members` ou `dm_participants` com o id serve, e a própria foto vem do perfil local mesmo antes de qualquer comunidade. `E_NOT_FOUND` quando nenhuma tem; `E_VALIDATION` quando `imageId` não é hex de 64 |
+| `query.avatarImage` — **emenda de 2026-12-08** | `{imageId}` | `{ base64 }` — os bytes WebP da foto (§6.4.2). Endereçada por conteúdo e sem escopo: qualquer linha de `members`, `dm_participants` ou `communities` (a imagem da comunidade, emenda de 2026-12-24) com o id serve, e a própria foto vem do perfil local mesmo antes de qualquer comunidade. `E_NOT_FOUND` quando nenhuma tem; `E_VALIDATION` quando `imageId` não é hex de 64 |
 | `query.invites` | `{communityId}` | `{ items: [{ invitePublicKey, code?: string, codeAvailable: boolean, label?, createdBy: UserRef, createdAt, expiresAt?, maxUses?, uses, revokedAt? }] }` — `code` só nos criados nesta instalação (delta U-04) |
 | `query.auditLog` | `{communityId, type?, byKey?, from?, to?, cursor?, limit=25}` | `{ items: [{ id, seq, type, targetId?, targetKey?, targetLabel, by: UserRef, byLabel, reason?, at }], nextCursor?, hasMore }` — **exige `view_audit_log`**, senão `E_PERMISSION_DENIED` |
 | `query.bans` | `{communityId, cursor?, limit=25}` | `{ items: [{ target: UserRef, by: UserRef, at, reason? }], nextCursor?, hasMore }` — exige `view_audit_log` ou `ban_members` |
@@ -7666,7 +7687,8 @@ isso produziria dois escritores e um fork. Em vez disso:
 ```
 
 **Emenda de 2026-12-11:** as permissões por canal (§9.6) entram no passo 6 com as categorias e
-os canais; a forma do lote está em §9.6, "Sucessão".
+os canais; a forma do lote está em §9.6, "Sucessão". **Emenda de 2026-12-24:** a imagem da
+comunidade também (§6.4.2).
 
 #### 18.8.1 Membros não são reconstrutíveis — decisão de 2026-08-22 (`ACHADO-G12-01`)
 
@@ -8695,7 +8717,8 @@ por L2 ao mesmo tempo.
 `DM_VERSION` 1 (versão de protocolo da conversa direta, §31.4 — **independente de `opVersion`**) ·
 `OP_VERSION` 3 (o `opVersion` desta seção, com o nome que o `opCodec` exporta — emenda de
 2026-12-01, B82) · `COLOR_RGB_MAX` `0xFFFFFF` (cor livre, §6.4.2 — emenda de 2026-12-08) ·
-`AVATAR_IMAGE_MAX_BYTES` 16 384 (foto de perfil, §6.4.2 — emenda de 2026-12-08; o `dmFold` os
+`AVATAR_IMAGE_MAX_BYTES` 16 384 (foto de perfil, §6.4.2 — emenda de 2026-12-08 — e imagem da
+comunidade — emenda de 2026-12-24; o `dmFold` os
 transcreve como `DM_COLOR_RGB_MAX` e `DM_AVATAR_IMAGE_MAX_BYTES`, como faz com o teto do
 envelope) · e todos os limites de campo de §8.6.
 

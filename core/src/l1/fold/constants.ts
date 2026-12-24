@@ -192,7 +192,8 @@ export function isColorRgb(n: unknown): n is number {
 /**
  * §6.4.2/§8.6 (emenda de 2026-12-08) — a foto de perfil viaja **dentro** do `identity.update`
  * (`avatarImage`, extensão), e por isso tem teto de protocolo: 16 KiB, metade de
- * `MAX_ENVELOPE_BYTES`. Formato fechado: WebP. Vazio remove a foto.
+ * `MAX_ENVELOPE_BYTES`. Formato fechado: WebP. Vazio remove a foto. A imagem da comunidade
+ * (`community.update.iconImage`, emenda de 2026-12-24) tem o mesmo teto e o mesmo formato.
  */
 export const AVATAR_IMAGE_MAX_BYTES = 16_384;
 

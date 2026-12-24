@@ -1056,6 +1056,8 @@ export interface QueryCommunityView {
   readonly name: string;
   readonly iconEmoji?: string;
   readonly iconColor: number;
+  /** §6.4.2 (emenda de 2026-12-24) — o id da imagem; os bytes vêm de `query.avatarImage`. */
+  readonly iconImageId?: string;
   /** §6.2 — opcional; ausente quando a comunidade nunca teve descrição. */
   readonly description?: string;
   /** §6.2 — `hostTs` do registro `seq=0`. */
@@ -1125,6 +1127,7 @@ export function queryCommunityPort(opts: {
       name: ds.community.name,
       ...(ds.community.iconEmoji !== undefined ? { iconEmoji: ds.community.iconEmoji } : {}),
       iconColor: ds.community.iconColor,
+      ...(ds.community.iconImageId !== undefined ? { iconImageId: ds.community.iconImageId } : {}),
       // §6.2 / §15.6 `{ ...community }` (emenda de 2026-12-02, B15) — os dois estavam no `fold`
       // e não atravessavam: a descrição salva em Configurações voltava vazia no formulário.
       ...(ds.community.description !== undefined ? { description: ds.community.description } : {}),

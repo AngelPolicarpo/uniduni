@@ -149,6 +149,7 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
                 name={community.name}
                 color={community.iconColor}
                 emoji={community.iconEmoji}
+                imageId={community.iconImageId}
                 shape="squircle"
                 size="md"
               />

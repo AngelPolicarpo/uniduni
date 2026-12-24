@@ -130,6 +130,8 @@ export interface Community {
   /** Emoji do ícone; quando ausente, usa iniciais + `iconColor`. */
   iconEmoji?: string;
   iconColor: AvatarColor;
+  /** Id da imagem, que vale no lugar do emoji e das iniciais; os bytes, em `store/avatarStore`. */
+  iconImageId?: string;
   description?: string;
   hostPeerId: string;
   /** §2 `souEuOHost` — a comunidade roda na máquina da identidade local. */

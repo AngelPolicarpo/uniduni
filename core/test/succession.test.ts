@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import sodium from 'sodium-native';
 
 import { deriveCommunityKeyPairs } from '../src/l0/corestore/index.ts';
-import { relayPossessionSigningHash, verifySignature } from '../src/l1/opCodec/index.ts';
+import { avatarImageId, relayPossessionSigningHash, verifySignature } from '../src/l1/opCodec/index.ts';
 import { HOST_INACTIVITY_MS } from '../src/l1/fold/constants.ts';
 import {
   emptyState,
@@ -206,6 +206,28 @@ describe('plano da continuação aplicado pelo fold REAL', () => {
     const blobsDoSucessor = novo.members.get(SUCESSOR.publicKey.toString('hex'))?.blobsCoreKey;
     assert.ok(blobsDoSucessor !== undefined);
     assert.ok(Buffer.from(blobsDoSucessor).equals(BLOBS_DO_SUCESSOR));
+  });
+
+  it('a imagem da comunidade vai no lote; sem ela, o lote é o de antes (emenda de 2026-12-24)', () => {
+    const { estadoFinal, g, plan } = planoDaOrigem();
+    const imagem = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP', 'latin1'), Buffer.alloc(80, 3)]);
+    const comImagem = planContinuation({
+      originState: estadoFinal,
+      originCoreSecretKey: g.world.core.secretKey,
+      successorIdentity: SUCESSOR,
+      newCoreSeed: SEED_NOVA,
+      successorBlobsCoreKey: BLOBS_DO_SUCESSOR,
+      originIconImage: imagem,
+      hostTs: T0 + 40 * 24 * 60 * 60 * 1000,
+    });
+    assert.equal(comImagem.records.length, plan.records.length + 1);
+    const novo = aplicar(comImagem);
+    assert.equal(novo.community.iconImageId, avatarImageId(imagem));
+    assert.equal(novo.community.iconColor, estadoFinal.community.iconColor);
+    // Os ids previstos (§7.3) dependem do `authorSeq`: a op a mais não pode deslocá-los.
+    for (const id of comImagem.channelIdByOld.values()) assert.ok(novo.channels.has(id));
+    for (const id of comImagem.roleIdByOld.values()) assert.ok(novo.roles.has(id));
+    assert.equal(aplicar(plan).community.iconImageId, undefined);
   });
 
   it('a prova é posse da chave de escrita ANTIGA, não da nova', () => {

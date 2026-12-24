@@ -66,6 +66,8 @@ export interface AvatarProps {
   rgb?: string;
   /** Id da foto de perfil. Enquanto os bytes não chegam (ou se não chegarem), ficam as iniciais. */
   imageId?: string;
+  /** A imagem escolhida e ainda não salva, em `data:` URL. Vale no lugar de `imageId`. */
+  imageSrc?: string;
   size?: AvatarSize;
   /** Ícone de comunidade pode ser um emoji em vez de iniciais (§2). */
   emoji?: string;
@@ -91,6 +93,7 @@ export function Avatar({
   color,
   rgb,
   imageId,
+  imageSrc,
   size = "md",
   emoji,
   presence,
@@ -101,7 +104,8 @@ export function Avatar({
 }: AvatarProps) {
   // Invisível é exibido como offline: dot vazado, sem preenchimento (§5.4).
   const isOfflineDot = presence === "offline" || presence === "invisible";
-  const foto = useAvatarImage(emoji ? undefined : imageId);
+  const salva = useAvatarImage(imageSrc === undefined ? imageId : undefined);
+  const foto = imageSrc ?? salva;
   const forma = shape === "circle" ? "rounded-full" : "rounded-lg";
 
   return (
@@ -118,10 +122,10 @@ export function Avatar({
         style={rgb !== undefined ? { backgroundColor: rgb, color: tintaSobre(rgb) } : undefined}
         aria-hidden="true"
       >
-        {emoji ? (
-          <span className={EMOJI_SIZE_CLASS[size]}>{emoji}</span>
-        ) : foto !== null ? (
+        {foto !== null ? (
           <img src={foto} alt="" className={cn("size-full object-cover", forma)} draggable={false} />
+        ) : emoji ? (
+          <span className={EMOJI_SIZE_CLASS[size]}>{emoji}</span>
         ) : (
           <Monogram name={name} />
         )}

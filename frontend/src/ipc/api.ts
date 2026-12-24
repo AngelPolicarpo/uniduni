@@ -254,7 +254,8 @@ export const api = {
 
   /* ── Comunidade (§15.4 "Comunidade", §8.1, §18.8) ─────────────────────────── */
 
-  communityCreate: (arg: { name: string; iconEmoji?: string; iconColor: number; description?: string }) =>
+  /** §6.4.2 (emenda de 2026-12-24) — `iconImage` é WebP em base64. */
+  communityCreate: (arg: { name: string; iconEmoji?: string; iconColor: number; description?: string; iconImage?: string }) =>
     req<{ communityId: string; defaultChannelId: string }>("community.create", arg),
 
   /** §8.1 — fixa a residência `full` na ativa; `null` devolve todas ao `light`. */
@@ -449,7 +450,7 @@ export const api = {
 
   roles: (communityId: string) => req<{ roles: RoleDto[] }>("query.roles", { communityId }),
 
-  /** §15.6 (emenda de 2026-12-08) — os bytes da foto pelo id; `E_NOT_FOUND` quando ninguém a tem. */
+  /** §15.6 (emenda de 2026-12-08) — os bytes da foto, ou da imagem de comunidade, pelo id; `E_NOT_FOUND` quando ninguém a tem. */
   avatarImage: (imageId: string) => req<{ base64: string }>("query.avatarImage", { imageId }),
 
   roleCreate: (arg: {
@@ -519,6 +520,8 @@ export const api = {
     iconEmoji?: string;
     iconColor?: number;
     description?: string;
+    /** §6.4.2 (emenda de 2026-12-24) — WebP em base64; `null` remove. */
+    iconImage?: string | null;
   }) => req<{ seq: number }>("community.update", arg, TIMEOUT_HOST_MS),
 
   channelCreate: (arg: {

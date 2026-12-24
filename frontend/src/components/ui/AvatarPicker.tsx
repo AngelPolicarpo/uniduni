@@ -1,9 +1,10 @@
-import { Check, Shuffle, UserRound, UsersRound } from "lucide-react";
+import { Check, ImageUp, Shuffle, UserRound, UsersRound } from "lucide-react";
 import type { AvatarColor } from "../../domain/types";
 import { AVATAR_BG_CLASS, AVATAR_COLORS, nextAvatarColor } from "../../lib/avatar";
 import { NOME_DA_COR } from "../../lib/amostrasDeCor";
 import { cn } from "../../lib/cn";
 import { Avatar } from "./Avatar";
+import { Button } from "./Button";
 
 interface AvatarPickerProps {
   name: string;
@@ -12,16 +13,36 @@ interface AvatarPickerProps {
   disabled: boolean;
   community?: boolean;
   emoji?: string;
+  /**
+   * §6.4.2 (emenda de 2026-12-24) — a imagem da comunidade: `src` é a escolhida e ainda não
+   * salva, `id` a que já está no log. Quem usa o seletor abre o modal de enquadramento, fora do
+   * próprio formulário.
+   */
+  imagem?: {
+    src?: string | undefined;
+    id?: string | undefined;
+    onEscolher: () => void;
+    onRemover: () => void;
+  };
 }
 
-/** Na criação só entram as oito cores do catálogo. A foto e o RGB ficam na conta. */
-export function AvatarPicker({ name, color, onChange, disabled, community, emoji }: AvatarPickerProps) {
+/** Na criação só entram as oito cores do catálogo. A foto de perfil e o RGB ficam na conta. */
+export function AvatarPicker({ name, color, onChange, disabled, community, emoji, imagem }: AvatarPickerProps) {
   const Placeholder = community ? UsersRound : UserRound;
+  const temImagem = imagem?.src !== undefined || imagem?.id !== undefined;
   return (
     <fieldset disabled={disabled} className="flex min-w-0 items-center gap-4">
-      <legend className="sr-only">{community ? "Cor do ícone" : "Cor do avatar"}</legend>
-      {name.trim() || emoji ? (
-        <Avatar name={name} emoji={emoji} color={color} size="lg" shape={community ? "squircle" : "circle"} />
+      <legend className="sr-only">{imagem ? "Ícone da comunidade" : community ? "Cor do ícone" : "Cor do avatar"}</legend>
+      {name.trim() || emoji || temImagem ? (
+        <Avatar
+          name={name}
+          emoji={emoji}
+          color={color}
+          imageSrc={imagem?.src}
+          imageId={imagem?.id}
+          size="lg"
+          shape={community ? "squircle" : "circle"}
+        />
       ) : (
         <span className={cn(
           "grid size-20 shrink-0 place-items-center text-surface-app",
@@ -62,6 +83,31 @@ export function AvatarPicker({ name, color, onChange, disabled, community, emoji
             </button>
           ))}
         </div>
+        {imagem && (
+          <>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<ImageUp size={16} strokeWidth={2} />}
+                onClick={imagem.onEscolher}
+                disabled={disabled}
+              >
+                {temImagem ? "Trocar imagem" : "Escolher imagem"}
+              </Button>
+              {temImagem && (
+                <Button variant="ghost" size="sm" onClick={imagem.onRemover} disabled={disabled}>
+                  Remover imagem
+                </Button>
+              )}
+            </div>
+            {temImagem && (
+              <p className="mt-2.5 text-meta text-text-tertiary">
+                Quem recebe um convite vê as iniciais e a cor até entrar.
+              </p>
+            )}
+          </>
+        )}
         {!community && <p className="mt-2.5 text-meta text-text-tertiary">Foto e outras cores ficam em Minha conta.</p>}
       </div>
     </fieldset>

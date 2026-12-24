@@ -124,7 +124,7 @@ export const PAYLOAD_LAYOUT = {
   'community.create':
     'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey · opt<str> originCommunityId · opt<u64> originFinalSeq',
   'community.update':
-    'opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description',
+    'opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage',
   'community.end': 'opt<str> reason',
   'community.setSuccessors': 'arr<key> successorKeys',
   'community.escrow': 'key targetKey · bytes wrappedSeed',
@@ -156,6 +156,8 @@ export const PAYLOAD_EXTENSIONS: Partial<Record<KindName, readonly string[]>> = 
   'role.create': ['colorRgb'],
   'role.update': ['colorRgb'],
   'identity.update': ['avatarRgb', 'avatarImage'],
+  // §6.4.2 (emenda de 2026-12-24) — a imagem da comunidade.
+  'community.update': ['iconImage'],
 };
 
 const BY_NUMBER = new Map<number, KindName>(KIND_NAMES.map((n) => [KINDS[n], n]));

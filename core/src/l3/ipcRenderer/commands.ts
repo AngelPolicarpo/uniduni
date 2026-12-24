@@ -133,6 +133,8 @@ export type CoreCommandDeps = {
       readonly iconEmoji?: string;
       readonly iconColor?: number;
       readonly description?: string;
+      /** §6.4.2 (emenda de 2026-12-24) — WebP em base64. */
+      readonly iconImage?: string;
     }): Promise<{ ok: true; communityId: string; defaultChannelId: string } | { ok: false; code: string; field?: string }>;
     /** `community.activate` (§8.1) — residência do DS, escolha local. */
     activate?(communityId: string | null): { ok: true; residency: 'full' | 'light' } | { ok: false; code: string };
@@ -238,6 +240,8 @@ export type CoreCommandDeps = {
       iconEmoji?: string;
       iconColor?: number;
       description?: string;
+      /** §6.4.2 (emenda de 2026-12-24) — WebP em base64; `null` remove. */
+      iconImage?: string | null;
     }): Promise<{ ok: true; seq: number } | { ok: false; code: string; field?: string }>;
   };
   /**
@@ -993,7 +997,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const arg = (rawArg ?? {}) as Arg;
     const create = deps.community?.create;
     if (create === undefined) refuse('E_UNKNOWN_COMMAND');
-    // Forma de §15.4: `{name, iconEmoji?, iconColor, description?}`. A validação dos tetos
+    // Forma de §15.4: `{name, iconEmoji?, iconColor, description?, iconImage?}`. A validação dos tetos
     // de §8.6 é da orquestração (composição); aqui só a forma do argumento.
     if (typeof arg['name'] !== 'string') refuse('E_VALIDATION');
     const iconEmoji = arg['iconEmoji'];
@@ -1002,11 +1006,13 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     if (iconColor !== undefined && typeof iconColor !== 'number') refuse('E_VALIDATION');
     const description = arg['description'];
     if (description !== undefined && typeof description !== 'string') refuse('E_VALIDATION');
+    const iconImage = textoOpcional(arg, 'iconImage');
     const r = await create({
       name: arg['name'] as string,
       ...(typeof iconEmoji === 'string' ? { iconEmoji } : {}),
       ...(typeof iconColor === 'number' ? { iconColor } : {}),
       ...(typeof description === 'string' ? { description } : {}),
+      ...(iconImage !== undefined ? { iconImage } : {}),
     });
     if (!r.ok) throw Object.assign(new Error(r.code), { code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) });
     return { communityId: r.communityId, defaultChannelId: r.defaultChannelId };
@@ -1278,6 +1284,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     // `description` aceita string vazia: apagar a descrição é uma edição válida.
     const description = arg['description'];
     if (description !== undefined && typeof description !== 'string') refuse('E_VALIDATION');
+    const iconImage = arg['iconImage'] === null ? null : textoOpcional(arg, 'iconImage');
     return await entregar(
       estrutura().communityUpdate({
         communityId: str(arg, 'communityId'),
@@ -1285,6 +1292,7 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
         ...(iconEmoji !== undefined ? { iconEmoji } : {}),
         ...(typeof iconColor === 'number' ? { iconColor } : {}),
         ...(typeof description === 'string' ? { description } : {}),
+        ...(iconImage !== undefined ? { iconImage } : {}),
       }),
     );
   });

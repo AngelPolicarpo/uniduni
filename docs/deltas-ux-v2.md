@@ -11,7 +11,7 @@
 > **Comparação com v1.** A §25 de `docs/historico/backend.md` (v1) listava 12 deltas. A auditoria de
 > rastreabilidade mostrou que sobravam 21 divergências das classes `CONTRADICTORY` e
 > `MISSING` sem delta correspondente. Este documento tem **30 deltas** e cobre todas. Os
-deltas acrescentados depois, por emenda, seguem numerados (até **U-36**, de 2026-12-08).
+deltas acrescentados depois, por emenda, seguem numerados (até **U-37**, de 2026-12-24).
 >
 > **Regra de completude:** toda limitação declarada em `backend-v2.md` §25.8 (L-1 a L-30)
 > tem uma superfície de UI obrigatória. Um delta que some daqui sem que a limitação
@@ -694,6 +694,19 @@ a conversa dela (§31.2 regra 1) —, e nenhuma superfície de pessoa oferecia f
 | **Texto obrigatório** | No modal: "A foto aparece para quem está nas suas comunidades e conversas, mesmo com você offline. Ela é reduzida a 192 px e até 16 KB." No editor de cargo, com a cor personalizada escura: "Pouco contraste com o fundo escuro: nas conversas, o nome de quem tem este cargo aparece clareado para continuar legível." |
 | **O que a UI não pode fazer** | Prometer que a foto some de quem já a viu: ela vai no log e fica no histórico de quem replicou (a mesma natureza de L-7). Recusar cor por contraste — o seletor avisa, e o nome é clareado na tela. Mandar a foto em tempo real enquanto se enquadra: nada sai antes de "Salvar". |
 | **Por quê** | Pedido de produto. A foto vai no log (e não no core de blobs) porque o host nunca recebe bytes de blob (§13.1): pelo core de blobs ela sumiria com o dono offline. A cor livre viaja ao lado da curada mais próxima, que é o que um binário anterior desenha. |
+
+---
+
+**U-37 — Imagem da comunidade (emenda de 2026-12-24; `backend-v2.md` §6.4.2)**
+
+| | |
+|---|---|
+| **Onde** | 0.4 (criar comunidade); §10, 3.1b (identidade da comunidade); rail e todo lugar que desenha o ícone da comunidade |
+| **Hoje** | O ícone é iniciais sobre uma das 8 cores curadas (ou o emoji, se o log tiver um). |
+| **Muda para** | No seletor de ícone, "Escolher imagem"/"Trocar imagem"/"Remover imagem", com o modal de enquadramento da foto de perfil (U-36), aqui "Imagem da comunidade", prévia quadrada de cantos arredondados e "Usar" no botão. Em 0.4 a imagem vai com a criação; em 3.1b ela é mais um campo do rascunho (U-23): só vale no "Salvar alterações", e "Descartar" a desfaz. A imagem vale no lugar das iniciais e do emoji, que ficam enquanto ela não chega. A cor continua escolhível, porque é o que aparece sem a imagem. |
+| **Texto obrigatório** | No modal: "A imagem aparece para todos os membros, mesmo com o host offline. Ela é reduzida a 192 px e até 16 KB." No seletor, com imagem: "Quem recebe um convite vê as iniciais e a cor até entrar." |
+| **O que a UI não pode fazer** | Mostrar a imagem na prévia de convite de quem ainda não entrou: ela não cabe no canal pré-membro (`backend-v2.md` §12.6). Na de quem já está na comunidade, ela vem da cópia local. |
+| **Por quê** | Pedido de produto. O caminho é o da foto de perfil, pela mesma razão: no log, ela chega a todos sem depender de quem a escolheu estar online. |
 
 
 **Emenda de 2026-12-10 a U-33 — a mensagem da conversa direta tem a anatomia inteira do canal.** "Responder, editar, apagar e reagir são ações obrigatórias em toda mensagem válida", e a linha as tinha só no hover: a barra era `display:none` fora dele, e pelo teclado nenhuma existia. Fica: a barra aparece também no foco (§19.4); botão direito e long-press abrem o menu da mensagem no ponto (Responder, Adicionar reação, Copiar texto e, nas próprias, Editar e Apagar), como no canal; **apagar pede confirmação**, com o texto do canal e a nota de A26 ("Os bytes continuam no registro da conversa"), porque o tombstone não se desfaz; o rótulo de edição é "(editado)", o de §6; e o avatar e o nome do par abrem o cartão da pessoa, o mesmo do cabeçalho.

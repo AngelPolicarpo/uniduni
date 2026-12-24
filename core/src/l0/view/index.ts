@@ -59,8 +59,10 @@ import {
  * `avatar_rgb`, `avatar_image_id` e `avatar_image`, `roles` ganha `color_rgb` e
  * `dm_participants` ganha as mesmas três de `members`. Registros antigos não mudam de
  * sentido; quem ganha é a projeção dos novos.
+ * `10` — imagem da comunidade (emenda de 2026-12-24, §6.4.2): `communities` ganha
+ * `icon_image_id` e `icon_image`.
  */
-export const VIEW_SCHEMA_VERSION = '9';
+export const VIEW_SCHEMA_VERSION = '10';
 
 /** O PRAGMA `synchronous` é por conexão, não por tabela — é a razão de dois bancos (§10.4). */
 const PRAGMAS = [

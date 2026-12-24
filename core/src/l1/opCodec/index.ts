@@ -52,7 +52,8 @@ export function blake2b256(domain: string, ...parts: Uint8Array[]): Buffer {
 /**
  * §6.4.2 (emenda de 2026-12-08) — o id de uma foto de perfil: `BLAKE2b-256('avatar-image/1' ‖
  * bytes)` em hex. Endereça a foto por conteúdo, na comunidade e na conversa direta
- * (`dmAvatarImageId` é a mesma conta), e é o que o `UserRef` carrega no lugar dos bytes.
+ * (`dmAvatarImageId` é a mesma conta), e é o que o `UserRef` carrega no lugar dos bytes. A
+ * imagem da comunidade (emenda de 2026-12-24) usa o mesmo id.
  */
 export function avatarImageId(bytes: Uint8Array): string {
   return blake2b256('avatar-image/1', bytes).toString('hex');

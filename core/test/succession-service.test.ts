@@ -10,7 +10,7 @@ import { deriveCommunityKeyPairs } from '../src/l0/corestore/index.ts';
 import { deriveMemberBlobsPublicKey } from '../src/l2/blobs/index.ts';
 import { identitySeedOf } from '../src/composition/community.ts';
 import { HOST_INACTIVITY_MS } from '../src/l1/fold/constants.ts';
-import { decodeEnvelope, decodeHostRecord, decodeOp, decodePayload, KINDS } from '../src/l1/opCodec/index.ts';
+import { avatarImageId, decodeEnvelope, decodeHostRecord, decodeOp, decodePayload, KINDS } from '../src/l1/opCodec/index.ts';
 import { openSealedSeed, sealSeedFor, SuccessionService, type SuccessionDeps } from '../src/l2/succession/index.ts';
 import { IpcClient, IpcServer, MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { registerCoreCommands } from '../src/l3/ipcRenderer/commands.ts';
@@ -136,6 +136,7 @@ function cenario(over: Partial<SuccessionDeps> & { identidade?: Keypair; agora?:
     now: () => over.agora ?? T0 + 600,
     newCoreSeed: () => SEED_NOVA,
     ...(over.inactivityMs !== undefined ? { inactivityMs: over.inactivityMs } : {}),
+    ...(over.iconImageOf !== undefined ? { iconImageOf: over.iconImageOf } : {}),
   };
   return { service: new SuccessionService(deps), g, ana, mundos, criados, estados };
 }
@@ -232,6 +233,22 @@ describe('§15.4 community.assumeHost — continuação (R-18, §18.8)', () => {
       0,
       'nada foi escrito no core antigo pela assunção',
     );
+  });
+
+  it('a imagem da origem, lida da view, segue para a continuação (emenda de 2026-12-24)', async () => {
+    const imagem = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP', 'latin1'), Buffer.alloc(40, 5)]);
+    const pedidos: string[] = [];
+    const c = comEscrow({
+      iconImageOf: (id) => {
+        pedidos.push(id);
+        return imagem;
+      },
+    });
+    const originId = c.g.world.core.publicKey.toString('hex');
+    const r = await c.service.assumeHost({ communityId: originId });
+    assert.ok(r.ok);
+    assert.deepEqual(pedidos, [originId]);
+    assert.equal(c.estados.get(r.newCommunityId)!()!.community.iconImageId, avatarImageId(imagem));
   });
 
   it('camada b recusa: grace period aberto, quem não é sucessor e escrow ausente', async () => {

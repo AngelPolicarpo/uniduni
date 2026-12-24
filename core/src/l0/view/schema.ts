@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS communities (
   host_key BLOB NOT NULL, founder_key BLOB NOT NULL, name TEXT NOT NULL, icon_emoji TEXT,
   icon_color TEXT NOT NULL, description TEXT, created_at INT NOT NULL,
   member_count INT NOT NULL DEFAULT 0, ended_at INT, origin_community_id TEXT,
-  successor_keys TEXT,
+  successor_keys TEXT, icon_image_id TEXT, icon_image BLOB,
   PRIMARY KEY (community_id, id));
 
 CREATE TABLE IF NOT EXISTS members (

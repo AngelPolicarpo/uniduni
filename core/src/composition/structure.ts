@@ -14,7 +14,7 @@
 //      (§11.7 motivo `channel-deleted`), fora do alcance de qualquer módulo de camada.
 
 import { entityId } from '../l1/idgen/index.ts';
-import { CHANNEL_MAX_PARTICIPANTS_MAX, CHANNEL_MAX_PARTICIPANTS_MIN, CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE, checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isSpeechMode } from '../l1/fold/index.ts';
+import { CHANNEL_MAX_PARTICIPANTS_MAX, CHANNEL_MAX_PARTICIPANTS_MIN, CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE, checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isAvatarImage, isSpeechMode } from '../l1/fold/index.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
 import { CHANNEL_PERMISSIONS, PERMISSIONS, permissionNumber, type Permission } from '../l1/permissions/index.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
@@ -428,13 +428,22 @@ export async function categoryDelete(
 
 // ─── Comunidade (§15.4 "Comunidade") ────────────────────────────────────────────────────
 
+/**
+ * §6.4.2 (emenda de 2026-12-24) — a imagem da comunidade chega em base64 (a IPC-R é JSON) e sai
+ * no formato fechado de §8.6. `null` = fora da forma; quem chama responde `E_VALIDATION`.
+ */
+export function imagemDeBase64(base64: string): Buffer | null {
+  const bytes = Buffer.from(base64, 'base64');
+  return isAvatarImage(bytes) ? bytes : null;
+}
+
 export async function communityUpdate(
   deps: StructureDeps,
-  a: { communityId: string; name?: string; iconEmoji?: string; iconColor?: number; description?: string },
+  a: { communityId: string; name?: string; iconEmoji?: string; iconColor?: number; description?: string; iconImage?: string | null },
 ): Promise<{ ok: true; seq: number } | StructureError> {
   const aberta = abrir(deps, a.communityId, 'manage_community');
   if (ehErro(aberta)) return aberta;
-  if (a.name === undefined && a.iconEmoji === undefined && a.iconColor === undefined && a.description === undefined) {
+  if (a.name === undefined && a.iconEmoji === undefined && a.iconColor === undefined && a.description === undefined && a.iconImage === undefined) {
     return { ok: false, code: 'E_VALIDATION' };
   }
   if (a.name !== undefined && !checkCommunityName(a.name).ok) return { ok: false, code: 'E_VALIDATION', field: 'name' };
@@ -443,11 +452,25 @@ export async function communityUpdate(
     return { ok: false, code: 'E_VALIDATION', field: 'iconColor' };
   }
   if (a.description !== undefined && !checkCommunityDescription(a.description).ok) return { ok: false, code: 'E_VALIDATION', field: 'description' };
+  // `null` e `''` removem: no fio, `iconImage` de zero bytes (§6.4.2).
+  let imagem: Buffer | undefined;
+  if (a.iconImage === null || a.iconImage === '') imagem = Buffer.alloc(0);
+  else if (a.iconImage !== undefined) {
+    const bytes = imagemDeBase64(a.iconImage);
+    if (bytes === null) return { ok: false, code: 'E_VALIDATION', field: 'iconImage' };
+    imagem = bytes;
+  }
   const payload: Record<string, unknown> = {};
   if (a.name !== undefined) payload['name'] = a.name;
   if (a.iconEmoji !== undefined) payload['iconEmoji'] = a.iconEmoji;
   if (a.iconColor !== undefined) payload['iconColor'] = a.iconColor;
   if (a.description !== undefined) payload['description'] = a.description;
+  if (imagem !== undefined) {
+    payload['iconImage'] = imagem;
+    // §6.4.2 regra 1 — a extensão nunca viaja sozinha: um binário anterior leria um
+    // `community.update` sem campo nenhum. A cor vai junto, a de agora quando não muda.
+    payload['iconColor'] ??= aberta.c.projector.ds.community.iconColor;
+  }
   const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'community.update', payload });
   return r.ok ? { ok: true, seq: r.seq } : { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
 }

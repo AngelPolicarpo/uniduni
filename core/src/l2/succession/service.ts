@@ -72,6 +72,8 @@ export interface SuccessionDeps {
    * dependências de `succession`.
    */
   memberBlobsCoreKeyFor(communityIdHex: string): Buffer;
+  /** §6.4.2 (emenda de 2026-12-24) — os bytes da imagem da comunidade, da `view.db`; `null` sem imagem. */
+  iconImageOf?(communityId: string): Buffer | null;
   now(): number;
   /** Grace period de §18.8; default `HOST_INACTIVITY_MS`. */
   inactivityMs?: number;
@@ -191,12 +193,14 @@ export class SuccessionService {
       return { ok: false, code: 'E_SUCCESSION_DENIED' };
     }
 
+    const originIconImage = this.#deps.iconImageOf?.(args.communityId) ?? null;
     const plan = planContinuation({
       originState: origin,
       originCoreSecretKey: antigo.secretKey,
       successorIdentity: me,
       newCoreSeed,
       successorBlobsCoreKey: this.#deps.memberBlobsCoreKeyFor(novoPar.publicKey.toString('hex')),
+      ...(originIconImage !== null ? { originIconImage } : {}),
       hostTs: this.#deps.now(),
     });
     await this.#deps.createContinuationCore({

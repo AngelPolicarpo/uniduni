@@ -88,6 +88,11 @@ export interface ContinuationInput {
    * módulo de blobs, que não é dependência declarada de `succession` (§4).
    */
   readonly successorBlobsCoreKey: Buffer;
+  /**
+   * §6.4.2 (emenda de 2026-12-24) — os bytes da imagem da origem. Injetados porque o
+   * `DecisionState` guarda só o id: eles moram na `view.db`, que este módulo não lê.
+   */
+  readonly originIconImage?: Buffer;
   readonly hostTs?: number;
 }
 
@@ -200,6 +205,9 @@ export function planContinuation(input: ContinuationInput): ContinuationPlan {
   });
 
   // ── Lote estendido (§18.8 passo 6) ───────────────────────────────────────────────────
+  if (input.originIconImage !== undefined) {
+    build('community.update', { iconColor: origin.community.iconColor, iconImage: input.originIconImage });
+  }
   const roleIdByOld = new Map<string, string>();
   const categoryIdByOld = new Map<string, string>();
   const channelIdByOld = new Map<string, string>();

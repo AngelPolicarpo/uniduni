@@ -27,6 +27,15 @@ import { T0, keypairFromSeed } from './helpers/world.ts';
 
 const DATA_KEY = Buffer.alloc(32, 51);
 
+/** Um WebP mínimo: o núcleo confere só o cabeçalho RIFF/WEBP e o tamanho (§6.4.2). */
+function webp(tamanho = 64, semente = 1): Buffer {
+  const b = Buffer.alloc(tamanho, semente);
+  b.write('RIFF', 0, 'latin1');
+  b.writeUInt32LE(tamanho - 8, 4);
+  b.write('WEBP', 8, 'latin1');
+  return b;
+}
+
 type Resposta = { ok: boolean; data: unknown; code: string | null; field: string | null };
 
 async function rig(rotulo: string) {
@@ -224,6 +233,67 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
       assert.equal(vazio.code, 'E_VALIDATION', 'update sem nenhum campo não é uma op');
       const nomeRuim = await r.request('community.update', { communityId, name: 'x' });
       assert.equal(nomeRuim.field, 'name');
+    } finally {
+      await r.close();
+    }
+  });
+
+  it('a imagem da comunidade: define, volta pelas consultas, sobrevive a outra edição e sai (emenda de 2026-12-24)', async () => {
+    const r = await rig('estrutura-imagem');
+    try {
+      const { communityId } = (await r.ok('community.create', { name: 'Raiz', iconColor: 4 })) as unknown as { communityId: string };
+      const ficha = async () => (await r.ok('query.community', { communityId })) as { iconImageId?: string; iconColor: number };
+      const noRail = async () =>
+        ((await r.ok('query.communities', {})) as unknown as Array<{ id: string; iconImageId?: string }>).find((c) => c.id === communityId);
+      assert.equal((await ficha()).iconImageId, undefined);
+
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+      for (const iconImage of [png, webp(16_385).toString('base64')]) {
+        const ruim = await r.request('community.update', { communityId, iconImage });
+        assert.equal(ruim.code, 'E_VALIDATION');
+        assert.equal(ruim.field, 'iconImage');
+      }
+      assert.equal((await r.request('community.update', { communityId, iconImage: 7 })).code, 'E_VALIDATION');
+
+      // No teto exato: o envelope ainda cabe em `MAX_ENVELOPE_BYTES`.
+      const imagem = webp(16_384);
+      await r.ok('community.update', { communityId, iconImage: imagem.toString('base64') });
+      const { iconImageId, iconColor } = await ficha();
+      assert.match(iconImageId ?? '', /^[0-9a-f]{64}$/);
+      assert.equal(iconColor, 4, 'a cor vai junto no fio, a mesma de antes');
+      assert.equal((await noRail())?.iconImageId, iconImageId);
+      assert.deepEqual(await r.ok('query.avatarImage', { imageId: iconImageId }), { base64: imagem.toString('base64') });
+
+      await r.ok('community.update', { communityId, name: 'Raiz Nova' });
+      assert.equal((await ficha()).iconImageId, iconImageId);
+
+      await r.ok('community.update', { communityId, iconImage: null });
+      assert.equal((await ficha()).iconImageId, undefined);
+      assert.equal((await noRail())?.iconImageId, undefined);
+      assert.equal((await r.request('query.avatarImage', { imageId: iconImageId })).code, 'E_NOT_FOUND');
+    } finally {
+      await r.close();
+    }
+  });
+
+  it('community.create com imagem: a gênese não muda, e a imagem entra logo depois dela', async () => {
+    const r = await rig('estrutura-cria-imagem');
+    try {
+      const ruim = await r.request('community.create', { name: 'Raiz', iconColor: 1, iconImage: 'AAAA' });
+      assert.equal(ruim.code, 'E_VALIDATION');
+      assert.equal(ruim.field, 'iconImage');
+      assert.deepEqual(await r.ok('query.communities', {}), [], 'a recusa não deixa comunidade para trás');
+
+      const imagem = webp(300, 9);
+      const { communityId } = (await r.ok('community.create', { name: 'Raiz', iconColor: 6, iconImage: imagem.toString('base64') })) as unknown as {
+        communityId: string;
+      };
+      assert.equal(r.runtime.get(communityId)!.core.length, 7);
+      const [item] = (await r.ok('query.communities', {})) as unknown as Array<{ iconColor: number; iconImageId?: string }>;
+      assert.equal(item?.iconColor, 6);
+      assert.deepEqual(await r.ok('query.avatarImage', { imageId: item?.iconImageId }), { base64: imagem.toString('base64') });
+      // O contador de `authorSeq` seguiu: a próxima op do fundador entra.
+      await r.ok('community.update', { communityId, name: 'Raiz Nova' });
     } finally {
       await r.close();
     }

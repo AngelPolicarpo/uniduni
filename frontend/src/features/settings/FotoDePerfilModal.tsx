@@ -27,9 +27,33 @@ const SETAS: Record<string, [number, number]> = {
   ArrowDown: [0, 1],
 };
 
-const TEXTO_FORMATO = "Este computador não conseguiu gerar a foto em WebP. Tente outra imagem.";
+const TEXTO_FORMATO = "Este computador não conseguiu gerar a imagem em WebP. Tente outra.";
 const TEXTO_GRANDE = "Esta imagem tem detalhe demais para caber em 16 KB, mesmo reduzida. Tente aproximar ou outra imagem.";
 const TEXTO_ABRIR = "Não foi possível abrir esta imagem. Use PNG, JPEG, WebP ou GIF.";
+
+/** De quem é a imagem: muda o que se diz, a forma da prévia e o que o botão faz. */
+const POR_ALVO = {
+  perfil: {
+    titulo: "Foto de perfil",
+    texto: "A foto aparece para quem está nas suas comunidades e conversas, mesmo com você offline.",
+    arquivo: "Arquivo da foto",
+    previa: "Prévia da foto. Arraste ou use as setas para ajustar o enquadramento.",
+    dica: "Arraste a foto para enquadrar.",
+    confirmar: "Salvar",
+    forma: "rounded-full",
+  },
+  comunidade: {
+    titulo: "Imagem da comunidade",
+    texto: "A imagem aparece para todos os membros, mesmo com o host offline.",
+    arquivo: "Arquivo da imagem",
+    previa: "Prévia da imagem. Arraste ou use as setas para ajustar o enquadramento.",
+    dica: "Arraste a imagem para enquadrar.",
+    // Aqui nada é salvo ainda: quem salva é o formulário que abriu o modal.
+    confirmar: "Usar",
+    // A proporção do ícone aberto no rail: 12 px de raio em 48.
+    forma: "rounded-[25%]",
+  },
+} as const;
 
 /**
  * §10, 3.1 (emenda de 2026-12-08) — escolher a foto de perfil.
@@ -38,14 +62,19 @@ const TEXTO_ABRIR = "Não foi possível abrir esta imagem. Use PNG, JPEG, WebP o
  * arrastar move, o controle aproxima — e salvo como WebP de até 16 KiB, que é o teto do
  * protocolo: a foto vai no log, para aparecer mesmo com você offline (§6.4.2). Nada sai antes
  * de "Salvar".
+ *
+ * A imagem da comunidade (emenda de 2026-12-24) usa o mesmo caminho e o mesmo teto.
  */
 export function FotoDePerfilModal({
+  alvo = "perfil",
   onClose,
   onSalvar,
 }: {
+  alvo?: keyof typeof POR_ALVO;
   onClose: () => void;
   onSalvar: (base64: string) => void;
 }) {
+  const textos = POR_ALVO[alvo];
   const entrada = useRef<HTMLInputElement>(null);
   const tela = useRef<HTMLCanvasElement>(null);
   const arrasto = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
@@ -137,11 +166,10 @@ export function FotoDePerfilModal({
   }
 
   return (
-    <Modal open onClose={onClose} title="Foto de perfil" size="sm">
+    <Modal open onClose={onClose} title={textos.titulo} size="sm">
       <div className="flex flex-col gap-4">
         <p className="text-body text-text-secondary">
-          A foto aparece para quem está nas suas comunidades e conversas, mesmo
-          com você offline. Ela é reduzida a {LADO_DA_FOTO} px e até 16 KB.
+          {textos.texto} Ela é reduzida a {LADO_DA_FOTO} px e até 16 KB.
         </p>
 
         <input
@@ -149,7 +177,7 @@ export function FotoDePerfilModal({
           type="file"
           accept={TIPOS_ACEITOS}
           className="hidden"
-          aria-label="Arquivo da foto"
+          aria-label={textos.arquivo}
           onChange={(event) => {
             void abrir(event.currentTarget.files?.[0]);
             event.currentTarget.value = "";
@@ -163,10 +191,11 @@ export function FotoDePerfilModal({
             height={LADO_DA_PREVIA}
             role="img"
             tabIndex={0}
-            aria-label="Prévia da foto. Arraste ou use as setas para ajustar o enquadramento."
+            aria-label={textos.previa}
             onKeyDown={moverPelaSeta}
             className={cn(
-              "size-48 cursor-grab touch-none self-center rounded-full bg-surface-app active:cursor-grabbing",
+              "size-48 cursor-grab touch-none self-center bg-surface-app active:cursor-grabbing",
+              textos.forma,
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-default",
             )}
             onPointerDown={(event) => {
@@ -186,7 +215,10 @@ export function FotoDePerfilModal({
             type="button"
             onClick={() => entrada.current?.click()}
             // Borda contínua: a tracejada dizia "solte o arquivo aqui", e soltar não fazia nada.
-            className="flex size-48 flex-col items-center justify-center gap-2 self-center rounded-full border border-border-default bg-surface-primary text-meta text-text-secondary hover:border-border-strong hover:text-text-primary"
+            className={cn(
+              "flex size-48 flex-col items-center justify-center gap-2 self-center border border-border-default bg-surface-primary text-meta text-text-secondary hover:border-border-strong hover:text-text-primary",
+              textos.forma,
+            )}
           >
             <ImageUp size={24} strokeWidth={2} aria-hidden="true" />
             Escolher imagem
@@ -199,7 +231,7 @@ export function FotoDePerfilModal({
           </p>
         ) : (
           imagem !== null && (
-            <p className="text-center text-meta text-text-tertiary">Arraste a foto para enquadrar.</p>
+            <p className="text-center text-meta text-text-tertiary">{textos.dica}</p>
           )
         )}
 
@@ -228,7 +260,7 @@ export function FotoDePerfilModal({
             Cancelar
           </Button>
           <Button onClick={() => void salvar()} disabled={imagem === null} loading={salvando}>
-            Salvar
+            {textos.confirmar}
           </Button>
         </AcoesDoModal>
       </div>

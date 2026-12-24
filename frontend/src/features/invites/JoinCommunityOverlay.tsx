@@ -14,6 +14,7 @@ import { tokenDaCor } from "../../ipc/cores";
 import type { InvitePreview } from "../../ipc/dto";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useSessao } from "../../live/sessao";
+import { useAvatarImage } from "../../store/avatarStore";
 import {
   selectCommunity,
   selectFirstTextChannelId,
@@ -127,14 +128,18 @@ function CommunityGlyph({
   name,
   iconEmoji,
   iconColor,
+  imageId,
   muted = false,
 }: {
   name: string;
   iconEmoji?: string;
   iconColor?: number;
+  /** Só da comunidade que já está neste computador: a prévia do host não leva a imagem (§12.5). */
+  imageId?: string | undefined;
   muted?: boolean;
 }) {
   const cor = tokenDaCor(iconColor);
+  const imagem = useAvatarImage(imageId);
   return (
     <span
       className={cn(
@@ -145,9 +150,21 @@ function CommunityGlyph({
       )}
       aria-hidden="true"
     >
-      {iconEmoji ? <span className="text-[26px]">{iconEmoji}</span> : initialsFrom(name)}
+      {imagem !== null ? (
+        <img src={imagem} alt="" draggable={false} className="size-14 rounded-lg object-cover" />
+      ) : iconEmoji ? (
+        <span className="text-[26px]">{iconEmoji}</span>
+      ) : (
+        initialsFrom(name)
+      )}
     </span>
   );
+}
+
+/** A comunidade já está neste computador: a imagem vem daqui, e não da prévia. */
+function GlifoDaComunidadeAqui(community: { id: string; name: string; iconEmoji?: string; iconColor: number }) {
+  const imageId = useCommunityStore((state) => selectCommunity(state, community.id)?.iconImageId);
+  return <CommunityGlyph {...community} imageId={imageId} />;
 }
 
 /** O lugar do ícone da comunidade quando não há comunidade a mostrar. */
@@ -598,7 +615,7 @@ function PreviewCard({
       case "already-member":
         if (comunidadeAqui)
           return {
-            glifo: <CommunityGlyph {...preview.community} />,
+            glifo: <GlifoDaComunidadeAqui {...preview.community} />,
             // Sem contagem e sem convidador: §12.5 vaza só nome, ícone e cor.
             texto: (
               <p className="text-body-emphasis wrap-anywhere text-text-primary">

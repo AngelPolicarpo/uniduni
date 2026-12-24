@@ -44,6 +44,7 @@ describe('§7.2 regra 1 — as extensões novas no fim do payload', () => {
     assert.deepEqual(PAYLOAD_EXTENSIONS['identity.update'], ['avatarRgb', 'avatarImage']);
     assert.deepEqual(PAYLOAD_EXTENSIONS['role.create'], ['colorRgb']);
     assert.deepEqual(PAYLOAD_EXTENSIONS['role.update'], ['colorRgb']);
+    assert.deepEqual(PAYLOAD_EXTENSIONS['community.update'], ['iconImage']);
     assert.deepEqual(DM_PAYLOAD_EXTENSIONS['dm.profile'], ['avatarRgb', 'avatarImage']);
   });
 
@@ -71,6 +72,16 @@ describe('§7.2 regra 1 — as extensões novas no fim do payload', () => {
     assert.deepEqual(decodePayload('role.update', upd.subarray(0, upd.length - 1)), { roleId: 'r-1', color: 4 });
     const comRgb = { ...cria, colorRgb: 0xab_cd_ef };
     assert.deepEqual(decodePayload('role.create', encodePayload('role.create', comRgb)), comRgb);
+  });
+
+  it('community.update antigo decodifica; com a imagem faz round-trip (emenda de 2026-12-24)', () => {
+    const v = { name: 'Oficina', iconColor: 3 };
+    const novo = encodePayload('community.update', v);
+    assert.deepEqual(decodePayload('community.update', novo.subarray(0, novo.length - 1)), v);
+    // Tira a extensão E a `description`: falta campo original.
+    assert.equal(decodePayload('community.update', novo.subarray(0, novo.length - 2)), null);
+    const comImagem = { iconColor: 3, iconImage: webp() };
+    assert.deepEqual(decodePayload('community.update', encodePayload('community.update', comImagem)), comImagem);
   });
 
   it('a extensão presente mas cortada no meio é malformada, não ausente', () => {
@@ -298,6 +309,69 @@ describe('§6.4.2 — colorRgb de cargo no fold', () => {
     const g = genesis();
     const id = criarCargo(g, { colorRgb: COLOR_RGB_MAX + 1 });
     assert.equal(g.world.state.roles.get(id)?.colorRgb, undefined);
+  });
+});
+
+describe('§6.4.2 — a imagem da comunidade no fold (emenda de 2026-12-24)', () => {
+  const mudar = (g: Genesis, payload: Record<string, unknown>) =>
+    g.world.submit({ kind: 'community.update', author: g.founder, hostTs: T0 + 200, payload: payload as never });
+  const camposDe = (r: ReturnType<typeof mudar>) => {
+    const p = r.effects.find((e) => e.t === 'patch' && e.table === 'communities');
+    assert.ok(p !== undefined && p.t === 'patch');
+    return p.fields;
+  };
+
+  it('WebP define, ausente não muda, vazia remove; o DS guarda só o id', () => {
+    const g = genesis();
+    const imagem = webp(200);
+    let r = mudar(g, { iconColor: 2, iconImage: imagem });
+    assert.equal(r.decision, 'APPLIED');
+    assert.equal(g.world.state.community.iconImageId, avatarImageId(imagem));
+    assert.deepEqual(camposDe(r)['icon_image'], imagem);
+    assert.equal(camposDe(r)['icon_image_id'], avatarImageId(imagem));
+    const aviso = r.effects.find((e) => e.t === 'notify' && e.topic === 'community.changed');
+    assert.ok(aviso !== undefined && aviso.t === 'notify');
+    assert.deepEqual(aviso.data, { fields: ['iconColor', 'iconImage'] });
+
+    r = mudar(g, { name: 'Outro nome' });
+    assert.equal(g.world.state.community.iconImageId, avatarImageId(imagem));
+    assert.equal('icon_image' in camposDe(r), false);
+
+    r = mudar(g, { iconColor: 2, iconImage: Buffer.alloc(0) });
+    assert.equal(r.decision, 'APPLIED');
+    assert.equal(g.world.state.community.iconImageId, undefined);
+    assert.equal(camposDe(r)['icon_image'], null);
+    assert.equal(camposDe(r)['icon_image_id'], null);
+  });
+
+  it('fora da forma é ignorada, nunca recusada: a cor ao lado dela vale', () => {
+    const g = genesis();
+    const imagem = webp(80);
+    mudar(g, { iconColor: 1, iconImage: imagem });
+    for (const ruim of [Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), webp(AVATAR_IMAGE_MAX_BYTES + 1), Buffer.alloc(4, 1)]) {
+      const r = mudar(g, { iconColor: 5, iconImage: ruim });
+      assert.equal(r.decision, 'APPLIED');
+      assert.equal(g.world.state.community.iconColor, 5);
+      assert.equal(g.world.state.community.iconImageId, avatarImageId(imagem));
+      assert.equal('icon_image' in camposDe(r), false);
+    }
+  });
+
+  it('sem `manage_community` ninguém troca a imagem', () => {
+    const g = genesis();
+    const ana = joinMember(g, 'ana');
+    const r = g.world.submit({ kind: 'community.update', author: ana, hostTs: T0 + 200, payload: { iconColor: 1, iconImage: webp() } as never });
+    assert.equal(r.decision, 'REJECTED');
+    assert.equal(g.world.state.community.iconImageId, undefined);
+  });
+
+  it('o snapshot leva o id, e o de antes da emenda continua carregando', () => {
+    const g = genesis();
+    assert.equal(serializeDs(g.world.state).toString('utf8').includes('iconImageId'), false);
+    assert.equal(deserializeDs(serializeDs(g.world.state)).community.iconImageId, undefined);
+    const imagem = webp(90);
+    mudar(g, { iconColor: 1, iconImage: imagem });
+    assert.equal(deserializeDs(serializeDs(g.world.state)).community.iconImageId, avatarImageId(imagem));
   });
 });
 

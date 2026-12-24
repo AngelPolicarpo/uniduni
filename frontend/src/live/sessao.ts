@@ -57,6 +57,8 @@ interface Sessao {
     iconEmoji?: string;
     iconColor: number;
     description?: string;
+    /** WebP em base64 (§6.4.2). */
+    iconImage?: string;
   }): Promise<{ communityId: string; defaultChannelId: string }>;
   /** §12.4 — `invite.redeem`; o resgate abre a comunidade no runtime e o resync a traz. */
   entrarComunidade(arg: { codeOrLink: string }): Promise<{ communityId: string; defaultChannelId: string }>;

@@ -2526,6 +2526,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       if (eu === null) throw new Error('sem identidade para derivar o core de blobs');
       return memberBlobsKeyPairFor(eu, communityIdHex).publicKey;
     },
+    iconImageOf: (cid) => {
+      const linha = deps.view
+        .prepare('SELECT icon_image AS b FROM communities WHERE community_id = ? AND icon_image IS NOT NULL')
+        .get(cid) as { b: Uint8Array } | undefined;
+      return linha === undefined ? null : Buffer.from(linha.b);
+    },
     now,
   });
   const runtime = new CoreRuntime({ deps, config, ipc, fanout, client, search, succession, blobs, router, dispatchers, open: abertas });

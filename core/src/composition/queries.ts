@@ -1086,6 +1086,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
      * `query.avatarImage` (§15.6, emenda de 2026-12-08) — os bytes da foto pelo id, que é o
      * hash deles (§6.4.2): a busca é por conteúdo, sem escopo de comunidade ou conversa, e
      * qualquer linha que tenha o id serve. `null` quando nenhuma tem (a foto saiu da projeção).
+     * A imagem da comunidade (emenda de 2026-12-24) tem o mesmo id e sai por aqui também.
      * Base64, porque a IPC-R é JSON.
      */
     avatarImage(a: { imageId: string }): { base64: string } | null {
@@ -1098,6 +1099,9 @@ export function queryReadPorts(deps: QueryReadDeps) {
           .get(a.imageId) as { b: Uint8Array } | undefined) ??
         (view
           .prepare('SELECT avatar_image AS b FROM dm_participants WHERE avatar_image_id = ? AND avatar_image IS NOT NULL LIMIT 1')
+          .get(a.imageId) as { b: Uint8Array } | undefined) ??
+        (view
+          .prepare('SELECT icon_image AS b FROM communities WHERE icon_image_id = ? AND icon_image IS NOT NULL LIMIT 1')
           .get(a.imageId) as { b: Uint8Array } | undefined);
       return linha === undefined ? null : { base64: Buffer.from(linha.b).toString('base64') };
     },
@@ -1384,6 +1388,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           name: estado.community.name,
           ...(estado.community.iconEmoji !== undefined ? { iconEmoji: estado.community.iconEmoji } : {}),
           iconColor: estado.community.iconColor,
+          ...(estado.community.iconImageId !== undefined ? { iconImageId: estado.community.iconImageId } : {}),
           memberCount: contagem?.m ?? 0,
           isHostedByMe: row['is_host'] === 1,
           replication: deps.replicationOf(communityId),

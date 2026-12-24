@@ -212,6 +212,7 @@ export function comunidade(c: CommunityListItem, detalhe?: CommunityDetail, estr
     name: c.name,
     ...(c.iconEmoji !== undefined ? { iconEmoji: c.iconEmoji } : {}),
     iconColor: corDeAvatar(c.iconColor),
+    ...(c.iconImageId !== undefined ? { iconImageId: c.iconImageId } : {}),
     // §6.2 — `description` e `createdAt` vêm de `query.community` (`{ ...community }`), não da
     // lista do rail. Sem o detalhe, ficam ausentes; quem os traz é `sincronizarComunidade`.
     ...(detalhe?.description !== undefined ? { description: detalhe.description } : {}),

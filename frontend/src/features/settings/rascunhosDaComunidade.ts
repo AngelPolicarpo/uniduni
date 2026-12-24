@@ -101,6 +101,8 @@ export type RascunhoDaIdentidade = Partial<{
   name: string;
   description: string;
   iconColor: AvatarColor;
+  /** §6.4.2 — a imagem escolhida, WebP em base64; `null` tira a que está salva. */
+  iconImage: string | null;
 }>;
 
 /** O que `community.update` precisa levar; vazio, nada por salvar. */
@@ -111,10 +113,14 @@ export function mudancasDaIdentidade(community: Community, rascunho: RascunhoDaI
     rascunho.iconColor !== undefined && rascunho.iconColor !== community.iconColor
       ? numeroDaCor(rascunho.iconColor)
       : null;
+  const { iconImage } = rascunho;
+  // Tirar a imagem que nem estava salva não muda nada: era só a escolhida e desistida.
+  const imagemMudou = typeof iconImage === "string" || (iconImage === null && community.iconImageId !== undefined);
   return {
     ...(nome !== community.name ? { name: nome } : {}),
     // Cor é u8 na escrita (§6.4.2): constante de protocolo, não tema.
     ...(cor !== null ? { iconColor: cor } : {}),
+    ...(imagemMudou ? { iconImage } : {}),
     ...(descricao !== (community.description ?? "") ? { description: descricao } : {}),
   };
 }

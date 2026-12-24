@@ -7,6 +7,7 @@ import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { TextArea } from "../../components/ui/TextArea";
 import { TextField } from "../../components/ui/TextField";
 import { nextAvatarColor } from "../../lib/avatar";
+import { urlDaImagem } from "../../store/avatarStore";
 import { useCommunityStore, useJoinedCommunities } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
@@ -16,6 +17,7 @@ import { numeroDaCor } from "../../ipc/cores";
 import { codigoDoErro } from "../../ipc/frames";
 import type { AvatarColor } from "../../domain/types";
 import { useDescarte } from "../channels/useDescarte";
+import { FotoDePerfilModal } from "../settings/FotoDePerfilModal";
 import { codePoints } from "../../lib/texto";
 
 /** §13 — Nome: obrigatório, 2-40 · Descrição: opcional, até 120. */
@@ -51,6 +53,9 @@ export function CreateCommunityModal() {
   const [description, setDescription] = useState("");
   // Sorteada, menos o cinza: é a aparência de comunidade encerrada no rail (U-17).
   const [iconColor, setIconColor] = useState<AvatarColor>(() => nextAvatarColor("role-neutral"));
+  /** §6.4.2 (emenda de 2026-12-24) — a imagem escolhida, WebP em base64. */
+  const [imagem, setImagem] = useState<string | null>(null);
+  const [escolhendoImagem, setEscolhendoImagem] = useState(false);
   /** Já saiu de um campo com algo escrito: antes disso, cancelar acusava "Digite um nome". */
   const [tocou, setTocou] = useState(false);
   /** A criação falhou. É da ação, não do nome: fica junto dos botões. */
@@ -59,9 +64,10 @@ export function CreateCommunityModal() {
 
   const invalido = validate(name);
   const error = tocou ? invalido : undefined;
-  const isDirty = name.trim().length > 0 || description.trim().length > 0;
+  const temTexto = name.trim().length > 0 || description.trim().length > 0;
+  const isDirty = temTexto || imagem !== null;
   const aoSairDoCampo = () => {
-    if (isDirty) setTocou(true);
+    if (temTexto) setTocou(true);
   };
 
   /**
@@ -82,6 +88,7 @@ export function CreateCommunityModal() {
         ...(description.trim() !== "" ? { description: description.trim() } : {}),
         // Cor é u8 na escrita (§6.4.2), e o seletor só oferece as oito do catálogo.
         iconColor: numeroDaCor(iconColor) ?? 0,
+        ...(imagem !== null ? { iconImage: imagem } : {}),
       });
       // §7 0.4 — "ao concluir, navega pra 1.1 já na comunidade nova", também de quem estava
       // noutra comunidade ou nas conversas diretas.
@@ -155,6 +162,11 @@ export function CreateCommunityModal() {
             onChange={setIconColor}
             disabled={phase !== "editing"}
             community
+            imagem={{
+              src: imagem !== null ? urlDaImagem(imagem) : undefined,
+              onEscolher: () => setEscolhendoImagem(true),
+              onRemover: () => setImagem(null),
+            }}
           />
 
           <TextArea
@@ -210,6 +222,15 @@ export function CreateCommunityModal() {
           </AcoesDoModal>
         </form>
       </Modal>
+
+      {/* Fora do <form>: o Enter no "Aproximar" enviaria a comunidade. */}
+      {escolhendoImagem && (
+        <FotoDePerfilModal
+          alvo="comunidade"
+          onClose={() => setEscolhendoImagem(false)}
+          onSalvar={setImagem}
+        />
+      )}
 
       {descarte.confirmacao}
     </>

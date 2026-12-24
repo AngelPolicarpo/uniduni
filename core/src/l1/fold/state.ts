@@ -233,6 +233,8 @@ export type CommunityMeta = {
   name: string;
   iconEmoji?: string;
   iconColor: number;
+  /** §6.4.2 (emenda de 2026-12-24) — o id da imagem (`avatarImageId`); os bytes só na `view.db`. */
+  iconImageId?: string;
   description?: string;
   createdAt: number;
   endedAt?: number;

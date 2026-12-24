@@ -4,11 +4,13 @@ import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { TextArea } from "../../components/ui/TextArea";
 import { TextField } from "../../components/ui/TextField";
+import { FotoDePerfilModal } from "./FotoDePerfilModal";
 import { SettingsSection } from "./SettingsLayout";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
 import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { urlDaImagem } from "../../store/avatarStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { codePointsNormalizados } from "../../lib/texto";
@@ -26,6 +28,9 @@ import type { Community } from "../../domain/types";
  * O ícone é o de 0.4: as iniciais (ou o emoji, se a comunidade tiver um) sobre uma cor, e
  * "Gerar outra cor". Faltava aqui (emenda de 2026-12-02, B15); a descrição, por sua vez,
  * existia e voltava vazia, porque `query.community` não a devolvia.
+ *
+ * A imagem (emenda de 2026-12-24) é mais um campo do rascunho: escolher ou remover só vale no
+ * "Salvar alterações", e "Descartar" a desfaz.
  */
 export function CommunityIdentitySection({
   community,
@@ -55,6 +60,9 @@ export function CommunityIdentitySection({
   const sujo = Object.keys(mudancas).length > 0;
   const nomeCurto = codePointsNormalizados(draft.name) < 2;
   const mudar = (campo: RascunhoDaIdentidade) => onRascunho({ ...rascunho, ...campo });
+  // `null` no rascunho é "sem imagem", e não "a que está salva".
+  const escolhida = rascunho?.iconImage;
+  const [escolhendoImagem, setEscolhendoImagem] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
 
@@ -95,6 +103,12 @@ export function CommunityIdentitySection({
         onChange={(iconColor) => mudar({ iconColor })}
         disabled={salvando}
         community
+        imagem={{
+          src: typeof escolhida === "string" ? urlDaImagem(escolhida) : undefined,
+          id: escolhida === undefined ? community.iconImageId : undefined,
+          onEscolher: () => setEscolhendoImagem(true),
+          onRemover: () => mudar({ iconImage: null }),
+        }}
       />
       <TextArea
         label="Descrição"
@@ -126,6 +140,14 @@ export function CommunityIdentitySection({
           </Button>
         )}
       </div>
+
+      {escolhendoImagem && (
+        <FotoDePerfilModal
+          alvo="comunidade"
+          onClose={() => setEscolhendoImagem(false)}
+          onSalvar={(iconImage) => mudar({ iconImage })}
+        />
+      )}
     </SettingsSection>
   );
 }

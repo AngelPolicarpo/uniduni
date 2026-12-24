@@ -100,6 +100,8 @@ export interface CommunityListItem {
   name: string;
   iconEmoji?: string;
   iconColor: string;
+  /** §6.4.2 (emenda de 2026-12-24) — a imagem; os bytes vêm de `query.avatarImage`. */
+  iconImageId?: string;
   memberCount: number;
   isHostedByMe: boolean;
   hostStatus: HostStatus;

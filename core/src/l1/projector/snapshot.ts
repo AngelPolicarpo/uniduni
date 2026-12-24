@@ -67,6 +67,7 @@ export function serializeDs(s: DecisionState): Buffer {
       name: s.community.name,
       iconEmoji: s.community.iconEmoji,
       iconColor: s.community.iconColor,
+      iconImageId: s.community.iconImageId,
       description: s.community.description,
       createdAt: s.community.createdAt,
       endedAt: s.community.endedAt,
@@ -175,6 +176,8 @@ export function deserializeDs(blob: Buffer): DecisionState {
     name: c['name'] as string,
     ...(c['iconEmoji'] !== undefined ? { iconEmoji: c['iconEmoji'] as string } : {}),
     iconColor: c['iconColor'] as number,
+    // Snapshot anterior à emenda de 2026-12-24 não tem o campo: ausente, como antes.
+    ...(c['iconImageId'] !== undefined ? { iconImageId: c['iconImageId'] as string } : {}),
     ...(c['description'] !== undefined ? { description: c['description'] as string } : {}),
     createdAt: c['createdAt'] as number,
     ...(c['endedAt'] !== undefined ? { endedAt: c['endedAt'] as number } : {}),

@@ -2293,6 +2293,8 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
       name: name.value,
       icon_emoji: p.iconEmoji ?? null,
       icon_color: p.iconColor,
+      icon_image_id: null,
+      icon_image: null,
       description: p.description === undefined ? null : desc.value,
       created_at: ctx.hostTs,
       member_count: 0,
@@ -2340,6 +2342,21 @@ const communityUpdate: Handler<'community.update'> = (ctx, p) => {
     c.iconColor = p.iconColor;
     fields['icon_color'] = p.iconColor;
     mudados.push('iconColor');
+  }
+  // §6.4.2 (emenda de 2026-12-24) — como a foto de perfil: ausente não muda; vazia remove; WebP
+  // dentro do teto define; o resto é ignorado, nunca recusado (§7.2 regra 1(c)).
+  if (p.iconImage !== undefined) {
+    if (p.iconImage.length === 0) {
+      delete c.iconImageId;
+      fields['icon_image_id'] = null;
+      fields['icon_image'] = null;
+      mudados.push('iconImage');
+    } else if (isAvatarImage(p.iconImage)) {
+      c.iconImageId = avatarImageId(p.iconImage);
+      fields['icon_image_id'] = c.iconImageId;
+      fields['icon_image'] = Buffer.from(p.iconImage);
+      mudados.push('iconImage');
+    }
   }
   if (desc !== undefined) {
     c.description = desc;

@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { api } from "../ipc/api";
 
 /**
- * §6.4.2 (emenda de 2026-12-08) — as fotos de perfil, por id.
+ * §6.4.2 (emenda de 2026-12-08) — as fotos de perfil e as imagens de comunidade, por id.
  *
  * O id é o hash dos bytes, então a mesma foto vale em toda comunidade e conversa: uma
  * `query.avatarImage` por id, e o resultado serve a todo `<Avatar>` que o mostre. A foto vira
@@ -25,6 +25,11 @@ interface AvatarState {
   pedir(imageId: string): void;
   /** Guarda bytes já conhecidos (a própria foto, logo depois de escolhê-la). */
   guardar(imageId: string, base64: string): void;
+}
+
+/** A `data:` URL de um WebP em base64, já salvo ou ainda só escolhido. */
+export function urlDaImagem(base64: string): string {
+  return `data:image/webp;base64,${base64}`;
 }
 
 const emVoo = new Set<string>();
@@ -62,7 +67,7 @@ export const useAvatarStore = create<AvatarState>()((set, get) => ({
       });
   },
   guardar(imageId, base64) {
-    set((s) => ({ imagens: comLimite(s.imagens, imageId, `data:image/webp;base64,${base64}`) }));
+    set((s) => ({ imagens: comLimite(s.imagens, imageId, urlDaImagem(base64)) }));
   },
 }));
 
