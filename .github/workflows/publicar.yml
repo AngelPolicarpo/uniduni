@@ -1,0 +1,48 @@
+name: Liberar versão do GitHub
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag já liberada na Store (vX.Y.Z)'
+        required: true
+        type: string
+      confirmada:
+        description: 'Conferi a mesma versão no Partner Center e autorizei sua publicação na Store'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-refs/tags/${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    if: inputs.confirmada && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Conferir a execução da tag e o rascunho
+        shell: bash
+        run: |
+          bash .github/scripts/conferir-rascunho.sh "$TAG"
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$sha&event=push" |
+            jq -e --arg tag "$TAG" '[.workflow_runs[] | select(.head_branch == $tag)][0].conclusion == "success"'
+          versoes=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+            --jq '.[].tagName')
+          ultima=$(echo "$versoes" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          if [[ -n "$ultima" && "$(printf '%s\n' "$TAG" "$ultima" | sort -V | tail -1)" != "$TAG" ]]; then
+            echo "Já existe uma versão mais nova ($ultima)."; exit 1
+          fi
+      - name: Publicar o rascunho conferido
+        run: gh release edit "$TAG" --draft=false --latest

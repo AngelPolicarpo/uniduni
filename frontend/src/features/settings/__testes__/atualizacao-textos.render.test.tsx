@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Sobre e atualizações — o que o atualizador devolve cru (notas em HTML, erro em inglês com
- * endereço) e o que a tela diz.
+ * endereço) e o que a tela diz. O caminho da Microsoft Store tem teste próprio.
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

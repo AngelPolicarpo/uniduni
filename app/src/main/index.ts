@@ -19,6 +19,15 @@ import type { DeclaracaoDeCaptura, DesfechoDaCaptura } from './captura';
 import path from 'node:path';
 import fs from 'node:fs';
 
+// O AppX não deve abrir bancos de uma instalação NSIS através da visão mesclada de AppData.
+// Definir ambos os caminhos antes do lock e da primeira sessão do Chromium.
+if (process.windowsStore && !app.commandLine.hasSwitch('user-data-dir')) {
+  const perfil = path.join(app.getPath('appData'), 'Uniduni-Store');
+  fs.mkdirSync(perfil, { recursive: true });
+  app.setPath('userData', perfil);
+  app.setPath('sessionData', perfil);
+}
+
 // Dark-only na v1 (§5): sem tema claro nem toggle
 nativeTheme.themeSource = 'dark';
 

@@ -1,18 +1,6 @@
-# Publica uma versão do produto nos dois alvos do v1 (§1: Windows x64 e Linux x64).
-#
-# Dispara na tag `v*` — a tag é o ato deliberado do operador, e é o único gatilho.
-# O fluxo é rascunho-primeiro, de propósito:
-#
-#   1. `rascunho` cria a Release como **draft**. Enquanto ela for draft, o
-#      `latest.yml`/`latest-linux.yml` não é alcançável por download público, então
-#      nenhum app instalado enxerga a versão nova.
-#   2. `pacote` roda os dois alvos em paralelo e cada um sobe os próprios arquivos
-#      para esse mesmo draft (`--publish always`). Os manifestos são distintos por
-#      alvo (`latest.yml` no Windows, `latest-linux.yml` no Linux), então os dois
-#      jobs não disputam o mesmo arquivo.
-#   3. `publicar` só tira o draft depois que os DOIS alvos terminaram. É isso que
-#      impede o `electron-updater` de anunciar uma versão cujo instalador ainda
-#      está subindo — ou nunca subiu, se um alvo falhou.
+# A tag prepara os downloads do GitHub em rascunho e um AppX separado.
+# A certificação automática é opcional após a primeira submissão manual.
+# Só publicar.yml libera o GitHub, por confirmação do operador após a Store.
 #
 # O empacotamento repete build.yml linha a linha (mesma ordem, mesmo
 # `--ignore-scripts`): os addons nativos chegam prontos em `prebuilds/` e o
@@ -35,7 +23,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -47,6 +35,8 @@ defaults:
 
 jobs:
   rascunho:
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -68,7 +58,10 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag já existe — reaproveitando."
+            if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" != true ]]; then
+              echo "A release $tag já foi publicada. Não será modificada."; exit 1
+            fi
+            echo "Reaproveitando o rascunho de $tag."
             exit 0
           fi
           notas="docs/notas-de-versao/${tag}.md"
@@ -79,6 +72,8 @@ jobs:
           fi
 
   pacote:
+    permissions:
+      contents: write
     needs: rascunho
     strategy:
       fail-fast: false
@@ -125,6 +120,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EP_DRAFT: "true"
         run: npx electron-builder --config electron-builder.json ${{ matrix.alvo }} --publish always
 
       - name: Artifacts
@@ -138,30 +134,44 @@ jobs:
             app/release/latest*.yml
           if-no-files-found: error
 
-  publicar:
-    needs: pacote
+  store:
+    needs: rascunho
+    uses: ./.github/workflows/store.yml
+
+  conferir:
+    permissions:
+      contents: write # gh precisa enxergar a release privada em rascunho
+    needs: [pacote, store]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-
-      - name: Conferir que os dois alvos subiram antes de tirar o rascunho
+      - name: Conferir os downloads sem publicar o rascunho
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/conferir-rascunho.sh "$GITHUB_REF_NAME"
+      - name: Registrar a próxima etapa
         run: |
-          tag="${GITHUB_REF_NAME}"
-          arquivos="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          echo "$arquivos"
-          faltando=""
-          for exigido in '\-instalador\.exe$' '\-portable\.exe$' '\.AppImage$' '^latest\.yml$' '^latest-linux\.yml$'; do
-            echo "$arquivos" | grep -qE "$exigido" || faltando="$faltando $exigido"
-          done
-          if [ -n "$faltando" ]; then
-            echo "Release incompleta — faltam:$faltando" >&2
-            echo "O rascunho fica como está; nenhum app instalado enxerga esta versão." >&2
-            exit 1
-          fi
+          echo "GitHub em rascunho. AppX no artefato microsoft-store-x64." >> "$GITHUB_STEP_SUMMARY"
+          echo "Após liberar a mesma versão no Partner Center, execute **Liberar versão do GitHub** para $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publicar a release
+  certificacao:
+    needs: conferir
+    if: vars.STORE_ENVIAR_ATUALIZACOES == 'true'
+    runs-on: ubuntu-24.04
+    environment: microsoft-store
+    concurrency: microsoft-store-certificacao
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: microsoft-store-x64
+          path: app/release/store
+      - name: Validar o pacote baixado
+        run: python3 .github/scripts/conferir-appx.py
+      - name: Solicitar certificação com publicação manual
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${GITHUB_REF_NAME}" --draft=false --latest
+          STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
+          STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
+        run: python3 .github/scripts/certificar-store.py

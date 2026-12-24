@@ -1,0 +1,40 @@
+name: Pacote da Microsoft Store
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  appx:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Testar a submissão sem rede
+        run: python .github/scripts/test_store.py
+      - name: Compilar interface, núcleo e Electron
+        run: |
+          (cd frontend && npm ci && npm run build)
+          (cd core && npm ci --ignore-scripts && npm run build)
+          (cd app && npm ci --ignore-scripts && npm run build && npm run test:store)
+      - name: Empacotar somente o AppX x64
+        working-directory: app
+        run: npm run dist:store
+      - name: Conferir manifesto, logos, módulos nativos e SHA-256
+        run: python .github/scripts/conferir-appx.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: microsoft-store-x64
+          path: app/release/store/*.appx
+          if-no-files-found: error
+          overwrite: true

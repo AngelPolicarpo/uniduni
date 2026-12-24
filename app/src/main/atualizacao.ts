@@ -14,6 +14,7 @@ import { autoUpdater } from 'electron-updater';
 import type { UpdateInfo, ProgressInfo } from 'electron-updater';
 
 export type UpdateStatus =
+  | { status: 'store' }
   | { status: 'idle' }
   | { status: 'checking' }
   | { status: 'available'; version: string; releaseDate?: string; releaseNotes?: string }
@@ -22,7 +23,9 @@ export type UpdateStatus =
   | { status: 'ready'; version: string }
   | { status: 'error'; message: string };
 
-let estadoAtual: UpdateStatus = { status: 'idle' };
+// Identidade do processo fornecida pelo Electron, inclusive durante testes do AppX.
+const pelaStore = process.windowsStore === true;
+let estadoAtual: UpdateStatus = { status: pelaStore ? 'store' : 'idle' };
 let janelaAtiva: BrowserWindow | null = null;
 let callbackEncerramento: ((motivo: string, aoTerminar?: () => void) => void) | null = null;
 let configurado = false;
@@ -41,6 +44,13 @@ function configurarAutoUpdater(): void {
   if (configurado) return;
   configurado = true;
 
+  ipcMain.handle('getUpdateStatus', () => estadoAtual);
+  ipcMain.handle('getAppVersion', () => app.getVersion());
+  ipcMain.handle('checkForUpdates', checarAtualizacoes);
+  ipcMain.handle('downloadUpdate', baixarAtualizacao);
+  ipcMain.handle('applyUpdate', aplicarAtualizacao);
+
+  if (pelaStore) return;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
 
@@ -112,22 +122,6 @@ function configurarAutoUpdater(): void {
       message: msg,
     });
   });
-
-  // Registra IPC handlers
-  ipcMain.handle('getUpdateStatus', () => estadoAtual);
-  ipcMain.handle('getAppVersion', () => app.getVersion());
-
-  ipcMain.handle('checkForUpdates', async () => {
-    return checarAtualizacoes();
-  });
-
-  ipcMain.handle('downloadUpdate', async () => {
-    return baixarAtualizacao();
-  });
-
-  ipcMain.handle('applyUpdate', () => {
-    return aplicarAtualizacao();
-  });
 }
 
 /**
@@ -135,6 +129,8 @@ function configurarAutoUpdater(): void {
  */
 export async function checarAtualizacoes(): Promise<UpdateStatus> {
   configurarAutoUpdater();
+
+  if (pelaStore) return estadoAtual;
 
   // Em modo de desenvolvimento sem P2P_FORCE_UPDATE_CHECK, tratamos de forma graciosa
   if (!app.isPackaged && process.env.P2P_FORCE_UPDATE_CHECK !== '1') {
@@ -169,6 +165,7 @@ export async function checarAtualizacoes(): Promise<UpdateStatus> {
  * Inicia o download da atualização disponível.
  */
 export async function baixarAtualizacao(): Promise<void> {
+  if (pelaStore) throw new Error('Use a Microsoft Store para atualizar o Uniduni.');
   configurarAutoUpdater();
 
   if (!app.isPackaged && process.env.P2P_FORCE_UPDATE_CHECK !== '1') {
@@ -196,7 +193,7 @@ export async function baixarAtualizacao(): Promise<void> {
  * Aplica a atualização baixada realizando o draining gracioso de §3.3 antes do reinício.
  */
 export function aplicarAtualizacao(): void {
-  if (estadoAtual.status !== 'ready') {
+  if (pelaStore || estadoAtual.status !== 'ready') {
     throw new Error('Nenhuma atualização pronta para ser instalada');
   }
 
@@ -237,6 +234,8 @@ export function inicializarAtualizacao(
   janelaAtiva = win;
   callbackEncerramento = iniciarEncerramentoFn;
   configurarAutoUpdater();
+
+  if (pelaStore) return;
 
   // Checagem automática 15 s após o boot em ambiente de produção
   if (app.isPackaged || process.env.P2P_FORCE_UPDATE_CHECK === '1') {

@@ -33,7 +33,7 @@ export function UpdateNotificationBanner() {
   const acompanhada = status.status === "downloading" || status.status === "error" ? pedida : null;
   const versao = anunciada ?? acompanhada;
   if (versao === null || versao === dispensadoParaVersao) return null;
-  if (status.status === "idle" || status.status === "checking" || status.status === "not-available")
+  if (status.status === "idle" || status.status === "store" || status.status === "checking" || status.status === "not-available")
     return null;
 
   const { Icone, faixa, cor } = APARENCIA[status.status];

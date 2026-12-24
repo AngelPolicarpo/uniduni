@@ -97,6 +97,10 @@ npm run montar        # copia frontend/dist e core/dist para dentro do pacote
 npm run dist:win       # ou dist:linux
 ```
 
+O [guia da Microsoft Store](docs/microsoft-store.md) cobre o AppX x64, o primeiro
+envio privado e os lançamentos coordenados. A tag prepara a release do GitHub em
+rascunho. O fluxo **Liberar versão do GitHub** conclui a publicação após a Store.
+
 ## Documentação
 
 A especificação normativa vive em [`docs/`](docs/). Quando houver conflito, vale esta ordem de

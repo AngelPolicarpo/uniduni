@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { ArrowUpCircle, CheckCircle2, CircleAlert, Download, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowUpCircle, CheckCircle2, CircleAlert, Download, RefreshCw, Sparkles, Store } from "lucide-react";
 import { UniduniMark } from "../../components/brand/UniduniMark";
 import { Button } from "../../components/ui/Button";
 import { Detalhes } from "../../components/ui/Detalhes";
@@ -60,8 +60,19 @@ export function AccountAboutTab() {
 
       <SettingsSection
         title="Atualizações"
-        description="O Uniduni consulta as versões publicadas no GitHub. Você escolhe quando baixar e quando reiniciar."
+        description={
+          status.status === "store"
+            ? "Para procurar uma versão nova, abra a Microsoft Store e verifique as atualizações em Downloads ou na Biblioteca."
+            : "O Uniduni consulta as versões publicadas no GitHub. Você escolhe quando baixar e quando reiniciar."
+        }
       >
+        {status.status === "store" && (
+          <SettingsStatus
+            icon={<Store size={24} strokeWidth={2} className="text-text-secondary" />}
+            title="A Microsoft Store gerencia as atualizações desta instalação."
+          />
+        )}
+
         {status.status === "idle" && (
           <SettingsStatus
             icon={<RefreshCw size={24} strokeWidth={2} className="text-text-secondary" />}

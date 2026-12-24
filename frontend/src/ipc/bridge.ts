@@ -153,6 +153,7 @@ export interface PonteElectron {
 }
 
 export type UpdateStatus =
+  | { status: "store" }
   | { status: "idle" }
   | { status: "checking" }
   | { status: "available"; version: string; releaseDate?: string; releaseNotes?: string }

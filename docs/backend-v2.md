@@ -8534,6 +8534,13 @@ requisições puramente estáticas HTTP GET sem telemetria, sem contas e sem ser
 O download é diferencial (.blockmap) sob demanda com interface explicativa em *Sobre & Atualizações*,
 e o reinício obedece estritamente ao draining ordenado de §3.3 antes da chamada de `quitAndInstall`.
 
+**Emenda de 2026-12-22 — distribuição pela Microsoft Store.** Quando o Electron informa
+`process.windowsStore`, a loja gerencia as atualizações. O main devolve o estado `store`
+pela IPC e não inicia o atualizador do GitHub. O pacote usa perfil próprio
+`Uniduni-Store` por padrão, sem importação automática. Continuam valendo as restrições
+de §5.5 sobre hospedagem simultânea. O procedimento de lançamento e os testes de
+transição estão no [guia da loja](microsoft-store.md).
+
 ### 25.8 Limitações declaradas — lista consolidada
 
 Esta é a lista **completa e fechada** do que a arquitetura **não** entrega. Toda linha aqui
