@@ -1,16 +1,18 @@
 import { useState } from "react";
 import {
   AudioLines,
+  ChevronUp,
   CircleAlert,
   Monitor,
   MonitorUp,
   Music,
-  PhoneOff,
+  Phone,
   RefreshCw,
   Video,
   VideoOff,
   Volume2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
@@ -32,35 +34,61 @@ interface WideButtonProps {
   label: string;
   /** O que o clique faz agora, por extenso. */
   dica: string;
-  icon: React.ReactNode;
+  icon: LucideIcon;
   onClick: () => void;
   ligado: boolean;
   /** O rótulo já muda com o estado ("Parar tela"): anunciar também "pressionado" o contradiria. */
   rotuloDizOEstado?: boolean;
-  disabled?: boolean;
+  /** Identifica a captura enquanto o rótulo curto diz "Ligando…". */
+  pendente?: string;
+  indisponivel?: string;
 }
 
+const ESTILO_DA_ACAO = {
+  disponivel: "text-text-secondary hover:bg-surface-elevated hover:text-text-primary active:bg-border-default",
+  ligada: "bg-accent-muted-bg text-text-primary hover:bg-accent-default/25 active:bg-accent-default/30",
+  pendente: "cursor-wait text-text-secondary",
+  indisponivel: "cursor-not-allowed text-text-disabled",
+};
+
 /** Ação larga da chamada: o rótulo embaixo do ícone, que ao lado não cabe; todas da mesma largura. */
-function WideButton({ label, dica, icon, onClick, ligado, rotuloDizOEstado, disabled }: WideButtonProps) {
+function WideButton({
+  label, dica, icon: Icone, onClick, ligado, rotuloDizOEstado, pendente, indisponivel,
+}: WideButtonProps) {
+  const bloqueio = indisponivel ?? pendente;
+  const estado = indisponivel ? "indisponivel" : pendente ? "pendente" : ligado ? "ligada" : "disponivel";
   return (
-    <Tooltip label={dica} side="top" className="min-w-0 flex-1">
+    <Tooltip
+      label={bloqueio ?? dica}
+      side="top"
+      className={cn(
+        "min-w-0 flex-1",
+        "after:absolute after:top-1/4 after:-right-0.75 after:h-1/2 after:w-px after:bg-border-default last:after:hidden",
+      )}
+    >
       <button
         type="button"
-        onClick={disabled ? undefined : onClick}
+        onClick={bloqueio ? undefined : onClick}
         aria-pressed={rotuloDizOEstado ? undefined : ligado}
-        aria-disabled={disabled || undefined}
+        aria-busy={estado === "pendente" || undefined}
+        aria-disabled={Boolean(bloqueio) || undefined}
+        aria-description={bloqueio}
         className={cn(
-          "flex h-12 w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-md px-1",
-          "text-meta transition-colors duration-(--duration-fast) ease-out",
-          disabled
-            ? "cursor-not-allowed bg-surface-primary text-text-disabled"
-            : ligado
-              ? "bg-accent-muted-bg text-text-primary"
-              : "bg-surface-primary text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
+          "flex h-11 w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-sm px-1",
+          "text-meta font-medium transition-[background-color,color,scale] duration-(--duration-fast) ease-out",
+          ESTILO_DA_ACAO[estado],
+          !bloqueio && "motion-safe:active:scale-[0.98]",
         )}
       >
-        {icon}
-        <span className="max-w-full truncate">{label}</span>
+        <Icone
+          size={18}
+          aria-hidden="true"
+          className={cn(
+            (estado === "ligada" || estado === "pendente") && "text-accent-readable",
+            estado === "pendente" && "motion-safe:animate-conn-pulse",
+          )}
+        />
+        <span className="max-w-full truncate">{estado === "pendente" ? "Ligando…" : label}</span>
       </button>
     </Tooltip>
   );
@@ -98,7 +126,7 @@ function AvisoDoPainel({ texto, tom, acao }: { texto: string; tom: string; acao?
  * saíram daqui porque agora moram na barra de usuário e valem fora da chamada
  * — repeti-los 8px acima seria o mesmo interruptor duas vezes na mesma coluna.
  * Fica o que só existe **enquanto há chamada**: de onde ela é, sair dela, e as
- * duas ações que produzem mídia (câmera e tela).
+ * três ações que produzem mídia (música, câmera e tela).
  *
  * Continua sendo a superfície que sobrevive à navegação (§11, C11): a chamada
  * pode ser de uma comunidade que nem está aberta, e este painel é o que diz
@@ -159,10 +187,11 @@ export function VoicePanel({ className }: VoicePanelProps) {
   if (!channel || !community || !communityId) return null;
 
   const local = participants.find((p) => p.identityId === localId);
-  // Sufixo só quando a chamada é de outra comunidade — na própria seria
-  // informação redundante.
+  // A comunidade ganha uma linha só quando é outra. Dividindo a linha,
+  // o nome de uma comunidade longa cortava até um canal de quatro letras.
   const otherCommunity =
     communityId !== activeCommunityId ? community.name : null;
+  const expandir = `Expandir chamada em ${channel.name}${otherCommunity ? `, ${otherCommunity}` : ""}`;
 
   // Com a grade recolhida, este painel é a única coisa que diz em que pé a chamada está: o alto-
   // falante verde ficava aceso numa chamada que já tinha caído.
@@ -177,9 +206,9 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const falhou = stage === "failed";
   // O vermelho é do que quebrou, como na grade: a recusa e o fim da chamada não são defeito.
   const tom = haChamada || semChamada.por === "falha" ? "text-conn-failed" : "text-text-secondary";
+  const IconeDaChamada = falhou ? CircleAlert : situacao ? RefreshCw : Volume2;
   // Sem sessão no host não há a quem mandar imagem nem som.
-  const semSessao = stage === "reconnecting";
-  const naVolta = "Disponível quando a chamada voltar";
+  const indisponivel = stage === "reconnecting" ? "Disponível quando a chamada voltar" : undefined;
   // §16.4 — a vez abre o microfone sozinha, e com a grade recolhida só este painel pode dizer.
   const noKaraoke = haChamada && channel.speechMode === "queue";
   const minha = noKaraoke ? minhaVez(fila, localId, Boolean(local?.muted) && !musicaAtiva) : null;
@@ -201,34 +230,40 @@ export function VoicePanel({ className }: VoicePanelProps) {
             className,
           )}
         >
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              aria-label={`Expandir chamada em ${channel.name}${otherCommunity ? `, ${otherCommunity}` : ""}`}
-              className="flex min-w-0 flex-1 items-center gap-1 rounded-md p-1 text-left hover:bg-surface-primary"
-            >
-              {falhou ? (
-                <CircleAlert size={14} strokeWidth={2} aria-hidden="true" className={cn("shrink-0", tom)} />
-              ) : situacao !== null ? (
-                <RefreshCw
-                  size={14}
-                  strokeWidth={2}
+          <div className="flex items-center gap-1.5">
+            <Tooltip label={expandir} side="top" className="min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                aria-label={expandir}
+                className={cn(
+                  "flex min-h-11 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left tablet:min-h-8",
+                  "transition-colors duration-(--duration-fast) ease-out hover:bg-surface-primary active:bg-surface-elevated",
+                )}
+              >
+                <IconeDaChamada
+                  size={18}
                   aria-hidden="true"
-                  className="shrink-0 text-conn-reconnecting motion-safe:animate-conn-pulse"
+                  className={cn(
+                    "shrink-0",
+                    falhou
+                      ? tom
+                      : situacao
+                        ? "text-conn-reconnecting motion-safe:animate-conn-pulse"
+                        : "text-conn-ok",
+                  )}
                 />
-              ) : (
-                <Volume2 size={14} strokeWidth={2} aria-hidden="true" className="shrink-0 text-conn-ok" />
-              )}
-              <span className="truncate text-body-emphasis text-text-primary">
-                {channel.name}
-              </span>
-              {otherCommunity && (
-                <span className="min-w-0 truncate text-meta text-text-tertiary">
-                  · {otherCommunity}
+                <span className="flex min-w-0 flex-col">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-body-emphasis text-text-primary">{channel.name}</span>
+                    <ChevronUp size={14} aria-hidden="true" className="shrink-0 text-text-tertiary" />
+                  </span>
+                  {otherCommunity && (
+                    <span className="truncate text-meta text-text-tertiary">{otherCommunity}</span>
+                  )}
                 </span>
-              )}
-            </button>
+              </button>
+            </Tooltip>
 
             <Tooltip label={haChamada ? "Sair da chamada" : "Fechar aviso"} side="top">
               <button
@@ -236,15 +271,16 @@ export function VoicePanel({ className }: VoicePanelProps) {
                 onClick={haChamada ? guard.requestLeave : leave}
                 aria-label={haChamada ? "Sair da chamada" : "Fechar aviso"}
                 className={cn(
-                  "grid size-11 shrink-0 place-items-center rounded-md tablet:size-8",
+                  "grid size-11 shrink-0 place-items-center rounded-full border-y-6 border-transparent bg-clip-padding",
+                  "tablet:h-8 tablet:w-10 tablet:border-y-2",
                   "transition-colors duration-(--duration-fast) ease-out",
                   haChamada
-                    ? "text-feedback-danger hover:bg-feedback-danger/15"
-                    : "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
+                    ? "bg-feedback-danger/12 text-feedback-danger hover:bg-feedback-danger/25 active:bg-feedback-danger/35"
+                    : "text-text-secondary hover:bg-surface-primary hover:text-text-primary active:bg-surface-elevated",
                 )}
               >
                 {haChamada ? (
-                  <PhoneOff size={18} strokeWidth={2} aria-hidden="true" />
+                  <Phone size={17} aria-hidden="true" className="translate-y-px rotate-135 fill-current" />
                 ) : (
                   <X size={18} strokeWidth={2} aria-hidden="true" />
                 )}
@@ -268,55 +304,45 @@ export function VoicePanel({ className }: VoicePanelProps) {
           )}
           {noKaraoke && avisoDaFila !== null && <AvisoDoPainel texto={avisoDaFila} tom="text-feedback-warning" />}
 
-          {!falhou && <div className="flex items-center gap-1">
-            {(canShareScreen || musicaAtiva || musicaPendente) && <WideButton
-              label={musicaPendente ? "Ligando…" : "Música"}
-              dica={
-                semSessao ? naVolta : musicaAtiva ? "Desligar Modo Música" : "Modo Música (áudio do computador)"
-              }
-              disabled={semSessao}
-              ligado={musicaAtiva}
-              onClick={() => void toggleMusica()}
-              icon={
-                musicaAtiva ? (
-                  <AudioLines size={16} strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <Music size={16} strokeWidth={2} aria-hidden="true" />
-                )
-              }
-            />}
-            <WideButton
-              label={cameraPendente ? "Ligando…" : "Câmera"}
-              dica={semSessao ? naVolta : local?.cameraOn ? "Desligar câmera" : "Ligar câmera"}
-              disabled={semSessao}
-              ligado={Boolean(local?.cameraOn)}
-              onClick={toggleCamera}
-              icon={
-                local?.cameraOn ? (
-                  <Video size={16} strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <VideoOff size={16} strokeWidth={2} aria-hidden="true" />
-                )
-              }
-            />
-            {(canShareScreen || sharing) && (
+          {!falhou && (
+            <div
+              role="group"
+              aria-label="Controles de mídia"
+              className="flex items-center gap-1.5 rounded-md bg-surface-primary p-0.5"
+            >
+              {(canShareScreen || musicaAtiva || musicaPendente) && (
+                <WideButton
+                  label="Música"
+                  dica={musicaAtiva ? "Desligar Modo Música" : "Modo Música (áudio do computador)"}
+                  pendente={musicaPendente ? "Ligando Modo Música…" : undefined}
+                  indisponivel={indisponivel}
+                  ligado={musicaAtiva}
+                  onClick={() => void toggleMusica()}
+                  icon={musicaAtiva ? AudioLines : Music}
+                />
+              )}
               <WideButton
-                label={sharing ? "Parar tela" : "Tela"}
-                dica={semSessao ? naVolta : sharing ? "Parar compartilhamento" : "Compartilhar tela"}
-                disabled={semSessao}
-                ligado={sharing}
-                rotuloDizOEstado
-                onClick={() => (sharing ? stopShare() : setChoosingSource(true))}
-                icon={
-                  sharing ? (
-                    <Monitor size={16} strokeWidth={2} aria-hidden="true" />
-                  ) : (
-                    <MonitorUp size={16} strokeWidth={2} aria-hidden="true" />
-                  )
-                }
+                label="Câmera"
+                dica={local?.cameraOn ? "Desligar câmera" : "Ligar câmera"}
+                pendente={cameraPendente ? "Ligando câmera…" : undefined}
+                indisponivel={indisponivel}
+                ligado={Boolean(local?.cameraOn)}
+                onClick={toggleCamera}
+                icon={local?.cameraOn ? Video : VideoOff}
               />
-            )}
-          </div>}
+              {(canShareScreen || sharing) && (
+                <WideButton
+                  label={sharing ? "Parar tela" : "Tela"}
+                  dica={sharing ? "Parar compartilhamento" : "Compartilhar tela"}
+                  indisponivel={indisponivel}
+                  ligado={sharing}
+                  rotuloDizOEstado
+                  onClick={() => (sharing ? stopShare() : setChoosingSource(true))}
+                  icon={sharing ? Monitor : MonitorUp}
+                />
+              )}
+            </div>
+          )}
 
           {/*
             O erro da câmera aparece **aqui também**, e não só na grade expandida: quem liga a

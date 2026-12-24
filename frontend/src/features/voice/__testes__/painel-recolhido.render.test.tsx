@@ -63,6 +63,18 @@ describe("o estado da chamada no painel recolhido", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("em outra comunidade, o foco revela os dois nomes e o botão ainda abre a grade", async () => {
+    expect(screen.queryByText("Clã Teste")).toBeNull();
+    act(() => useCommunityStore.setState({ activeCommunityId: "c2" }));
+    const nome = "Expandir chamada em Estúdio, Clã Teste";
+    const expandir = botao(nome);
+    expect(expandir.contains(screen.getByText("Clã Teste"))).toBe(true);
+    act(() => expandir.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(nome);
+    fireEvent.click(expandir);
+    expect(voz().expanded).toBe(true);
+  });
+
   it("no karaokê, diz o lugar na fila e a hora da vez", () => {
     const vez = (turn: string, espera: string[]) =>
       act(() =>
@@ -115,6 +127,26 @@ describe("o estado da chamada no painel recolhido", () => {
 });
 
 describe("ligar mídia pelo painel", () => {
+  it("distingue duas capturas pendentes e só aceita outro clique depois da resposta", () => {
+    const toggleMusica = vi.fn();
+    const toggleCamera = vi.fn();
+    act(() => useVoiceStore.setState({ musicaPendente: true, cameraPendente: true, toggleMusica, toggleCamera }));
+    const aguardando = screen.getAllByRole("button", { name: "Ligando…", busy: true });
+    expect(aguardando.map((b) => b.getAttribute("aria-description"))).toEqual([
+      "Ligando Modo Música…", "Ligando câmera…",
+    ]);
+    for (const b of aguardando) {
+      expect(b.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(b);
+    }
+    expect(toggleMusica).not.toHaveBeenCalled();
+    expect(toggleCamera).not.toHaveBeenCalled();
+    act(() => useVoiceStore.setState({ cameraPendente: false }));
+    fireEvent.click(botao("Câmera"));
+    expect(toggleCamera).toHaveBeenCalledOnce();
+    expect(botao("Ligando…").getAttribute("aria-description")).toBe("Ligando Modo Música…");
+  });
+
   it("o rótulo não cresce com o estado: quem diz ligado é `aria-pressed`, o ícone e o fundo", () => {
     act(() =>
       useVoiceStore.setState({

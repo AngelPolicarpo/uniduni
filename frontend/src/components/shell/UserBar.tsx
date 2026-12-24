@@ -37,13 +37,15 @@ function Control({ label, icon, onClick, pressed, inert = false, alerta = false 
         aria-label={label}
         aria-disabled={inert || undefined}
         className={cn(
-          // 44px de alvo de toque no Mobile, 28px onde há ponteiro: a sobra vira o vão entre eles.
-          "grid size-11 shrink-0 place-items-center rounded-md tablet:size-7",
+          // No Mobile os 6px entre fundos fazem parte dos alvos de 44px, poupando espaço para o nome.
+          "grid size-11 shrink-0 place-items-center rounded-lg border-3 border-transparent bg-clip-padding",
+          "tablet:size-7 tablet:rounded-md tablet:border-0",
           "transition-colors duration-(--duration-fast) ease-out",
-          pressed
-            ? "bg-feedback-danger/15 text-feedback-danger hover:bg-feedback-danger/25"
-            : "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
-          inert && "cursor-not-allowed text-text-disabled hover:bg-transparent",
+          inert
+            ? "cursor-not-allowed text-text-disabled"
+            : pressed
+              ? "text-feedback-danger hover:bg-feedback-danger/10 active:bg-feedback-danger/20"
+              : "text-text-secondary hover:bg-surface-primary hover:text-text-primary active:bg-surface-elevated",
           alerta && "relative",
         )}
       >
@@ -122,8 +124,8 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
         "flex shrink-0",
         compacta
           ? "w-18 flex-col items-center gap-1 bg-surface-app px-2 py-2"
-          : // A altura da `VoiceControlBar`: com a grade aberta, as duas linhas são uma só.
-            "h-16 items-center border-t border-border-subtle bg-surface-sidebar px-2",
+          : // A altura da barra da grade. A engrenagem fica no eixo do botão de sair.
+            "h-16 items-center border-t border-border-subtle bg-surface-sidebar pr-2 pl-1 tablet:pr-3.5",
         className,
       )}
     >
@@ -153,7 +155,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
           className={cn(
             "flex items-center rounded-md p-1 text-left",
             "transition-colors duration-(--duration-fast) ease-out",
-            "hover:bg-surface-primary",
+            "hover:bg-surface-primary active:bg-surface-elevated",
             !compacta && "w-full min-w-0 gap-2",
           )}
         >
@@ -181,8 +183,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
 
       {/* Com a grade aberta, os três estão na barra dela: aqui ficam só quem eu sou e como apareço. */}
       {!naGrade && (
-        // Encostados, o fundo vermelho de mudo e o de ensurdecido viravam um bloco só.
-        <div className={cn("flex shrink-0 gap-1.5", compacta ? "flex-col" : "ml-1")}>
+        <div className={cn("flex shrink-0 tablet:gap-1.5", compacta ? "flex-col" : "ml-1")}>
           <Control
             label={
               (desmutarBloqueado
