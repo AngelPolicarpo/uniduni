@@ -403,6 +403,7 @@ describe("MalhaDeVoz", () => {
 
       expect(aoFalhar).toHaveBeenCalledTimes(1);
       expect(aoFalhar.mock.calls[0]![0]).toMatch(/alcançável/);
+      expect(aoFalhar.mock.calls[0]![1]).toBe("sem-endereco-publico");
     } finally {
       vi.useRealTimers();
     }
@@ -951,6 +952,108 @@ describe("definirMudo — §17.4 L-12: o mudo do próprio microfone é EFETIVO",
     const r = montar([], []);
     expect(() => r.malha.definirMudo(true)).not.toThrow();
   });
+
+  it("desfazer o próprio mudo não abre o microfone que o host mantém calado", async () => {
+    const r = await emChamada();
+    r.malha.definirMudoImpositivo(true);
+    r.malha.definirMudo(true);
+    r.malha.definirMudo(false);
+    expect(r.trilhasDeAudio[0]!.enabled).toBe(false);
+    r.malha.definirMudoImpositivo(false);
+    expect(r.trilhasDeAudio[0]!.enabled).toBe(true);
+  });
+});
+
+/**
+ * O microfone nasce como a pessoa o deixou. O corte vinha depois de a entrada terminar, e entre a
+ * captura e ele cabiam a abertura das conexões e a resposta do host: quem tinha entrado mudo era
+ * ouvido nesse trecho. O que se mede é o estado da trilha quando ela chega à conexão.
+ */
+describe("a trilha do microfone nasce cortada quando a pessoa está calada (§8, 1.1)", () => {
+  const entrada = { communityId: "c", channelId: "ch", euHex: EU, microfoneId: "default", agora: 0 };
+
+  /** Envolve o que o duplo já faz, sem trocar o que ele devolve. */
+  function envolver(f: unknown, volta: (fazer: (...a: unknown[]) => unknown, a: unknown[]) => unknown) {
+    const duplo = f as ReturnType<typeof vi.fn>;
+    const fazer = duplo.getMockImplementation() as (...a: unknown[]) => unknown;
+    duplo.mockImplementation((...a: unknown[]) => volta(fazer, a));
+  }
+
+  /** Anota se o microfone estava aberto cada vez que uma trilha entrou num m-line. */
+  function comEscuta() {
+    const r = montar([ticket(EU, PAR)], [EU, PAR]);
+    const abertaAoSair: boolean[] = [];
+    envolver(r.midia.conexao, (criar, a) => {
+      const pc = criar(...a) as RTCPeerConnection;
+      envolver(pc.addTransceiver, (abrir, b) => {
+        const t = abrir(...b) as RTCRtpTransceiver;
+        envolver(t.sender.replaceTrack, (trocar, c) => {
+          const trilha = c[0] as MediaStreamTrack | null;
+          if (trilha !== null) abertaAoSair.push(trilha.enabled);
+          return trocar(...c);
+        });
+        return t;
+      });
+      return pc;
+    });
+    return { ...r, abertaAoSair };
+  }
+
+  it("quem entra calado não transmite nem o primeiro quadro", async () => {
+    const r = comEscuta();
+    r.malha.definirMudo(true);
+    await r.malha.entrar(entrada);
+    expect(r.abertaAoSair).toEqual([false]);
+  });
+
+  it("vale o mudo da hora em que o microfone abre, e não o do clique", async () => {
+    const r = comEscuta();
+    let abrir = () => undefined as void;
+    envolver(r.midia.capturar, async (capturar) => {
+      await new Promise<void>((ok) => (abrir = ok));
+      return capturar();
+    });
+    const entrando = r.malha.entrar(entrada);
+    await vi.waitFor(() => expect(r.midia.capturar).toHaveBeenCalled());
+    // O diálogo de permissão do sistema está aberto, e a pessoa se cala.
+    r.malha.definirMudo(true);
+    abrir();
+    await entrando;
+    expect(r.abertaAoSair).toEqual([false]);
+  });
+
+  it("o mudo que o host impõe já na resposta da entrada corta na origem", async () => {
+    const r = comEscuta();
+    envolver(r.porta.join, (entrar, a) => {
+      r.malha.definirMudoImpositivo(true);
+      return entrar(...a);
+    });
+    await r.malha.entrar(entrada);
+    expect(r.abertaAoSair).toEqual([false]);
+  });
+
+  it("o mudo imposto que chega com o microfone abrindo também corta na origem", async () => {
+    const r = comEscuta();
+    envolver(r.midia.capturar, (capturar) => {
+      r.malha.definirMudoImpositivo(true);
+      return capturar();
+    });
+    await r.malha.entrar(entrada);
+    expect(r.abertaAoSair).toEqual([false]);
+  });
+
+  it("trocar de microfone calado não deixa a trilha nova passar aberta", async () => {
+    const r = comEscuta();
+    r.malha.definirMudo(true);
+    await r.malha.entrar(entrada);
+    const nova = { kind: "audio", enabled: true, stop: vi.fn() };
+    (r.midia.capturar as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      getTracks: () => [nova],
+      getAudioTracks: () => [nova],
+    }));
+    await r.malha.trocarMicrofone("outro");
+    expect(r.abertaAoSair).toEqual([false, false]);
+  });
 });
 
 describe("prazo de conexão — sozinho na chamada não é falha", () => {
@@ -1223,6 +1326,13 @@ describe("§99 — `motivoDaFalha` separa as falhas que pedem ações OPOSTAS", 
     expect(motivoDaFalha(obs(["host", "srflx"], ["ipv4"], true)).codigo).toBe("turn-nao-alocou");
   });
 
+  it("a frase da tela não fala a língua do diagnóstico", () => {
+    const casos = [obs([], []), obs(["host"]), obs(["host"], ["ipv6"]), obs(["srflx"]), obs(["srflx"], ["ipv4"], true), obs(["relay"])];
+    const frases = casos.map((c) => motivoDaFalha(c));
+    expect(new Set(frases.map((f) => f.codigo)).size).toBe(casos.length);
+    for (const { texto } of frases) expect(texto).not.toMatch(/UDP|NAT|IPv|candidato|—/);
+  });
+
   it("com `relay` coletado e ainda assim sem conexão, a culpa não é do endereço", () => {
     expect(motivoDaFalha(obs(["host", "srflx", "relay"], ["ipv4"], true)).codigo).toBe("relay-falhou");
   });
@@ -1313,6 +1423,21 @@ describe("B47 — trocar de microfone em chamada", () => {
     // ...e o mudo próprio reaparece no trilho novo (a preferência é da pessoa).
     malha.definirMudo(true);
     expect(micNovo.enabled).toBe(false);
+  });
+
+  it("quem sai enquanto o dispositivo novo abre não fica com ele aberto", async () => {
+    const micNovo = { kind: "audio", enabled: true, stop: vi.fn() };
+    const { malha, midia } = montar([], [EU]);
+    await malha.entrar({ communityId: "c", channelId: "ch", euHex: EU, microfoneId: "default", agora: 0 });
+    let abrir = () => {};
+    (midia.capturar as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise((ok) => (abrir = () => ok({ getTracks: () => [micNovo], getAudioTracks: () => [micNovo] }))),
+    );
+    const troca = malha.trocarMicrofone("dev-novo");
+    await malha.sair();
+    abrir();
+    await troca;
+    expect(micNovo.stop).toHaveBeenCalled();
   });
 
   it("fora de chamada é no-op — a próxima captura lê a escolha nova", async () => {

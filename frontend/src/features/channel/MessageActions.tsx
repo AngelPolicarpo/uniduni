@@ -4,20 +4,15 @@ import {
   Copy,
   Link2,
   MessagesSquare,
-  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
-  Reply,
-  SmilePlus,
   Trash2,
 } from "lucide-react";
-import { cn } from "../../lib/cn";
-import { Button } from "../../components/ui/Button";
-import { Menu } from "../../components/ui/Menu";
 import type { MenuItem, PontoDeMenu } from "../../components/ui/Menu";
-import { Modal } from "../../components/ui/Modal";
-import { EmojiPicker } from "./EmojiPicker";
+import { ApagarMensagem } from "../mensagens/ApagarMensagem";
+import { BarraDeAcoes } from "../mensagens/BarraDeAcoes";
+import { TEXTO_MENSAGEM_APAGADA } from "./citacao";
 import { ModerationDialog } from "../moderation/ModerationDialog";
 import { selectCanModerate, selectEscritaSuspensa, useCommunityStore, useFindMember, useHasChannelPermission, useHasPermission, rotuloDoMembro } from "../../store/communityStore";
 import { useMessageStore, useThreadForRoot } from "../../store/messageStore";
@@ -36,6 +31,8 @@ export interface MessageActionsProps {
   localMemberId: string;
   /** Canal somente-leitura desliga responder e reagir. */
   readOnly: boolean;
+  /** Em timeout: o que escreve fica à vista, desligado, com este motivo. O resto segue. */
+  parado?: string | undefined;
   /** No painel de thread (§9, 2.2): sem "Responder" nem "Responder em thread". */
   naThread?: boolean;
   menuOpen: boolean;
@@ -49,12 +46,8 @@ export interface MessageActionsProps {
 }
 
 /**
- * Barra de ações da mensagem (§6, §9 2.1) e seu menu "⋯" (§15).
- *
- * Aparece no hover sem deslocar o texto (§17) e continua visível enquanto o
- * menu ou o seletor de emoji estiverem abertos — senão o próprio movimento
- * do mouse até o menu o fecharia. Item que a permissão não autoriza não é
- * passado ao menu: nunca aparece desabilitado (§15).
+ * O que se pode fazer com uma mensagem do canal: a barra comum (`BarraDeAcoes`) com os itens que a
+ * permissão autoriza. Item sem permissão não é passado ao menu: nunca aparece desabilitado (§15).
  *
  * "Responder em thread" entra junto com o painel de thread (2.2) — abrir um
  * destino que não existe seria pior que não oferecer a ação.
@@ -64,6 +57,7 @@ export function MessageActions({
   communityId,
   localMemberId,
   readOnly,
+  parado,
   naThread = false,
   menuOpen,
   menuPonto = null,
@@ -73,7 +67,6 @@ export function MessageActions({
   onStartEdit,
 }: MessageActionsProps) {
   const findMember = useFindMember();
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const toggleReaction = useMessageStore((state) => state.toggleReaction);
@@ -112,7 +105,7 @@ export function MessageActions({
   const [banning, setBanning] = useState(false);
 
   const isOwn = message.authorId === localMemberId;
-  const autor = findMember(communityId, message.authorId);
+  const autor = findMember(communityId, message.authorId) ?? message.autor;
   const authorName = autor ? rotuloDoMembro(autor) : "este membro";
 
   async function handleCopyLink(ref: string) {
@@ -129,25 +122,13 @@ export function MessageActions({
   }
 
   const items: MenuItem[] = [];
-  if (canReact) {
-    items.push({
-      id: "react",
-      label: "Adicionar reação",
-      icon: <SmilePlus size={ICON} strokeWidth={2} />,
-      onSelect: () => setPickerOpen(true),
-    });
-  }
   if (canSend && !naThread) {
-    items.push({
-      id: "reply",
-      label: "Responder",
-      icon: <Reply size={ICON} strokeWidth={2} />,
-      onSelect: onReply,
-    });
     items.push({
       id: "thread",
       label: thread ? "Ver thread" : "Responder em thread",
       icon: <MessagesSquare size={ICON} strokeWidth={2} />,
+      // Ver a que já existe não escreve nada.
+      parado: thread ? undefined : parado,
       onSelect: () => {
         // Mensagem sem thread ganha uma na hora; com thread, só abre.
         if (!thread) createThread(message);
@@ -164,6 +145,7 @@ export function MessageActions({
       ) : (
         <Pin size={ICON} strokeWidth={2} />
       ),
+      parado,
       onSelect: () => setPinned(message, !message.pinned),
     });
   }
@@ -193,6 +175,7 @@ export function MessageActions({
       id: "edit",
       label: "Editar mensagem",
       icon: <Pencil size={ICON} strokeWidth={2} />,
+      parado,
       onSelect: onStartEdit,
     });
   }
@@ -202,6 +185,7 @@ export function MessageActions({
       label: `Banir ${authorName}`,
       icon: <Ban size={ICON} strokeWidth={2} />,
       danger: true,
+      parado,
       onSelect: () => setBanning(true),
     });
   }
@@ -225,9 +209,10 @@ export function MessageActions({
   if ((isOwn && escreve) || canManage) {
     items.push({
       id: "delete",
-      label: "Deletar mensagem",
+      label: "Apagar mensagem",
       icon: <Trash2 size={ICON} strokeWidth={2} />,
       danger: true,
+      parado,
       // §15, emenda de 2026-11-30 (B75) — a própria também passa pelo modal. Ela era
       // dispensada por ser "reversível dentro da sessão", o que só valia no mock: a op
       // entra no log e não se desfaz (A26).
@@ -235,110 +220,31 @@ export function MessageActions({
     });
   }
 
-  const forcedOpen = menuOpen || pickerOpen;
-
   return (
     <>
-      <div
-        className={cn(
-          "message-actions absolute -top-3 right-4 z-20 flex items-center gap-0.5",
-          "rounded-md border border-border-default bg-surface-elevated p-0.5",
-          "transition-opacity duration-(--duration-fast) ease-out",
-          forcedOpen
-            ? "opacity-100"
-            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
-        )}
-      >
-        {canReact && (
-          <button
-            type="button"
-            onClick={() => setPickerOpen((open) => !open)}
-            className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-text-primary"
-          >
-            <SmilePlus size={ICON} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Reagir</span>
-          </button>
-        )}
-
-        {canSend && !naThread && (
-          <button
-            type="button"
-            onClick={onReply}
-            className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-text-primary"
-          >
-            <Reply size={ICON} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Responder</span>
-          </button>
-        )}
-
-        <div className="relative">
-          <button
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => onMenuOpenChange(!menuOpen)}
-            className="grid size-7 place-items-center rounded-sm text-text-secondary hover:bg-surface-primary hover:text-text-primary"
-          >
-            <MoreHorizontal size={ICON} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Mais opções</span>
-          </button>
-
-          <Menu
-            open={menuOpen}
-            onClose={() => onMenuOpenChange(false)}
-            items={items}
-            side="bottom-end"
-            ponto={menuPonto}
-            label="Ações da mensagem"
-          />
-        </div>
-
-        {pickerOpen && (
-          <EmojiPicker
-            onPick={(emoji) => toggleReaction(message, emoji, localMemberId)}
-            onClose={() => setPickerOpen(false)}
-          />
-        )}
-      </div>
+      <BarraDeAcoes
+        aoReagir={canReact ? (emoji) => toggleReaction(message, emoji, localMemberId) : undefined}
+        aoResponder={canSend && !naThread ? onReply : undefined}
+        parado={parado}
+        itens={items}
+        menuAberto={menuOpen}
+        ponto={menuPonto}
+        aoMudarMenu={onMenuOpenChange}
+      />
 
       {/* Montado só quando pedido: um `<dialog>` oculto por linha de mensagem
           encheria o DOM e a árvore de acessibilidade de confirmações que
           ninguém pediu. */}
       {confirmingDelete && (
-      <Modal
-        open
-        onClose={() => setConfirmingDelete(false)}
-        title="Deletar mensagem"
-        size="sm"
-      >
-        <div className="flex flex-col gap-4">
+        <ApagarMensagem
+          registro="da comunidade"
+          aoConfirmar={() => deleteMessage(message)}
+          aoFechar={() => setConfirmingDelete(false)}
+        >
           {/* U-20 (emenda de 2026-11-30): some o conteúdo, a linha fica marcada. */}
-          <p className="text-body text-text-secondary">
-            {isOwn ? "Sua mensagem" : `A mensagem de ${authorName}`} some da
-            interface de todo mundo ao sincronizar — no lugar dela fica
-            "Mensagem apagada". Não pode ser desfeito.
-          </p>
-          {/* Nota de honestidade de U-20 e A26, no formato da exclusão de canal. */}
-          <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
-            Os bytes continuam no registro da comunidade: quem inspecionar uma
-            cópia dele ainda os encontra.
-          </p>
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setConfirmingDelete(false)}>
-            Cancelar
-          </Button>
-          <Button
-            variant="danger"
-            onClick={() => {
-              deleteMessage(message);
-              setConfirmingDelete(false);
-            }}
-          >
-            Deletar mensagem
-          </Button>
-        </div>
-      </Modal>
+          {isOwn ? "Sua mensagem" : `A mensagem de ${authorName}`} some da interface de todo mundo ao
+          sincronizar. No lugar dela fica “{TEXTO_MENSAGEM_APAGADA}”. Não pode ser desfeito.
+        </ApagarMensagem>
       )}
 
       {/* §11, D12 passo 3: banir remove as mensagens do canal junto. */}

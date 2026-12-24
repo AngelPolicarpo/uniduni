@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { analisarMarkdown, esquemaPermitido, type No } from "../markdown";
+import { analisarMarkdown, convitesDosNos, esquemaPermitido, textoSemMarcacao, type No } from "../markdown";
 
 const tipos = (nos: No[]): string[] => nos.map((n) => n.t);
 
@@ -51,6 +51,46 @@ describe("allowlist de esquema (§15.6.1, T-18)", () => {
   });
 });
 
+describe("convite de comunidade (§3.5)", () => {
+  const CODIGO = "BZD81HDNNATRJGQ5";
+  const convites = (texto: string) => convitesDosNos(analisarMarkdown(texto));
+
+  it("o link vira convite, nunca âncora, com o esquema de agora e o de até a 1.7.0", () => {
+    for (const link of [`uniduni://join/${CODIGO}`, `comunidadep2p://join/${CODIGO}`]) {
+      expect(analisarMarkdown(link)).toEqual([{ t: "convite", codigo: CODIGO, rotulo: link }]);
+    }
+  });
+
+  it("no meio da frase, com pontuação, em negrito, com rótulo, com hífens e em minúsculas", () => {
+    const link = `uniduni://join/${CODIGO}`;
+    for (const texto of [
+      `entra aí: ${link}, até já`,
+      `"${link}"`,
+      `(${link}/)`,
+      `**${link}**`,
+      `[entra aí](${link})`,
+      "uniduni://join/bzd8-1hdn-natr-jgq5",
+    ]) {
+      expect(convites(texto), texto).toEqual([CODIGO]);
+    }
+    expect(textoSemMarcacao(`"${link}"!`)).toBe(`"${link}"!`);
+  });
+
+  it("repetido conta uma vez; código torto, outra rota e código entre crases não são convite", () => {
+    expect(convites(`uniduni://join/${CODIGO} comunidadep2p://join/${CODIGO}`)).toEqual([CODIGO]);
+    for (const texto of [
+      "uniduni://join/CURTO",
+      `uniduni://join/${CODIGO}9`,
+      `uniduni://u/${CODIGO}`,
+      `https://exemplo.org/join/${CODIGO}`,
+      `\`uniduni://join/${CODIGO}\``,
+      CODIGO,
+    ]) {
+      expect(convites(texto), texto).toEqual([]);
+    }
+  });
+});
+
 describe("escopo fechado do markdown", () => {
   it("negrito, itálico e código inline", () => {
     expect(tipos(analisarMarkdown("**a** _b_ `c`"))).toEqual(["negrito", "texto", "italico", "texto", "codigo"]);
@@ -59,6 +99,15 @@ describe("escopo fechado do markdown", () => {
   it("código inline vence: `**x**` dentro de crase é literal", () => {
     const [no] = analisarMarkdown("`**x**`");
     expect(no).toEqual({ t: "codigo", texto: "**x**" });
+  });
+
+  it("a quebra depois do bloco é dele: solta, desenhava uma linha vazia embaixo", () => {
+    expect(analisarMarkdown("```\na\n```\nficou assim")).toEqual([
+      { t: "bloco", texto: "a\n" },
+      { t: "texto", texto: "ficou assim" },
+    ]);
+    // A linha em branco que a pessoa escreveu fica.
+    expect(analisarMarkdown("```\na\n```\n\nfim")[1]).toEqual({ t: "texto", texto: "\nfim" });
   });
 
   it("bloco de código sai inteiro, com o texto preservado", () => {

@@ -5,7 +5,7 @@ import { copiarTexto } from "../../lib/copiar";
 import { alvoDoLinkDoCanal, linkDeMensagem } from "../../lib/messageLink";
 import {
   useCategories,
-  useChannelCount,
+  useTextChannelCount,
   useCommunityStore,
 } from "../../store/communityStore";
 import { useChannelMessages } from "../../store/messageStore";
@@ -54,7 +54,7 @@ export function ChannelContextMenu({
   );
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const showToast = useToastStore((state) => state.showToast);
-  const channelCount = useChannelCount(channel.communityId);
+  const canaisDeTexto = useTextChannelCount(channel.communityId);
   const categories = useCategories(channel.communityId);
   const messages = useChannelMessages(channel.id);
 
@@ -144,8 +144,8 @@ export function ChannelContextMenu({
   }
 
   if (canManage && hostOnline) {
-    // Regra do último canal: a comunidade nunca fica sem nenhum (§7, 0.4).
-    if (channelCount > 1)
+    // Regra do último canal: a comunidade nunca fica sem nenhum de texto (§7, 0.4; R-7).
+    if (channel.type !== "text" || canaisDeTexto > 1)
       items.push({
         id: "delete",
         label: "Excluir canal",

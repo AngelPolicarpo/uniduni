@@ -14,18 +14,14 @@ const clock = new Intl.DateTimeFormat("pt-BR", {
   minute: "2-digit",
 });
 
-/** "12 mar" — §5.10 usa mês abreviado, não dd/mm, em carimbo de mensagem. */
-const shortDate = new Intl.DateTimeFormat("pt-BR", {
-  day: "numeric",
-  month: "short",
-});
+/** §5.10 usa mês abreviado, não dd/mm, em carimbo de mensagem. O `Intl` escreveria "12 de mar.". */
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
-/** "12 mar 2025" — só quando a mensagem é de outro ano (§5.10). */
-const shortDateWithYear = new Intl.DateTimeFormat("pt-BR", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
+/** "12 mar"; "12 mar 2025" quando o ano é outro. */
+function diaCurto(date: Date, now: Date): string {
+  const dia = `${date.getDate()} ${MESES[date.getMonth()]}`;
+  return date.getFullYear() === now.getFullYear() ? dia : `${dia} ${date.getFullYear()}`;
+}
 
 /** "quinta, 12 de março" — separador de dia; o CSS aplica as maiúsculas. */
 const weekdayDate = new Intl.DateTimeFormat("pt-BR", {
@@ -69,16 +65,17 @@ export function formatDaySeparator(date: Date, now = new Date()): string {
   return longDate.format(date);
 }
 
-/** Carimbo ao lado do autor (§5.10): "hoje 09:14", "ontem 09:14", "12 mar 09:14". */
+/** Carimbo ao lado do autor (§5.10): "hoje 09:14", "ontem 09:14", "12 mar 09:14", "12 mar 2025 09:14". */
 export function formatMessageTimestamp(date: Date, now = new Date()): string {
   const days = daysFromToday(date, now);
   if (days === 0) return `hoje ${clock.format(date)}`;
   if (days === 1) return `ontem ${clock.format(date)}`;
-  const day =
-    date.getFullYear() === now.getFullYear()
-      ? shortDate.format(date)
-      : shortDateWithYear.format(date);
-  return `${day} ${clock.format(date)}`;
+  return `${diaCurto(date, now)} ${clock.format(date)}`;
+}
+
+/** Até quando algo vale: "22:40" hoje, "24 dez às 22:40" em outro dia. */
+export function formatAte(date: Date, now = new Date()): string {
+  return isSameDay(date, now) ? clock.format(date) : `${diaCurto(date, now)} às ${clock.format(date)}`;
 }
 
 /**
@@ -107,6 +104,11 @@ export function formatFullTimestamp(date: Date): string {
   return `${longDate.format(date)} às ${clock.format(date)}`;
 }
 
+/** Data sozinha, sempre com o ano (§5.10): "12 mar 2025". */
+export function formatDate(date: Date): string {
+  return `${date.getDate()} ${MESES[date.getMonth()]} ${date.getFullYear()}`;
+}
+
 function decimals(value: number, digits: number): string {
   return value.toLocaleString("pt-BR", {
     minimumFractionDigits: digits,
@@ -123,6 +125,22 @@ export function formatFileSize(bytes: number): string {
   if (bytes >= 1e6) return `${decimals(bytes / 1e6, 1)} MB`;
   if (bytes >= 1e3) return `${decimals(bytes / 1e3, 0)} KB`;
   return `${bytes} B`;
+}
+
+/** Marcas de direção: invertem o que vem depois delas, e "fotogpj.exe" aparece "fotoexe.jpg". */
+const MARCAS_DE_DIRECAO = /[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/**
+ * §18 — nome de arquivo longo trunca no meio, com a extensão à vista. Devolve o começo, que
+ * encolhe com reticências, e o fim, que fica inteiro (vazio quando o nome é curto).
+ */
+export function partirNomeDeArquivo(nome: string): [inicio: string, fim: string] {
+  const letras = Array.from(nome.replace(MARCAS_DE_DIRECAO, ""));
+  const ponto = letras.lastIndexOf(".");
+  const extensao = letras.length - ponto <= 10 ? letras.length - ponto : 0;
+  const fim = 6 + extensao;
+  if (letras.length <= fim * 2) return [letras.join(""), ""];
+  return [letras.slice(0, -fim).join(""), letras.slice(-fim).join("")];
 }
 
 /**
@@ -183,4 +201,15 @@ export function formatTimeUntil(iso: string, now = new Date()): string | null {
 /** "1 menção pendente" / "3 menções pendentes" — o badge de menção (§6) dito em voz e no tooltip. */
 export function mencoesPendentes(n: number): string {
   return n === 1 ? "1 menção pendente" : `${n} menções pendentes`;
+}
+
+/**
+ * A data da última mensagem na lista de conversas (U-33), que tem uma coluna estreita ao lado
+ * do nome: hoje a hora, "ontem", e depois o dia ("12 mar"; com o ano quando é outro).
+ */
+export function formatListTimestamp(date: Date, now = new Date()): string {
+  const days = daysFromToday(date, now);
+  if (days <= 0) return clock.format(date);
+  if (days === 1) return "ontem";
+  return diaCurto(date, now);
 }

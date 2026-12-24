@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { Detalhes } from "../../components/ui/Detalhes";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { SettingsRow, SettingsSection } from "../settings/SettingsLayout";
+import { useChegarNaSecao } from "../settings/useChegarNaSecao";
 import { HostExitDialog } from "../host/HostExitGuard";
 import { medirImpactoAgora, useImpactoDoNucleo, type HostedImpact } from "../host/hostExit";
 import { corDeAvatar } from "../../live/adaptadores";
@@ -36,7 +38,7 @@ function motivoDaTroca(code: string, pedido: Pedido): string {
 }
 
 /**
- * U-35 (emenda de 2026-12-08) — "Contas neste computador", no topo de 3.1 → Minha conta.
+ * U-35 (emenda de 2026-12-08) — "Contas neste computador", em 3.1 → Minha conta.
  *
  * Trocar e adicionar fecham a conta aberta (§3.6): antes, o impacto de §18.7 é medido como no
  * fechamento do app (U-06), e o modal aparece quando a conta hospeda alguma comunidade com
@@ -61,18 +63,27 @@ function chamadaEmCurso(): string | null {
   return null;
 }
 
-export function ContasNesteComputador() {
+export function ContasNesteComputador({
+  irPara = false,
+}: {
+  /** Aberta por "Trocar de conta": a seção vem à vista, com o foco no que se veio fazer. */
+  irPara?: boolean;
+}) {
   const lista = useContasDoComputador((s) => s.lista);
   const carregar = useContasDoComputador((s) => s.carregar);
   const ler = useImpactoDoNucleo((s) => s.ler);
   const showToast = useToastStore((s) => s.showToast);
   const [impacto, setImpacto] = useState<{ pedido: Pedido; itens: HostedImpact[]; semMedicao: boolean } | null>(null);
-  const [emCurso, setEmCurso] = useState(false);
+  /** O pedido que está andando: o botão dele gira, e os outros esperam. */
+  const [emCurso, setEmCurso] = useState<Pedido | null>(null);
   const [saiDaChamada, setSaiDaChamada] = useState<{ pedido: Pedido; onde: string } | null>(null);
 
   useEffect(() => {
     void carregar();
   }, [carregar]);
+
+  const contas = useRef<HTMLUListElement>(null);
+  useChegarNaSecao(contas, irPara && lista !== null);
 
   const ponte = ponteDeContas();
   if (ponte === null || lista === null) return null;
@@ -95,15 +106,15 @@ export function ContasNesteComputador() {
     }
     // Com `ok`, o main já está recarregando o documento: não há o que fazer aqui.
     if (!r.ok) {
-      setEmCurso(false);
+      setEmCurso(null);
       if (pedido.tipo === "adicionar") esquecerHerancaDaContaNova();
       showToast(motivoDaTroca(r.code, pedido), "error");
     }
   }
 
   async function pedir(pedido: Pedido): Promise<void> {
-    if (emCurso) return;
-    setEmCurso(true);
+    if (emCurso !== null) return;
+    setEmCurso(pedido);
     const { impacto: itens, medido } = await medirImpactoAgora(ler);
     // Ninguém cai e nada fica para trás, medido: só a minha chamada ainda pede pergunta.
     if (itens.length === 0 && medido) {
@@ -118,9 +129,18 @@ export function ContasNesteComputador() {
     setImpacto({ pedido, itens, semMedicao: !medido });
   }
 
+  function desistir(): void {
+    setSaiDaChamada(null);
+    setImpacto(null);
+    setEmCurso(null);
+  }
+
   return (
-    <SettingsSection title="Contas neste computador">
-      <ul className="flex flex-col gap-2" aria-label="Contas neste computador">
+    <SettingsSection
+      title="Contas neste computador"
+      description="Cada conta tem a própria identidade e as próprias comunidades. Só uma fica aberta por vez, e as outras ficam offline."
+    >
+      <ul ref={contas} className="flex flex-col gap-2" aria-label="Contas neste computador">
         {lista.map((c) => (
           <li key={c.id}>
             <SettingsRow
@@ -131,7 +151,8 @@ export function ContasNesteComputador() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={emCurso}
+                    disabled={emCurso !== null}
+                    loading={emCurso?.tipo === "trocar" && emCurso.id === c.id}
                     onClick={() => void pedir({ tipo: "trocar", id: c.id })}
                     aria-label={`Trocar para ${nomeDaConta(c)}`}
                   >
@@ -160,22 +181,22 @@ export function ContasNesteComputador() {
         variant="secondary"
         size="sm"
         className="self-start"
-        disabled={emCurso}
+        disabled={emCurso !== null}
+        loading={emCurso?.tipo === "adicionar"}
+        leadingIcon={<Plus size={16} strokeWidth={2} />}
         onClick={() => void pedir({ tipo: "adicionar" })}
       >
-        <Plus size={16} strokeWidth={2} aria-hidden="true" />
         Adicionar conta
       </Button>
-      <p className="text-meta text-text-secondary">{TEXTO_UMA_CONTA_ABERTA}</p>
-      <p className="text-meta text-text-tertiary">{TEXTO_MESMO_ENDERECO}</p>
+      <Detalhes resumo="O que acontece com as contas fechadas">
+        <p>{TEXTO_UMA_CONTA_ABERTA}</p>
+        <p>{TEXTO_MESMO_ENDERECO}</p>
+      </Detalhes>
 
       {saiDaChamada !== null && (
         <Modal
           open
-          onClose={() => {
-            setSaiDaChamada(null);
-            setEmCurso(false);
-          }}
+          onClose={desistir}
           title="Trocar de conta sai da chamada"
           size="sm"
         >
@@ -184,14 +205,8 @@ export function ContasNesteComputador() {
               Você está {saiDaChamada.onde}. A outra conta abre fora dela, e esta sai da chamada
               agora.
             </p>
-            <div className="mt-2 flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setSaiDaChamada(null);
-                  setEmCurso(false);
-                }}
-              >
+            <AcoesDoModal className="mt-2">
+              <Button variant="secondary" onClick={desistir}>
                 Cancelar
               </Button>
               <Button
@@ -204,7 +219,7 @@ export function ContasNesteComputador() {
               >
                 {saiDaChamada.pedido.tipo === "adicionar" ? "Sair e adicionar conta" : "Sair e trocar"}
               </Button>
-            </div>
+            </AcoesDoModal>
           </div>
         </Modal>
       )}
@@ -214,10 +229,7 @@ export function ContasNesteComputador() {
           acao="trocar"
           impact={impacto.itens}
           semMedicao={impacto.semMedicao}
-          onClose={() => {
-            setImpacto(null);
-            setEmCurso(false);
-          }}
+          onClose={desistir}
           onConfirm={() => {
             const pedido = impacto.pedido;
             setImpacto(null);

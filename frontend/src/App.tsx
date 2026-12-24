@@ -31,7 +31,7 @@ function App() {
    *
    * `assinarDeepLinks` existia desde a emenda e nenhum arquivo em produção a chamava:
    * o main entregava `{route,…}` ao `webContents`, o preload virava evento de janela e
-   * ninguém estava ouvindo. Todo `comunidadep2p://…` com o app aberto era descartado em
+   * ninguém estava ouvindo. Todo `uniduni://…` com o app aberto era descartado em
    * silêncio, e o teste de unidade não pegava porque chamava `receber()` direto.
    *
    * Fica aqui, e não dentro do `Sincronizador`: um link pode chegar enquanto o núcleo

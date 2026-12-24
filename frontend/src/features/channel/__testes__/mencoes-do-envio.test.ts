@@ -8,9 +8,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { ocorrenciasDe } from "../composerMentions";
+import { partirPorMencoes } from "../composerMentions";
 
-describe("ocorrenciasDe — a borda da menção", () => {
+/** Quantas vezes o token aparece como menção inteira. */
+const ocorrenciasDe = (texto: string, token: string) =>
+  partirPorMencoes(texto, [token]).filter((pedaco) => pedaco.isMention && pedaco.text === token).length;
+
+describe("a borda da menção", () => {
   it("prefixo de outro nome NÃO conta: `@Dan` dentro de `@Danilo` não é o Dan", () => {
     expect(ocorrenciasDe("fala com @Danilo", "@Dan")).toBe(0);
   });

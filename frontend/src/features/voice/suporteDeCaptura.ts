@@ -29,8 +29,8 @@ export interface SuporteDeCaptura {
 /** O que o som do sistema leva, dito antes de alguém o ligar. */
 export function dicaDoSomDoSistema(suporte: SuporteDeCaptura | null): string {
   return suporte?.excludesOwnAudio === true
-    ? "Tudo o que estiver tocando nesta máquina, menos as vozes da chamada."
-    : "Tudo o que estiver tocando nesta máquina, inclusive as vozes da chamada: quem assiste pode ouvir a si mesmo.";
+    ? "Tudo o que estiver tocando neste computador, menos as vozes da chamada."
+    : "Tudo o que estiver tocando neste computador, inclusive as vozes da chamada: quem assiste pode ouvir a si mesmo.";
 }
 
 /**

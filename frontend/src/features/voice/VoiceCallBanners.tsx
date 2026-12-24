@@ -1,8 +1,26 @@
-import { Mic, PhoneOff, RefreshCw } from "lucide-react";
+import { DoorClosed, Mic, PhoneOff, RefreshCw } from "lucide-react";
+import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { StatusBanner } from "../../components/ui/StatusBanner";
-import { useVoiceStore } from "../../store/voiceStore";
+import { useVoiceStore, type SemChamada } from "../../store/voiceStore";
 import { useUiStore } from "../../store/uiStore";
+
+/** §11 B7 — recusa não é queda, e o título é a primeira coisa que diz qual das duas foi. */
+const TITULO: Record<SemChamada["por"], string> = {
+  recusa: "Não foi possível entrar na chamada",
+  falha: "Falha na conexão",
+  encerramento: "Chamada encerrada",
+};
+
+/** "Bia", "Bia e Caio", "Bia, Caio e mais 3 pessoas": o banner diz quem sem virar uma lista. */
+function listarPessoas(nomes: string[]): string {
+  const outras = nomes.length - 2;
+  const itens =
+    outras > 0
+      ? [...nomes.slice(0, 2), outras === 1 ? "mais 1 pessoa" : `mais ${outras} pessoas`]
+      : nomes;
+  return new Intl.ListFormat("pt-BR").format(itens);
+}
 
 /**
  * Os banners da chamada (§9, 2.3 · §11 B7) moram dentro da área de conteúdo,
@@ -12,10 +30,13 @@ import { useUiStore } from "../../store/uiStore";
  * como parte do chrome em vez de estado da chamada.
  */
 export function VoiceCallBanners({
-  /** Peer que não conecta comigo mas conecta com os outros (§11, B7). */
-  unstableName,
+  /** Quem está na chamada e não tem conexão comigo (§11, B7): nem me ouve, nem eu ouço. */
+  semConexao,
+  /** Quem está com a conexão oscilando. */
+  instaveis,
 }: {
-  unstableName: string | null;
+  semConexao: string[];
+  instaveis: string[];
 }) {
   const stage = useVoiceStore((state) => state.stage);
   const motivoDaFalha = useVoiceStore((state) => state.motivoDaFalha);
@@ -26,22 +47,44 @@ export function VoiceCallBanners({
   const retryJoin = useVoiceStore((state) => state.retryJoin);
   const openAccountSettings = useUiStore((state) => state.openAccountSettings);
 
-  const encerrada = useVoiceStore((state) => state.terminadaPeloHost);
+  const semChamada = useVoiceStore((state) => state.semChamada);
+  const leave = useVoiceStore((state) => state.leave);
   if (stage === "failed") {
+    // Sem `semChamada`, a sala existe e o que falhou foi a conexão com as pessoas dela.
+    const por = semChamada?.por ?? "falha";
+    const Icone = por === "recusa" ? DoorClosed : PhoneOff;
     return (
       <div className="m-auto flex max-w-md flex-col items-center gap-4 px-4 py-6 text-center">
-        <span className="grid size-16 place-items-center rounded-2xl border border-feedback-danger/20 bg-feedback-danger/10 text-feedback-danger">
-          <PhoneOff size={28} aria-hidden="true" />
+        <span
+          className={cn(
+            "grid size-16 place-items-center rounded-2xl border",
+            // O vermelho é do que quebrou: ser recusado e a chamada acabar não são defeito.
+            por === "falha"
+              ? "border-feedback-danger/20 bg-feedback-danger/10 text-feedback-danger"
+              : "border-border-default bg-surface-elevated text-text-secondary",
+          )}
+        >
+          <Icone size={28} aria-hidden="true" />
         </span>
         <div role="alert" className="wrap-anywhere">
-          <h3 className="text-heading-2">{encerrada ? "Chamada encerrada" : "Falha na conexão"}</h3>
+          <h3 className="text-heading-2">{TITULO[por]}</h3>
           <p className="mt-2 text-body text-text-secondary">
             {motivoDaFalha ?? "Não foi possível conectar à chamada de voz."}
           </p>
         </div>
-        <Button leadingIcon={<RefreshCw size={16} aria-hidden="true" />} onClick={retryJoin}>
-          Tentar novamente
-        </Button>
+        <div className="flex flex-wrap justify-center gap-3">
+          {(semChamada === null || semChamada.adiantaTentar) && (
+            <Button leadingIcon={<RefreshCw size={16} aria-hidden="true" />} onClick={retryJoin}>
+              Tentar novamente
+            </Button>
+          )}
+          {/* Sem chamada não há barra de controles, e era nela que morava o jeito de sair daqui. */}
+          {semChamada !== null && (
+            <Button variant="secondary" onClick={leave}>
+              Fechar
+            </Button>
+          )}
+        </div>
       </div>
     );
   }
@@ -78,9 +121,15 @@ export function VoiceCallBanners({
         </StatusBanner>
       )}
 
-      {stage === "connected" && unstableName && (
+      {stage === "connected" && semConexao.length > 0 && (
+        <StatusBanner tone="failed" inset>
+          Sem conexão com {listarPessoas(semConexao)}. Vocês não se ouvem nesta chamada.
+        </StatusBanner>
+      )}
+
+      {stage === "connected" && instaveis.length > 0 && (
         <StatusBanner tone="degraded" inset>
-          Conexão instável com {unstableName}
+          Conexão instável com {listarPessoas(instaveis)}
         </StatusBanner>
       )}
 

@@ -654,7 +654,7 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
   });
 
   it('§3.5 — toda mensagem projetada traz o próprio MSGREF, e ele resolve de volta nela (B77)', async () => {
-    // A UI não tem o `opId`, e sem ele não monta `comunidadep2p://m/<MSGREF>`: o link que ela
+    // A UI não tem o `opId`, e sem ele não monta `uniduni://m/<MSGREF>`: o link que ela
     // copiava era `https://p2p.app/m/<json>`, inerte no app e vazando ids a um domínio alheio.
     const r = await rig('rail-msgref');
     try {

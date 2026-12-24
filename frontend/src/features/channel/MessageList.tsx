@@ -1,57 +1,51 @@
-import { useManterFimVisivel } from "../../lib/useManterFimVisivel";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AlertTriangle, Hash } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Skeleton } from "../../components/ui/Skeleton";
 import { carregarMensagensAnteriores, marcarCanalLido, sincronizarMensagens } from "../../live/sincronizacao";
+import { DivisorDeNovas, SeparadorDeDia } from "../mensagens/Divisores";
+import { EsqueletoDeMensagens } from "../mensagens/EsqueletoDeMensagens";
+import { InicioDaConversa } from "../mensagens/InicioDaConversa";
+import { TopoDoHistorico } from "../mensagens/TopoDoHistorico";
+import { VoltarAoFim } from "../mensagens/VoltarAoFim";
+import { PERTO_DO_TOPO, useRolagemDaConversa } from "../mensagens/useRolagemDaConversa";
+import { useSetasNasMensagens } from "../mensagens/useSetasNasMensagens";
 import { MessageRow } from "./MessageRow";
+import { MESSAGE_GROUP_WINDOW_MS, isSameDay } from "../../lib/format";
 import {
-  MESSAGE_GROUP_WINDOW_MS,
-  formatDaySeparator,
-  isSameDay,
-} from "../../lib/format";
-import { useChannelMessages, useMessageStore, useNaoLidasPorThread, useThreadRoots } from "../../store/messageStore";
+  trechoDaTela,
+  useChannelMessages,
+  useMessageStore,
+  useNaoLidasPorThread,
+  useThreadRoots,
+} from "../../store/messageStore";
+import { cn } from "../../lib/cn";
+import { useLocalMemberId } from "../../store/communityStore";
+import { useIrAteMensagem } from "../../live/irAteMensagem";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import type { Channel, Message } from "../../domain/types";
 
-/** Separador de data — muda o dia (§6). */
-function DaySeparator({ label }: { label: string }) {
-  return (
-    <div className="my-4 flex items-center gap-3 px-4" role="separator">
-      <span className="h-px flex-1 bg-border-default" aria-hidden="true" />
-      <span className="text-caption text-text-tertiary uppercase">{label}</span>
-      <span className="h-px flex-1 bg-border-default" aria-hidden="true" />
-    </div>
-  );
-}
-
-/** Divisor "Novas mensagens" — onde a leitura parou (§6). */
-function UnreadDivider() {
-  return (
-    <div className="mt-4 flex items-center px-4" role="separator">
-      <span className="h-px flex-1 bg-feedback-danger" aria-hidden="true" />
-      <span className="ml-2 rounded-sm bg-feedback-danger px-1.5 py-px text-caption text-surface-app">
-        Novas mensagens
-      </span>
-    </div>
-  );
-}
+const MARCA_DO_CANAL = (
+  <span
+    className="grid size-16 place-items-center rounded-2xl border border-accent-readable/20 bg-accent-muted-bg text-accent-readable"
+    aria-hidden="true"
+  >
+    <Hash size={32} strokeWidth={1.5} />
+  </span>
+);
 
 /** §9, 2.1 — canal sem histórico nenhum. */
 function ChannelEmptyState({ channel, readOnly }: { channel: Channel; readOnly: boolean }) {
   return (
     <div className="empty-conversation m-auto flex w-full max-w-xl flex-col items-center justify-center px-6 py-8 text-center">
-      <span
-        className="grid size-16 place-items-center rounded-2xl border border-accent-readable/20 bg-accent-muted-bg text-accent-readable"
-        aria-hidden="true"
-      >
-        <Hash size={32} strokeWidth={1.5} />
-      </span>
+      {MARCA_DO_CANAL}
       <h2 className="mt-5 max-w-full wrap-anywhere text-balance text-heading-1 text-text-primary">
         Este é o início de #{channel.name}
       </h2>
+      {channel.topic && (
+        <p className="mt-2 max-w-[420px] wrap-anywhere text-body text-text-secondary">{channel.topic}</p>
+      )}
       <p className="mt-2 max-w-[420px] text-body text-text-secondary">
         Ninguém enviou mensagem neste canal ainda.
       </p>
@@ -64,23 +58,6 @@ function ChannelEmptyState({ channel, readOnly }: { channel: Channel; readOnly: 
           Escrever a primeira mensagem
         </Button>
       )}
-    </div>
-  );
-}
-
-/** §9 2.1 — "carregando histórico (skeleton)": linhas no formato da mensagem. */
-function MessageSkeleton({ linhas, rotulo }: { linhas: number; rotulo: string }) {
-  return (
-    <div role="status" aria-label={rotulo} className="flex flex-col gap-5 px-4 py-4">
-      {Array.from({ length: linhas }, (_, i) => (
-        <div key={i} className="flex gap-3">
-          <Skeleton className="size-8 shrink-0 rounded-full" />
-          <div className="flex flex-1 flex-col gap-2 pt-1">
-            <Skeleton className="h-3 w-32" />
-            <Skeleton className={i % 2 === 0 ? "h-3 w-3/4" : "h-3 w-1/2"} />
-          </div>
-        </div>
-      ))}
     </div>
   );
 }
@@ -123,12 +100,12 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   // §11, D12 passo 3: banir remove as mensagens da pessoa do canal. Quem tira é a página de
   // `query.messages` (§18.2, emenda de 2026-12-02, B15): aqui o filtro era pela lista de
   // `query.bans`, que só responde a quem modera — o membro comum continuava vendo tudo.
-  const messages = useChannelMessages(channel.id);
+  const guardadas = useChannelMessages(channel.id);
   const threadRoots = useThreadRoots();
   const naoLidasPorThread = useNaoLidasPorThread(channel.id);
   const highlightedId = useUiStore((state) => state.highlightedMessageId);
   const showToast = useToastStore((state) => state.showToast);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const euId = useLocalMemberId(channel.communityId);
   // §9 2.1 — a primeira leitura do canal: carregando (skeleton) ou falhou ("Tentar de novo").
   // Sem isto, o canal que não carregou dizia "Ninguém enviou mensagem neste canal ainda".
   const pagina = useMessageStore((state) => state.paginaPorCanal[channel.id]);
@@ -137,34 +114,42 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   const falhou = semPagina && pagina?.estado === "erro" && !tentando;
   const carregando = semPagina && !falhou;
   const historico = pagina?.estado === "ok" ? pagina : undefined;
-  /** Perto do topo pede a página anterior (§9 2.1, "infinite scroll"). */
-  const PERTO_DO_TOPO = 200;
+  const messages = useMemo(() => trechoDaTela(guardadas, pagina), [guardadas, pagina]);
+
+  // A bolha do que acabei de escrever entra no fim da lista: enviar leva até ela. A resposta
+  // de thread não conta, porque quem escreve no painel está lendo o canal em outro ponto.
+  const ultima = messages.at(-1);
+  const enviada =
+    ultima !== undefined &&
+    ultima.threadId === undefined &&
+    ultima.authorId === euId &&
+    (ultima.deliveryState === "sending" || ultima.deliveryState === "queued")
+      ? ultima.id
+      : undefined;
+  const rolagem = useRolagemDaConversa({ conversa: channel.id, enviada });
+  const { noFim } = rolagem;
+  const aoTeclar = useSetasNasMensagens(rolagem.lista);
 
   /**
-   * Quantos pixels do fim ainda contam como "estou no fim". Uma linha e pouco:
-   * o suficiente para o arredondamento do scroll e para quem parou de rolar em
-   * cima da última mensagem.
+   * Chegaram mais mensagens de uma vez do que cabe numa página, e a nova não encosta no trecho
+   * da tela. Quem está no fim passa para ela; quem lê mais acima não perde o que está lendo.
    */
-  const PERTO_DO_FIM = 80;
-  /**
-   * Se a leitura está no fim. Medido no gesto de ROLAR, não depois do render: um
-   * efeito de layout já roda com a lista nova no DOM, e mediria a posição de
-   * depois — sempre "não está no fim" — em vez da intenção de quem rolou.
-   */
-  const noFim = useRef(true);
-  useManterFimVisivel(scrollRef, noFim);
-  /**
-   * Distância do fim no último quadro desenhado. Quando a página anterior entra por cima, o
-   * que a pessoa lia não pode pular: a distância do fim é o que se preserva.
-   */
-  const distanciaDoFim = useRef(0);
-  const primeiraId = useRef<string | undefined>(undefined);
+  const temAdiante = historico?.adiante !== undefined;
+  const irParaAPaginaNova = useMessageStore((state) => state.irParaAPaginaNova);
+  function seguirParaAPaginaNova() {
+    if (temAdiante && noFim.current) irParaAPaginaNova(channel.id);
+  }
+  useLayoutEffect(seguirParaAPaginaNova);
+
   function aoRolar(event: React.UIEvent<HTMLDivElement>) {
-    const node = event.currentTarget;
-    noFim.current = node.scrollHeight - node.scrollTop - node.clientHeight <= PERTO_DO_FIM;
-    distanciaDoFim.current = node.scrollHeight - node.scrollTop;
+    rolagem.aoRolar();
+    seguirParaAPaginaNova();
     if (noFim.current) lerSeNoFim();
-    if (node.scrollTop <= PERTO_DO_TOPO && historico?.temMais === true && historico.anteriores === undefined) {
+    if (
+      event.currentTarget.scrollTop <= PERTO_DO_TOPO &&
+      historico?.temMais === true &&
+      historico.anteriores === undefined
+    ) {
       void carregarMensagensAnteriores(channel.communityId, channel.id);
     }
   }
@@ -185,7 +170,9 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   }
   const lerRef = useRef(lerSeNoFim);
   lerRef.current = lerSeNoFim;
-  useEffect(() => {
+  // Antes da pintura: a mensagem que chega no canal que se está lendo passa por "não lida"
+  // entre o evento e esta leitura, e num efeito comum a lista de canais piscava a cada uma.
+  useLayoutEffect(() => {
     lerRef.current();
   }, [channel.id, channel.unreadCount, channel.pendingMentions, semPagina, messages.length]);
   useEffect(() => {
@@ -210,7 +197,7 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     }
     document.addEventListener("keydown", aoTeclar);
     return () => document.removeEventListener("keydown", aoTeclar);
-  }, [channel.communityId, channel.id, painelAberto]);
+  }, [channel.communityId, channel.id, painelAberto, noFim]);
 
   /**
    * O divisor "Novas mensagens" fica onde a leitura parou AO ABRIR o canal: marcar como lido
@@ -243,34 +230,11 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     }
   }
 
-  // Trocar de canal sempre leva ao fim; dentro do canal, só quem já estava lá.
-  const canalAnterior = useRef(channel.id);
-  useLayoutEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    const trocouDeCanal = canalAnterior.current !== channel.id;
-    canalAnterior.current = channel.id;
-    // O efeito dispara a QUALQUER variação de tamanho — inclusive uma mensagem
-    // apagada ou o redesenho da fila. Rolar incondicionalmente arrancava quem
-    // estava lendo o histórico e o jogava no rodapé sem ter pedido nada.
-    if (trocouDeCanal) noFim.current = true;
-    const primeira = messages[0]?.id;
-    const entrouPorCima =
-      !trocouDeCanal &&
-      primeiraId.current !== undefined &&
-      primeira !== primeiraId.current &&
-      messages.some((m) => m.id === primeiraId.current);
-    primeiraId.current = primeira;
-    if (noFim.current) node.scrollTop = node.scrollHeight;
-    else if (entrouPorCima) node.scrollTop = node.scrollHeight - distanciaDoFim.current;
-    distanciaDoFim.current = node.scrollHeight - node.scrollTop;
-  }, [channel.id, messages]);
-
-  // Chegando por busca ou por link, a mensagem alvo entra em vista (§11, C10 passo 4).
+  // Chegando por busca, link ou citação, a mensagem alvo entra em vista (§11, C10 passo 4).
   //
-  // O canal carrega a janela de 50 de §23.3; um resultado de busca ou um link de mensagem
-  // (`comunidadep2p://m/…`, §3.5) pode apontar para fora dela. Antes, o `?.` engolia esse caso: a pessoa caía no
-  // canal certo, sem destaque e sem explicação, achando que o link estava quebrado.
+  // Quem traz as páginas até ela é `irAteMensagem`. Se mesmo assim ela não está aqui, isto diz por
+  // quê: cair no canal certo sem destaque e sem aviso fazia o link parecer quebrado.
+  const paginaFalhou = historico?.anteriores === "falhou";
   const avisadoFora = useRef<string | null>(null);
   const destacado = useRef<string | null>(null);
   useEffect(() => {
@@ -288,15 +252,18 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
       avisadoFora.current = null;
       return;
     }
+    // Ela pode estar na página nova, que entra aqui: é para lá que a pessoa pediu para ir.
+    if (temAdiante) return irParaAPaginaNova(channel.id);
     // Enquanto a página não chegou não há o que afirmar; só depois dela.
     if (messages.length === 0) return;
     if (avisadoFora.current === highlightedId) return;
     avisadoFora.current = highlightedId;
-    showToast(
-      "Esta mensagem está fora do trecho carregado deste canal — role para cima para chegar nela",
-      "warning",
-    );
-  }, [highlightedId, channel.id, messages, showToast]);
+    if (paginaFalhou) showToast("Não foi possível ir até a mensagem. Tente de novo.", "error");
+    else showToast("A mensagem é antiga demais para abrir direto. Role para cima até chegar nela.", "warning");
+  }, [highlightedId, channel.id, messages, temAdiante, irParaAPaginaNova, paginaFalhou, showToast]);
+
+  const { indoPara, ir } = useIrAteMensagem();
+  const irAteCitada = (messageId: string) => ir({ communityId: channel.communityId, channelId: channel.id, messageId });
 
   const byId = new Map(messages.map((message) => [message.id, message]));
   // Quantas mensagens cada thread tem; a raiz é uma delas (§9, 2.2).
@@ -321,12 +288,8 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     // não tinha escritor nenhum — o divisor nunca aparecia.
     const unreadHere = corte.seq !== undefined && message.seq === corte.seq;
 
-    if (newDay) {
-      rows.push(
-        <DaySeparator key={`day-${message.id}`} label={formatDaySeparator(date)} />,
-      );
-    }
-    if (unreadHere) rows.push(<UnreadDivider key={`unread-${message.id}`} />);
+    if (newDay) rows.push(<SeparadorDeDia key={`day-${message.id}`} data={date} />);
+    if (unreadHere) rows.push(<DivisorDeNovas key={`unread-${message.id}`} />);
 
     rows.push(
       <MessageRow
@@ -337,6 +300,8 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
         repliedTo={message.replyToId ? byId.get(message.replyToId) : undefined}
         readOnly={readOnly}
         onReply={onReply}
+        aoIrAteCitada={irAteCitada}
+        indoPara={indoPara}
         threadReplies={
           message.threadId &&
           threadRoots.get(message.threadId) === message.id
@@ -357,56 +322,63 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     previous = message;
   }
 
+  const vazia = messages.length === 0;
   return (
-    <div ref={scrollRef} onScroll={aoRolar} className="flex flex-1 flex-col overflow-y-auto pb-4">
-      {messages.length === 0 && falhou ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-8 py-12 text-center">
-          <AlertTriangle size={28} strokeWidth={1.5} aria-hidden="true" className="text-feedback-warning" />
-          <p className="max-w-[420px] text-body text-text-secondary" role="alert">
-            Não foi possível carregar as mensagens de #{channel.name}.
-          </p>
-          <Button variant="secondary" size="sm" onClick={() => void tentarDeNovo()}>
-            Tentar de novo
-          </Button>
-        </div>
-      ) : messages.length === 0 && carregando ? (
-        <div className="mt-auto">
-          <MessageSkeleton linhas={6} rotulo={`Carregando mensagens de #${channel.name}`} />
-        </div>
-      ) : messages.length === 0 ? (
-        <ChannelEmptyState channel={channel} readOnly={readOnly || !canCompose} />
-      ) : (
-        // Histórico curto encosta na base, como em qualquer chat — é de lá
-        // que a leitura começa e é lá que o composer vai encostar.
-        <div className="mt-auto">
-          {historico?.anteriores === "carregando" ? (
-            <MessageSkeleton linhas={3} rotulo="Carregando mensagens anteriores" />
-          ) : historico?.anteriores === "falhou" ? (
-            <div className="flex items-center justify-center gap-2 py-3 text-meta text-text-secondary">
-              Não foi possível carregar as mensagens anteriores.
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void carregarMensagensAnteriores(channel.communityId, channel.id)}
-              >
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={rolagem.lista}
+        onScroll={aoRolar}
+        onKeyDown={aoTeclar}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      >
+        {/* Histórico curto encosta na base, como em qualquer chat — é de lá que a leitura começa e
+            é lá que o composer vai encostar. */}
+        <div
+          ref={rolagem.conteudo}
+          className={cn("flex flex-col pb-4", vazia && !carregando ? "flex-1" : "mt-auto")}
+        >
+          {vazia && falhou ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-8 py-12 text-center">
+              <AlertTriangle size={28} strokeWidth={1.5} aria-hidden="true" className="text-feedback-warning" />
+              <p className="max-w-[420px] text-body text-text-secondary" role="alert">
+                Não foi possível carregar as mensagens de #{channel.name}.
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => void tentarDeNovo()}>
                 Tentar de novo
               </Button>
             </div>
-          ) : historico?.temMais === true ? (
-            // O caminho de teclado (§19.4) e o de quem tem página curta demais para rolar.
-            <div className="flex justify-center py-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void carregarMensagensAnteriores(channel.communityId, channel.id)}
-              >
-                Carregar mensagens anteriores
-              </Button>
-            </div>
-          ) : null}
-          {rows}
+          ) : vazia && carregando ? (
+            <EsqueletoDeMensagens linhas={6} rotulo={`Carregando mensagens de #${channel.name}`} />
+          ) : vazia ? (
+            <ChannelEmptyState channel={channel} readOnly={readOnly || !canCompose} />
+          ) : (
+            <>
+              {historico !== undefined && (
+                <TopoDoHistorico
+                  temMais={historico.temMais}
+                  anteriores={historico.anteriores}
+                  aoCarregar={() => void carregarMensagensAnteriores(channel.communityId, channel.id)}
+                >
+                  <InicioDaConversa
+                    marca={MARCA_DO_CANAL}
+                    titulo={`Este é o início de #${channel.name}`}
+                    detalhe={channel.topic}
+                  />
+                </TopoDoHistorico>
+              )}
+              {rows}
+            </>
+          )}
         </div>
-      )}
+      </div>
+
+      <VoltarAoFim
+        key={channel.id}
+        lista={rolagem.lista}
+        mensagens={guardadas}
+        ultimaDeOutros={guardadas.findLast((m) => m.authorId !== euId)?.id}
+        irAoFim={rolagem.irAoFim}
+      />
     </div>
   );
 }

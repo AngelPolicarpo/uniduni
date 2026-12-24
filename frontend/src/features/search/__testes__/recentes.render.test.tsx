@@ -28,7 +28,14 @@ function abrirBusca() {
     activeChannelByCommunity: { c: "g" },
   });
   useUiStore.getState().openSearch("community");
-  render(<SearchPanel community={comunidade} activeChannel={geral} />);
+  render(
+    <SearchPanel
+      community={comunidade}
+      activeChannel={geral}
+      onSelectChannel={(id) => useCommunityStore.getState().setActiveChannel("c", id)}
+      onJoinVoice={() => {}}
+    />,
+  );
   return screen.getByRole("combobox");
 }
 

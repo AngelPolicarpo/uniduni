@@ -36,8 +36,9 @@ describe("§10 3.4 — o log diz quem mudou as permissões de onde", () => {
       ],
     });
     render(<ModerationTab community={comunidade} />);
-    expect(screen.getByText(/mudou as permissões do canal avisos/)).toBeTruthy();
-    expect(screen.getByText(/mudou as permissões da categoria JOGOS/)).toBeTruthy();
-    expect(screen.getByText(/sincronizou o canal avisos com a categoria/)).toBeTruthy();
+    const linhas = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(linhas[0]).toContain("Ana mudou as permissões do canal avisos");
+    expect(linhas[1]).toContain("Ana mudou as permissões da categoria JOGOS");
+    expect(linhas[2]).toContain("Ana sincronizou o canal avisos com a categoria");
   });
 });

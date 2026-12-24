@@ -12,7 +12,10 @@ export function Skeleton({ className }: SkeletonProps) {
   return (
     <span
       className={cn(
-        "block animate-pulse rounded-sm bg-border-default",
+        "block animate-pulse bg-border-default",
+        // O raio padrão sai quando o chamador traz o dele: com os dois na lista, quem vence é
+        // a ordem da folha de estilo, e o círculo do avatar era desenhado quadrado.
+        !className?.includes("rounded") && "rounded-sm",
         className,
       )}
       aria-hidden="true"

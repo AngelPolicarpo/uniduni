@@ -16,6 +16,7 @@ import {
   tokenDaCor,
   varDeCor,
 } from "../../ipc/cores";
+import { contraste } from "../../lib/cor";
 import tokens from "../../styles/tokens.css?raw";
 
 describe("catálogo de cores (§6.4.2)", () => {
@@ -72,6 +73,16 @@ describe("cor curada mais próxima de uma cor livre (§6.4.2, emenda de 2026-12-
       const variavel = token === "accent" ? "--color-avatar-accent" : `--color-${token}`;
       const m = new RegExp(`${variavel}:\\s*(#[0-9a-fA-F]{6})`).exec(tokens);
       expect(m?.[1]?.toLowerCase(), variavel).toBe(HEX_DO_CATALOGO[token]);
+    }
+  });
+
+  it("toda cor curada de cargo lê como texto em qualquer superfície, inclusive a do cartão (§5.4)", () => {
+    const superficies = [...tokens.matchAll(/--color-surface-(?:app|sidebar|primary|elevated): (#[0-9a-f]{6});/g)].map((m) => m[1]!);
+    expect(superficies).toHaveLength(4);
+    for (const token of CORES_DE_CARGO) {
+      for (const superficie of superficies) {
+        expect(contraste(HEX_DO_CATALOGO[token], superficie), `${token} sobre ${superficie}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

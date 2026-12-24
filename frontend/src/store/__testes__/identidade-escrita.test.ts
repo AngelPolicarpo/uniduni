@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useIdentityStore } from "../identityStore";
 import { useToastStore } from "../toastStore";
 import type { Identity } from "../../domain/types";
+import { IpcCommandError } from "../../ipc/frames";
 
 const EU: Identity = {
   id: "eu",
@@ -98,11 +99,14 @@ describe("identidade — a edição sai pela IPC-R", () => {
   });
 
   it("recusa do núcleo reverte o otimismo e nomeia o motivo", async () => {
-    porta({ atualizar: async () => Promise.reject(new Error("E_RATE_LIMITED")) });
+    const recusa = new IpcCommandError({ code: "E_RATE_LIMITED", message: "rate limited" });
+    porta({ atualizar: async () => Promise.reject(recusa) });
     useIdentityStore.getState().updateIdentity({ displayName: "Beatriz" });
     await new Promise((r) => setTimeout(r, 0));
     expect(useIdentityStore.getState().identity?.displayName).toBe("Ana");
-    expect(useToastStore.getState().toasts[0]?.message).toContain("E_RATE_LIMITED");
+    expect(useToastStore.getState().toasts[0]?.message).toBe(
+      "A alteração não foi salva. Ações demais em pouco tempo. Espere um instante.",
+    );
   });
 
   it("sem núcleo a edição NÃO é aceita em silêncio", () => {

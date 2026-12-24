@@ -1,17 +1,17 @@
 import { useEffect } from "react";
-import { Activity, TriangleAlert } from "lucide-react";
-import { cn } from "../../lib/cn";
+import { TriangleAlert, Wifi } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { Toggle } from "../../components/ui/Toggle";
-import { SettingsSection } from "./SettingsLayout";
-import { NAT_LABEL, useSettingsStore } from "../../store/settingsStore";
+import { SettingsSection, SettingsStatus } from "./SettingsLayout";
+import { useSettingsStore } from "../../store/settingsStore";
 import { useJoinedCommunities } from "../../store/communityStore";
 import {
   AVISO_INVISIVEL_NA_REDE,
   AVISO_SEM_DESCOBERTA_LOCAL,
   ROTULO_DA_CHAVE_DE_REDE,
   avisoDoStunDeTerceiro,
+  leituraDoDiagnostico,
   textoAssinaturasInvalidas,
   textoDaConfigInvalida,
   textoDesmentidos,
@@ -28,8 +28,8 @@ import {
 export function AccountNetworkTab() {
   const settings = useSettingsStore();
 
-  // "Executar diagnóstico novamente" pressupõe uma primeira medida: a aba mede ao abrir,
-  // uma vez por sessão. Depois, o número fica até a pessoa pedir outro.
+  // "Medir de novo" pressupõe uma primeira medida: a aba mede ao abrir, uma vez por sessão.
+  // Depois, o resultado fica até a pessoa pedir outro.
   // As contagens de integridade (U-22, L-18) mudam com o núcleo vivo: a aba relê ao abrir.
   useEffect(() => {
     const s = useSettingsStore.getState();
@@ -41,7 +41,12 @@ export function AccountNetworkTab() {
     comunidades.find((c) => c.id === id)?.name ?? `Comunidade ${id.slice(0, 8)}`;
 
   const stun = settings.stunDeTerceiro;
-  const medido = settings.natType !== null && settings.connectedPeers !== null;
+  const { natType, connectedPeers, stunReachable } = settings;
+  const leitura =
+    natType === null || connectedPeers === null
+      ? null
+      : leituraDoDiagnostico({ natType, connectedPeers, stunReachable });
+  const medindo = leitura === null && !settings.diagnosticFailed;
 
   return (
     <>
@@ -142,54 +147,58 @@ export function AccountNetworkTab() {
         </SettingsSection>
       )}
 
-      <SettingsSection
-        icon={Activity}
-        title="Diagnóstico"
-        description="Confira o tipo de conexão e quantos dispositivos estão conectados agora."
-      >
-        {settings.diagnosticRunning ? (
-          <>
-            <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="h-4 w-1/2" />
-          </>
-        ) : medido ? (
-          <>
-            <div className="flex flex-wrap items-start gap-2 rounded-lg border border-border-subtle bg-surface-sidebar p-3">
-              <span
-                className={cn(
-                  "mt-1.5 size-2 shrink-0 rounded-full",
-                  settings.natType === "cgnat" ? "bg-conn-degraded" : "bg-conn-ok",
-                )}
-                aria-hidden="true"
-              />
-              <p className="text-body text-text-primary">{NAT_LABEL[settings.natType!]}</p>
-              <p className="ml-auto text-body tabular-nums text-text-secondary">
-                {settings.connectedPeers} {settings.connectedPeers === 1 ? "peer conectado" : "peers conectados"}
-              </p>
-            </div>
-          </>
-        ) : (
-          <p className="text-body text-text-secondary">Ainda não medido.</p>
-        )}
-
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void settings.runDiagnostic()}
-          loading={settings.diagnosticRunning}
-          className="self-start"
+      <SettingsSection title="Diagnóstico" description="Como esta rede afeta suas chamadas agora.">
+        <SettingsStatus
+          icon={
+            medindo ? (
+              <Skeleton className="size-6 rounded-full" />
+            ) : leitura?.bom ? (
+              <Wifi size={24} strokeWidth={2} className="text-conn-ok" />
+            ) : (
+              <TriangleAlert size={24} strokeWidth={2} className="text-conn-degraded" />
+            )
+          }
+          title={medindo ? <Skeleton className="my-0.5 h-4 w-1/2" /> : (leitura?.titulo ?? "Não foi possível medir")}
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void settings.runDiagnostic()}
+              loading={settings.diagnosticRunning}
+            >
+              Medir de novo
+            </Button>
+          }
         >
-          {medido ? "Executar diagnóstico novamente" : "Executar diagnóstico"}
-        </Button>
+          {medindo ? (
+            <>
+              <span className="sr-only">Medindo a conexão</span>
+              <Skeleton className="mt-1 h-3 w-3/4" />
+              <Skeleton className="mt-2 h-3 w-2/5" />
+            </>
+          ) : (
+            <>
+              <p>{leitura?.efeito ?? "O Uniduni não respondeu. Tente de novo em instantes."}</p>
+              {leitura?.detalhe != null && (
+                <p className="mt-1 tabular-nums text-text-tertiary">{leitura.detalhe}</p>
+              )}
+            </>
+          )}
+        </SettingsStatus>
+        {leitura !== null && settings.diagnosticFailed && (
+          <p role="alert" className="text-meta text-feedback-danger">
+            Não foi possível medir agora, e este resultado é o anterior. Tente de novo em instantes.
+          </p>
+        )}
       </SettingsSection>
 
       {stun !== null && (
-        <SettingsSection title="Descoberta de endereço em chamadas">
+        <SettingsSection title="Ajuda para conectar chamadas">
           <Toggle
             checked={stun.enabled}
             onChange={settings.setStunDeTerceiro}
             disabled={stun.source === "env"}
-            label="Usar servidor público quando a comunidade não responder"
+            label="Usar um servidor público quando quem hospeda não responder"
           />
           <p className="text-meta text-text-tertiary">{avisoDoStunDeTerceiro(stun)}</p>
         </SettingsSection>

@@ -13,9 +13,12 @@ import { compose, contaPendentes, THREAD_TEMPORARIA_PREFIXO, useMessageStore, ty
 import { useIdentityStore } from "../identityStore";
 import type { Identity } from "../../domain/types";
 import { IpcCommandError } from "../../ipc/frames";
+import { explicarFalha } from "../../live/recusas";
 
 const CANAL = "ch-1";
 const COMUNIDADE = "co-1";
+/** Os canais da comunidade cuja fila se leu. */
+const CANAIS = new Set([CANAL, "ch-2"]);
 
 const EU: Identity = {
   id: "key-eu",
@@ -26,6 +29,9 @@ const EU: Identity = {
   presence: "online",
   createdAt: "2026-01-01T00:00:00.000Z",
 };
+
+/** Como o núcleo recusa: o código à parte, o texto em inglês. */
+const recusa = (code: string) => new IpcCommandError({ code, message: "refused" });
 
 function canalFalso(resposta?: Partial<{ opId: string; falha: Error }>) {
   const ok = () => Promise.resolve({ opId: resposta?.opId ?? "op-1" });
@@ -111,11 +117,25 @@ describe("send — a bolha otimista e o quadro de §15.4", () => {
     const state = useMessageStore.getState();
     const bolha = (state.sentByChannel[CANAL] ?? [])[0];
     expect(state.overrides[bolha.id]?.deliveryState).toBe("failed");
-    expect(state.errosPorRef[bolha.id]).toContain("núcleo");
+    // A store guarda o código; a linha o traduz, sem falar do processo por trás (§12).
+    expect(state.errosPorRef[bolha.id]).toBe("E_NO_PORT");
+    expect(explicarFalha("E_NO_PORT")).toBe("o Uniduni ainda está se reconectando");
+  });
+
+  it("a falha sem nome não leva o texto em inglês para a linha: ele fica no console", async () => {
+    const console_ = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const falha = new TypeError("Cannot read properties of undefined");
+    useMessageStore.getState().configurarEscrita(canalFalso({ falha }));
+    await useMessageStore.getState().send({ communityId: COMUNIDADE, channelId: CANAL, content: "olá", mentions: [] });
+    const state = useMessageStore.getState();
+    const bolha = (state.sentByChannel[CANAL] ?? [])[0];
+    expect(explicarFalha(state.errosPorRef[bolha.id]!)).toBe("algo deu errado no Uniduni");
+    expect(console_).toHaveBeenCalledWith(expect.any(String), falha);
+    console_.mockRestore();
   });
 
   it("recusa do transporte marca failed com o código nomeado", async () => {
-    const canal = canalFalso({ falha: new Error("E_CHANNEL_READ_ONLY") });
+    const canal = canalFalso({ falha: recusa("E_CHANNEL_READ_ONLY") });
     useMessageStore.getState().configurarEscrita(canal);
     await useMessageStore.getState().send({
       communityId: COMUNIDADE,
@@ -211,7 +231,7 @@ describe("retrySend — §11.3 reenvia o MESMO envelope", () => {
     });
     const ref = (useMessageStore.getState().sentByChannel[CANAL] ?? [])[0].id;
 
-    const falho = { ...canal, reenviar: vi.fn(() => Promise.reject(new Error("E_HOST_UNAVAILABLE"))) };
+    const falho = { ...canal, reenviar: vi.fn(() => Promise.reject(recusa("E_HOST_UNAVAILABLE"))) };
     useMessageStore.getState().configurarEscrita(falho);
 
     useMessageStore.getState().retrySend(ref);
@@ -256,7 +276,59 @@ describe("retrySend — §11.3 reenvia o MESMO envelope", () => {
     await Promise.resolve();
     expect(useMessageStore.getState().opIdPorRef[ref]).toBe("op-novo");
     // Com envelope na fila, o próximo retry volta a ser o de §11.3.
-    expect(useMessageStore.getState().envioPorRef[ref]).toBeUndefined();
+    useMessageStore.getState().retrySend(ref);
+    expect(canal.reenviar).toHaveBeenCalledWith("op-novo");
+    expect(canal.enviar).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * §11.7 — para o núcleo a op descartada acabou: `message.retry` e `message.cancelQueued` sobre
+ * ela respondem `E_NOT_FOUND`. A bolha ficava presa: nem saía, nem se deixava descartar.
+ */
+describe("a mensagem que o núcleo descartou", () => {
+  async function descartada() {
+    const canal = canalFalso({ opId: "op-velho" });
+    canal.reenviar.mockRejectedValue(recusa("E_NOT_FOUND"));
+    canal.cancelar.mockRejectedValue(recusa("E_NOT_FOUND"));
+    useMessageStore.getState().configurarEscrita(canal);
+    await useMessageStore.getState().send({
+      communityId: COMUNIDADE, channelId: CANAL, content: "olá", mentions: [], replyToId: "msg-9",
+    });
+    const ref = bolhas()[0]!.id;
+    useMessageStore.getState().marcarFalha(ref, "descartada (permission-lost)");
+    return { canal, ref };
+  }
+  const bolhas = () => useMessageStore.getState().sentByChannel[CANAL] ?? [];
+
+  it("Descartar tira a bolha, sem perguntar ao núcleo", async () => {
+    const { canal, ref } = await descartada();
+    expect(useMessageStore.getState().overrides[ref]?.deliveryState).toBe("failed");
+    useMessageStore.getState().descartarEnvio(ref);
+    expect(bolhas()).toEqual([]);
+    expect(canal.cancelar).not.toHaveBeenCalled();
+  });
+
+  it("Tentar novamente manda outra mensagem igual, e a linha velha da fila não a condena", async () => {
+    const { canal, ref } = await descartada();
+    canal.enviar.mockResolvedValue({ opId: "op-novo" });
+    useMessageStore.getState().retrySend(ref);
+    await vi.waitFor(() => expect(Object.values(useMessageStore.getState().opIdPorRef)).toEqual(["op-novo"]));
+
+    expect(canal.reenviar).not.toHaveBeenCalled();
+    const nova = bolhas()[0]!;
+    expect(bolhas()).toHaveLength(1);
+    expect(nova.id).not.toBe(ref);
+    expect(canal.enviar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: "olá", replyToId: "msg-9", clientRef: nova.id }),
+    );
+
+    useMessageStore.getState().reconciliarPelaFila({
+      vivas: new Set([nova.id]),
+      desfeitas: [{ ref, motivo: "descartada (permission-lost)" }],
+      canais: new Set([CANAL]),
+    });
+    expect(useMessageStore.getState().overrides[nova.id]?.deliveryState).not.toBe("failed");
   });
 });
 
@@ -268,6 +340,8 @@ const item = (
     content: string;
     timestamp: string;
     deliveryState: "queued" | "sending" | "failed";
+    semEspaco: boolean;
+    descartada: boolean;
   }>,
 ) => ({
   ref: "b-a",
@@ -285,7 +359,7 @@ describe("aplicarFila — F-16, a fila redesenhada por query.outbox", () => {
     useMessageStore.getState().aplicarFila([
       item(),
       item({ ref: "b-b", opId: "op-b", channelId: "ch-2" }),
-    ]);
+    ], CANAIS);
     const state = useMessageStore.getState();
     expect(state.filaPorCanal[CANAL]).toHaveLength(1);
     expect(state.filaPorCanal[CANAL][0]).toMatchObject({
@@ -297,11 +371,27 @@ describe("aplicarFila — F-16, a fila redesenhada por query.outbox", () => {
   });
 
   it("SUBSTITUI o conjunto anterior — o item que saiu da fila some", () => {
-    useMessageStore.getState().aplicarFila([item()]);
-    useMessageStore.getState().aplicarFila([item({ ref: "b-c", opId: "op-c" })]);
+    useMessageStore.getState().aplicarFila([item()], CANAIS);
+    useMessageStore.getState().aplicarFila([item({ ref: "b-c", opId: "op-c" })], CANAIS);
     const fila = useMessageStore.getState().filaPorCanal[CANAL];
     expect(fila).toHaveLength(1);
     expect(fila[0].id).toBe("b-c");
+
+    useMessageStore.getState().aplicarFila([], CANAIS);
+    expect(useMessageStore.getState().filaPorCanal[CANAL] ?? []).toEqual([]);
+  });
+
+  it("a leitura é de uma comunidade: as pendentes da outra ficam, com a marca de disco cheio", () => {
+    useMessageStore.getState().aplicarFila([item({ semEspaco: true })], CANAIS);
+    const daOutra = item({ ref: "b-x", opId: "op-x", channelId: "ch-da-outra", semEspaco: true });
+    useMessageStore.getState().aplicarFila([daOutra], new Set(["ch-da-outra"]));
+    expect(contaPendentes(useMessageStore.getState(), CANAL)).toBe(1);
+    expect(useMessageStore.getState().semEspacoPorRef).toEqual({ "b-a": true, "b-x": true });
+
+    useMessageStore.getState().aplicarFila([], new Set(["ch-da-outra"]));
+    expect(contaPendentes(useMessageStore.getState(), "ch-da-outra")).toBe(0);
+    expect(contaPendentes(useMessageStore.getState(), CANAL)).toBe(1);
+    expect(useMessageStore.getState().semEspacoPorRef).toEqual({ "b-a": true });
   });
 
   it("não redesenha o que já foi observado na réplica", () => {
@@ -309,15 +399,64 @@ describe("aplicarFila — F-16, a fila redesenhada por query.outbox", () => {
     useMessageStore.getState().aplicarFila([
       item(),
       item({ ref: "b-d", opId: "op-d" }),
-    ]);
+    ], CANAIS);
     const fila = useMessageStore.getState().filaPorCanal[CANAL];
     expect(fila.map((m) => m.id)).toEqual(["b-d"]);
   });
 });
 
+/** Escrita antes de reabrir o aplicativo: dela só existe a bolha que a fila devolveu (F-16). */
+describe("a mensagem recuperada da fila que o núcleo descartou", () => {
+  const naTela = () => {
+    const s = useMessageStore.getState();
+    return compose(
+      [CANAL], s.sentByChannel, s.filaPorCanal, s.overrides, s.deletedIds, s.remoteMessages, s.aceitasRefs, s.remoteReactions,
+    );
+  };
+
+  beforeEach(() => {
+    useMessageStore.getState().reset();
+    useMessageStore.setState({ remoteMessages: {} });
+  });
+
+  it("fica acima da que se escreve agora, como vai sair", async () => {
+    useMessageStore.getState().configurarEscrita(canalFalso());
+    useMessageStore.getState().aplicarFila([item()], CANAIS);
+    await useMessageStore.getState().send({ communityId: COMUNIDADE, channelId: CANAL, content: "agora", mentions: [] });
+    expect(naTela().map((m) => m.content)).toEqual(["pendente", "agora"]);
+
+    // A fila relida traz também a de agora, com o mesmo `ref`: são duas esperando, e não três.
+    const agora = naTela()[1]!;
+    useMessageStore.getState().aplicarFila([item(), item({ ref: agora.id, opId: "op-1", timestamp: agora.timestamp })], CANAIS);
+    expect(contaPendentes(useMessageStore.getState(), CANAL)).toBe(2);
+  });
+
+  it("fica na tela com o motivo a cada releitura da fila, e só sai quando a pessoa a descarta", () => {
+    const canal = canalFalso();
+    const relida = [item({ deliveryState: "failed", descartada: true }), item({ ref: "b-b", opId: "op-b" })];
+    useMessageStore.getState().configurarEscrita(canal);
+    useMessageStore.getState().aplicarFila([item(), item({ ref: "b-b", opId: "op-b" })], CANAIS);
+    useMessageStore.getState().marcarFalha("b-a", "descartada (expired)");
+    useMessageStore.getState().aplicarFila(relida, CANAIS);
+    useMessageStore.getState().reconciliarPelaFila({
+      vivas: new Set(["b-b"]),
+      desfeitas: [{ ref: "b-a", motivo: "descartada (expired)" }],
+      canais: new Set([CANAL]),
+    });
+
+    expect(naTela().map((m) => [m.id, m.deliveryState])).toEqual([["b-a", "failed"], ["b-b", "queued"]]);
+    expect(useMessageStore.getState().errosPorRef["b-a"]).toBe("descartada (expired)");
+
+    useMessageStore.getState().descartarEnvio("b-a");
+    useMessageStore.getState().aplicarFila(relida, CANAIS);
+    expect(naTela().map((m) => m.id)).toEqual(["b-b"]);
+    expect(canal.cancelar).not.toHaveBeenCalled();
+  });
+});
+
 describe("descartarCanal — §18, aviso nomeado em vez de sumir calado", () => {
   it("conta as bolhas que caíram e limpa os canais pedidos", () => {
-    useMessageStore.getState().aplicarFila([item(), item({ ref: "b-b", opId: "op-b" })]);
+    useMessageStore.getState().aplicarFila([item(), item({ ref: "b-b", opId: "op-b" })], CANAIS);
     useMessageStore.getState().configurarEscrita(canalFalso());
     void useMessageStore.getState().send({
       communityId: COMUNIDADE,
@@ -412,7 +551,7 @@ describe("escritas sobre mensagem real — otimismo com rollback (§11.1)", () =
   });
 
   it("recusa de edição desfaz o conteúdo e avisa nomeado — nunca fica aplicada calada", async () => {
-    const canal = canalFalso({ falha: new Error("E_MESSAGE_DELETED") });
+    const canal = canalFalso({ falha: recusa("E_MESSAGE_DELETED") });
     useMessageStore.getState().configurarEscrita(canal);
     useMessageStore.getState().editMessage(mensagemReal(), "editado");
     await Promise.resolve();

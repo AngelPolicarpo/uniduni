@@ -117,7 +117,8 @@ export function ColorPicker({
   const livreSelecionada = value.tipo === "livre";
 
   return (
-    <div className={cn("flex flex-col gap-2", disabled && "opacity-50")}>
+    // Bloqueado apaga as cores que não valem, e só elas: o rótulo e a cor em uso continuam legíveis.
+    <div className="flex flex-col gap-2">
       <p id={`${id}-rotulo`} className="text-meta font-semibold text-text-secondary">
         {label}
       </p>
@@ -142,6 +143,7 @@ export function ColorPicker({
                 "grid size-7 place-items-center rounded-full transition-transform duration-(--duration-fast) motion-safe:enabled:hover:scale-110",
                 marcada && "ring-2 ring-border-strong ring-offset-2 ring-offset-surface-elevated",
                 disabled && "cursor-not-allowed",
+                disabled && !marcada && "opacity-30",
               )}
             >
               {marcada && <Check size={16} strokeWidth={3} aria-hidden="true" />}
@@ -167,6 +169,7 @@ export function ColorPicker({
             "inline-flex size-7 items-center justify-center rounded-full",
             livreSelecionada && "ring-2 ring-border-strong ring-offset-2 ring-offset-surface-elevated",
             disabled && "cursor-not-allowed",
+            disabled && !livreSelecionada && "opacity-30",
           )}
         >
           {livreSelecionada ? (

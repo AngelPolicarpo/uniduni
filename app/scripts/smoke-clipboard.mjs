@@ -32,7 +32,7 @@ const RAIZ = path.resolve(AQUI, '..');
 const MODULO = path.join(RAIZ, 'dist/main/permissoes.js');
 const ELECTRON = path.join(RAIZ, 'node_modules/electron/cli.js');
 const JANELA = path.join(AQUI, 'smoke-clipboard-janela.cjs');
-const ALVO = 'comunidadep2p://join/0123456789ABCDEF';
+const ALVO = 'uniduni://join/0123456789ABCDEF';
 
 if (!fs.existsSync(MODULO)) {
   console.error(`${MODULO} não encontrado — rode \`npm run build\` em app/ antes.`);

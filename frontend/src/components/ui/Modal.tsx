@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { movimentoReduzido } from "../../lib/movimentoReduzido";
+import { empilharModal } from "./camadaModal";
 
 /** Casado com `--duration-base` (§5.9) — animação de saída do modal. */
 const EXIT_MS = 180;
@@ -10,8 +12,8 @@ const EXIT_MS = 180;
 const DUPLO_CLIQUE_MS = 500;
 
 /**
- * 360px (confirmação) · 440px (0.3) · 480px (0.4) — §7 — e 720px, a tela
- * grande de configurações com tabs verticais (§10, 3.1/3.1b).
+ * 360px (confirmação) · 440px (0.3) · 480px (0.4) — §7 —, 720px (escolher o que
+ * compartilhar) e 960px, a janela de configurações com tabs verticais (§10, 3.1/3.1b).
  */
 export type ModalSize = "sm" | "md" | "lg" | "xl" | "wide";
 
@@ -20,7 +22,7 @@ const SIZE_CLASS: Record<ModalSize, string> = {
   md: "tablet:w-[440px]",
   lg: "tablet:w-[480px]",
   xl: "tablet:w-[720px]",
-  wide: "tablet:w-[1000px]",
+  wide: "tablet:w-[960px]",
 };
 
 export interface ModalProps {
@@ -90,7 +92,8 @@ export function Modal({
         // passagem dispara um blur de validação sem a pessoa ter tocado no campo.
         let ativo = true;
         queueMicrotask(() => {
-          if (ativo && dialog.open && inicial.isConnected) inicial.focus();
+          // Sem rolar: o foco no botão de baixo abria o diálogo pelo fim da lista.
+          if (ativo && dialog.open && inicial.isConnected) inicial.focus({ preventScroll: true });
         });
         return () => { ativo = false; };
       }
@@ -106,6 +109,13 @@ export function Modal({
       if (dialog?.open) dialog.close();
     };
   }, []);
+
+  // Fechando, o modal já cede o topo: o aviso de quem acabou de salvar nasce no lugar definitivo.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || closing || !dialog) return;
+    return empilharModal(dialog);
+  }, [open, closing]);
 
   /**
    * Rede de segurança: o close watcher do Chrome ignora `preventDefault` no
@@ -140,7 +150,7 @@ export function Modal({
     exitTimer.current = window.setTimeout(() => {
       setClosing(false);
       onClose();
-    }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : EXIT_MS);
+    }, movimentoReduzido() ? 0 : EXIT_MS);
   }, [guardClose, onClose]);
 
   /**
@@ -191,7 +201,10 @@ export function Modal({
       // focável por programa e o foco continuaria caindo no "Fechar".
       tabIndex={-1}
       className={cn(
-        "outline-none",
+        // Coluna flex só aberto (fechado, `flex` venceria o `display: none` do navegador). É ela
+        // que limita o corpo pela altura máxima: com `h-full` por dentro de um `h-fit`, quem
+        // rolava era o diálogo inteiro, e o título e as ações iam embora com o conteúdo.
+        "outline-none open:flex open:flex-col",
         "bg-surface-primary text-text-primary",
         "backdrop:bg-surface-overlay-scrim backdrop:backdrop-blur-[3px]",
         // Mobile: tela cheia, sem scrim visível, sem cantos arredondados.
@@ -200,9 +213,9 @@ export function Modal({
         // altura automática entre top e bottom fixos estica para a viewport
         // inteira em vez de acompanhar o conteúdo.
         "tablet:m-auto tablet:max-w-[calc(100vw-32px)] tablet:max-h-[calc(100dvh-64px)]",
-        // Tela grande de configurações tem altura fixa: o conteúdo muda de
-        // tamanho a cada aba, e um modal que pula a cada clique cansa.
-        size === "xl" || size === "wide" ? "tablet:h-[600px]" : "tablet:h-fit",
+        // As telas grandes têm altura fixa: o conteúdo muda de tamanho a cada
+        // aba, e um modal que pula a cada clique cansa.
+        size === "wide" ? "tablet:h-[680px]" : size === "xl" ? "tablet:h-[600px]" : "tablet:h-fit",
         "tablet:rounded-2xl tablet:border tablet:border-border-default tablet:shadow-elevated",
         SIZE_CLASS[size],
         closing
@@ -210,7 +223,7 @@ export function Modal({
           : "animate-modal-in backdrop:animate-scrim-in",
       )}
     >
-      <div className="flex h-full flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         {!hideHeader && (
           <header className="flex items-start justify-between gap-4 px-6 pt-6">
             <h2 className="min-w-0 wrap-anywhere text-heading-2 text-text-primary">{title}</h2>
@@ -229,10 +242,33 @@ export function Modal({
           </header>
         )}
 
-        <div className={cn("min-h-0 flex-1", bodyClassName ?? "overflow-y-auto p-6")}>
+        <div className={cn("min-h-0 flex-1", bodyClassName ?? "scroll-pb-24 overflow-y-auto p-6")}>
           {children}
         </div>
       </div>
     </dialog>
+  );
+}
+
+/**
+ * As ações do diálogo, à vista mesmo quando o conteúdo é mais alto que a janela: em 800×600 o
+ * botão que decide ficava abaixo da dobra, sem pista de que havia mais. Vai no fim do corpo de
+ * padding padrão (`p-6`); a margem de cima é de quem usa, porque depende da coluna.
+ */
+export function AcoesDoModal({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={cn(
+        // `-bottom-6`, e não `bottom-0`: o Chromium mede o `sticky` a partir da borda interna do
+        // `p-6`, e com zero a barra parava 24px acima do fim, por cima do conteúdo.
+        "sticky -bottom-6 z-10 -mx-6 -mb-6 flex justify-end gap-2 bg-surface-primary px-6 pb-6",
+        // O conteúdo que passa por baixo se apaga em vez de ser cortado.
+        "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6",
+        "before:bg-linear-to-t before:from-surface-primary before:to-transparent",
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }

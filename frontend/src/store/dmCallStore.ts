@@ -27,11 +27,8 @@ export interface DmCallStore {
    */
   falha: string | null;
   /**
-   * §9 (2.3.1) — o mudo do painel de chamada. Fica na store da chamada, e não em ajustes,
-   * porque numa DM ele nasce da chamada e morre com ela: a preferência de instalação da
-   * barra de usuário continua sendo a da comunidade (`frontend.md` §8 1.1).
-   *
-   * Ensurdecer **não** existe aqui: numa dupla, "ensurdecer o único par" é desligar.
+   * O microfone desta chamada está cortado? É o espelho da preferência da instalação
+   * (`voiceStore.selfMuted`, `frontend.md` §8 1.1), que é quem manda: `live/dmVoz.ts` o mantém.
    */
   mudo: boolean;
   /**

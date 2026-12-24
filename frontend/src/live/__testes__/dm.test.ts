@@ -29,8 +29,9 @@ const api = vi.hoisted(() => ({
   dmForget: vi.fn<() => Promise<unknown>>(),
   dmBlock: vi.fn<() => Promise<unknown>>(),
   dmMessage: vi.fn<() => Promise<unknown>>(),
-  filePickForAttachment: vi.fn<() => Promise<unknown>>(),
-  blobStage: vi.fn<() => Promise<unknown>>(),
+  dmReact: vi.fn<() => Promise<unknown>>(),
+  dmEdit: vi.fn<() => Promise<unknown>>(),
+  dmDelete: vi.fn<() => Promise<unknown>>(),
   blobDownload: vi.fn<() => Promise<unknown>>(),
 }));
 const cliente = vi.hoisted(() => ({ subscribe: vi.fn() }));
@@ -50,12 +51,18 @@ import {
   abrirConversaCom,
   TEXTO_TETO_DE_CONVERSAS,
   aceitarConversa,
-  anexarArquivo,
+  apagarMensagem,
   assinarDm,
   bloquearConversa,
   carregarAnexo,
+  carregarMensagens,
+  editarMensagem,
   enviarMensagem,
   esquecerConversa,
+  fecharConversa,
+  reabrirUltimaConversa,
+  reagir,
+  resyncDm,
   sincronizarConversas,
   sincronizarEmComum,
 } from "../dm";
@@ -94,7 +101,9 @@ beforeEach(() => {
     conversas: [],
     detalhe: null,
     ativa: null,
+    ultima: null,
     porConversa: {},
+    falhouAoCarregar: {},
     contactPolicy: "anyone",
     digitando: {},
   });
@@ -107,10 +116,12 @@ beforeEach(() => {
     lastReadAuthorKey: "",
   });
   api.dmConversation.mockResolvedValue(null);
+  api.dmMessage.mockResolvedValue(null);
+  api.dmPrefs.mockResolvedValue({ contactPolicy: "anyone" });
   api.dmActivate.mockResolvedValue({ residency: "active" });
   api.dmMarkRead.mockResolvedValue({ unreadCount: 0 });
   api.sharedCommunities.mockResolvedValue({});
-  useDmStore.setState({ emComum: {} });
+  useDmStore.setState({ emComum: {}, complementos: {} });
 });
 
 describe("§31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — em lote e sem rajada", () => {
@@ -192,6 +203,42 @@ describe("§31.16.1 — abrir uma conversa", () => {
   });
 });
 
+describe("a conversa que não carregou, e a que estava aberta", () => {
+  const item = (state = "accepted") =>
+    ({ conversationId: "c1", peer: par, state, sync: "synced", unread: { count: 0 } }) as never;
+
+  it("a página que não veio é um estado, e abrir de novo o limpa", async () => {
+    api.dmMessages.mockRejectedValueOnce(new Error("sem núcleo"));
+    await abrirConversa("c1");
+    expect(useDmStore.getState().falhouAoCarregar["c1"]).toBe(true);
+
+    await abrirConversa("c1");
+    expect(useDmStore.getState().falhouAoCarregar["c1"]).toBe(false);
+    expect(useDmStore.getState().porConversa["c1"]).toBeDefined();
+  });
+
+  it("sair das conversas e voltar reabre a que estava na tela", async () => {
+    useDmStore.setState({ conversas: [item()] });
+    await abrirConversa("c1");
+    await fecharConversa();
+    // Fora da tela ela não é a ativa: é a ativa que marca mensagem como lida.
+    expect(useDmStore.getState().ativa).toBeNull();
+
+    await reabrirUltimaConversa();
+    expect(useDmStore.getState().ativa).toBe("c1");
+  });
+
+  it("não reabre conversa esquecida, nem toma o lugar da que acabou de ser aberta", async () => {
+    useDmStore.setState({ conversas: [item("left")], ultima: "c1" });
+    await reabrirUltimaConversa();
+    expect(useDmStore.getState().ativa).toBeNull();
+
+    useDmStore.setState({ conversas: [item()], ultima: "c1", ativa: "c2" });
+    await reabrirUltimaConversa();
+    expect(useDmStore.getState().ativa).toBe("c2");
+  });
+});
+
 describe("§31.16.1 `dm.open` — a porta de entrada, que faltava", () => {
   it("colar uma chave abre a conversa: sincronizar e parar seria pedir para escolher de novo o que se acabou de pedir", async () => {
     api.dmOpen.mockResolvedValue({ conversationId: "c9", state: "pending-out" });
@@ -217,6 +264,179 @@ describe("§31.16.1 `dm.open` — a porta de entrada, que faltava", () => {
     expect(await abrirConversaCom("bb".repeat(32))).toBeNull();
     expect(api.dmActivate).not.toHaveBeenCalled();
     expect(useDmStore.getState().ativa).toBeNull();
+  });
+});
+
+describe("o histórico que se carregou para trás", () => {
+  const faixa = (de: number, ate: number) =>
+    Array.from({ length: ate - de + 1 }, (_, i) => msg(`m${String(de + i)}`, de + i));
+  const pagina = (de: number, ate: number, nextCursor?: string) => ({
+    messages: faixa(de, ate),
+    hasMore: nextCursor !== undefined,
+    ...(nextCursor !== undefined ? { nextCursor } : {}),
+    sync: "synced",
+  });
+  const naTela = () => useDmStore.getState().porConversa["c1"];
+  const ordens = () => naTela()?.mensagens.map((m) => m.ordSum) ?? [];
+  const ler = (p: unknown, cursor?: string) => {
+    api.dmMessages.mockResolvedValueOnce(p);
+    return carregarMensagens("c1", cursor);
+  };
+
+  it("chegar mensagem não devolve o \"Carregar anteriores\" a quem já tinha tudo", async () => {
+    await ler(pagina(51, 100, "c-51"));
+    await ler(pagina(1, 50), "c-51");
+    expect(naTela()).toMatchObject({ temMais: false });
+    // Chegou a 101: a página mais nova agora é 52–101.
+    await ler(pagina(52, 101, "c-52"));
+    expect(ordens()).toHaveLength(101);
+    expect(naTela()).toMatchObject({ temMais: false });
+  });
+
+  it("nem faz o próximo clique reler o que já está na tela", async () => {
+    await ler(pagina(151, 200, "c-151"));
+    await ler(pagina(101, 150, "c-101"), "c-151");
+    await ler(pagina(152, 201, "c-152"));
+    expect(naTela()).toMatchObject({ temMais: true, cursorAnterior: "c-101" });
+  });
+
+  it("se a página nova não encosta no que havia, não esconde o buraco: recomeça dela", async () => {
+    await ler(pagina(1, 40));
+    // Chegaram 90 de uma vez: 41 a 80 não vieram nesta página.
+    await ler(pagina(81, 130, "c-81"));
+    expect(ordens()[0]).toBe(81);
+    expect(naTela()).toMatchObject({ temMais: true, cursorAnterior: "c-81" });
+    await ler(pagina(31, 80, "c-31"), "c-81");
+    expect(ordens()).toEqual(faixa(31, 130).map((m) => m.ordSum));
+  });
+
+  it("uma página pedida antes de a lista recomeçar não abre outro buraco", async () => {
+    await ler(pagina(151, 200, "c-151"));
+    let responder!: (p: unknown) => void;
+    api.dmMessages.mockReturnValueOnce(new Promise((ok) => { responder = ok; }));
+    const antiga = carregarMensagens("c1", "c-151");
+    await ler(pagina(301, 350, "c-301"));
+    responder(pagina(101, 150, "c-101"));
+    await antiga;
+    expect(ordens()[0]).toBe(301);
+    expect(naTela()).toMatchObject({ cursorAnterior: "c-301" });
+  });
+});
+
+/**
+ * A releitura alcança só as 50 mais novas. O que a pessoa carregou rolando para cima muda também,
+ * e ficava na tela como estava: a edição gravava e o texto antigo continuava lá.
+ */
+describe("a mudança numa mensagem antiga chega à tela", () => {
+  type Nucleo = Record<string, unknown> & DmMessageDto;
+  let nucleo: Nucleo[] = [];
+  const naTela = (id: string) => useDmStore.getState().porConversa["c1"]?.mensagens.find((m) => m.id === id);
+  const ids = () => useDmStore.getState().porConversa["c1"]?.mensagens.map((m) => m.id);
+  const mudar = (id: string, campos: Partial<DmMessageDto>) => {
+    nucleo = nucleo.map((m) => (m.id === id ? { ...m, ...campos } : m));
+  };
+  const rolarAteOComeco = async () => {
+    useDmStore.getState().limpar("c1");
+    await abrirConversa("c1");
+    await carregarMensagens("c1", "m81");
+    await carregarMensagens("c1", "m31");
+    expect(ids()).toHaveLength(130);
+  };
+
+  beforeEach(async () => {
+    nucleo = Array.from({ length: 130 }, (_, i) => ({ ...msg(`m${i + 1}`, i + 1) }));
+    (api.dmMessages as ReturnType<typeof vi.fn>).mockImplementation(async (a: { cursor?: string }) => {
+      const fim = a.cursor === undefined ? nucleo.length : nucleo.findIndex((m) => m.id === a.cursor);
+      const inicio = Math.max(0, fim - 50);
+      return {
+        messages: nucleo.slice(inicio, fim),
+        hasMore: inicio > 0,
+        ...(inicio > 0 ? { nextCursor: nucleo[inicio]?.id } : {}),
+        sync: "synced",
+      };
+    });
+    (api.dmMessage as ReturnType<typeof vi.fn>).mockImplementation(async (a: { messageId: string }) => {
+      const m = nucleo.find((x) => x.id === a.messageId);
+      return m === undefined ? null : { ...m, reactions: [] };
+    });
+    api.dmEdit.mockResolvedValue({});
+    api.dmDelete.mockResolvedValue({});
+    assinarDm();
+    await rolarAteOComeco();
+  });
+
+  it("editei: o texto novo aparece", async () => {
+    mudar("m5", { content: "texto novo", editedAt: 9 });
+    await editarMensagem("c1", "m5", "texto novo");
+    expect(naTela("m5")).toMatchObject({ content: "texto novo", editedAt: 9 });
+    // E o resto da conversa fica onde estava.
+    expect(ids()).toEqual(nucleo.map((m) => m.id));
+  });
+
+  it("apaguei: ela aparece apagada", async () => {
+    mudar("m6", { content: null, deleted: true });
+    await apagarMensagem("c1", "m6");
+    expect(naTela("m6")).toMatchObject({ content: null, deleted: true });
+  });
+
+  it("a outra pessoa editou, com a conversa aberta ou fechada", async () => {
+    mudar("m7", { content: "corrigida" });
+    ouvinte("dm.messageUpdated")({ conversationId: "c1", messageId: "m7", fields: ["content"] });
+    await vi.waitFor(() => expect(naTela("m7")?.content).toBe("corrigida"));
+
+    await fecharConversa();
+    mudar("m8", { content: null, deleted: true });
+    ouvinte("dm.messageUpdated")({ conversationId: "c1", messageId: "m8", fields: ["deletedAt"] });
+    await vi.waitFor(() => expect(naTela("m8")?.deleted).toBe(true));
+  });
+
+  it("a que não está carregada não entra no meio do histórico", async () => {
+    useDmStore.getState().limpar("c1");
+    await abrirConversa("c1");
+    expect(ids()?.[0]).toBe("m81");
+    mudar("m5", { content: "texto novo" });
+    await editarMensagem("c1", "m5", "texto novo");
+    ouvinte("dm.messageUpdated")({ conversationId: "c1", messageId: "m5", fields: ["content"] });
+    await vi.waitFor(() => expect(api.dmMessages).toHaveBeenCalled());
+    expect(ids()?.[0]).toBe("m81");
+  });
+
+  it("a prévia da lista acompanha a edição e a exclusão; reação não a relê", () => {
+    api.dmConversations.mockClear();
+    ouvinte("dm.messageUpdated")({ conversationId: "c1", messageId: "m130", fields: ["reactions"] });
+    expect(api.dmConversations).not.toHaveBeenCalled();
+    ouvinte("dm.messageUpdated")({ conversationId: "c1", messageId: "m130", fields: ["deletedAt"] });
+    expect(api.dmConversations).toHaveBeenCalledTimes(1);
+  });
+
+  it("quem respondeu a ela mostra a citação de agora: o texto apagado não fica na resposta", async () => {
+    const citar = (excerpt: string | null) => ({ messageId: "m0", author: par, excerpt, deleted: excerpt === null });
+    useDmStore.getState().setComplemento("m9", { reactions: [], replyTo: citar("o que foi apagado") });
+    mudar("m9", { replyTo: citar(null) });
+    ouvinte("dm.messageUpdated")({ conversationId: "c1", messageId: "m0", fields: ["deletedAt"] });
+    await vi.waitFor(() => expect(useDmStore.getState().complementos["m9"]?.replyTo?.excerpt).toBeNull());
+  });
+
+  it("entregue a que esperava há mais de uma página: deixa de dizer que não foi", async () => {
+    for (const id of ["m40", "m41", "m128"]) mudar(id, { delivery: "written" });
+    await rolarAteOComeco();
+    expect(naTela("m40")?.delivery).toBe("written");
+
+    for (const id of ["m40", "m41", "m128"]) mudar(id, { delivery: "delivered" });
+    api.dmMessages.mockClear();
+    ouvinte("dm.delivered")({ conversationId: "c1", deliveredUpTo: 3 });
+    await vi.waitFor(() => expect(naTela("m40")?.delivery).toBe("delivered"));
+    expect(naTela("m128")?.delivery).toBe("delivered");
+    // Relê até a que esperava, e não a conversa inteira.
+    expect(api.dmMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("o núcleo reiniciou com a edição no ar: a conversa relida diz se ela aconteceu", async () => {
+    // B18 — o aviso manda conferir na conversa; ela não podia responder com o texto antigo.
+    mudar("m5", { content: "texto novo", editedAt: 9 });
+    await resyncDm({ tipo: "epoch" } as never);
+    await vi.waitFor(() => expect(naTela("m5")?.content).toBe("texto novo"));
+    expect(ids()).toHaveLength(130);
   });
 });
 
@@ -270,6 +490,27 @@ describe("§31.18 — o teto de conversas no aceite", () => {
   });
 });
 
+describe("a recusa diz o motivo, quando ele vale numa conversa de dois", () => {
+  const recusa = (code: string) => Object.assign(new Error("x"), { code });
+
+  it("conversa de versão mais nova fala da conversa, e não de uma comunidade", async () => {
+    api.dmReact.mockRejectedValue(recusa("E_VERSION_UNSUPPORTED"));
+    await reagir("c1", "m1", "👍", true);
+    const texto = toast.showToast.mock.calls[0]?.[0] as string;
+    expect(texto).toMatch(/^Não foi possível reagir\. .*Atualize o Uniduni/);
+    expect(texto).not.toMatch(/comunidade/);
+  });
+
+  it("frase que é de comunidade não aparece, nem código cru", async () => {
+    for (const code of ["E_PERMISSION_DENIED", "E_INTERNAL", "E_NOT_FOUND"]) {
+      toast.showToast.mockClear();
+      api.dmReact.mockRejectedValue(recusa(code));
+      await reagir("c1", "m1", "👍", true);
+      expect(toast.showToast).toHaveBeenCalledWith("Não foi possível reagir", "error");
+    }
+  });
+});
+
 describe("§31.10 — não há outbox, e a store não pode inventar uma", () => {
   it("envio que falha não deixa mensagem nenhuma na conversa", async () => {
     api.dmSend.mockRejectedValue(Object.assign(new Error("x"), { code: "E_INTERNAL" }));
@@ -287,6 +528,25 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
     expect(toast.showToast).toHaveBeenCalledWith("A mensagem não foi escrita", "error");
   });
 
+  it("a edição recusada volta para quem editava: sem fila, só o editor ainda tem o texto", async () => {
+    api.dmEdit.mockResolvedValueOnce({});
+    expect(await editarMensagem("c1", "m1", "texto novo")).toBe(true);
+    expect(toast.showToast).not.toHaveBeenCalled();
+
+    api.dmEdit.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "E_PAYLOAD_TOO_LARGE" }));
+    expect(await editarMensagem("c1", "m1", "texto novo")).toBe(false);
+    expect(toast.showToast).toHaveBeenCalledWith(
+      "Não foi possível editar. A mensagem é grande demais para enviar.",
+      "error",
+    );
+  });
+
+  it("a edição foi escrita mesmo que a releitura falhe: não se pede para salvar de novo", async () => {
+    api.dmEdit.mockResolvedValueOnce({});
+    api.dmMessage.mockRejectedValueOnce(new Error("rede"));
+    expect(await editarMensagem("c1", "m1", "texto novo")).toBe(true);
+  });
+
   // B18 — §15.2 passo 5 (emenda de 2026-12-01). O envio é síncrono com o log: se o núcleo
   // reiniciou com ele em voo, a mensagem pode estar escrita. Dizer que não foi era convidar a
   // mandá-la de novo. Verificado por mutação: tirar o ramo do desfecho incerto derruba o caso.
@@ -299,7 +559,7 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
 
     expect(await enviarMensagem("c1", "oi")).toBe(false);
     expect(toast.showToast).toHaveBeenCalledWith(
-      "O núcleo reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
+      "O Uniduni reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
       "warning",
     );
     expect(toast.showToast).not.toHaveBeenCalledWith("A mensagem não foi escrita", "error");
@@ -316,7 +576,7 @@ describe("§31.10 — não há outbox, e a store não pode inventar uma", () => 
 
     expect(await enviarMensagem("c1", "oi")).toBe(false);
     expect(toast.showToast).toHaveBeenCalledWith(
-      "A mensagem não foi escrita: faltou espaço em disco nesta máquina.",
+      "A mensagem não foi escrita: faltou espaço em disco neste computador.",
       "error",
     );
   });
@@ -364,26 +624,6 @@ describe("§31.14 — anexos, reusando §13 sem alteração", () => {
     availablePeers: 0,
     hostAvailable: false,
   };
-
-  it("o clipe faz `blob.stage` NA HORA: o blob existe antes de a mensagem existir", async () => {
-    // §13.7 — o blob primeiro, a mensagem depois. Se o stage acontecesse no envio, a
-    // mensagem poderia entrar no log apontando para bytes que ainda não foram escritos.
-    api.filePickForAttachment.mockResolvedValue({ ticketId: "t1", name: "nota.txt", sizeBytes: 9, kind: 0 });
-    api.blobStage.mockResolvedValue(anexo);
-
-    const r = await anexarArquivo("c1");
-
-    expect(api.filePickForAttachment).toHaveBeenCalledWith("c1");
-    expect(api.blobStage).toHaveBeenCalledWith("t1");
-    expect(r).toEqual(anexo);
-  });
-
-  it("cancelar o diálogo é desfecho normal — não vira erro na tela", async () => {
-    api.filePickForAttachment.mockRejectedValue(Object.assign(new Error("x"), { code: "E_CANCELLED" }));
-
-    expect(await anexarArquivo("c1")).toBeNull();
-    expect(toast.showToast).not.toHaveBeenCalled();
-  });
 
   it("o que vai no `dm.send` é o resultado do stage, nunca algo montado pela tela", async () => {
     api.dmSend.mockResolvedValue({ messageId: "m1", ordSum: 1 });
@@ -530,6 +770,50 @@ describe("§31.15 — bloquear e esquecer encerram a chamada desta conversa", ()
     await bloquearConversa("c1");
 
     expect(voz.desligar).not.toHaveBeenCalled();
+  });
+});
+
+describe("esquecer apaga deste computador (L-25)", () => {
+  const estadoCom = (...ids: string[]) => {
+    const de = <T,>(valor: (id: string) => T) => Object.fromEntries(ids.map((id) => [id, valor(id)]));
+    const porMensagem = <T,>(valor: T) => Object.fromEntries(ids.map((id) => [`m-${id}`, valor]));
+    return {
+      porConversa: de((id) => ({ mensagens: [msg(`m-${id}`, 1)], temMais: false, recarregando: false })),
+      cortes: de(() => ({ ordSum: 0, authorKey: "" })),
+      digitando: de(() => true),
+      falhouAoCarregar: de(() => false),
+      // O nome do arquivo e o trecho citado também são conteúdo da conversa.
+      anexos: porMensagem({ name: "contrato.pdf" } as never),
+      complementos: porMensagem({
+        reactions: [],
+        replyTo: { messageId: "m0", author: par, excerpt: "o endereço é", deleted: false },
+      } as never),
+    };
+  };
+
+  it("não sobra nada dela na memória, e a outra conversa fica como estava", async () => {
+    api.dmForget.mockResolvedValue({});
+    useDmStore.setState(estadoCom("c1", "c2"));
+
+    expect(await esquecerConversa("c1")).toBe(true);
+
+    expect(useDmStore.getState()).toMatchObject(estadoCom("c2"));
+    const { porConversa, cortes, digitando, falhouAoCarregar, anexos, complementos } = useDmStore.getState();
+    for (const mapa of [porConversa, cortes, digitando, falhouAoCarregar, anexos, complementos]) {
+      expect(Object.keys(mapa)).toHaveLength(1);
+    }
+  });
+
+  it("desistir na caixa do sistema não é falha: nada some, nada é dito e a chamada segue", async () => {
+    api.dmForget.mockRejectedValue(Object.assign(new Error("x"), { code: "E_CANCELLED" }));
+    useDmStore.setState(estadoCom("c1"));
+    useDmCallStore.getState().chamando({ conversationId: "c1", peerKey: "aa" });
+
+    expect(await esquecerConversa("c1")).toBe(false);
+
+    expect(useDmStore.getState()).toMatchObject(estadoCom("c1"));
+    expect(voz.desligar).not.toHaveBeenCalled();
+    expect(toast.showToast).not.toHaveBeenCalled();
   });
 });
 

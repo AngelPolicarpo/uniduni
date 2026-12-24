@@ -80,7 +80,7 @@ describe("prévia de convite (§132.3, §132.8)", () => {
 
   it("link que não serve abre direto no desfecho inválido, sem perguntar ao host", () => {
     const resolve = vi.spyOn(api, "inviteResolve");
-    abrirPorLink("comunidadep2p://join/CURTO");
+    abrirPorLink("uniduni://join/CURTO");
     expect(screen.getByText("Este convite não é válido ou expirou")).toBeTruthy();
     expect(resolve).not.toHaveBeenCalled();
   });
@@ -91,7 +91,7 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     useSessao.setState({ entrarComunidade: vi.fn(() => resgate) } as never);
     abrirPorLink(CODIGO);
     fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
-    expect(screen.getByText(/Dá para fechar — se o resgate completar/)).toBeTruthy();
+    expect(screen.getByText(/Pode fechar: se der certo, a comunidade aparece na lista/)).toBeTruthy();
     const cancelar = screen.getByRole("button", { name: "Cancelar" });
     expect(cancelar.hasAttribute("disabled")).toBe(false);
     expect(useUiStore.getState().overlay).toBe("join-community");
@@ -109,12 +109,13 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     expect(screen.queryByRole("button", { name: /Entrar em Oficina/ })).toBeNull();
   });
 
-  it("recusa que não é desfecho de convite continua nomeada, por cima da prévia", async () => {
+  it("recusa que não é desfecho de convite é explicada por cima da prévia, sem o código", async () => {
     vi.spyOn(api, "inviteResolve").mockResolvedValue(PREVIA_OK);
     useSessao.setState({ entrarComunidade: vi.fn(async () => Promise.reject(recusa("E_VALIDATION"))) } as never);
     abrirPorLink(CODIGO);
     fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
-    expect(await screen.findByText("Não foi possível entrar (E_VALIDATION)")).toBeTruthy();
+    expect(await screen.findByText(/Seu nome não foi aceito/)).toBeTruthy();
+    expect(screen.queryByText(/E_VALIDATION/)).toBeNull();
     expect(screen.getByRole("button", { name: /Entrar em Oficina/ })).toBeTruthy();
   });
 
@@ -154,9 +155,9 @@ describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 re
       .mockResolvedValueOnce(PREVIA_OK);
     abrirPorLink(CODIGO);
     expect(await screen.findByText(/recebendo convidados demais agora/)).toBeTruthy();
-    expect(screen.getByText(/tente de novo em 10 s/)).toBeTruthy();
+    expect(screen.getByText(/Tente de novo em 10 s/)).toBeTruthy();
     // §20.3 regra 4 — nem o banner de erro com o código cru, nem a cara de host fora do ar.
-    expect(screen.queryByText(/Não foi possível resolver este convite/)).toBeNull();
+    expect(screen.queryByText(/Não foi possível conferir este convite/)).toBeNull();
     expect(screen.queryByText(/E_RATE_LIMITED/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByText("Oficina")).toBeTruthy();
@@ -168,7 +169,7 @@ describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 re
     useSessao.setState({ entrarComunidade: vi.fn(async () => Promise.reject(recusa("E_RATE_LIMITED", 4_200))) } as never);
     abrirPorLink(CODIGO);
     fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
-    expect(await screen.findByText(/tente de novo em 5 s/)).toBeTruthy();
+    expect(await screen.findByText(/Tente de novo em 5 s/)).toBeTruthy();
     expect(screen.queryByText(/E_RATE_LIMITED/)).toBeNull();
     expect(screen.getByRole("button", { name: /Entrar em Oficina/ })).toBeTruthy();
   });
@@ -199,7 +200,7 @@ describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 re
     // O host de antes da emenda respondia orçamento cheio como prévia `rate-limited`.
     vi.spyOn(api, "inviteResolve").mockResolvedValue({ status: "rate-limited" } as never);
     abrirPorLink(CODIGO);
-    expect(await screen.findByText("Não foi possível resolver este convite")).toBeTruthy();
+    expect(await screen.findByText(/Não foi possível conferir este convite/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
   });
 });
@@ -242,7 +243,7 @@ describe("lista de convites (§133.3, U-04)", () => {
     render(<CommunityInvitesSection community={comunidade} />);
     expect(screen.getByText("X7K2-QM9F-RT4B-N8ZP")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Copiar link do convite/ }));
-    await waitFor(() => expect(copiarTexto).toHaveBeenCalledWith(`comunidadep2p://join/${CODIGO}`));
+    await waitFor(() => expect(copiarTexto).toHaveBeenCalledWith(`uniduni://join/${CODIGO}`));
     expect(screen.queryByText(/Só quem criou um convite/)).toBeNull();
   });
 
@@ -250,11 +251,33 @@ describe("lista de convites (§133.3, U-04)", () => {
     const chave = "dd".repeat(32);
     semear([convite({ invitePublicKey: chave })]);
     render(<CommunityInvitesSection community={comunidade} />);
-    expect(screen.getByText("Código não disponível neste dispositivo")).toBeTruthy();
+    expect(screen.getByText("Código não disponível neste computador")).toBeTruthy();
     expect(screen.queryByText(chave)).toBeNull();
     expect(screen.queryByRole("button", { name: /Copiar link do convite/ })).toBeNull();
     expect(screen.getByText(/Só quem criou um convite consegue ver o código dele/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Revogar" })).toBeTruthy();
+    // Sem código, o leitor de tela ouve de qual convite é pelo resto da linha.
+    expect(screen.getByRole("button", { name: "Revogar convite de Alguém, 0 usos, sem expiração" })).toBeTruthy();
+  });
+
+  it("U-05: a tela diz que não há aprovação manual e o que fazer se o link vazar", () => {
+    semear([]);
+    render(<CommunityInvitesSection community={comunidade} />);
+    expect(document.body.textContent).toContain(
+      "Não há aprovação manual: quem tem o link entra direto. Se um link vazar, revogue o convite.",
+    );
+  });
+
+  it("os usos concordam com o número", () => {
+    semear([
+      convite({ invitePublicKey: "c1".repeat(32), uses: 1 }),
+      convite({ invitePublicKey: "c2".repeat(32), uses: 2 }),
+      convite({ invitePublicKey: "c3".repeat(32), uses: 0, maxUses: 1 }),
+      convite({ invitePublicKey: "c4".repeat(32), uses: 3, maxUses: 10 }),
+    ]);
+    render(<CommunityInvitesSection community={comunidade} />);
+    for (const usos of ["1 uso", "2 usos", "0 de 1 uso", "3 de 10 usos"]) {
+      expect(document.body.textContent).toContain(` · ${usos} · `);
+    }
   });
 
   it("a expiração diz o prazo que falta, não \"agora mesmo\"", () => {

@@ -14,7 +14,9 @@ import { api } from "../../../ipc/api";
 import type { ResolvedMessageLink } from "../../../ipc/dto";
 import { useDeeplinks } from "../../../live/deeplink";
 import { useSessao } from "../../../live/sessao";
+import type { Message } from "../../../domain/types";
 import { useCommunityStore } from "../../../store/communityStore";
+import { useMessageStore } from "../../../store/messageStore";
 import { useUiStore } from "../../../store/uiStore";
 import { DeepLinkMensagem } from "../DeepLinkMensagem";
 
@@ -25,6 +27,7 @@ const estadoInicial = {
   sessao: useSessao.getState(),
   comunidade: useCommunityStore.getState(),
   ui: useUiStore.getState(),
+  mensagens: useMessageStore.getState(),
 };
 
 beforeEach(() => {
@@ -32,6 +35,7 @@ beforeEach(() => {
   useSessao.setState(estadoInicial.sessao, true);
   useCommunityStore.setState(estadoInicial.comunidade, true);
   useUiStore.setState(estadoInicial.ui, true);
+  useMessageStore.setState(estadoInicial.mensagens, true);
   vi.restoreAllMocks();
 });
 afterEach(cleanup);
@@ -59,12 +63,30 @@ describe("mensagem por deep link (§3.5, §132.1)", () => {
   });
 
   it("`ok`: leva à comunidade, ao canal e à mensagem, e fecha", async () => {
+    useMessageStore.setState({ remoteMessages: { ch1: [{ id: "m1", channelId: "ch1" } as Message] } });
     chegaLink({ status: "ok", communityId: "c1", channelId: "ch1", messageId: "m1", seq: 9 });
     await waitFor(() => expect(useDeeplinks.getState().mensagem).toBeNull());
     expect(useCommunityStore.getState().activeCommunityId).toBe("c1");
     expect(useCommunityStore.getState().activeChannelByCommunity.c1).toBe("ch1");
     expect(useUiStore.getState().highlightedMessageId).toBe("m1");
     expect(screen.queryByText("Abrindo o link")).toBeNull();
+  });
+
+  it("`ok` com a mensagem fora do trecho carregado: espera as páginas dela para fechar", async () => {
+    let entregar: (pagina: unknown) => void = () => {};
+    vi.spyOn(api, "messages").mockReturnValue(new Promise((r) => (entregar = r)) as never);
+    useMessageStore.setState({
+      remoteMessages: { ch1: [] },
+      paginaPorCanal: { ch1: { estado: "ok", temMais: true, cursorAnterior: "c" } },
+    });
+    chegaLink({ status: "ok", communityId: "c1", channelId: "ch1", messageId: "m1", seq: 9 });
+    await waitFor(() => expect(useCommunityStore.getState().activeChannelByCommunity.c1).toBe("ch1"));
+    expect(screen.getByText("Abrindo o link")).toBeTruthy();
+    expect(useUiStore.getState().highlightedMessageId).toBeNull();
+
+    await act(async () => entregar({ messages: [], hasMore: false }));
+    await waitFor(() => expect(useDeeplinks.getState().mensagem).toBeNull());
+    expect(useUiStore.getState().highlightedMessageId).toBe("m1");
   });
 
   it("`deleted`: diz que foi apagada ou ocultada, sem escolher uma das causas", async () => {

@@ -12,6 +12,9 @@ import { cn } from "../../lib/cn";
  * conteúdo; **Tablet** overlay flutuante ancorado à direita com scrim leve,
  * que fecha ao clicar fora; **Mobile** tela cheia com "voltar".
  *
+ * O overlay é `absolute` no shell, não `fixed` na janela: abaixo de 1280px ele cobria a barra
+ * de título, e minimizar, maximizar e fechar sumiam enquanto o painel estivesse aberto.
+ *
  * Divergência registrada da spec: §17 diz que no Desktop o painel lateral
  * *sobrepõe* o conteúdo para não causar reflow do texto em leitura, mas §5.6
  * (tabela do grid) e §16 (tabela de breakpoints) descrevem o painel direito
@@ -53,7 +56,8 @@ export function SlidePanel({
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      // Já usado lá dentro: fechar a lista de menções ou cancelar uma edição não fecha o painel.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       /**
        * Uma camada por `Esc`, de cima para baixo. Popover (1.4) e modal
        * ficam *sobre* o painel, então respondem primeiro; sem esta guarda o
@@ -74,7 +78,7 @@ export function SlidePanel({
         type="button"
         aria-label="Fechar painel"
         onClick={onClose}
-        className="fixed inset-0 z-30 hidden bg-surface-overlay-scrim/60 tablet:block desktop:hidden"
+        className="absolute inset-0 z-30 hidden bg-surface-overlay-scrim/60 tablet:block desktop:hidden"
       />
 
       <aside
@@ -85,7 +89,7 @@ export function SlidePanel({
         className={cn(
           "flex flex-col bg-surface-sidebar animate-panel-in focus:outline-none",
           // Mobile: tela cheia por cima da pilha de §16.
-          "fixed inset-0 z-40",
+          "absolute inset-0 z-40",
           // Tablet: overlay flutuante à direita.
           "tablet:inset-y-0 tablet:right-0 tablet:left-auto tablet:w-[340px]",
           "tablet:border-l tablet:border-border-default tablet:shadow-elevated",

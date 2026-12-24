@@ -1,7 +1,9 @@
 import { channelName } from "../../lib/channelName";
 import {
   SPEECH_MODE_DEFAULT_SECONDS,
+  type Channel,
   type ChannelType,
+  type Role,
   type SpeechMode,
 } from "../../domain/types";
 
@@ -20,6 +22,11 @@ export const QUEUE_TURN_MAX = 3600;
  */
 export const MAX_PARTICIPANTS_MIN = 1;
 export const MAX_PARTICIPANTS_MAX = 65_535;
+
+/** O canal como a lista o mostra: `#geral` no texto, `Sala de Estudos` na voz. */
+export function rotuloDoCanal(channel: Pick<Channel, "type" | "name">): string {
+  return channel.type === "text" ? `#${channel.name}` : channel.name;
+}
 
 /** Opção final do select de categoria, que abre o campo de nome inline. */
 export const NEW_CATEGORY = "__new__";
@@ -90,7 +97,7 @@ export function validateChannelForm(
   if (value.type === "voice" && limiteDoFormulario(value.maxParticipants) === undefined)
     errors.maxParticipants = "Use um número inteiro a partir de 1, ou deixe vazio para não ter limite.";
 
-  if (value.readOnly && value.canPostRoleIds.length === 0) {
+  if (somenteLeitura(value) && value.canPostRoleIds.length === 0) {
     errors.readOnly = "Selecione ao menos um cargo com permissão para postar.";
   }
 
@@ -109,6 +116,28 @@ export function roleIdsExcluding(
 ): string[] {
   const fora = new Set(excluded);
   return roles.filter((role) => !fora.has(role.id)).map((role) => role.id);
+}
+
+/** R-22 — só bloqueia mensagem, então só existe em canal de texto. */
+export function somenteLeitura(value: Pick<ChannelFormValue, "type" | "readOnly">): boolean {
+  return value.type === "text" && value.readOnly;
+}
+
+/**
+ * Quem já vem marcado em "Quem pode postar". No canal aberto a lista do log é vazia, e lê-la ao
+ * pé da letra marcava todos os cargos: ligar o somente-leitura não mudava nada e o "Salvar"
+ * ficava desligado sem motivo. Ali valem os que moderam, como no canal novo.
+ */
+export function quemPodePostar(roles: readonly Role[], readOnlyIds: readonly string[] = []): string[] {
+  if (readOnlyIds.length > 0) return roleIdsExcluding(roles, readOnlyIds);
+  return roles
+    .filter(
+      (role) =>
+        role.isFounder ||
+        role.permissions.includes("manage_messages") ||
+        role.permissions.includes("manage_community"),
+    )
+    .map((role) => role.id);
 }
 
 /** Mesmos ids, sem depender de ordem — usado para saber se o alvo mudou. */

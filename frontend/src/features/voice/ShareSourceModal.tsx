@@ -51,9 +51,9 @@ const TIPOS: Array<{ id: Tipo; label: string; icon: typeof Monitor }> = [
 
 /** §17.5 — `high` 2500 kbps · `balanced` 1200 · `low` 600. */
 const QUALIDADES: Array<{ id: ShareQuality; label: string; hint: string }> = [
-  { id: "high", label: "Alta", hint: "2500 kbps — texto pequeno legível" },
-  { id: "balanced", label: "Equilibrada", hint: "1200 kbps — uso geral" },
-  { id: "low", label: "Baixa", hint: "600 kbps — economiza dados" },
+  { id: "high", label: "Alta", hint: "2500 kbps · texto pequeno legível" },
+  { id: "balanced", label: "Equilibrada", hint: "1200 kbps · uso geral" },
+  { id: "low", label: "Baixa", hint: "600 kbps · economiza dados" },
 ];
 
 /**
@@ -69,7 +69,7 @@ const AUDIO_LABEL: Record<Tipo, string> = {
   window: "Transmitir o áudio da janela",
   screen: "Transmitir o áudio do sistema",
 };
-const DICA_DO_SOM_DA_JANELA = "Só o som do aplicativo escolhido; o resto da máquina não vai junto.";
+const DICA_DO_SOM_DA_JANELA = "Só o som do aplicativo escolhido; o resto do computador não vai junto.";
 
 export interface ShareSourceModalProps {
   onSelect: (a: {
@@ -396,7 +396,7 @@ export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: Sha
                   audioDisponivel
                     ? kind === "window" ? DICA_DO_SOM_DA_JANELA : dicaDoSomDoSistema(suporte)
                     : kind === "window" && suporte?.screen === true
-                      ? "O som de uma janela ainda não pode ser separado do resto da máquina. Para transmitir com som, use Tela inteira."
+                      ? "O som de uma janela ainda não pode ser separado do resto do computador. Para transmitir com som, use Tela inteira."
                       : "Esta plataforma não entrega áudio junto com a captura de tela."
                 }
               />

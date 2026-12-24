@@ -38,9 +38,9 @@ export function tituloDoModoHistorico(
 ): string {
   switch (reason) {
     case "banned":
-      return `Você foi banido de ${nome}`;
+      return `Seu acesso a ${nome} foi encerrado por banimento`;
     case "kicked":
-      return `Você foi removido de ${nome}`;
+      return `Seu acesso a ${nome} foi encerrado por expulsão`;
     case "left":
       return `Você saiu de ${nome}`;
     case undefined:

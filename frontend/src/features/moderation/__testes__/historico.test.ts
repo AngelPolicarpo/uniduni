@@ -2,15 +2,29 @@
 // o que a frase afirma, e quanto tempo ela diz que resta.
 
 import { describe, expect, it } from "vitest";
+import { IpcCommandError } from "../../../ipc/frames";
+import { explicarFalha, motivoDaRecusa } from "../../../live/recusas";
+import { motivoDaEntrada } from "../../../store/voiceStore";
 import { diasAte, tituloDoModoHistorico } from "../historico";
 
 const DIA = 24 * 60 * 60 * 1000;
 
 describe("U-16 — o cabeçalho nomeado (§18.4 passo 5)", () => {
   it("cada motivo tem a sua frase, e nenhuma delas afirma mais do que se sabe", () => {
-    expect(tituloDoModoHistorico("banned", "Aula")).toBe("Você foi banido de Aula");
-    expect(tituloDoModoHistorico("kicked", "Aula")).toBe("Você foi removido de Aula");
+    expect(tituloDoModoHistorico("banned", "Aula")).toBe("Seu acesso a Aula foi encerrado por banimento");
+    expect(tituloDoModoHistorico("kicked", "Aula")).toBe("Seu acesso a Aula foi encerrado por expulsão");
     expect(tituloDoModoHistorico("left", "Aula")).toBe("Você saiu de Aula");
+  });
+
+  it.each(["banned", "kicked"] as const)("%s se diz igual no cabeçalho e na mensagem que não saiu", (causa) => {
+    const frase = tituloDoModoHistorico(causa, "esta comunidade");
+    expect(explicarFalha(`descartada (${causa})`)).toBe(frase.charAt(0).toLowerCase() + frase.slice(1));
+  });
+
+  it("a recusa do núcleo e a da chamada contam o banimento com a frase do cabeçalho", () => {
+    const frase = `${tituloDoModoHistorico("banned", "esta comunidade")}.`;
+    expect(motivoDaRecusa("E_BANNED")).toBe(frase);
+    expect(motivoDaEntrada(new IpcCommandError({ code: "E_BANNED", message: "banned" }))).toBe(frase);
   });
 
   it("U-17 — encerrada tem o texto obrigatório da delta, com a data", () => {
@@ -18,9 +32,9 @@ describe("U-16 — o cabeçalho nomeado (§18.4 passo 5)", () => {
     expect(tituloDoModoHistorico(undefined, "Aula", emJunho)).toMatch(
       /^Esta comunidade foi encerrada em /,
     );
-    // A causa de remoção, quando existe, vence: quem foi banido de uma comunidade que
-    // depois encerrou precisa ler o que aconteceu com ELE.
-    expect(tituloDoModoHistorico("banned", "Aula", emJunho)).toBe("Você foi banido de Aula");
+    // A causa de remoção, quando existe, vence: quem perdeu o acesso a uma comunidade que
+    // depois encerrou precisa ler o que aconteceu consigo.
+    expect(tituloDoModoHistorico("banned", "Aula", emJunho)).toBe("Seu acesso a Aula foi encerrado por banimento");
   });
 
   it("`unauthorized` não vira 'banido' — os pares recusaram, e não há auditoria a citar", () => {

@@ -81,7 +81,7 @@ it("fecha a câmera ao sair e não reutiliza a autorização como segunda captur
   const tela = await abrir();
   acionar("Testar câmera");
   const video = await screen.findByLabelText("Prévia da câmera escolhida");
-  expect((video as HTMLVideoElement).srcObject).toBe(stream);
+  await waitFor(() => expect((video as HTMLVideoElement).srcObject).toBe(stream));
   expect(capturar).toHaveBeenCalledOnce();
   expect(capturar).toHaveBeenCalledWith({ video: { deviceId: { exact: "frontal" } } });
   tela.unmount();

@@ -12,7 +12,9 @@
 
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, describe, it, mock } from 'node:test';
+import dns from 'node:dns/promises';
+import { syncBuiltinESMExports } from 'node:module';
 
 import { resolveConfig } from '../src/l0/config/index.ts';
 import { ManifestDb } from '../src/l0/manifest/index.ts';
@@ -236,6 +238,9 @@ describe('§17.2/§15.4 (emenda de 2026-12-01) — a chave da aba Rede no runtim
 
   it('desligado, o diagnóstico também não contata o terceiro — senão a chave mentiria', async () => {
     delete process.env['P2P_STUN_SERVERS'];
+    // O padrão é um nome, e quem vai à socket é o IP dele (emenda de 2026-12-24).
+    const resolver = mock.method(dns, 'lookup', async () => ({ address: '198.51.100.7', family: 4 }));
+    syncBuiltinESMExports();
     const r = await runtimeComSocket('stun-diag');
     try {
       const terceiro = resolveConfig().stunServers[0]!;
@@ -244,12 +249,16 @@ describe('§17.2/§15.4 (emenda de 2026-12-01) — a chave da aba Rede no runtim
       const desligado = await r.request('diag.run', {});
       assert.equal(desligado.ok, true);
       assert.equal((desligado.data as { stunReachable: boolean }).stunReachable, false);
-      assert.deepEqual(r.swarm.enviados.filter((e) => e.host === hostDoTerceiro), [], 'nenhum Binding saiu para o terceiro');
+      assert.deepEqual(r.swarm.enviados.filter((e) => e.host === '198.51.100.7'), [], 'nenhum Binding saiu para o terceiro');
+      assert.equal(resolver.mock.callCount(), 0, 'nem o nome dele foi consultado');
 
       await r.request('settings.setThirdPartyStun', { enabled: true });
       await r.request('diag.run', {});
-      assert.ok(r.swarm.enviados.some((e) => e.host === hostDoTerceiro), 'ligado, a sonda pergunta a ele');
+      assert.equal(resolver.mock.calls[0]?.arguments[0], hostDoTerceiro);
+      assert.ok(r.swarm.enviados.some((e) => e.host === '198.51.100.7'), 'ligado, a sonda pergunta a ele');
     } finally {
+      resolver.mock.restore();
+      syncBuiltinESMExports();
       await r.fechar();
     }
   });

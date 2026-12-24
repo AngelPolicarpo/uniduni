@@ -11,8 +11,9 @@
  * `retryJoin` derruba o terceiro e o quarto.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useSettingsStore } from "../settingsStore";
 import {
   useVoiceStore,
   type PortaDeCamera,
@@ -163,6 +164,87 @@ describe("a captura local não sobrevive à chamada (§17.2/§17.5, 2026-09-06)"
   });
 });
 
+/**
+ * §8, 1.1 — quem entra calado entra com o microfone cortado, por qualquer porta. O corte precisa
+ * vir antes de a malha capturar: depois dela, havia um trecho aberto do tamanho da espera pelo host.
+ */
+describe("o microfone na entrada", () => {
+  const eu = () => useVoiceStore.getState().participants.find((p) => p.identityId === EU);
+  const entrarPor = {
+    "entrar no canal": () => useVoiceStore.getState().join(CANAL as never, EU),
+    "tentar de novo": () => useVoiceStore.getState().retryJoin(),
+    "voltar quando o host volta": () => {
+      useVoiceStore.setState({ stage: "reconnecting" });
+      useVoiceStore.getState().voltarAChamada();
+    },
+  };
+  /** Numa chamada de pé, com o microfone aberto; as portas só contam o que vier depois. */
+  function preparar(ajustes: { ptt?: boolean; mudo?: boolean }) {
+    const p = portas();
+    useVoiceStore.getState().join(CANAL as never, EU);
+    useSettingsStore.setState({ pttAtivo: ajustes.ptt ?? false });
+    useVoiceStore.setState({ selfMuted: ajustes.mudo ?? false });
+    const ordem: string[] = [];
+    p.malha.definirMudo.mockReset().mockImplementation((m: boolean) => void ordem.push(m ? "corta" : "abre"));
+    p.malha.entrar.mockReset().mockImplementation(async () => void ordem.push("entra"));
+    return { ...p, ordem };
+  }
+  afterEach(() => {
+    useVoiceStore.getState().leave();
+    useSettingsStore.setState({ pttAtivo: false });
+    useVoiceStore.setState({ selfMuted: false, selfDeafened: false });
+  });
+
+  for (const [porta, entrar] of Object.entries(entrarPor)) {
+    it(`mudo na barra de usuário: ${porta} corta antes de capturar`, () => {
+      const { ordem } = preparar({ mudo: true });
+      entrar();
+      expect(ordem).toEqual(["corta", "entra"]);
+      expect(eu()?.muted).toBe(true);
+    });
+
+    it(`com "Apertar para falar": ${porta} começa calado, mesmo com o microfone aberto antes`, () => {
+      const { ordem } = preparar({ ptt: true });
+      entrar();
+      expect(ordem).toEqual(["corta", "entra"]);
+      expect(eu()?.muted).toBe(true);
+      // E a tecla abre: a preferência acompanhou o corte.
+      useVoiceStore.getState().aplicarPTT(true);
+      expect(ordem.at(-1)).toBe("abre");
+    });
+
+    it(`com o microfone aberto, ${porta} não o corta`, () => {
+      const { ordem } = preparar({});
+      entrar();
+      expect(ordem).toEqual(["entra"]);
+      expect(eu()?.muted).toBe(false);
+    });
+  }
+
+  it("o roster de quem acabou de entrar não mostra aberto o microfone que está cortado", () => {
+    portas();
+    useVoiceStore.setState({ selfMuted: true, selfDeafened: true });
+    useVoiceStore.getState().join(CANAL as never, EU);
+    // O host ainda não soube: `voice.join` não leva o mudo, e o primeiro roster sai sem ele.
+    useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: false, deafened: false }]);
+    expect(eu()).toMatchObject({ muted: true, deafened: true });
+  });
+
+  it("soltar a tecla fecha o microfone mesmo quando quem o calava era o host", () => {
+    const p = portas();
+    useSettingsStore.setState({ pttAtivo: true });
+    useVoiceStore.getState().join(CANAL as never, EU);
+    // Na fila do karaokê: a pessoa aperta a tecla fora da vez, e o host segue dizendo "mudo".
+    useVoiceStore.getState().aplicarPTT(true);
+    useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: true }]);
+    useVoiceStore.getState().aplicarPTT(false);
+    // A vez chega sem a tecla apertada.
+    useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: false }]);
+    expect(p.malha.definirMudo).toHaveBeenLastCalledWith(true);
+    expect(eu()?.muted).toBe(true);
+  });
+});
+
 describe("silenciar outro participante sai da máquina (§17.4 L-12, 2026-09-06)", () => {
   beforeEach(() => {
     useVoiceStore.getState().configurarVoz(null);
@@ -268,7 +350,7 @@ describe("Modo Música: um pedido por vez (§17.5, emenda de 2026-12-22)", () =>
     respostas[0]!({ erro: "recusada" });
     await primeiro;
     expect(voz()).toMatchObject({ musicaPendente: false, musicaAtiva: false });
-    expect(voz().musicaErro).toMatch(/recusada/i);
+    expect(voz().musicaErro).toMatch(/não foi possível capturar/i);
 
     // Tentar de novo tira o erro antigo da tela já no clique.
     void voz().toggleMusica();

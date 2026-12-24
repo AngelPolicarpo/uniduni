@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "../../lib/cn";
 import { Spinner } from "./Spinner";
@@ -97,8 +98,23 @@ export function Button({
 }: ButtonProps) {
   const isInert = disabled === true || loading;
 
+  // O navegador tira o foco de um botão que fica `disabled`, e quem confirma pelo teclado e
+  // recebe uma recusa recomeçava do topo. Ao terminar, ele volta, se ninguém o pegou antes.
+  const botao = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = botao.current;
+    if (!loading || el === null || document.activeElement !== el) return;
+    return () =>
+      queueMicrotask(() => {
+        const ativo = document.activeElement;
+        const perdido = ativo === null || ativo === document.body || ativo instanceof HTMLDialogElement;
+        if (perdido && el.isConnected && !el.disabled) el.focus({ preventScroll: true });
+      });
+  }, [loading]);
+
   return (
     <button
+      ref={botao}
       type={type}
       disabled={isInert}
       aria-busy={loading || undefined}
@@ -110,10 +126,12 @@ export function Button({
         // saída do host, onde "Avisar quem está online" quebrava em duas.
         "whitespace-nowrap",
         "transition-[background-color,border-color,color,filter,scale] duration-(--duration-fast) ease-out motion-safe:enabled:active:scale-[0.98]",
-        "disabled:cursor-not-allowed disabled:text-text-disabled",
         variant === "icon" ? ICON_SIZE_CLASS[size] : SIZE_CLASS[size],
         VARIANT_CLASS[variant],
-        DISABLED_CLASS[variant],
+        // Ocupado não é desligado: o clique valeu, e o botão mantém a cor enquanto trabalha.
+        loading
+          ? "pointer-events-none"
+          : cn("disabled:cursor-not-allowed disabled:text-text-disabled", DISABLED_CLASS[variant]),
         fullWidth && "w-full",
         className,
       )}

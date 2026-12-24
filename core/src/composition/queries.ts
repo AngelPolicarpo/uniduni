@@ -88,7 +88,7 @@ export interface QueryMessageDto {
   readonly hiddenByBan: boolean;
   /**
    * §3.5 / §15.6.1 (emenda de 2026-11-30, B77) — o MSGREF da mensagem: base64url de
-   * `communityId(32) ‖ opId(32)` da op que a criou. É o que `comunidadep2p://m/<MSGREF>` leva
+   * `communityId(32) ‖ opId(32)` da op que a criou. É o que `uniduni://m/<MSGREF>` leva
    * e o que `query.resolveMessageLink` resolve; a UI não tem o `opId` e não teria como
    * montá-lo. Ausente só se a op não estiver em `observed_ops`, o que uma mensagem projetada
    * não deixa acontecer.
@@ -664,13 +664,19 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const n = limite(a.limit, LIMITE_LISTAS);
       const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);
       const params: unknown[] = [a.communityId, a.channelId];
-      if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
+      if (cursor !== null) {
+        // O `seq` já aponta uma mensagem só, e ela pode ter vários links: o cursor leva o `idx`,
+        // senão a virada da página no meio dela pulava os que faltavam.
+        const idx = Number(cursor.id);
+        if (!Number.isInteger(idx)) recusar('E_BAD_CURSOR');
+        params.push(cursor.seq, cursor.seq, idx);
+      }
       const linhas = view
         .prepare(
           'SELECT l.message_id AS messageId, l.idx, l.url, l.host, l.seq, m.host_ts AS hostTs, m.author_key AS authorKey ' +
             'FROM message_links l JOIN messages m ON m.community_id = l.community_id AND m.id = l.message_id ' +
             `WHERE l.community_id = ? AND m.channel_id = ? AND m.deleted_at IS NULL AND m.hidden_by_ban = 0 ` +
-            `${cursor === null ? '' : 'AND (l.seq < ? OR (l.seq = ? AND l.message_id < ?)) '}ORDER BY l.seq DESC, l.message_id DESC, l.idx ASC LIMIT ?`,
+            `${cursor === null ? '' : 'AND (l.seq < ? OR (l.seq = ? AND l.idx > ?)) '}ORDER BY l.seq DESC, l.idx ASC LIMIT ?`,
         )
         .all(...params, n + 1) as Array<{ messageId: string; idx: number; url: string; host: string; seq: number; hostTs: number; authorKey: Uint8Array }>;
       const hasMore = linhas.length > n;
@@ -684,7 +690,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           url: r.url,
           host: r.host,
         })),
-        ...(hasMore && ultima !== undefined ? { nextCursor: encodeCursor({ seq: ultima.seq, id: ultima.messageId }) } : {}),
+        ...(hasMore && ultima !== undefined ? { nextCursor: encodeCursor({ seq: ultima.seq, id: String(ultima.idx) }) } : {}),
         hasMore,
       };
     },

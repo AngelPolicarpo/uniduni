@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { AudioLines, HeadphoneOff, MicOff, MonitorUp, SignalLow, Video, WifiOff } from "lucide-react";
+import { AudioLines, HeadphoneOff, MicOff, MonitorUp, Signal, SignalLow, Video, VolumeX, WifiOff } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { varDoToken } from "../../ipc/cores";
 import { cn } from "../../lib/cn";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
@@ -9,7 +10,7 @@ import { Tooltip } from "../../components/ui/Tooltip";
 import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore, useFindMember } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
-import type { VoiceParticipant } from "../../domain/types";
+import type { MeshStatus, VoiceParticipant } from "../../domain/types";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { MarcaDeNomeRepetido } from "../members/NomeDeMembro";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
@@ -38,6 +39,22 @@ export interface VoiceTileProps {
    */
   onOpenMenu?: (identityId: string, ponto: PontoDeMenu, anchor: DOMRect) => void;
 }
+
+/**
+ * §9, 2.3 / §11, B7 — a conexão com esta pessoa quando não é a normal, por extenso no tile. Quem
+ * ainda está chegando não é quem está com a conexão ruim, e nenhum dos dois é quem está calado.
+ */
+const CONEXAO: Record<Exclude<MeshStatus, "ok">, { texto: string; cor: string }> = {
+  connecting: { texto: "Conectando…", cor: "text-text-tertiary" },
+  degraded: { texto: "Conexão instável", cor: "text-conn-degraded" },
+  failed: { texto: "Sem conexão com você", cor: "text-conn-failed" },
+};
+
+/**
+ * Quanto o clique do mouse espera pelo segundo antes de abrir o perfil. Sem a espera, fixar com
+ * clique duplo abria também o perfil, por cima de quem se acabou de fixar.
+ */
+const ESPERA_DO_SEGUNDO_CLIQUE_MS = 220;
 
 /**
  * Tile de participante de voz/vídeo (§6) — avatar + anel de fala + ícones de
@@ -77,15 +94,21 @@ export function VoiceTile({
   const name = member ? (member.nickname ?? member.displayName) : "Participante";
   const failed = participant.connectionToMe === "failed";
   const degraded = participant.connectionToMe === "degraded";
+  const conexao = participant.connectionToMe === "ok" ? null : CONEXAO[participant.connectionToMe];
   // Conexão ruim derruba o vídeo antes da voz: o áudio tem prioridade
   // declarada (§9, 2.3.2), e o tile volta a mostrar o avatar.
-  const video = participant.cameraOn && !failed && !degraded;
+  const video = participant.cameraOn && conexao === null;
   const cor = member?.avatarRgb ?? varDoToken(member?.avatarColor ?? "role-neutral");
   const videoRef = useRef<HTMLVideoElement>(null);
   // O aviso de que há `MediaStream` novo fora do React — ver `cameraSeq` no store.
   const cameraSeq = useVoiceStore((state) => state.cameraSeq);
   const alternarFixado = useVoiceStore((state) => state.alternarFixado);
   const fixado = useVoiceStore((state) => state.fixadoId === participant.identityId);
+  const silenciadoPorMim = useVoiceStore(
+    (state) => !isLocal && state.volumeById[participant.identityId] === 0,
+  );
+  const aberturaDoPerfil = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(aberturaDoPerfil.current), []);
 
   /**
    * §17.2 — a imagem é real: `<video>` ligado ao `MediaStream` que a malha entregou. O
@@ -125,74 +148,39 @@ export function VoiceTile({
     };
   }, []);
 
+  const estados: Array<{ Icone: LucideIcon; rotulo: string; cor?: string }> = [];
+  if (participant.muted) estados.push({ Icone: MicOff, rotulo: "Microfone desligado" });
+  if (participant.deafened) estados.push({ Icone: HeadphoneOff, rotulo: "Áudio desligado" });
+  if (silenciadoPorMim) estados.push({ Icone: VolumeX, rotulo: "Silenciado por você" });
+  if (participant.cameraOn) estados.push({ Icone: Video, rotulo: "Câmera ligada" });
+  if (participant.sharingScreen)
+    estados.push({ Icone: MonitorUp, rotulo: "Compartilhando a tela", cor: "text-accent-default" });
+
+  const seloClass = "grid size-6 place-items-center rounded-full bg-surface-app/80";
   const stateIcons = (
     <>
-      {participant.muted && (
-        <Tooltip label="Microfone desligado" side="top">
-          <span className="grid size-6 place-items-center rounded-full bg-surface-app/80 text-text-secondary">
-            <MicOff size={16} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Microfone desligado</span>
+      {estados.map(({ Icone, rotulo, cor = "text-text-secondary" }) => (
+        <Tooltip key={rotulo} label={rotulo} side="top">
+          <span className={cn(seloClass, cor)}>
+            <Icone size={16} strokeWidth={2} aria-hidden="true" />
           </span>
         </Tooltip>
+      ))}
+      {/*
+        §11, B7 passo 3 — falha pontual de mesh, só neste tile. A frase está no corpo dele; aqui
+        fica a forma. Sozinho, `SignalLow` é um ponto e um traço de 4px: as barras que faltam vão
+        apagadas por trás, e aí ele se lê como sinal fraco.
+      */}
+      {failed && (
+        <span className={cn(seloClass, "text-conn-failed")}>
+          <WifiOff size={16} strokeWidth={2} aria-hidden="true" />
+        </span>
       )}
-      {participant.deafened && (
-        <Tooltip label="Áudio desligado" side="top">
-          <span className="grid size-6 place-items-center rounded-full bg-surface-app/80 text-text-secondary">
-            <HeadphoneOff size={16} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Áudio desligado</span>
-          </span>
-        </Tooltip>
-      )}
-      {participant.cameraOn && (
-        <Tooltip label="Câmera ligada" side="top">
-          <span className="grid size-6 place-items-center rounded-full bg-surface-app/80 text-text-secondary">
-            <Video size={16} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Câmera ligada</span>
-          </span>
-        </Tooltip>
-      )}
-      {participant.sharingScreen && (
-        <Tooltip label="Compartilhando a tela" side="top">
-          <span className="grid size-6 place-items-center rounded-full bg-surface-app/80 text-accent-default">
-            <MonitorUp size={16} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Compartilhando a tela</span>
-          </span>
-        </Tooltip>
-      )}
-      {/* §11, B7 passo 3 — falha pontual de mesh, só neste tile. */}
-      {(failed || degraded) && (
-        <Tooltip
-          label={failed ? "Sem conexão com você" : "Conexão instável"}
-          side="top"
-        >
-          <span
-            className={cn(
-              "grid size-6 place-items-center rounded-full bg-surface-app/80",
-              failed ? "text-conn-failed" : "text-conn-degraded",
-            )}
-          >
-            {/*
-              `SignalZero` desenha só o ponto da base, sem barra nenhuma: no
-              tile virava uma poeira vermelha de 16px, indistinguível de
-              sujeira na tela e quase idêntica ao `SignalLow` do estado
-              vizinho. O traço cruzado do `WifiOff` diz "não conecta" pela
-              forma, que é o que §5.4 exige — a cor não pode ser a única
-              pista.
-            */}
-            {failed ? (
-              <WifiOff size={16} strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <SignalLow size={16} strokeWidth={2} aria-hidden="true" />
-            )}
-            {/*
-              Falha já tem a frase escrita no corpo do tile; repetir aqui
-              fazia o leitor de tela anunciar "Sem conexão com você" duas
-              vezes seguidas. Instável não tem texto visível, então o rótulo
-              acessível continua sendo daqui.
-            */}
-            {!failed && <span className="sr-only">Conexão instável</span>}
-          </span>
-        </Tooltip>
+      {degraded && (
+        <span className={cn(seloClass, "relative text-conn-degraded")}>
+          <Signal size={16} strokeWidth={2} aria-hidden="true" className="opacity-30" />
+          <SignalLow size={16} strokeWidth={2} aria-hidden="true" className="absolute inset-1" />
+        </span>
       )}
     </>
   );
@@ -202,12 +190,17 @@ export function VoiceTile({
       <button
         ref={botao}
         type="button"
-        onClick={(event) =>
-          onOpenProfile(
-            participant.identityId,
-            event.currentTarget.getBoundingClientRect(),
-          )
-        }
+        onClick={(event) => {
+          const ancora = event.currentTarget.getBoundingClientRect();
+          // `detail` é a contagem de cliques do mouse. Pelo teclado ela é zero, e não há segundo
+          // clique a esperar.
+          if (event.detail === 0) onOpenProfile(participant.identityId, ancora);
+          else if (event.detail === 1)
+            aberturaDoPerfil.current = setTimeout(
+              () => onOpenProfile(participant.identityId, ancora),
+              ESPERA_DO_SEGUNDO_CLIQUE_MS,
+            );
+        }}
         {...gesto}
         /*
           §9, 2.3.2 — "fixar um tile como principal (clique duplo — desfaz com outro
@@ -215,10 +208,19 @@ export function VoiceTile({
           grande: sem isto, com alguém transmitindo a tela, TODA câmera da chamada virava
           uma miniatura de 40px e não havia como aumentar nenhuma.
         */
-        onDoubleClick={() => alternarFixado(participant.identityId)}
+        onDoubleClick={() => {
+          clearTimeout(aberturaDoPerfil.current);
+          alternarFixado(participant.identityId);
+        }}
         // O clique abre o perfil, não alterna nada: `aria-pressed` anunciava um botão de
-        // ligar e desligar. Fixar (clique duplo) fica dito no rótulo.
-        aria-label={`${name}${isLocal ? " (você)" : ""}${fixado ? ", fixado como principal" : ""}`}
+        // ligar e desligar. O rótulo substitui o conteúdo para quem usa leitor de tela, então é
+        // ele que precisa dizer cada estado que os ícones mostram.
+        aria-label={[
+          `${name}${isLocal ? " (você)" : ""}`,
+          ...estados.map((e) => e.rotulo.toLowerCase()),
+          ...(conexao ? [conexao.texto.toLowerCase()] : []),
+          ...(fixado ? ["fixado como principal"] : []),
+        ].join(", ")}
         title={
           fixado
             ? "Clique duplo para desafixar"
@@ -344,11 +346,7 @@ export function VoiceTile({
           </span>
           {/* §6.1 L-5 (b) — nome repetido na chamada leva o `handle` à vista. */}
           {member?.collision === true && <MarcaDeNomeRepetido handle={member.handle} />}
-          {failed && (
-            <span className="text-meta text-conn-failed">
-              Sem conexão com você
-            </span>
-          )}
+          {conexao && <span className={cn("text-meta", conexao.cor)}>{conexao.texto}</span>}
         </span>
 
         <span
@@ -375,7 +373,7 @@ export function VoiceTileSkeleton({ compact = false }: { compact?: boolean }) {
           : "h-full min-h-36 flex-col justify-center gap-3 p-3",
       )}
     >
-      <Skeleton className={compact ? "size-8 rounded-full!" : "size-20 rounded-full!"} />
+      <Skeleton className={compact ? "size-8 rounded-full" : "size-20 rounded-full"} />
       <Skeleton className="h-3 w-24" />
     </li>
   );

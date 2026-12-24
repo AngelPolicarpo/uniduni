@@ -20,23 +20,53 @@ beforeEach(() => {
   criar.mockReset();
   useSessao.setState({ criarIdentidade: criar } as never);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("0.1 — o erro de nome", () => {
-  it("nome vazio: o erro aparece uma vez só", () => {
+  it("Enter com o nome vazio: o erro aparece uma vez só", () => {
     render(<OnboardingScreen />);
-    fireEvent.blur(screen.getByLabelText("Nome de exibição"));
+    fireEvent.keyDown(screen.getByLabelText("Nome de exibição"), { key: "Enter" });
     expect(screen.getAllByText("Digite um nome de exibição.")).toHaveLength(1);
   });
 
+  it("sair do campo vazio não acusa: o erro deslocava a tela e o clique em Restaurar se perdia", () => {
+    render(<OnboardingScreen />);
+    const campo = screen.getByLabelText("Nome de exibição");
+    fireEvent.blur(campo);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Nome curto demais continua acusado, na linha em que estava a dica.
+    expect(screen.getByText("Você pode mudar quando quiser.")).toBeTruthy();
+    fireEvent.change(campo, { target: { value: "A" } });
+    fireEvent.blur(campo);
+    expect(screen.getByRole("alert").textContent).toMatch(/pelo menos 2/);
+    expect(screen.queryByText("Você pode mudar quando quiser.")).toBeNull();
+  });
+
   it("a recusa do núcleo aparece fora do campo, e o campo não fica marcado como inválido", async () => {
-    criar.mockRejectedValue(new IpcCommandError({ code: "E_INTERNAL", message: "falhou" }));
+    criar.mockRejectedValue(new IpcCommandError({ code: "E_KEYSTORE_UNAVAILABLE", message: "keystore unavailable" }));
     render(<OnboardingScreen />);
     const campo = screen.getByLabelText("Nome de exibição");
     fireEvent.change(campo, { target: { value: "Ana" } });
     fireEvent.click(screen.getByRole("button", { name: "Criar identidade" }));
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    // A frase de quem lê, e não "E_KEYSTORE_UNAVAILABLE — keystore unavailable".
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "O cofre de chaves do sistema não respondeu. Tente de novo em instantes.",
+    );
     expect(campo.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("recusa sem frase própria diz o que fazer, e não o código do sistema", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    criar.mockRejectedValue(new IpcCommandError({ code: "EACCES", message: "EACCES" }));
+    render(<OnboardingScreen />);
+    fireEvent.change(screen.getByLabelText("Nome de exibição"), { target: { value: "Ana" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar identidade" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Algo deu errado no Uniduni. Tente de novo; se continuar, feche e abra o aplicativo.",
+    );
   });
 
   it("a cor escolhida vai para o núcleo mesmo após trocar o nome", async () => {

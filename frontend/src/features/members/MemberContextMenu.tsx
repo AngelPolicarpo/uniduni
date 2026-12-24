@@ -1,13 +1,10 @@
 import { useState } from "react";
-import { Ban, MessageCircle, Mic, MicOff, Timer, User, UserMinus } from "lucide-react";
+import { Ban, MessageCircle, Mic, MicOff, Timer, TimerOff, User, UserMinus } from "lucide-react";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuItem, MenuProps, PontoDeMenu } from "../../components/ui/Menu";
 import {
-  selectCanModerate,
-  useCommunityStore,
   useFindMember,
   useHasChannelPermission,
-  useHasPermission,
   useLocalMemberId,
   useMemberLabel,
 } from "../../store/communityStore";
@@ -16,10 +13,14 @@ import {
   ModerationDialog,
   type ModerationKind,
 } from "../moderation/ModerationDialog";
+import { removerTimeout } from "../moderation/removerTimeout";
+import { useTimeoutDe } from "../../store/moderationStore";
+import { formatAte } from "../../lib/format";
 import {
   executarAcaoDeConversa,
   useAcaoDeConversaCom,
 } from "../dm/conversaComPessoa";
+import { useModeracaoDe } from "./useModeracaoDe";
 
 const ICON = 16;
 
@@ -68,12 +69,8 @@ export function MemberContextMenu({
   const label = useMemberLabel(communityId, identityId);
   const localMemberId = useLocalMemberId(communityId);
 
-  const canModerate = useCommunityStore((state) =>
-    selectCanModerate(state, communityId, identityId),
-  );
-  const canKick = useHasPermission(communityId, "kick_members");
-  const canBan = useHasPermission(communityId, "ban_members");
-  const canTimeout = useHasPermission(communityId, "timeout_members");
+  const posso = useModeracaoDe(communityId, identityId);
+  const timeout = useTimeoutDe(communityId, identityId);
   // §9 2.1 (emenda de 2026-12-11) — silenciar outro é da sala da chamada (`backend-v2.md` §9.6).
   const salaDaChamada = useVoiceStore((state) => state.channelId);
   const canMuteOthers = useHasChannelPermission(communityId, salaDaChamada, "voice_mute_others");
@@ -99,7 +96,8 @@ export function MemberContextMenu({
     },
   ];
 
-  if (conversa !== null)
+  // Pedir conversa se confirma com os dados de membro; com quem saiu, só se abre a que já existe.
+  if (conversa !== null && (member !== undefined || conversa.tipo === "abrir"))
     items.push({
       id: "conversa",
       label: conversa.rotulo,
@@ -127,31 +125,39 @@ export function MemberContextMenu({
       onSelect: () => setParticipantMuted(identityId, !participantMuted),
     });
 
-  if (canModerate) {
-    if (canTimeout)
-      items.push({
-        id: "timeout",
-        label: "Aplicar timeout",
-        icon: <Timer size={ICON} strokeWidth={2} />,
-        onSelect: () => setModeration("timeout"),
-      });
-    if (canKick)
-      items.push({
-        id: "kick",
-        label: "Expulsar",
-        icon: <UserMinus size={ICON} strokeWidth={2} />,
-        danger: true,
-        onSelect: () => setModeration("kick"),
-      });
-    if (canBan)
-      items.push({
-        id: "ban",
-        label: "Banir",
-        icon: <Ban size={ICON} strokeWidth={2} />,
-        danger: true,
-        onSelect: () => setModeration("ban"),
-      });
-  }
+  if (posso.timeout)
+    items.push(
+      timeout === undefined
+        ? {
+            id: "timeout",
+            label: "Aplicar timeout",
+            icon: <Timer size={ICON} strokeWidth={2} />,
+            onSelect: () => setModeration("timeout"),
+          }
+        : {
+            id: "timeout",
+            label: "Remover timeout",
+            description: `Vale até ${formatAte(new Date(timeout.until))}`,
+            icon: <TimerOff size={ICON} strokeWidth={2} />,
+            onSelect: () => void removerTimeout(communityId, identityId, label),
+          },
+    );
+  if (posso.expulsar)
+    items.push({
+      id: "kick",
+      label: "Expulsar",
+      icon: <UserMinus size={ICON} strokeWidth={2} />,
+      danger: true,
+      onSelect: () => setModeration("kick"),
+    });
+  if (posso.banir)
+    items.push({
+      id: "ban",
+      label: "Banir",
+      icon: <Ban size={ICON} strokeWidth={2} />,
+      danger: true,
+      onSelect: () => setModeration("ban"),
+    });
 
   return (
     <>

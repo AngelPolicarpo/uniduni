@@ -1,8 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { MessagesSquare } from "lucide-react";
 import { SlidePanel } from "../../components/ui/SlidePanel";
+import { useMeuTimeout } from "../../store/meuTimeout";
+import { AvisoDeTimeout } from "./CaixaFechada";
 import { Composer } from "./Composer";
 import { MessageRow } from "./MessageRow";
+import { useSetasNasMensagens } from "../mensagens/useSetasNasMensagens";
+import { useHasChannelPermission } from "../../store/communityStore";
 import {
   comoApagada,
   useChannelMessages,
@@ -44,6 +49,9 @@ export function ThreadPanel({
   const doCanal = useThreadReplies(channel.id, thread);
   const leitura = useThreadLeitura(thread?.id);
   const hidratarThread = useMessageStore((state) => state.hidratarThread);
+  const timeout = useMeuTimeout(channel.communityId);
+  // §9 2.1 — sem `send_messages` no canal a caixa sai também daqui: a resposta seria recusada.
+  const podeEnviar = useHasChannelPermission(channel.communityId, channel.id, "send_messages");
   // A leitura de `query.thread` NÃO passa por `compose`: ela vem direto do núcleo.
   // Sem estes dois, a resposta antiga que a pessoa acabou de apagar reaparecia
   // inteira ao abrir a thread, e a editada voltava com o texto anterior.
@@ -77,7 +85,7 @@ export function ThreadPanel({
 
   return (
     <SlidePanel title="Thread" onClose={onClose} width={320}>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+      <MensagensDaThread>
         <div className="border-b border-border-subtle bg-accent-muted-bg/40 py-3">
           <h4 className="mb-2 flex items-center gap-2 px-4 text-meta font-semibold text-accent-readable">
             <MessagesSquare size={15} aria-hidden="true" /> Mensagem original
@@ -107,7 +115,7 @@ export function ThreadPanel({
               className="text-text-tertiary"
             />
             <p className="text-body text-text-secondary">
-              {readOnly || root.deleted ? "Nenhuma resposta ainda" : "Seja o primeiro a responder"}
+              {readOnly || !podeEnviar || root.deleted || timeout !== null ? "Nenhuma resposta ainda" : "Escreva a primeira resposta"}
             </p>
           </div>
         ) : (
@@ -125,9 +133,9 @@ export function ThreadPanel({
             />
           ))
         )}
-      </div>
+      </MensagensDaThread>
 
-      {!readOnly && thread && (
+      {!readOnly && podeEnviar && thread && (
         root.deleted === true ? (
           // §9 2.2 regra 3 (emenda de 2026-11-30, B75): o `fold` recusa resposta a thread
           // de raiz apagada (R-8, §6.8). O composer que estava aqui era recusa certa.
@@ -141,17 +149,30 @@ export function ThreadPanel({
           <p className="px-4 pb-4 text-meta text-text-tertiary">
             Abrindo a thread…
           </p>
+        ) : timeout !== null ? (
+          <AvisoDeTimeout timeout={timeout} />
         ) : (
           <Composer
             key={thread.id}
             channel={channel}
             threadId={thread.id}
+            mensagensDaThread={[root, ...respostas]}
             placeholder="Responder na thread"
-            compact
           />
         )
       )}
     </SlidePanel>
+  );
+}
+
+/** O que rola no painel. À parte porque o painel abre antes de ter mensagens para mostrar. */
+function MensagensDaThread({ children }: { children: ReactNode }) {
+  const lista = useRef<HTMLDivElement>(null);
+  const aoTeclar = useSetasNasMensagens(lista);
+  return (
+    <div ref={lista} onKeyDown={aoTeclar} className="min-h-0 flex-1 overflow-y-auto pb-4">
+      {children}
+    </div>
   );
 }
 

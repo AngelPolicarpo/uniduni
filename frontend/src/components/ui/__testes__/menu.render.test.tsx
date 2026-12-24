@@ -146,6 +146,27 @@ describe("gatilho e clique fora", () => {
   });
 });
 
+describe("item que só o momento impede (§15)", () => {
+  it("fica na lista e recebe o foco, não age nem fecha o menu, e o motivo é dito uma vez", () => {
+    const escolher = vi.fn();
+    const parado = "Você está em timeout até 22:40";
+    const [um, dois, tres] = itens(escolher);
+    render(<ComGatilho items={[{ ...um!, parado }, { ...dois!, parado }, tres!]} />);
+    abrirPeloGatilho();
+    const [a, b, c] = screen.getAllByRole("menuitem");
+    expect(document.activeElement).toBe(a);
+    expect([a, b, c].map((i) => i!.getAttribute("aria-disabled"))).toEqual(["true", "true", null]);
+    const motivo = screen.getByText(parado);
+    expect([a, b, c].map((i) => i!.getAttribute("aria-describedby"))).toEqual([motivo.id, motivo.id, null]);
+
+    fireEvent.click(b!);
+    expect(escolher).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.click(c!);
+    expect(escolher).toHaveBeenCalledWith("tres");
+  });
+});
+
 describe("posição no ponto do gesto", () => {
   it("abre no ponto e vira perto das bordas", () => {
     // O menu mede o tamanho de layout (sem o `scale` da animação de entrada).

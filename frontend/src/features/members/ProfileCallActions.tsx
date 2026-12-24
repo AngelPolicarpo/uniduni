@@ -6,17 +6,22 @@ import { useVoiceStore } from "../../store/voiceStore";
 export interface ProfileCallActionsProps {
   communityId: string;
   identityId: string;
+  onClose: () => void;
 }
 
 /**
  * Ações específicas da chamada — só existem enquanto os dois estão nela
  * (§8, 1.4). O volume é por participante e local; silenciar depende de
- * `voice_mute_others` (§8, 1.4 · §15).
+ * `voice_mute_others` (§8, 1.4 · §15). No meu cartão sobra a de fixar.
  */
 export function ProfileCallActions({
   communityId,
   identityId,
+  onClose,
 }: ProfileCallActionsProps) {
+  const isSelf = useVoiceStore((state) => state.localId === identityId);
+  const alternarFixado = useVoiceStore((state) => state.alternarFixado);
+  const fixado = useVoiceStore((state) => state.fixadoId === identityId);
   const volume = useVoiceStore((state) => state.volumeById[identityId] ?? 100);
   const setVolume = useVoiceStore((state) => state.setVolume);
   const participantMuted = useVoiceStore((state) =>
@@ -31,15 +36,17 @@ export function ProfileCallActions({
   const canMuteOthers = useHasChannelPermission(communityId, salaDaChamada, "voice_mute_others");
 
   return (
-    <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
-      <Slider
-        label="Volume nesta chamada"
-        value={volume}
-        onChange={(value) => setVolume(identityId, value)}
-        valueLabel={`${volume}%`}
-      />
+    <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
+      {!isSelf && (
+        <Slider
+          label="Volume nesta chamada"
+          value={volume}
+          onChange={(value) => setVolume(identityId, value)}
+          valueLabel={`${volume}%`}
+        />
+      )}
 
-      {canMuteOthers && (
+      {!isSelf && canMuteOthers && (
         <Button
           variant="secondary"
           size="sm"
@@ -51,6 +58,24 @@ export function ProfileCallActions({
             : "Silenciar nesta chamada"}
         </Button>
       )}
+
+      {/*
+        §9, 2.3.2 — o caminho de teclado para "fixar como principal". O gesto que a
+        spec nomeia é o clique duplo no tile, e §19.4 exige o equivalente alcançável:
+        clique duplo é só ponteiro. Aqui também é onde a ação fica **descobrível** —
+        um gesto sem superfície nenhuma é um gesto que ninguém encontra.
+      */}
+      <Button
+        variant="secondary"
+        size="sm"
+        fullWidth
+        onClick={() => {
+          alternarFixado(identityId);
+          onClose();
+        }}
+      >
+        {fixado ? "Desafixar" : "Fixar como principal"}
+      </Button>
     </div>
   );
 }

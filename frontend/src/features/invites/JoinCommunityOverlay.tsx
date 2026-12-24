@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { CircleAlert, Hourglass, Unlink, WifiOff } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { TextField } from "../../components/ui/TextField";
 import { cn } from "../../lib/cn";
@@ -10,7 +12,8 @@ import { api } from "../../ipc/api";
 import { codigoDoErro, IpcCommandError } from "../../ipc/frames";
 import { tokenDaCor } from "../../ipc/cores";
 import type { InvitePreview } from "../../ipc/dto";
-import { mensagemDeErro, useSessao } from "../../live/sessao";
+import { motivoDaRecusa } from "../../live/recusas";
+import { useSessao } from "../../live/sessao";
 import {
   selectCommunity,
   selectFirstTextChannelId,
@@ -18,9 +21,7 @@ import {
 } from "../../store/communityStore";
 import { usePendingInviteStore } from "../../store/inviteStore";
 import { useUiStore } from "../../store/uiStore";
-
-/** Entrada no canal pré-membro é ⏱ contra o host (§16.1) — o skeleton diz isso. */
-const RESOLVENDO_HINT = "Procurando quem hospeda esta comunidade…";
+import { conviteNoTexto } from "./conviteNoTexto";
 
 const INVALID_MESSAGE = "Este convite não é válido ou expirou";
 /** U-03 — texto obrigatório do desfecho `unreachable`. */
@@ -28,21 +29,16 @@ const UNREACHABLE_MESSAGE =
   "Não foi possível falar com quem hospeda esta comunidade agora. O convite pode estar bom — tente de novo mais tarde.";
 const ENDED_MESSAGE = "Esta comunidade foi encerrada.";
 
-/** Recusa nomeada do fio: o código de §20 para decidir a tela, o texto para mostrar. */
+/** Recusa nomeada do fio: o código de §20 decide a tela e a frase. */
 interface Falha {
   codigo: string;
-  mensagem: string;
   /** §20.3 regra 4 — quando a recusa é de taxa, o prazo que o host mandou. */
   retryAfterMs?: number;
 }
 
 function falhaDe(e: unknown): Falha {
   const retryAfterMs = e instanceof IpcCommandError ? e.retryAfterMs : undefined;
-  return {
-    codigo: codigoDoErro(e),
-    mensagem: mensagemDeErro(e),
-    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-  };
+  return { codigo: codigoDoErro(e), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
 }
 
 /**
@@ -55,7 +51,41 @@ function textoDeTaxa(retryAfterMs: number | undefined): string {
     retryAfterMs === undefined
       ? "em instantes"
       : `em ${Math.max(1, Math.ceil(retryAfterMs / 1000))} s`;
-  return `Quem hospeda esta comunidade está recebendo convidados demais agora. O convite está bom — tente de novo ${quando}.`;
+  return `Quem hospeda esta comunidade está recebendo convidados demais agora. O convite está bom. Tente de novo ${quando}.`;
+}
+
+const TEXTO_DE_VERSAO =
+  "Você e quem hospeda esta comunidade usam versões diferentes do Uniduni. Para entrar, as duas precisam ser iguais.";
+
+/** Recusas em que `live/recusas.ts` já diz o certo também aqui. */
+const RECUSAS_COMUNS = new Set(["E_NO_PORT", "E_STORAGE_FULL", "E_BUSY", "E_SWARM_DEGRADED", "E_CLOCK_UNREASONABLE"]);
+
+/** A prévia que não veio, e que não é nenhum dos desfechos de §12.3. */
+function textoDaFalhaNaPrevia(falha: Falha): string {
+  if (falha.codigo === "E_VERSION_UNSUPPORTED") return TEXTO_DE_VERSAO;
+  if (RECUSAS_COMUNS.has(falha.codigo)) return motivoDaRecusa(falha.codigo);
+  return "Não foi possível conferir este convite. Tente de novo em instantes.";
+}
+
+/** A recusa do resgate em cima da prévia, que continua valendo. */
+function textoDaRecusaDeEntrada(falha: Falha): string {
+  switch (falha.codigo) {
+    case "E_RATE_LIMITED":
+      return textoDeTaxa(falha.retryAfterMs);
+    case "E_VERSION_UNSUPPORTED":
+      return TEXTO_DE_VERSAO;
+    case "E_LIMIT_EXCEEDED":
+      // §26.2 — aqui o limite é o de comunidades de que EU participo.
+      return "Você já participa do máximo de comunidades. Saia de uma para entrar em outra.";
+    case "E_VALIDATION":
+      return "Seu nome não foi aceito. Confira em Minha conta e tente de novo.";
+    case "E_CORE_RESTARTED":
+      return motivoDaRecusa(falha.codigo);
+    default:
+      return RECUSAS_COMUNS.has(falha.codigo)
+        ? motivoDaRecusa(falha.codigo)
+        : "Não foi possível entrar agora. Tente de novo em instantes.";
+  }
 }
 
 /**
@@ -72,7 +102,6 @@ function desfechoDaRecusa(codigo: string, previaAtual: InvitePreview | null): In
   switch (codigo) {
     case "E_INVITE_INVALID":
     case "E_INVITE_EXHAUSTED":
-    case "E_MALFORMED":
       return { status: "invalid" };
     case "E_COMMUNITY_ENDED":
       return {
@@ -121,49 +150,15 @@ function CommunityGlyph({
   );
 }
 
-function PreviewSkeleton({ onCancel }: { onCancel?: () => void }) {
+/** O lugar do ícone da comunidade quando não há comunidade a mostrar. */
+function IconeDoEstado({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
   return (
-    <>
-      <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-        <Skeleton className="size-14 shrink-0 rounded-lg" />
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-4 w-32" />
-        </div>
-      </div>
-      <p className="text-meta text-text-tertiary">{RESOLVENDO_HINT}</p>
-      {onCancel && (
-        <div className="mt-6 flex justify-end">
-          {/* §16.1 — sair da espera é sempre possível (30 s). */}
-          <Button variant="secondary" size="lg" onClick={onCancel}>
-            Cancelar
-          </Button>
-        </div>
-      )}
-    </>
-  );
-}
-
-function AcoesFinais({
-  onCancel,
-  children,
-}: {
-  onCancel: () => void;
-  children: ReactNode;
-}) {
-  return (
-    // `mt-6` é o mesmo respiro que os outros formulários modais têm por `gap-6`.
-    // Sem ele a fileira de ações desta tela encostava no que vinha acima — e o
-    // overlay ficava com dois espaçamentos: 12px nos desfechos que tinham `mt-3`
-    // e zero nos quatro que usam este componente.
-    <div className="mt-6 flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-      {/* Nunca desabilitado: sair da espera é sempre possível (§16.1, 30 s). */}
-      <Button variant="secondary" size="lg" onClick={onCancel}>
-        Cancelar
-      </Button>
-      {children}
-    </div>
+    <span
+      className={cn("grid size-14 shrink-0 place-items-center rounded-lg bg-surface-elevated", className)}
+      aria-hidden="true"
+    >
+      <Icon size={24} strokeWidth={2} />
+    </span>
   );
 }
 
@@ -200,23 +195,22 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   );
   const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
 
-  const fromLink = source === "link";
-  /**
-   * §12.1 — o link trouxe algo que não é código. Não há o que resolver: é `invalid`.
-   *
-   * Lido **uma vez**, na montagem: o convite pendente é consumido logo abaixo, e um valor
-   * recalculado a cada render viraria `false` no instante seguinte — reabrindo a resolução
-   * com o código vazio que não existe.
-   */
-  const [linkInvalido] = useState(() => fromLink && pendingInviteInvalid);
+  const fromLink = source !== "manual";
   const [step, setStep] = useState<"input" | "preview">(
     fromLink ? "preview" : "input",
   );
   const [code, setCode] = useState(fromLink ? (pendingInviteCode ?? "") : "");
+  /** O código passou pelo campo: só então ele ajuda na tela. Por link, a pessoa nunca o viu. */
+  const [digitado, setDigitado] = useState(false);
+  /**
+   * A prévia, ou a falha. Com as duas vazias, o passo 2 está procurando.
+   *
+   * §12.1 — o link que não trouxe código nenhum já nasce `invalid`: não há o que resolver.
+   * Lido só na montagem, porque o convite pendente é consumido logo abaixo.
+   */
   const [preview, setPreview] = useState<InvitePreview | null>(
-    linkInvalido ? { status: "invalid" } : null,
+    fromLink && pendingInviteInvalid ? { status: "invalid" } : null,
   );
-  const [resolvendo, setResolvendo] = useState(false);
   const [erro, setErro] = useState<Falha | null>(null);
   const [entrando, setEntrando] = useState(false);
   const comunidadeAqui = useCommunityStore((state) =>
@@ -248,39 +242,32 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   }, []);
 
   async function resolver() {
-    if (resolvendo) return;
     const meu = ++resolucaoAtual.current;
     // A resposta de uma resolução abandonada não escreve mais nada: sair do passo de
     // preview (ou pedir de novo pelo botão de U-03) invalida a anterior, e sem isto a
     // que voltasse depois repintava um convite que já não está na tela.
     const vivo = () => meu === resolucaoAtual.current;
-    setResolvendo(true);
     setErro(null);
     setPreview(null);
+    setErroDeEntrada(null);
     try {
       // Classe open (§15.3): resolve antes de qualquer identidade; o host é
       // encontrado pelo tópico derivado do próprio código (§12.1).
-      const r = await api.inviteResolve(code);
+      const r = await api.inviteResolve(conviteNoTexto(code));
       if (vivo()) setPreview(r);
     } catch (e) {
+      if (!vivo()) return;
       const falha = falhaDe(e);
       const desfecho = desfechoDaRecusa(falha.codigo, null);
-      if (vivo()) {
-        if (desfecho !== null) {
-          setPreview(desfecho);
-        } else {
-          setErro(falha);
-        }
-      }
-    } finally {
-      if (vivo()) setResolvendo(false);
+      if (desfecho !== null) setPreview(desfecho);
+      else setErro(falha);
     }
   }
 
   // Passo 2: o preview resolve uma vez ao entrar nele; o código já está
   // congelado aqui. `unreachable` tem botão próprio para repetir (U-03).
   useEffect(() => {
-    if (step !== "preview" || linkInvalido) return;
+    if (step !== "preview" || preview !== null) return;
     const sequencia = resolucaoAtual;
     void resolver();
     // Sair do passo aposenta a resolução em voo: o incremento faz o `vivo()` dela dar
@@ -289,7 +276,15 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
       sequencia.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, linkInvalido]);
+  }, [step]);
+
+  /** De volta ao campo, com o que foi digitado (U-03, emenda de 2026-09-09). */
+  function voltarAoCodigo() {
+    setPreview(null);
+    setErro(null);
+    setErroDeEntrada(null);
+    setStep("input");
+  }
 
   function handleClose() {
     // §16.1 — `invite.redeem` corre sob 30 s contra o host, e a tela não pode ficar
@@ -302,6 +297,8 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   }
 
   function goToCommunity(communityId: string, channelId?: string) {
+    // Quem colou o convite estando nas conversas diretas continuava nelas.
+    useUiStore.getState().abrirComunidades();
     setActiveCommunity(communityId);
     if (channelId !== undefined) {
       setActiveChannel(communityId, channelId);
@@ -327,7 +324,7 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
     try {
       // §12.4 — o resgate registra a participação, abre a comunidade no
       // runtime e devolve o canal padrão; o resync já trouxe o rail novo.
-      const r = await useSessao.getState().entrarComunidade({ codeOrLink: code });
+      const r = await useSessao.getState().entrarComunidade({ codeOrLink: conviteNoTexto(code) });
       if (abandonado.current) return;
       goToCommunity(r.communityId, r.defaultChannelId);
     } catch (e) {
@@ -347,13 +344,22 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
     }
   }
 
+  function continuar(evento: FormEvent) {
+    evento.preventDefault();
+    if (code.trim() === "") return;
+    setDigitado(true);
+    setStep("preview");
+  }
+
   const body =
     step === "input" ? (
-      <>
+      <form onSubmit={continuar}>
         <TextField
           label="Cole um link ou código de convite"
           value={code}
           onChange={setCode}
+          // De volta para corrigir, colar outro por cima não exige apagar este antes.
+          onFocus={(evento) => evento.currentTarget.select()}
           hint="Você poderá conferir a comunidade antes de entrar."
           placeholder="X7K2-QM9F-RT4B-N8ZP ou link do convite"
           autoFocus
@@ -361,30 +367,28 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
           spellCheck={false}
         />
 
-        <AcoesFinais onCancel={handleClose}>
-          <Button
-            size="lg"
-            disabled={code.trim().length === 0}
-            onClick={() => setStep("preview")}
-          >
+        <AcoesDoModal className="mt-6">
+          <Button variant="secondary" size="lg" onClick={handleClose}>
+            Cancelar
+          </Button>
+          <Button size="lg" type="submit" disabled={code.trim() === ""}>
             Continuar
           </Button>
-        </AcoesFinais>
-      </>
+        </AcoesDoModal>
+      </form>
     ) : (
       <PreviewCard
         preview={preview}
-        resolvendo={resolvendo}
         erro={erro}
         entrando={entrando}
         erroDeEntrada={erroDeEntrada}
-        code={code}
+        codigoDigitado={digitado ? conviteNoTexto(code).trim() : ""}
         comunidadeAqui={comunidadeAqui}
         onRetry={() => void resolver()}
         onJoin={() => void handleJoin()}
         onGoTo={goToCommunity}
         onCancel={handleClose}
-        onBack={fromLink ? undefined : () => { setStep("input"); setErro(null); }}
+        onBack={voltarAoCodigo}
       />
     );
 
@@ -438,23 +442,22 @@ function FullscreenInvite({
   );
 }
 
-function CodigoUsado({ code }: { code: string }) {
-  return <p className="mt-1 text-meta text-text-tertiary">Código usado: {code || "—"}</p>;
-}
-
-/** A recusa do resgate em cima da prévia: a de taxa com o prazo, o resto com o código de §20. */
-function textoDaRecusaDeEntrada(falha: Falha): string {
-  if (falha.codigo === "E_RATE_LIMITED") return textoDeTaxa(falha.retryAfterMs);
-  return `Não foi possível entrar (${falha.codigo})`;
+/** O que o passo 2 mostra em cada estado: o cartão e a ação principal, quando há uma. */
+interface Quadro {
+  glifo: ReactNode;
+  texto: ReactNode;
+  perigo?: boolean;
+  acao?: ReactNode;
+  /** "Já está nessa comunidade" tem um botão só (§7, 0.3). */
+  semCancelar?: boolean;
 }
 
 function PreviewCard({
   preview,
-  resolvendo,
   erro,
   entrando,
   erroDeEntrada,
-  code,
+  codigoDigitado,
   comunidadeAqui,
   onRetry,
   onJoin,
@@ -462,259 +465,306 @@ function PreviewCard({
   onCancel,
   onBack,
 }: {
+  /** Nulo com `erro` nulo: ainda procurando. */
   preview: InvitePreview | null;
-  resolvendo: boolean;
   erro: Falha | null;
   entrando: boolean;
   erroDeEntrada: Falha | null;
-  code: string;
-  /** `already-member`: a comunidade já está nesta máquina? */
+  codigoDigitado: string;
+  /** `already-member`: a comunidade já está neste computador? */
   comunidadeAqui: boolean;
   onRetry: () => void;
   onJoin: () => void;
   onGoTo: (communityId: string, channelId?: string) => void;
   onCancel: () => void;
-  onBack?: () => void;
+  onBack: () => void;
 }) {
-  // Falha de transporte/gramática antes de qualquer desfecho. E_MALFORMED é
-  // recusa da forma do código — mesma tela do convite inválido.
-  if (preview === null && !resolvendo) {
-    if (erro !== null && erro.codigo === "E_MALFORMED") {
-      return (
-        <>
-          <div className="rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-            <p className="text-body text-feedback-danger">{INVALID_MESSAGE}</p>
-            <CodigoUsado code={code} />
-          </div>
-          <div className="mt-6 flex justify-end gap-2">
-            {onBack && (
-              <Button variant="secondary" size="lg" onClick={onBack}>
-                Corrigir código
-              </Button>
-            )}
-            <Button variant={onBack ? "ghost" : "secondary"} size="lg" onClick={onCancel}>
-              Cancelar
-            </Button>
-          </div>
-        </>
-      );
-    }
-    if (erro !== null && erro.codigo === "E_RATE_LIMITED") {
-      return (
-        <>
-          <div className="rounded-md border border-border-default bg-surface-sidebar p-4">
-            <p className="text-body text-text-primary">{textoDeTaxa(erro.retryAfterMs)}</p>
-          </div>
-          <AcoesFinais onCancel={onCancel}>
-            <Button size="lg" onClick={onRetry}>
-              Tentar novamente
-            </Button>
-          </AcoesFinais>
-        </>
-      );
-    }
-    return (
-      <>
-        <div className="rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-          <p className="text-body text-feedback-danger">
-            Não foi possível resolver este convite{erro === null ? "" : ` (${erro.codigo})`}
-          </p>
-        </div>
-        <AcoesFinais onCancel={onCancel}>
-          <Button size="lg" onClick={onRetry}>
-            Tentar novamente
-          </Button>
-        </AcoesFinais>
-      </>
-    );
-  }
+  const cartao = useRef<HTMLDivElement>(null);
+  const acoes = useRef<HTMLDivElement>(null);
+  const procurando = preview === null && erro === null;
+  const estado = procurando ? "procurando" : (preview?.status ?? erro?.codigo);
 
-  if (resolvendo || preview === null) return <PreviewSkeleton onCancel={onCancel} />;
+  // O campo e os botões do estado anterior saem da tela com o foco dentro. Ele vai para o
+  // cartão enquanto se procura, e para a ação principal quando há resposta: no botão desde já,
+  // o segundo Enter de quem confirma depressa cancelaria a procura.
+  useLayoutEffect(() => {
+    const ativo = document.activeElement;
+    if (ativo !== null && ativo !== document.body && !(ativo instanceof HTMLDialogElement) && ativo !== cartao.current)
+      return;
+    const alvo = procurando
+      ? cartao.current
+      : Array.from(acoes.current?.querySelectorAll("button") ?? []).at(-1);
+    alvo?.focus({ preventScroll: true });
+  }, [estado, procurando]);
 
-  if (preview.status === "invalid") {
-    return (
-      <>
-        <div className="rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-          <p className="text-body text-feedback-danger">{INVALID_MESSAGE}</p>
-          <CodigoUsado code={code} />
-        </div>
-        <div className="mt-6 flex justify-end">
-          <Button variant="secondary" size="lg" onClick={onCancel}>
-            Cancelar
-          </Button>
-        </div>
-      </>
-    );
-  }
+  const { glifo, texto, perigo = false, acao, semCancelar = false } = quadro();
 
-  // U-03 — `unreachable` NÃO é inválido: o convite pode estar bom.
-  if (preview.status === "unreachable") {
-    return (
-      <>
-        <div className="rounded-md border border-border-default bg-surface-sidebar p-4">
-          <p className="text-body text-text-primary">{UNREACHABLE_MESSAGE}</p>
-          {preview.hint !== undefined && (
-            <p className="mt-1 text-meta text-text-tertiary">{preview.hint}</p>
-          )}
-        </div>
-        <AcoesFinais onCancel={onCancel}>
-          <Button size="lg" onClick={onRetry}>
-            Tentar novamente
-          </Button>
-        </AcoesFinais>
-      </>
-    );
-  }
-
-  if (preview.status === "ended") {
-    return (
-      <>
-        <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-          <CommunityGlyph name={preview.communityName} muted />
-          <div className="min-w-0">
-            <p className="truncate text-heading-3 text-text-primary">{preview.communityName}</p>
-            <p className="text-body text-text-secondary">{ENDED_MESSAGE}</p>
-          </div>
-        </div>
-        <div className="mt-6 flex justify-end">
-          <Button variant="secondary" size="lg" onClick={onCancel}>
-            Cancelar
-          </Button>
-        </div>
-      </>
-    );
-  }
-
-  if (preview.status === "banned") {
-    return (
-      <>
-        {/* Sem contagem de membros e sem quem convidou: não vaza informação
-            da comunidade para quem foi banido (§12.5). */}
-        <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-          <CommunityGlyph name={preview.communityName} muted />
-          <p className="text-body-emphasis text-text-primary">
-            Você não pode entrar em {preview.communityName}
-          </p>
-        </div>
-        <div className="mt-6 flex justify-end">
-          <Button variant="secondary" size="lg" onClick={onCancel}>
-            Cancelar
-          </Button>
-        </div>
-      </>
-    );
-  }
-
-  if (preview.status === "already-member" && !comunidadeAqui) {
-    // O host diz que já entrei, e a comunidade não está aqui: o resgate anterior foi aplicado
-    // e a resposta não chegou (§12.4, emenda de 2026-12-07). "Ir para a comunidade" levaria a
-    // uma comunidade que não abre; entrar de novo traz o que falta.
-    const { community } = preview;
-    return (
-      <>
-        <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-          <CommunityGlyph name={community.name} iconEmoji={community.iconEmoji} iconColor={community.iconColor} />
-          <div className="min-w-0">
-            <p className="truncate text-heading-3 text-text-primary">{community.name}</p>
-            <p className="text-meta text-text-secondary">
-              Você já entrou, mas a comunidade ainda não chegou a esta máquina.
-            </p>
-          </div>
-        </div>
-        {erroDeEntrada !== null && (
-          <div className="mt-4 rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-            <p className="text-body text-feedback-danger">{textoDaRecusaDeEntrada(erroDeEntrada)}</p>
-          </div>
-        )}
-        <AcoesFinais onCancel={onCancel}>
-          <Button size="lg" loading={entrando} onClick={onJoin}>
-            Concluir a entrada
-          </Button>
-        </AcoesFinais>
-      </>
-    );
-  }
-
-  if (preview.status === "already-member") {
-    const { community } = preview;
-    return (
-      <>
-        <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-          <CommunityGlyph name={community.name} iconEmoji={community.iconEmoji} iconColor={community.iconColor} />
-          <p className="text-body-emphasis text-text-primary">
-            Você já está em {community.name}
-          </p>
-        </div>
-        {/* Sem contagem e sem convidador: §12.5 vaza só nome, ícone e cor. */}
-        <div className="mt-6 flex justify-end">
-          <Button size="lg" onClick={() => onGoTo(community.id)}>
-            Ir para a comunidade
-          </Button>
-        </div>
-      </>
-    );
-  }
-
-  // Defesa no limite da IPC: um desfecho fora da união de §12.5 não chega à tela de `ok`. O
-  // host de antes da emenda de 2026-12-07 respondia orçamento cheio como prévia
-  // `rate-limited`, e esta linha desmontava `community` de quem não tinha — a tela quebrava.
-  if ((preview as { status: string }).status !== "ok") {
-    return (
-      <>
-        <div className="rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-          <p className="text-body text-feedback-danger">Não foi possível resolver este convite</p>
-        </div>
-        <AcoesFinais onCancel={onCancel}>
-          <Button size="lg" onClick={onRetry}>
-            Tentar novamente
-          </Button>
-        </AcoesFinais>
-      </>
-    );
-  }
-
-  const { community, invitedBy } = preview;
   return (
     <>
-      <div className="flex items-center gap-4 rounded-md border border-border-default bg-surface-sidebar p-4">
-        <CommunityGlyph name={community.name} iconEmoji={community.iconEmoji} iconColor={community.iconColor} />
-        <div className="min-w-0">
-          <p className="truncate text-heading-3 text-text-primary">
-            {community.name}
-          </p>
-          <p className="text-meta text-text-secondary">
-            {community.memberCount.toLocaleString("pt-BR")} membros
-          </p>
-          <p className="text-meta text-text-tertiary">
-            {/* §6.1 L-5 (a) — o `handle` junto do nome na prévia de convite. */}
-            Convite de {invitedBy.displayName} {invitedBy.handle}
-          </p>
-        </div>
+      <div
+        ref={cartao}
+        tabIndex={-1}
+        // O cartão é o mesmo do começo ao fim: a troca do que ele diz é ouvida.
+        role="status"
+        className={cn(
+          "flex items-center gap-4 rounded-md border bg-surface-sidebar p-4 outline-none",
+          perigo ? "border-feedback-danger/50" : "border-border-default",
+        )}
+      >
+        {glifo}
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">{texto}</div>
       </div>
 
       {erroDeEntrada !== null && (
-        <div className="mt-4 rounded-md border border-feedback-danger bg-surface-sidebar p-4">
-          <p className="text-body text-feedback-danger">{textoDaRecusaDeEntrada(erroDeEntrada)}</p>
-        </div>
-      )}
-
-      {/*
-        "Cancelar" continua ativo durante o resgate, e `Esc`/clique fora continuam
-        fechando: §16.1 dá 30 s a `invite.redeem` contra o host, e um host inalcançável
-        deixava a pessoa presa no spinner meio minuto, sem saída. Sair não cancela o
-        comando — cancela a espera; a linha abaixo é quem diz isso.
-      */}
-      <AcoesFinais onCancel={onCancel}>
-        <Button size="lg" loading={entrando} onClick={onJoin}>
-          Entrar em {community.name}
-        </Button>
-      </AcoesFinais>
-      {entrando && (
-        <p className="mt-2 text-meta text-text-tertiary">
-          Falando com quem hospeda. Dá para fechar — se o resgate completar, a comunidade
-          aparece sozinha.
+        <p
+          role="alert"
+          className="mt-3 flex items-start gap-2 text-body text-feedback-danger"
+        >
+          <CircleAlert size={16} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0" />
+          {textoDaRecusaDeEntrada(erroDeEntrada)}
         </p>
       )}
+
+      <AcoesDoModal className="mt-6 rounded-b-2xl">
+        <div ref={acoes} className="flex min-w-0 justify-end gap-2">
+          {/* Nunca desabilitado, nem durante o resgate: §16.1 dá 30 s a `invite.redeem`, e um
+              host inalcançável prendia a pessoa no spinner meio minuto. Sair não cancela o
+              comando, cancela a espera, e o cartão diz isso. */}
+          {!semCancelar && (
+            <Button variant="secondary" size="lg" onClick={onCancel}>
+              Cancelar
+            </Button>
+          )}
+          {acao}
+        </div>
+      </AcoesDoModal>
     </>
+  );
+
+  function quadro(): Quadro {
+    if (erro !== null) return quadroDaFalha(erro);
+    if (preview === null)
+      return {
+        glifo: <Skeleton className="size-14 shrink-0 rounded-lg" />,
+        texto: (
+          <>
+            <Skeleton className="mb-1 h-5 w-40 max-w-full" />
+            {/* §16.1 — a procura dura até três rodadas de 8 s antes de desistir. */}
+            <p className="text-meta text-text-secondary">
+              Procurando quem hospeda esta comunidade… Pode levar até meio minuto.
+            </p>
+          </>
+        ),
+      };
+
+    switch (preview.status) {
+      case "ok":
+        return {
+          glifo: <CommunityGlyph {...preview.community} />,
+          texto: (
+            <>
+              <NomeDaComunidade>{preview.community.name}</NomeDaComunidade>
+              {entrando ? (
+                <Entrando />
+              ) : (
+                <>
+                  <p className="text-meta text-text-secondary">
+                    {preview.community.memberCount.toLocaleString("pt-BR")}{" "}
+                    {preview.community.memberCount === 1 ? "membro" : "membros"}
+                  </p>
+                  {/* §6.1 L-5 (a) — o `handle` junto do nome na prévia de convite. */}
+                  <p className="text-meta wrap-anywhere text-text-tertiary">
+                    Convite de {preview.invitedBy.displayName} {preview.invitedBy.handle}
+                  </p>
+                </>
+              )}
+            </>
+          ),
+          acao: (
+            // O nome tem até 40 letras: inteiro no cartão, cortado aqui. Sem isto ele empurrava
+            // o "Cancelar" para fora do diálogo.
+            <Button
+              size="lg"
+              loading={entrando}
+              onClick={onJoin}
+              className="min-w-0 *:min-w-0"
+              title={`Entrar em ${preview.community.name}`}
+            >
+              <span className="truncate">Entrar em {preview.community.name}</span>
+            </Button>
+          ),
+        };
+
+      case "already-member":
+        if (comunidadeAqui)
+          return {
+            glifo: <CommunityGlyph {...preview.community} />,
+            // Sem contagem e sem convidador: §12.5 vaza só nome, ícone e cor.
+            texto: (
+              <p className="text-body-emphasis wrap-anywhere text-text-primary">
+                Você já está em {preview.community.name}
+              </p>
+            ),
+            acao: (
+              <Button size="lg" onClick={() => onGoTo(preview.community.id)}>
+                Ir para a comunidade
+              </Button>
+            ),
+            semCancelar: true,
+          };
+        // O host diz que já entrei, e a comunidade não está aqui: o resgate anterior foi
+        // aplicado e a resposta não chegou (§12.4, emenda de 2026-12-07). "Ir para a
+        // comunidade" levaria a uma que não abre; entrar de novo traz o que falta.
+        return {
+          glifo: <CommunityGlyph {...preview.community} />,
+          texto: (
+            <>
+              <NomeDaComunidade>{preview.community.name}</NomeDaComunidade>
+              {entrando ? (
+                <Entrando />
+              ) : (
+                <p className="text-meta text-text-secondary">
+                  Você já entrou, mas a comunidade ainda não chegou a este computador.
+                </p>
+              )}
+            </>
+          ),
+          acao: (
+            <Button size="lg" loading={entrando} onClick={onJoin}>
+              Concluir a entrada
+            </Button>
+          ),
+        };
+
+      case "banned":
+        // Sem contagem de membros e sem quem convidou: não vaza informação da comunidade
+        // para quem foi banido (§12.5).
+        return {
+          glifo: <CommunityGlyph name={preview.communityName} muted />,
+          texto: (
+            <p className="text-body-emphasis wrap-anywhere text-text-primary">
+              Você não pode entrar em {preview.communityName}
+            </p>
+          ),
+        };
+
+      case "ended":
+        return {
+          glifo: <CommunityGlyph name={preview.communityName} muted />,
+          texto: (
+            <>
+              <NomeDaComunidade>{preview.communityName}</NomeDaComunidade>
+              <p className="text-body text-text-secondary">{ENDED_MESSAGE}</p>
+            </>
+          ),
+        };
+
+      case "unreachable":
+        // U-03 — NÃO é inválido: o convite pode estar bom. Mas um código com uma letra trocada
+        // também acaba aqui, porque ninguém responde por ele: quem digitou precisa vê-lo.
+        return {
+          glifo: <IconeDoEstado icon={WifiOff} className="text-text-secondary" />,
+          texto: (
+            <>
+              <p className="text-body text-text-primary">{UNREACHABLE_MESSAGE}</p>
+              {preview.hint !== undefined && (
+                <p className="text-meta text-text-tertiary">{preview.hint}</p>
+              )}
+              {codigoDigitado !== "" && (
+                <p className="mt-1 text-meta wrap-anywhere text-text-secondary">
+                  Código usado: {codigoDigitado}.{" "}
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    className="rounded-sm font-medium text-accent-readable hover:underline"
+                  >
+                    Corrigir código
+                  </button>
+                </p>
+              )}
+            </>
+          ),
+          acao: tentarDeNovo(),
+        };
+
+      case "invalid":
+        return {
+          glifo: <IconeDoEstado icon={Unlink} className="text-feedback-danger" />,
+          perigo: true,
+          texto: (
+            <>
+              <p className="text-body-emphasis text-text-primary">{INVALID_MESSAGE}</p>
+              <p className="text-meta text-text-secondary">
+                Peça um convite novo a quem convidou você.
+              </p>
+            </>
+          ),
+          acao: (
+            <Button size="lg" onClick={onBack}>
+              Usar outro convite
+            </Button>
+          ),
+        };
+
+      default:
+        // Defesa no limite da IPC: um desfecho fora da união de §12.5 não chega à tela de `ok`.
+        // O host de antes da emenda de 2026-12-07 respondia orçamento cheio como prévia
+        // `rate-limited`, e ler `community` de quem não a tinha quebrava a tela.
+        return quadroDaFalha({ codigo: "E_INTERNAL" });
+    }
+  }
+
+  function quadroDaFalha(falha: Falha): Quadro {
+    if (falha.codigo === "E_MALFORMED")
+      return {
+        glifo: <IconeDoEstado icon={Unlink} className="text-feedback-danger" />,
+        perigo: true,
+        texto: (
+          <>
+            <p className="text-body-emphasis text-text-primary">{INVALID_MESSAGE}</p>
+            <p className="text-meta text-text-secondary">
+              O código tem 16 letras e números. Confira se veio inteiro.
+            </p>
+          </>
+        ),
+        acao: (
+          <Button size="lg" onClick={onBack}>
+            Voltar e corrigir
+          </Button>
+        ),
+      };
+    if (falha.codigo === "E_RATE_LIMITED")
+      return {
+        glifo: <IconeDoEstado icon={Hourglass} className="text-feedback-warning" />,
+        texto: <p className="text-body text-text-primary">{textoDeTaxa(falha.retryAfterMs)}</p>,
+        acao: tentarDeNovo(),
+      };
+    return {
+      glifo: <IconeDoEstado icon={CircleAlert} className="text-feedback-danger" />,
+      perigo: true,
+      texto: <p className="text-body text-text-primary">{textoDaFalhaNaPrevia(falha)}</p>,
+      acao: tentarDeNovo(),
+    };
+  }
+
+  function tentarDeNovo() {
+    return (
+      <Button size="lg" onClick={onRetry}>
+        Tentar novamente
+      </Button>
+    );
+  }
+}
+
+function NomeDaComunidade({ children }: { children: string }) {
+  return <p className="text-heading-3 wrap-anywhere text-text-primary">{children}</p>;
+}
+
+/** No lugar da contagem e de quem convidou, já lidos: o cartão não muda de altura. */
+function Entrando() {
+  return (
+    <p className="text-meta text-text-secondary">
+      Falando com quem hospeda. Pode fechar: se der certo, a comunidade aparece na lista.
+    </p>
   );
 }

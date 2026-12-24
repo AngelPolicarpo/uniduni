@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { TextField } from "../../components/ui/TextField";
 import { useDmStore } from "../../store/dmStore";
 import { useIdentityStore } from "../../store/identityStore";
@@ -44,11 +44,25 @@ export interface DmConfirmProps {
   onConfirm: () => void;
 }
 
-export function DmEsquecerModal({ open, nomeDoPar, onClose, onConfirm }: DmConfirmProps) {
+/** A consequência vem primeiro e sozinha: num bloco só de texto, ela era a frase que se pulava. */
+function Confirmacao({
+  open,
+  title,
+  texto,
+  acao,
+  onClose,
+  onConfirm,
+}: Omit<DmConfirmProps, "nomeDoPar"> & { title: string; texto: string; acao: string }) {
+  const [consequencia, ...resto] = texto.split("\n\n");
   return (
-    <Modal open={open} onClose={onClose} title={`Esquecer a conversa com ${nomeDoPar}?`} size="sm">
-      <p className="text-body text-text-secondary">{TEXTO_ESQUECER_CONVERSA}</p>
-      <div className="mt-6 flex justify-end gap-2">
+    <Modal open={open} onClose={onClose} title={title} size="sm">
+      <p className="text-body text-text-primary">{consequencia}</p>
+      {resto.map((paragrafo) => (
+        <p key={paragrafo} className="mt-3 text-body text-text-secondary">
+          {paragrafo}
+        </p>
+      ))}
+      <AcoesDoModal className="mt-6">
         <Button variant="ghost" onClick={onClose}>
           Cancelar
         </Button>
@@ -59,10 +73,21 @@ export function DmEsquecerModal({ open, nomeDoPar, onClose, onConfirm }: DmConfi
             onClose();
           }}
         >
-          Esquecer conversa
+          {acao}
         </Button>
-      </div>
+      </AcoesDoModal>
     </Modal>
+  );
+}
+
+export function DmEsquecerModal({ nomeDoPar, ...resto }: DmConfirmProps) {
+  return (
+    <Confirmacao
+      {...resto}
+      title={`Esquecer a conversa com ${nomeDoPar}?`}
+      texto={TEXTO_ESQUECER_CONVERSA}
+      acao="Esquecer conversa"
+    />
   );
 }
 
@@ -71,47 +96,25 @@ export function DmEsquecerModal({ open, nomeDoPar, onClose, onConfirm }: DmConfi
  * consequência nomeada (**L-25**) — mas na língua de quem recusa um pedido, e não na de quem
  * apaga uma conversa que nunca começou.
  */
-export function DmRecusarModal({ open, nomeDoPar, onClose, onConfirm }: DmConfirmProps) {
+export function DmRecusarModal({ nomeDoPar, ...resto }: DmConfirmProps) {
   return (
-    <Modal open={open} onClose={onClose} title={`Recusar o pedido de ${nomeDoPar}?`} size="sm">
-      <p className="text-body text-text-secondary">{TEXTO_RECUSAR_PEDIDO}</p>
-      <div className="mt-6 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>
-          Cancelar
-        </Button>
-        <Button
-          variant="danger"
-          onClick={() => {
-            onConfirm();
-            onClose();
-          }}
-        >
-          Recusar pedido
-        </Button>
-      </div>
-    </Modal>
+    <Confirmacao
+      {...resto}
+      title={`Recusar o pedido de ${nomeDoPar}?`}
+      texto={TEXTO_RECUSAR_PEDIDO}
+      acao="Recusar pedido"
+    />
   );
 }
 
-export function DmBloquearModal({ open, nomeDoPar, onClose, onConfirm }: DmConfirmProps) {
+export function DmBloquearModal({ nomeDoPar, ...resto }: DmConfirmProps) {
   return (
-    <Modal open={open} onClose={onClose} title={`Bloquear ${nomeDoPar}?`} size="sm">
-      <p className="text-body text-text-secondary">{TEXTO_BLOQUEAR_CONVERSA}</p>
-      <div className="mt-6 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>
-          Cancelar
-        </Button>
-        <Button
-          variant="danger"
-          onClick={() => {
-            onConfirm();
-            onClose();
-          }}
-        >
-          Bloquear
-        </Button>
-      </div>
-    </Modal>
+    <Confirmacao
+      {...resto}
+      title={`Bloquear ${nomeDoPar}?`}
+      texto={TEXTO_BLOQUEAR_CONVERSA}
+      acao="Bloquear"
+    />
   );
 }
 
@@ -190,7 +193,7 @@ export function DmNovaConversaModal({
         }}
       >
         <TextField
-          label="Chave de identidade"
+          label="Chave pública"
           value={texto}
           onChange={(v) => {
             setTexto(v);
@@ -202,7 +205,7 @@ export function DmNovaConversaModal({
           autoFocus
           spellCheck={false}
           autoComplete="off"
-          className="font-mono"
+          className="[&_input]:font-mono"
         />
 
         {/*
@@ -214,12 +217,12 @@ export function DmNovaConversaModal({
           <p className="mt-3 text-meta text-text-tertiary">{TEXTO_POLITICA_RESTRITA}</p>
         )}
 
-        <div className="mt-6 flex justify-end gap-2">
+        <AcoesDoModal className="mt-6">
           <Button type="button" variant="ghost" onClick={fechar}>
             Cancelar
           </Button>
           <Button type="submit">Abrir conversa</Button>
-        </div>
+        </AcoesDoModal>
       </form>
     </Modal>
   );
@@ -286,12 +289,12 @@ export function DmPedirConversaModal({
       {contactPolicy === "shared-community" && (
         <p className="mt-2 text-meta text-text-tertiary">{TEXTO_POLITICA_RESTRITA}</p>
       )}
-      <div className="mt-6 flex justify-end gap-2">
+      <AcoesDoModal className="mt-6">
         <Button variant="ghost" onClick={onClose}>
           Cancelar
         </Button>
         <Button
-          disabled={enviando}
+          loading={enviando}
           onClick={() => {
             setEnviando(true);
             void onConfirm().finally(() => {
@@ -300,9 +303,9 @@ export function DmPedirConversaModal({
             });
           }}
         >
-          {retomar ? "Voltar a conversar" : "Mandar pedido"}
+          {retomar ? "Voltar a conversar" : "Enviar pedido"}
         </Button>
-      </div>
+      </AcoesDoModal>
     </Modal>
   );
 }
@@ -361,12 +364,12 @@ export function DmPerfilConversaModal({
           autoFocus
           autoComplete="off"
         />
-        <div className="mt-6 flex justify-end gap-2">
+        <AcoesDoModal className="mt-6">
           <Button type="button" variant="ghost" onClick={fechar}>
             Cancelar
           </Button>
           <Button type="submit">Salvar</Button>
-        </div>
+        </AcoesDoModal>
       </form>
     </Modal>
   );
@@ -471,20 +474,18 @@ export function DmNomeDoContatoModal({
           spellCheck={false}
         />
 
-        <div className="mt-6 flex items-center gap-2">
+        <AcoesDoModal className="mt-6">
           {/* Esconder, nunca desabilitar (§15): sem nome dado, não há o que desfazer. */}
           {nomeLocal !== undefined && (
-            <Button type="button" variant="ghost" onClick={usarNomeDaPessoa}>
+            <Button type="button" variant="ghost" onClick={usarNomeDaPessoa} className="mr-auto">
               Usar o nome da pessoa
             </Button>
           )}
-          <div className="ml-auto flex gap-2">
-            <Button type="button" variant="ghost" onClick={fechar}>
-              Cancelar
-            </Button>
-            <Button type="submit">Salvar</Button>
-          </div>
-        </div>
+          <Button type="button" variant="ghost" onClick={fechar}>
+            Cancelar
+          </Button>
+          <Button type="submit">Salvar</Button>
+        </AcoesDoModal>
       </form>
     </Modal>
   );

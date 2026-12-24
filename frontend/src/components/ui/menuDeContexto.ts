@@ -30,8 +30,18 @@ export type LadoDoMenu = "right" | "bottom" | "bottom-end";
 export const GAP = 8;
 export const EDGE = 8;
 
-function prender(valor: number, tamanho: number, limite: number): number {
-  return Math.min(Math.max(EDGE, valor), Math.max(EDGE, limite - tamanho - EDGE));
+/**
+ * Altura da `TitleBar`. O que flutua para abaixo dela: a barra arrasta a janela mesmo com algo
+ * por cima, e o clique ali nunca chega ao item do menu.
+ */
+export const BARRA_DE_TITULO = 32;
+
+function prender(valor: number, tamanho: number, limite: number, inicio = EDGE): number {
+  return Math.min(Math.max(inicio, valor), Math.max(inicio, limite - tamanho - EDGE));
+}
+
+function prenderNaVertical(top: number, menu: Tamanho, viewport: Tamanho): number {
+  return prender(top, menu.height, viewport.height, BARRA_DE_TITULO + EDGE);
 }
 
 /**
@@ -49,7 +59,7 @@ export function posicaoNoPonto(
   if (top + menu.height + EDGE > viewport.height) top = ponto.y - menu.height;
   return {
     left: prender(left, menu.width, viewport.width),
-    top: prender(top, menu.height, viewport.height),
+    top: prenderNaVertical(top, menu, viewport),
   };
 }
 
@@ -76,7 +86,7 @@ export function posicaoNaAncora(
   if (top + menu.height + EDGE > viewport.height) top = ancora.top - GAP - menu.height;
   return {
     left: prender(left, menu.width, viewport.width),
-    top: prender(top, menu.height, viewport.height),
+    top: prenderNaVertical(top, menu, viewport),
   };
 }
 

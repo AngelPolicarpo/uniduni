@@ -56,6 +56,7 @@ import {
   notificarConversa,
   notificarNaoLidasDeCanal,
 } from "../sons";
+import { IpcCommandError } from "../../ipc/frames";
 import { useCommunityStore } from "../../store/communityStore";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useSettingsStore } from "../../store/settingsStore";
@@ -136,6 +137,20 @@ describe("entrar e sair de um canal de voz", () => {
     expect(AudioFalso.tocados).toEqual([]);
   });
 
+  it("fechar a explicação de quem não entrou não é sair do canal", async () => {
+    useVoiceStore.getState().configurarVoz({
+      entrar: async () => Promise.reject(new IpcCommandError({ code: "E_CHANNEL_FULL", message: "" })),
+      sair: async () => undefined,
+      definirMudo: () => undefined,
+    } as never);
+    useVoiceStore.getState().join(CANAL, EU);
+    await vi.waitFor(() => expect(useVoiceStore.getState().stage).toBe("failed"));
+    AudioFalso.tocados = [];
+    useVoiceStore.getState().leave();
+    useVoiceStore.getState().configurarVoz(null);
+    expect(AudioFalso.tocados).toEqual([]);
+  });
+
   it("ensurdecido não ouve a chamada, e os avisos dela são a chamada", () => {
     useVoiceStore.setState({ selfDeafened: true });
     useVoiceStore.getState().join(CANAL, EU);
@@ -150,6 +165,19 @@ describe("quem entra e quem sai da chamada", () => {
     AudioFalso.tocados = [];
     // O host publica quem já estava lá — três pessoas que NÃO acabaram de entrar.
     useVoiceStore.getState().aplicarRoster(roster(EU, OUTRA, TERCEIRA));
+    expect(AudioFalso.tocados).toEqual([]);
+  });
+
+  it("nem com a lista do clique já velha: quem o host diz que estava lá não acabou de chegar", () => {
+    // A lista que o `join` semeia é a da coluna de canais, e o host sabe mais que ela.
+    useVoiceStore.getState().join({ ...CANAL, voiceParticipantIds: [OUTRA] }, EU);
+    AudioFalso.tocados = [];
+    useVoiceStore.getState().aplicarRoster(roster(EU, OUTRA, TERCEIRA));
+    expect(AudioFalso.tocados).toEqual([]);
+    useVoiceStore.getState().leave();
+    useVoiceStore.getState().join({ ...CANAL, voiceParticipantIds: [OUTRA] }, EU);
+    AudioFalso.tocados = [];
+    useVoiceStore.getState().aplicarRoster(roster(EU));
     expect(AudioFalso.tocados).toEqual([]);
   });
 
@@ -234,6 +262,18 @@ describe("a chamada de uma conversa direta (§31.15)", () => {
     useDmCallStore.getState().recebendo({ conversationId: "c1", peerKey: OUTRA });
     useDmCallStore.getState().encerrou();
     expect(AudioFalso.pausados).toContain("chamadaRecebida");
+  });
+
+  it("ensurdecido não ouve os avisos dela, como no canal de voz; a chamada recebida toca", () => {
+    useVoiceStore.setState({ selfDeafened: true });
+    useDmCallStore.getState().recebendo({ conversationId: "c1", peerKey: OUTRA });
+    expect(AudioFalso.tocados).toEqual(["chamadaRecebida"]);
+    AudioFalso.tocados = [];
+    useDmCallStore.getState().conectou();
+    expect(AudioFalso.pausados).toContain("chamadaRecebida");
+    useDmCallStore.getState().encerrou();
+    expect(AudioFalso.tocados).toEqual([]);
+    useVoiceStore.setState({ selfDeafened: false });
   });
 });
 

@@ -9,6 +9,7 @@ import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { rotuloOuChave } from "../../store/communityStore";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { minhaVez } from "./minhaVez";
 
 /* ─── §16.4 (emenda de 2026-08-28) — a fila de karaokê ──────────────────────────────── */
 
@@ -26,6 +27,8 @@ interface FilaKaraokêProps {
   aviso?: string | null;
   communityId: string;
   localId: string;
+  /** Microfone fechado e sem música: com a vez, a frase pede o microfone. */
+  semVoz: boolean;
   podeModerar: boolean;
   entrarNaFila: () => void;
   sairDaFila: () => void;
@@ -88,6 +91,7 @@ export function FilaKaraokê({
   aviso = null,
   communityId,
   localId,
+  semVoz,
   podeModerar,
   entrarNaFila,
   sairDaFila,
@@ -98,29 +102,29 @@ export function FilaKaraokê({
   const nomeDe = (keyHex: string): string =>
     rotuloOuChave(findMember(communityId, keyHex), keyHex);
 
-  const euNaFila = fila?.items.findIndex((i) => i.keyHex === localId) ?? -1;
-  const souTitular = fila?.turn?.keyHex === localId;
+  const minha = minhaVez(fila, localId, semVoz);
   const segundosRestantes =
     fila?.turn === null || fila?.turn === undefined
       ? null
       : Math.max(0, Math.ceil((fila.turn.endsAt - agora) / 1000));
 
   return (
-    <div className="shrink-0 border-t border-border-subtle p-3">
+    <div className="flex min-h-0 flex-col border-t border-border-subtle p-3">
       {/* Cabeçalho: o rótulo segue o padrão de campo (caption caixa-alta) e o estado de
           fila fechada é pill no tom de aviso, lavado a 15% como o StatusBanner de §5.4. */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <span className="text-caption text-text-secondary uppercase">Fila (karaokê)</span>
-        {!fila?.open && (
+        {/* Sem fila conhecida ainda não se sabe: dizer “fechada” enquanto ela chega era mentira. */}
+        {fila !== null && !fila.open && (
           <span className="rounded-full bg-feedback-warning/15 px-1.5 py-px text-caption uppercase text-feedback-warning">
             fila fechada
           </span>
         )}
         <span className="flex-1" />
-        {souTitular ? (
-          <span className="text-meta text-feedback-warning">É a sua vez — o palco é seu!</span>
-        ) : euNaFila >= 0 ? (
-          <span className="text-meta text-text-secondary">Você é o nº {euNaFila + 1} da fila</span>
+        {minha !== null ? (
+          <span className={cn("text-meta", minha.vez ? "text-feedback-warning" : "text-text-secondary")}>
+            {minha.texto}
+          </span>
         ) : (
           // §15 — fila fechada não é permissão, é estado: o botão some e a pill acima
           // diz o porquê. Botão visível e morto seria decorativa.
@@ -130,7 +134,7 @@ export function FilaKaraokê({
             </Button>
           )
         )}
-        {(souTitular || euNaFila >= 0) && (
+        {minha !== null && (
           <Button variant="ghost" size="sm" onClick={sairDaFila}>
             Sair da fila
           </Button>
@@ -153,7 +157,7 @@ export function FilaKaraokê({
       {/* O palco: quem tem a vez, com contagem regressiva em tabular-nums (números que
           não dançam a cada segundo) e os controles do moderador. */}
       {fila?.turn != null && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border-default bg-surface-elevated p-2">
+        <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-border-default bg-surface-elevated p-2">
           <span className="min-w-0 truncate text-body-emphasis text-text-primary">
             {nomeDe(fila.turn.keyHex)}
           </span>
@@ -189,7 +193,7 @@ export function FilaKaraokê({
       {/* A fila de espera, na ordem — a lista segue o padrão de participantes da sidebar
           (§8, 1.1): um por linha, truncado, o meu destacado. */}
       {fila !== null && fila.items.length > 0 && (
-        <ol className="mt-2 flex flex-col">
+        <ol className="mt-2 min-h-0 overflow-y-auto">
           {fila.items.map((item, i) => (
             <li
               key={item.keyHex}

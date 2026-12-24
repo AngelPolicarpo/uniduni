@@ -10,7 +10,7 @@
  *  - o tipo da resposta, transcrito de §15.6 em `dto.ts`.
  */
 
-import { IpcClient, TIMEOUT_HOST_MS } from "./client";
+import { IpcClient, SEM_PRAZO_MS, TIMEOUT_HOST_MS } from "./client";
 import { pedirToken } from "./bridge";
 import type {
   AttachmentDto,
@@ -173,7 +173,7 @@ export const api = {
 
   /** §15.4 — main-confirmed; a passphrase vai no argumento, o arquivo nunca cruza o IPC-R. */
   identityImport: (arg: { passphrase: string }) =>
-    reqConfirmado<{ publicKey: string; handle: string; communities: number }>("identity.import", arg),
+    reqConfirmado<{ publicKey: string; handle: string; communities: number }>("identity.import", arg, SEM_PRAZO_MS),
 
   /**
    * §3.2 L-2 (emenda de 2026-08-23 em §15.4) — o aceite da tela dedicada. `open` pela mesma
@@ -506,7 +506,7 @@ export const api = {
   timeouts: (arg: { communityId: string; cursor?: string; limit?: number }) =>
     req<Pagina<TimeoutItem>>("query.timeouts", arg),
 
-  auditLog: (arg: { communityId: string; type?: string; byKey?: string; cursor?: string; limit?: number }) =>
+  auditLog: (arg: { communityId: string; type?: string; byKey?: string; from?: number; cursor?: string; limit?: number }) =>
     req<Pagina<AuditItem>>("query.auditLog", arg),
 
   selfModeration: (communityId: string) => req<SelfModeration>("query.selfModeration", { communityId }),
@@ -646,18 +646,21 @@ export const api = {
     req<{ queued: Array<{ communityId: string; opId: string }> }>("identity.update", arg),
 
   /** §13.3 r. 5 — responde `{}`: o caminho do arquivo NUNCA cruza o IPC-R. */
-  identityExport: (passphrase: string) => reqConfirmado<Record<string, never>>("identity.export", { passphrase }),
+  identityExport: (passphrase: string) =>
+    reqConfirmado<Record<string, never>>("identity.export", { passphrase }, SEM_PRAZO_MS),
 
   identityWipe: () => reqConfirmado<Record<string, never>>("identity.wipe"),
 
   /* ── Anexos (§13) ─────────────────────────────────────────────────────────── */
 
   filePickForAttachment: (communityId: string) =>
-    req<{ ticketId: string; name: string; sizeBytes: number; kind: number }>("file.pickForAttachment", {
-      communityId,
-    }),
+    req<{ ticketId: string; name: string; sizeBytes: number; kind: number }>(
+      "file.pickForAttachment",
+      { communityId },
+      SEM_PRAZO_MS,
+    ),
 
-  blobStage: (ticketId: string) => req<StagedAttachmentDto>("blob.stage", { ticketId }, TIMEOUT_HOST_MS),
+  blobStage: (ticketId: string) => req<StagedAttachmentDto>("blob.stage", { ticketId }, SEM_PRAZO_MS),
 
   blobDownload: (arg: { communityId: string; blobsCoreKey: string; blobId: AttachmentDto["blobId"] }) =>
     req<{ state: string }>("blob.download", arg),

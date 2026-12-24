@@ -118,6 +118,7 @@ const grupo = (rotulo: string) => screen.getByRole("radiogroup", { name: rotulo 
 const opcao = (rotulo: string, estado: "Negar" | "Herdar" | "Permitir") =>
   within(grupo(rotulo)).getByRole("radio", { name: estado }) as HTMLButtonElement;
 const linhaDe = (rotulo: string) => grupo(rotulo).parentElement!;
+const botaoSalvar = () => screen.getByRole("button", { name: "Salvar permissões" }) as HTMLButtonElement;
 
 describe("§10 3.4 — abas de Editar canal", () => {
   it("com gerenciar cargos há Visão geral e Permissões; sem, nem a lista de abas", () => {
@@ -190,6 +191,48 @@ describe("§10 3.4 — a aba Permissões", () => {
     expect(useUiStore.getState().channelDialog).not.toBeNull();
   });
 
+  it("\"Adicionar cargo\" abre e fecha no mesmo botão", () => {
+    montar();
+    abaPermissoes();
+    const gatilho = screen.getByRole("button", { name: "Adicionar cargo" });
+    // O gesto inteiro: o `Menu` ouve o `pointerdown` fora dele, e quem alterna é o clique.
+    const clicar = () => {
+      fireEvent.pointerDown(gatilho);
+      fireEvent.click(gatilho);
+    };
+    clicar();
+    expect(screen.getByRole("menu", { name: "Adicionar cargo" })).toBeTruthy();
+    clicar();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(gatilho.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("cargo que outra pessoa excluiu no meio: diz isso, e os outros continuam podendo ser salvos", async () => {
+    api.overwriteSet.mockImplementationOnce(async () => {
+      throw new IpcCommandError({ code: "E_NOT_FOUND", message: "" } as never);
+    });
+    montar();
+    abaPermissoes();
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar cargo" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "DJ" }));
+    fireEvent.click(opcao("Fixar mensagens", "Permitir"));
+    await act(async () => fireEvent.click(botaoSalvar()));
+    expect(screen.getByRole("alert").textContent).toBe("Esse cargo não existe mais.");
+
+    // A reconsulta tira o cargo da lista: só o rascunho dele sobrava, e recusava todo "Salvar".
+    act(() => useCommunityStore.setState((s) => {
+      const { dj: _excluido, ...roles } = s.remote.roles;
+      const c = s.remote.communities[C]!;
+      return { remote: { ...s.remote, roles, communities: { [C]: { ...c, roleIds: c.roleIds.filter((id) => id !== "dj") } } } };
+    }));
+    expect(botaoSalvar().disabled).toBe(true);
+    fireEvent.click(opcao("Fixar mensagens", "Permitir"));
+    await act(async () => fireEvent.click(botaoSalvar()));
+    expect(api.overwriteSet).toHaveBeenCalledTimes(2);
+    expect(api.overwriteSet).toHaveBeenLastCalledWith(expect.objectContaining({ roleId: "base" }));
+    expect(useToastStore.getState().toasts.at(-1)?.message).toBe("Permissões salvas");
+  });
+
   it("bloqueios com motivo: hierarquia, permissão que não tenho aqui, e R-11 no cargo base", () => {
     montar();
     abaPermissoes();
@@ -254,7 +297,7 @@ describe("§10 3.4 — a aba Permissões", () => {
 describe("§10 3.4 — Editar categoria", () => {
   it("tem Nome e Permissões; a categoria mostra as nove e salva no escopo dela", async () => {
     montar({ dialogo: { kind: "edit-category", categoryId: "cat1" } });
-    expect(screen.getByRole("dialog", { name: "Editar categoria" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Editar categoria Geral" })).toBeTruthy();
     expect(screen.getByLabelText("Nome da categoria")).toBeTruthy();
     abaPermissoes();
     expect(screen.queryByText(/Sincronizado com a categoria/)).toBeNull();

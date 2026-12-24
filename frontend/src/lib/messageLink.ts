@@ -1,7 +1,7 @@
 import type { Message } from "../domain/types";
 
 /**
- * Link de mensagem — `comunidadep2p://m/<MSGREF>` (`backend-v2.md` §3.5; emenda de 2026-11-30,
+ * Link de mensagem — `uniduni://m/<MSGREF>` (`backend-v2.md` §3.5; emenda de 2026-11-30,
  * B77).
  *
  * O MSGREF é do núcleo (`MessageDto.ref`, §15.6.1): base64url de `communityId ‖ opId` da op
@@ -16,7 +16,7 @@ import type { Message } from "../domain/types";
  * convite já tinha feito (`linkDeConvite`).
  */
 export function linkDeMensagem(ref: string): string {
-  return `comunidadep2p://m/${ref}`;
+  return `uniduni://m/${ref}`;
 }
 
 /**

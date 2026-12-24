@@ -1,17 +1,21 @@
 import { destinoDm, useCampoRascunho } from "../../store/rascunhos";
 import { useEffect, useRef } from "react";
-import { Paperclip, SendHorizontal, X } from "lucide-react";
-
-import { Button } from "../../components/ui/Button";
-import { Spinner } from "../../components/ui/Spinner";
-import { cn } from "../../lib/cn";
-import { useReservaInferior } from "../../lib/reservaInferior";
-import { anexarArquivo, avisarDigitacao, enviarMensagem } from "../../live/dm";
-import { formatFileSize } from "../../lib/format";
+import { avisarDigitacao, enviarMensagem } from "../../live/dm";
+import { textoSemMarcacao } from "../../live/markdown";
 import type { DmMessageDto } from "../../ipc/dto";
+import { useDmStore } from "../../store/dmStore";
+import { useIdentityStore } from "../../store/identityStore";
+import { CaixaDeMensagem } from "../channel/CaixaDeMensagem";
+import { useAttachmentStaging } from "../channel/composerAttachment";
+import { conteudoDaMensagem } from "../channel/edicaoDoCampo";
+import { TEXTO_MENSAGEM_APAGADA } from "../channel/citacao";
+
+/** §31.8 — o aviso vale 5 s do outro lado, e o núcleo aceita um a cada 2 s. */
+const RENOVAR_DIGITANDO_MS = 2_500;
 
 /**
- * O composer da conversa direta — e a consequência de tela da **ausência de outbox**.
+ * O composer da conversa direta: a `CaixaDeMensagem` do canal, com a consequência de tela da
+ * **ausência de outbox**. Menção não existe aqui (U-33).
  *
  * `dm.send` é síncrono, com o registro já no log (§31.10). Os cinco estados de outbox
  * (`queued`, `sending`, `awaiting-confirmation`, `failed`, `dropped`) não são declarados
@@ -44,20 +48,15 @@ export function DmComposer({
   respondendoA,
   onCancelarResposta,
 }: DmComposerProps) {
-  // A pilha de toasts sobe acima deste compositor (§6).
-  const raiz = useRef<HTMLDivElement>(null);
-  useReservaInferior(raiz);
   const destino = destinoDm(conversationId);
   const [texto, setTexto] = useCampoRascunho(destino, "texto");
   const [ocupado, setOcupado] = useCampoRascunho(destino, "enviando");
-  /**
-   * §13.7 — o blob **já está escrito** quando ele aparece aqui: `anexarArquivo` faz o
-   * `blob.stage` na hora do clipe, não na hora do envio. O que este estado guarda é o
-   * resultado do stage, e é ele que vai no `dm.send` — a tela nunca monta um `attachment`.
-   */
-  const [anexo, setAnexo] = useCampoRascunho(destino, "anexoDm");
-  const [anexando, setAnexando] = useCampoRascunho(destino, "anexando");
-  const digitando = useRef(false);
+  const [, setResposta] = useCampoRascunho(destino, "respostaDm");
+  const { anexo, anexar, limpar: limparAnexo, limparEnviado } = useAttachmentStaging(conversationId, destino);
+  // §13.7 — vai no `dm.send` o que o `blob.stage` devolveu; a tela nunca monta um `attachment`.
+  const guardado = anexo?.fase === "pronto" ? anexo.guardado : undefined;
+  /** Quando saiu o último "digitando…"; 0 quando o par não está vendo nenhum. */
+  const avisadoEm = useRef(0);
   const campo = useRef<HTMLTextAreaElement>(null);
   const respostaId = respondendoA?.id;
   useEffect(() => {
@@ -78,167 +77,86 @@ export function DmComposer({
    */
   useEffect(
     () => () => {
-      if (!digitando.current) return;
-      digitando.current = false;
+      if (avisadoEm.current === 0) return;
+      avisadoEm.current = 0;
       void avisarDigitacao(conversationId, false);
     },
     [conversationId],
   );
 
-  async function escolherArquivo() {
-    if (desabilitado || anexando) return;
-    setAnexando(true);
-    try {
-      const r = await anexarArquivo(conversationId);
-      if (r !== null) setAnexo(r);
-    } finally {
-      setAnexando(false);
-    }
-  }
+  const conteudo = conteudoDaMensagem(texto);
 
   async function enviar() {
-    const conteudo = texto.trim();
-    // §31.5 — sem conteúdo e sem anexo não há mensagem; com anexo, o texto é opcional.
-    // Não envia durante o staging do anexo (`anexando`) para não perder o anexo a caminho.
-    if ((conteudo.length === 0 && anexo === null) || desabilitado || ocupado || anexando) return;
     setOcupado(true);
-    const ok = await enviarMensagem(
-      conversationId,
-      conteudo,
-      anexo ?? undefined,
-      respondendoA?.id,
-    );
+    const ok = await enviarMensagem(conversationId, conteudo, guardado, respondendoA?.id);
     setOcupado(false);
     // O campo só esvazia quando a escrita aconteceu. Não há retentativa a oferecer, e
     // limpar antes perderia o texto de quem não tem para onde reenviá-lo.
     if (ok) {
-      setTexto((atual) => atual === texto ? "" : atual);
-      setAnexo(null);
-      onCancelarResposta?.();
-      if (digitando.current) {
-        digitando.current = false;
-        void avisarDigitacao(conversationId, false);
-      }
+      // Sai só o que foi: texto, arquivo ou resposta trocados enquanto ela ia são da próxima.
+      setTexto((atual) => (atual === texto ? "" : atual));
+      limparEnviado(anexo);
+      setResposta((atual) => (atual === respostaId ? null : atual));
+      avisarQueParou();
     }
+  }
+
+  function avisarQueParou() {
+    if (avisadoEm.current === 0) return;
+    avisadoEm.current = 0;
+    void avisarDigitacao(conversationId, false);
   }
 
   function aoDigitar(valor: string) {
     setTexto(valor);
-    const agoraDigitando = valor.length > 0;
-    if (agoraDigitando === digitando.current) return;
-    digitando.current = agoraDigitando;
-    void avisarDigitacao(conversationId, agoraDigitando);
+    if (valor === "") return avisarQueParou();
+    const agora = Date.now();
+    if (agora - avisadoEm.current < RENOVAR_DIGITANDO_MS) return;
+    avisadoEm.current = agora;
+    void avisarDigitacao(conversationId, true);
+  }
+
+  function minhaUltima() {
+    const eu = useIdentityStore.getState().identity?.publicKey.toLowerCase();
+    const ultima = useDmStore
+      .getState()
+      .porConversa[conversationId]?.mensagens.findLast(
+        (m) => m.author.key.toLowerCase() === eu && !m.deleted && m.content !== null,
+      );
+    return ultima && `msg-${ultima.id}`;
   }
 
   return (
-    <div ref={raiz} className="shrink-0 px-4 pb-4">
+    <CaixaDeMensagem
+      campo={campo}
+      rotulo={`Mensagem para ${nomeDoPar}`}
+      valor={texto}
+      onMudar={aoDigitar}
+      minhaUltima={minhaUltima}
+      onEnviar={() => void enviar()}
+      // §31.7.5 — o texto é obrigatório (1–4000), com ou sem anexo, como no canal. O `dm.send` não
+      // confere: responde que escreveu, o `dmFold` recusa dos dois lados e o arquivo some calado.
+      podeEnviar={conteudo !== "" && !ocupado}
+      faltaNoAnexo={conteudo === "" ? "escreva algo para enviar" : undefined}
+      desabilitado={desabilitado}
+      resposta={
+        respondendoA && {
+          nome: nomeDe(respondendoA.author),
+          trecho: respondendoA.deleted ? (
+            <em>{TEXTO_MENSAGEM_APAGADA}</em>
+          ) : (
+            textoSemMarcacao(respondendoA.content ?? "").slice(0, 200)
+          ),
+        }
+      }
+      onCancelarResposta={onCancelarResposta}
+      anexo={anexo}
+      onAnexar={() => void anexar()}
+      onRemoverAnexo={limparAnexo}
+    >
       {desabilitado && motivo && (
         <p className="mb-1.5 text-caption text-text-tertiary">{motivo}</p>
       )}
-      {respondendoA && (
-        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-border-default bg-surface-elevated px-2.5 py-1.5 text-meta">
-          <span className="min-w-0 flex-1 truncate text-text-secondary">
-            Respondendo a <strong className="text-text-primary">{nomeDe(respondendoA.author)}</strong>:{" "}
-            <span className="italic">
-              {respondendoA.deleted ? "Mensagem apagada" : (respondendoA.content ?? "Anexo")}
-            </span>
-          </span>
-          <Button
-            variant="icon"
-            size="sm"
-            onClick={onCancelarResposta}
-            aria-label="Cancelar resposta"
-          >
-            <X size={14} strokeWidth={2} aria-hidden="true" />
-          </Button>
-        </div>
-      )}
-      {/*
-        O anexo já staged, antes do envio. Tirá-lo daqui **não** apaga os bytes do core —
-        §13.5/§22.4 é quem os poda depois, como órfão de staging —, e prometer o contrário
-        na tela seria a mesma mentira que A26 recusa nas mensagens.
-      */}
-      {anexo && (
-        <div className="mb-1.5 flex items-center gap-2 rounded-md border border-border-default bg-surface-elevated px-2 py-1.5">
-          <Paperclip size={14} strokeWidth={2} className="shrink-0 text-text-tertiary" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-meta text-text-primary">{anexo.name}</span>
-          <span className="shrink-0 text-caption text-text-tertiary tabular-nums">
-            {formatFileSize(anexo.sizeBytes)}
-          </span>
-          <Button variant="icon" size="sm" onClick={() => setAnexo(null)} aria-label="Remover anexo">
-            <X size={14} strokeWidth={2} aria-hidden="true" />
-          </Button>
-        </div>
-      )}
-
-      <div
-        className={cn(
-          "composer-box flex items-end gap-1 rounded-lg border border-border-default bg-surface-elevated p-2",
-          // O textarea leva `outline-none`, e a caixa não tinha estado de foco nenhum (§6):
-          // a borda de destaque é a mesma do compositor do canal.
-          "focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
-          desabilitado && "opacity-60",
-        )}
-      >
-        {/*
-          §13.3/§13.7 — o clipe abre a caixa do main e o `blob.stage` escreve os bytes ANTES
-          de existir mensagem nenhuma. Num disco lento isso demora, e o botão apagado sem
-          mais nada é a definição de botão morto: o giro diz que a máquina está trabalhando,
-          que é o mínimo que §20.3 pede de uma operação com duração.
-        */}
-        <Button
-          variant="icon"
-          size="md"
-          onClick={() => void escolherArquivo()}
-          disabled={desabilitado || ocupado || anexando}
-          aria-label="Anexar arquivo"
-          aria-busy={anexando}
-        >
-          {anexando ? (
-            <Spinner />
-          ) : (
-            <Paperclip size={20} strokeWidth={2} aria-hidden="true" />
-          )}
-        </Button>
-        <textarea
-          ref={campo}
-          value={texto}
-          onChange={(e) => aoDigitar(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && respondendoA && onCancelarResposta) {
-              e.preventDefault();
-              onCancelarResposta();
-              return;
-            }
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void enviar();
-            }
-          }}
-          disabled={desabilitado}
-          rows={1}
-          placeholder={`Mensagem para ${nomeDoPar}`}
-          aria-label={`Mensagem para ${nomeDoPar}`}
-          className={cn(
-            "composer-input min-w-0 flex-1 px-2 py-2 resize-none bg-transparent text-body text-text-primary",
-            "placeholder:text-text-tertiary focus:outline-none disabled:cursor-not-allowed",
-          )}
-        />
-        <Button
-          variant="icon"
-          size="md"
-          onClick={() => void enviar()}
-          // Enviar durante o staging mandaria a mensagem SEM o anexo que está a caminho:
-          // `anexo` só existe depois que o `blob.stage` resolve.
-          disabled={
-            desabilitado || (texto.trim().length === 0 && anexo === null) || ocupado || anexando
-          }
-          aria-label="Enviar"
-          className="send-message"
-        >
-          <SendHorizontal size={20} strokeWidth={2} aria-hidden="true" />
-        </Button>
-      </div>
-    </div>
+    </CaixaDeMensagem>
   );
 }

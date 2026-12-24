@@ -290,6 +290,66 @@ describe('§49.3 blob.stage — sem cota (emenda de 2026-09-04, §13.8)', () => 
     }
   });
 
+  it('dois arquivos ao mesmo tempo no mesmo core: a faixa de cada `blobId` devolve só os bytes dele', async () => {
+    // O anexo do canal e o da thread, guardados juntos. Como no hypercore, o comprimento só avança
+    // quando o append termina: sem a fila, os dois começavam no mesmo bloco e se intercalavam.
+    const dir = tempDir('juntos-49');
+    const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
+    let agora = 1_000_000;
+    const blobs = new BlobManager({ manifest, swarm: new Swarm(), dataDir: path.join(dir, 'cache'), clock: () => agora });
+    const escopo = 'd'.repeat(64);
+    const blocos: Buffer[] = [];
+    blobs.attachLocalCore(escopo, {
+      key: Buffer.alloc(32, 9),
+      replicate: () => {},
+      async appendBlocks(chunks) {
+        const off = blocos.length;
+        await new Promise((r) => setImmediate(r));
+        // Disco lento: a vez do terceiro chega com o ticket dele vencido, e ele o usou a tempo.
+        agora += 10 * 60_000;
+        for (const c of chunks) blocos.push(Buffer.from(c));
+        return off;
+      },
+      close: async () => {},
+    });
+    try {
+      const conteudos = [130, 1, 70].map((n) => crypto.randomBytes(n * BLOB_CHUNK_BYTES + 7));
+      const guardados = await Promise.all(
+        conteudos.map((conteudo, i) => {
+          const arquivo = path.join(dir, `${i}.bin`);
+          fs.writeFileSync(arquivo, conteudo);
+          return blobs.stage(blobs.createTicketForMain(escopo, arquivo, conteudo.byteLength).ticketId);
+        }),
+      );
+      for (const [i, { blobId, hash }] of guardados.entries()) {
+        const faixa = Buffer.concat(blocos.slice(blobId.blockOffset, blobId.blockOffset + blobId.blockLength));
+        assert.deepEqual(hashForBlobContent(faixa), hash, `o arquivo ${i} chegaria corrompido a quem baixa`);
+      }
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
+  it('o arquivo que falha não trava o seguinte', async () => {
+    const dir = tempDir('falha-49');
+    const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
+    const blobs = new BlobManager({ manifest, swarm: new Swarm(), dataDir: path.join(dir, 'cache') });
+    const arquivo = path.join(dir, 'a.bin');
+    fs.writeFileSync(arquivo, Buffer.alloc(16, 1));
+    const chave = { blobsCoreKey: Buffer.alloc(32, 9) };
+    try {
+      const sumido = blobs.createTicketForMain('e'.repeat(64), path.join(dir, 'nao-existe.bin'), 16);
+      const bom = blobs.createTicketForMain('e'.repeat(64), arquivo, 16);
+      const [a, b] = await Promise.allSettled([blobs.stage(sumido.ticketId, chave), blobs.stage(bom.ticketId, chave)]);
+      assert.equal(a.status, 'rejected');
+      assert.equal(b.status, 'fulfilled');
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
   it('o teto que sobra é o de representação, não o de produto', () => {
     const dir = tempDir('teto-49');
     const manifest = new ManifestDb(path.join(dir, 'manifest.db'));

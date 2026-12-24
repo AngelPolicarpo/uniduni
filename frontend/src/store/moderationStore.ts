@@ -27,6 +27,8 @@ export interface BanRecord {
   /** §6.1 L-5 (a) — o `handle` junto do nome na lista de banidos. */
   handle?: string;
   byId: string;
+  /** Quem aplicou, como o núcleo o nomeia: vale mesmo depois de a pessoa sair. */
+  byLabel?: string;
   at: string;
   reason?: string;
 }
@@ -37,6 +39,7 @@ export interface TimeoutRecord {
   label: string;
   handle?: string;
   byId: string;
+  byLabel?: string;
   at: string;
   /** Epoch em ms — a lista mostra a contagem regressiva (§10, 3.3). */
   until: number;
@@ -63,6 +66,23 @@ export interface NegadasPorPermissao {
 }
 
 const NADA_NEGADO: NegadasPorPermissao = { auditLog: false, bans: false, timeouts: false };
+
+/** O que já foi lido do log, e o cursor da página seguinte (`null` = não há). */
+export interface TrechoDoLog {
+  itens: ModerationAction[];
+  cursor: string | null;
+}
+
+/**
+ * A primeira página relida, com o que "Carregar mais" já tinha trazido. Sem isto, cada registro
+ * novo devolvia a lista aos primeiros 25, e quem lia mais embaixo perdia o lugar.
+ */
+export function juntarAoLido(nova: TrechoDoLog, lido: TrechoDoLog): TrechoDoLog {
+  const emenda = lido.itens.findIndex((e) => e.id === nova.itens.at(-1)?.id);
+  // Sem registro em comum, a junção teria um buraco no meio: recomeça da página nova.
+  if (emenda === -1) return nova;
+  return { itens: [...nova.itens, ...lido.itens.slice(emenda + 1)], cursor: lido.cursor };
+}
 
 interface ModerationState {
   auditLog: ModerationAction[];
@@ -138,6 +158,15 @@ export function useTimeouts(communityId: string): TimeoutRecord[] {
   return useMemo(
     () => timeouts.filter((t) => t.communityId === communityId),
     [timeouts, communityId],
+  );
+}
+
+/** O timeout que esta pessoa cumpre agora. Quem não pode ver a lista deles não o conhece. */
+export function useTimeoutDe(communityId: string, identityId: string): TimeoutRecord | undefined {
+  return useModerationStore((state) =>
+    state.timeouts.find(
+      (t) => t.communityId === communityId && t.identityId === identityId && t.until > Date.now(),
+    ),
   );
 }
 

@@ -270,7 +270,7 @@ export interface MessageDto {
   hasAttachment: boolean;
   deleted: boolean;
   hiddenByBan: boolean;
-  /** §3.5 / §15.6.1 (emenda de 2026-11-30) — o MSGREF de `comunidadep2p://m/<MSGREF>`. */
+  /** §3.5 / §15.6.1 (emenda de 2026-11-30) — o MSGREF de `uniduni://m/<MSGREF>`. */
   ref?: string;
 }
 
@@ -824,8 +824,13 @@ export interface DmMessagesPage {
   lastReadAuthorKey: string;
 }
 
+/** §31.16.3 — a reação já traz quem reagiu: numa conversa direta são no máximo dois. */
+export interface DmReactionDto extends ReactionDto {
+  reactors: DmPeerRef[];
+}
+
 export interface DmMessageFull extends DmMessageDto {
-  reactions: ReactorsDto[];
+  reactions: DmReactionDto[];
   attachment?: AttachmentDto & { ownerKey: Key; blobsCoreKey: Key; blobId: unknown };
 }
 

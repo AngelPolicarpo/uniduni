@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { analisarMarkdown, type No } from "../live/markdown";
+import type { No } from "../live/markdown";
 import { cn } from "../lib/cn";
 
 /**
@@ -74,6 +74,8 @@ function renderNos(nos: readonly No[], keyPrefix: string): ReactNode[] {
             {no.rotulo}
           </a>
         );
+      case "convite":
+        return no.rotulo;
       case "mencao":
         return (
           <span key={key} className={MENTION_CLASS}>
@@ -84,13 +86,7 @@ function renderNos(nos: readonly No[], keyPrefix: string): ReactNode[] {
   });
 }
 
-/**
- * Converte o conteúdo de uma mensagem em nós React. `mentionTokens` são os
- * textos já resolvidos ("@Ana Torres", "@everyone") que devem virar pill.
- */
-export function renderMarkdown(
-  content: string,
-  mentionTokens: string[],
-): ReactNode[] {
-  return renderNos(analisarMarkdown(content, mentionTokens), "md");
+/** Os nós de uma mensagem (`analisarMarkdown`) em elementos React. */
+export function renderMarkdown(nos: readonly No[]): ReactNode[] {
+  return renderNos(nos, "md");
 }

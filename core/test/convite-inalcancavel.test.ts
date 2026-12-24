@@ -62,7 +62,7 @@ describe('§12.3 desfecho 6 — host inalcançável', () => {
   });
 
   it('o link inteiro chega ao mesmo desfecho — a gramática de §15.4 aceita os dois', async () => {
-    const r = await servico().resolve({ codeOrLink: `comunidadep2p://join/${CODIGO.replace(/-/g, '')}` });
+    const r = await servico().resolve({ codeOrLink: `uniduni://join/${CODIGO.replace(/-/g, '')}` });
 
     assert.deepEqual(r, { ok: true, preview: { status: 'unreachable' } });
   });

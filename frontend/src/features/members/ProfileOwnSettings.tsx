@@ -8,6 +8,7 @@ import { useIdentityStore } from "../../store/identityStore";
 import { useUiStore } from "../../store/uiStore";
 import type { PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "../settings/avisosDeRede";
+import { useEscritaNaComunidade } from "./useModeracaoDe";
 
 /** Os quatro estados de §2/§5.4, na ordem em que aparecem no seletor. */
 const PRESENCE_OPTIONS: PresenceStatus[] = [
@@ -23,7 +24,7 @@ export interface ProfileOwnSettingsProps {
   label: string;
   displayName: string;
   /** Envia a op e trata a recusa — vem do popover, que mostra o aviso. */
-  escrever: (acao: () => Promise<void>) => void;
+  escrever: (acao: () => Promise<void>) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -44,20 +45,30 @@ export function ProfileOwnSettings({
   const setPresence = useIdentityStore((state) => state.setPresence);
   const openAccountSettings = useUiStore((state) => state.openAccountSettings);
 
-  const [editingNickname, setEditingNickname] = useState(false);
+  const { acabou, motivo: semHost } = useEscritaNaComunidade(communityId);
+  /** `false` depois de editar: o botão que volta recupera o foco, que caía no `body`. */
+  const [editingNickname, setEditingNickname] = useState<boolean | null>(null);
   const [nicknameDraft, setNicknameDraft] = useState("");
+  const [gravando, setGravando] = useState(false);
+
+  async function gravar(nickname: string | null) {
+    if (gravando) return;
+    setGravando(true);
+    await escrever(async () => {
+      await api.memberSetNickname({ communityId, nickname });
+      setEditingNickname(false);
+    });
+    setGravando(false);
+  }
 
   return (
-    <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
+    <div className="flex flex-col gap-3 border-t border-border-subtle pt-3">
       {editingNickname ? (
         <form
           className="flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            escrever(async () => {
-              await api.memberSetNickname({ communityId, nickname: nicknameDraft });
-              setEditingNickname(false);
-            });
+            void gravar(nicknameDraft);
           }}
         >
           <TextField
@@ -76,35 +87,40 @@ export function ProfileOwnSettings({
             }}
           />
           <div className="flex gap-2">
-            <Button type="submit" size="sm">
+            <Button type="submit" size="sm" loading={gravando}>
               Salvar
             </Button>
             <Button
               variant="secondary"
               size="sm"
-              onClick={() =>
-                escrever(async () => {
-                  await api.memberSetNickname({ communityId, nickname: null });
-                  setEditingNickname(false);
-                })
-              }
+              disabled={gravando}
+              onClick={() => void gravar(null)}
             >
               Usar meu nome
             </Button>
           </div>
         </form>
       ) : (
-        <Button
-          variant="secondary"
-          size="sm"
-          fullWidth
-          onClick={() => {
-            setNicknameDraft(label === displayName ? "" : label);
-            setEditingNickname(true);
-          }}
-        >
-          Editar apelido nesta comunidade
-        </Button>
+        !acabou && (
+          <div className="flex flex-col gap-1">
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              autoFocus={editingNickname === false}
+              disabled={semHost !== null}
+              onClick={() => {
+                setNicknameDraft(label === displayName ? "" : label);
+                setEditingNickname(true);
+              }}
+            >
+              Editar apelido nesta comunidade
+            </Button>
+            {semHost !== null && (
+              <p className="text-center text-meta text-text-tertiary">O apelido {semHost}.</p>
+            )}
+          </div>
+        )
       )}
 
       <div>
@@ -117,7 +133,7 @@ export function ProfileOwnSettings({
               aria-pressed={identityPresence === option}
               onClick={() => setPresence(option)}
               className={cn(
-                "rounded-full border px-2 py-0.5 text-meta",
+                "rounded-full border px-2 py-1 text-meta",
                 "transition-colors duration-(--duration-fast) ease-out",
                 identityPresence === option
                   ? "border-accent-default bg-accent-muted-bg text-text-primary"

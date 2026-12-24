@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
+import { useSettingsStore } from "./settingsStore";
+import { useToastStore } from "./toastStore";
 import { codigoDoErro, IpcCommandError } from "../ipc/frames";
 import { useShallow } from "zustand/react/shallow";
 import type {
@@ -12,6 +14,7 @@ import type {
 import { type ShareViewerHealthDto } from "../ipc/api";
 import { motivoDaFalhaDeCaptura } from "../live/recusaDeCaptura";
 import { motivoDoErroDeMicrofone } from "../live/voz";
+import { motivoDaRecusa } from "../live/recusas";
 
 /**
  * Sessão de voz e compartilhamento de tela (§9, 2.3 / 2.3.1 / 2.4 · fluxos
@@ -37,6 +40,19 @@ import { motivoDoErroDeMicrofone } from "../live/voz";
  * não há com quem conectar enquanto o host não volta.
  */
 export type VoiceStage = "connecting" | "connected" | "failed" | "reconnecting";
+
+/**
+ * §11 B7 — por que não há chamada, com a tela dela ainda aberta para dizer: o host não deixou
+ * entrar (`recusa`), o pedido não chegou a ele (`falha`), ou ele a encerrou (`encerramento`).
+ *
+ * Não é o `failed` da malha que não conectou com ninguém: ali a pessoa está na sala, de microfone
+ * aberto, e os controles valem. Aqui não há o que controlar nem quem mostrar na sala.
+ */
+export interface SemChamada {
+  por: "recusa" | "falha" | "encerramento";
+  /** Um pedido novo pode ter outra resposta. */
+  adiantaTentar: boolean;
+}
 
 /** O que o store precisa da malha — nada de WebRTC atravessa esta fronteira. */
 export interface PortaDeMalha {
@@ -78,7 +94,9 @@ export interface PortaDeMalha {
    * errado. Agora cada ramo tem nome:
    *
    * - `null` — ligou.
-   * - `"negado"` — o núcleo recusou: sem permissão ou sem chamada (§15.4 `music.start`).
+   * - `"negado"` — o núcleo recusou: falta `voice_share_screen` (§15.4 `music.start`).
+   * - `"sem-chamada"` — o núcleo ainda não tem, ou já não tem, a chamada em que tocar.
+   * - `"cancelada"` — a pessoa fechou a caixa do sistema. É desistência: não mostra erro.
    * - `"indisponivel"` — a plataforma não tem captura de áudio de sistema. Só isto pode
    *   dizer "nesta plataforma".
    * - `"recusada"` — a captura foi recusada no caminho (o main negou, o núcleo não
@@ -89,7 +107,9 @@ export interface PortaDeMalha {
    */
   definirMusica: (
     ligada: boolean,
-  ) => Promise<{ erro: "indisponivel" | "negado" | "recusada" | "sem-som" | "sem-mistura" | null }>;
+  ) => Promise<{
+    erro: "indisponivel" | "negado" | "sem-chamada" | "cancelada" | "recusada" | "sem-som" | "sem-mistura" | null;
+  }>;
   /** Volume da música 0..100 (§17.5 — só a perna de sistema do grafo). */
   definirVolumeMusica: (volume: number) => void;
   /**
@@ -139,20 +159,32 @@ export interface PortaDeFila {
 let portaDeFila: PortaDeFila | null = null;
 
 /**
- * §17.4 (emenda de 2026-12-01, B48) — a volta da chamada depois de o host perder a sessão.
- * `geracaoDaVolta` invalida a tentativa em voo quando a chamada muda de dono (entrar em outro
- * canal, sair, nova perda); `voltaPedidaDeNovo` guarda o "o host voltou" que chega enquanto
- * uma tentativa ainda está a caminho, para que a falha dela não deixe a chamada parada.
+ * A entrada em voo é invalidada por `geracaoDaEntrada` quando a chamada muda de dono: entrar em
+ * outro canal, tentar de novo, sair, nova perda. A recusa de um canal chegava com a pessoa já em
+ * outro, e aparecia nele.
+ *
+ * Da volta depois de o host perder a sessão (§17.4, emenda de 2026-12-01, B48), `voltaPedidaDeNovo`
+ * guarda o "o host voltou" que chega enquanto uma tentativa ainda está a caminho, para que a falha
+ * dela não deixe a chamada parada.
  */
-let geracaoDaVolta = 0;
+let geracaoDaEntrada = 0;
 let voltaEmCurso = false;
 let voltaPedidaDeNovo = false;
 
-function esquecerVolta(): void {
-  geracaoDaVolta++;
+/** O que estiver a caminho não é mais desta chamada. Devolve a geração de quem vem depois. */
+function abandonarEntrada(): number {
   voltaEmCurso = false;
   voltaPedidaDeNovo = false;
+  return ++geracaoDaEntrada;
 }
+
+/**
+ * O último estado de conexão de cada par DESTA chamada, por chave em minúsculas. A conexão pode ser
+ * aberta pela resposta de `voice.join` antes de o `voice.roster` pôr a pessoa na lista (§16.3 regra
+ * 1: eventos não têm ordem garantida), e o estado que chegasse nesse intervalo se perdia. Não
+ * atravessa chamadas: quem falhou na anterior começaria a seguinte em "Sem conexão com você".
+ */
+const estadoDosPares = new Map<string, MeshStatus>();
 
 /** O host só pode ainda não ter voltado: a chamada continua esperando. */
 function falhaPassageira(e: unknown): boolean {
@@ -175,21 +207,130 @@ function estouNaFila(
 }
 
 /**
- * A preferência de §8, 1.1 precisa virar efeito ao entrar, não só ícone: sem isto,
- * entrar com o microfone "desligado" na barra de usuário transmitiria som mesmo assim —
- * a mesma mentira que L-12 tirou do mudo de dentro da chamada.
+ * Toda entrada passa por aqui (§8, 1.1): a malha fica sabendo do mudo ANTES de capturar, e a
+ * trilha do microfone nasce cortada. Dito depois de `entrar`, cabia entre os dois a espera pelo
+ * host, e quem tinha entrado mudo era ouvido até ele responder.
+ *
+ * Com "Apertar para falar", entra-se sempre calado. A preferência guardada não basta: ela fica
+ * aberta se o aplicativo fechou com a tecla apertada, ou se o microfone foi aberto pelo botão.
+ *
+ * `inicio` é o estado da chamada que começa, e vai num `set` só com quem entra: `live/sons.ts`
+ * toma o `participants` seguinte pela lista do host, e um segundo `set` daqui passava por ela.
  */
-function aplicarPreferenciaDeAudio({
-  selfMuted,
-  selfDeafened,
-}: {
-  selfMuted: boolean;
-  selfDeafened: boolean;
-}) {
-  if (!selfMuted && !selfDeafened) return;
-  portaDeMalha?.mudarSelf({ muted: selfMuted, deafened: selfDeafened });
-  portaDeMalha?.definirMudo(selfMuted);
-  portaDeMalha?.definirSurdo(selfDeafened);
+function entrarNaMalha(
+  a: { communityId: string; channelId: string; localId: string },
+  inicio: Partial<VoiceState>,
+): Promise<void> | undefined {
+  const { selfMuted, selfDeafened } = useVoiceStore.getState();
+  const mudo = selfMuted || useSettingsStore.getState().pttAtivo;
+  useVoiceStore.setState({
+    ...inicio,
+    selfMuted: mudo,
+    mudoImposto: false,
+    participants: [
+      ...(inicio.participants ?? []),
+      {
+        identityId: a.localId,
+        speaking: false,
+        muted: mudo,
+        deafened: selfDeafened,
+        cameraOn: false,
+        sharingScreen: false,
+        connectionToMe: "ok",
+      },
+    ],
+  });
+  // Fechar vale já. Abrir espera a malha largar a chamada anterior (`join`, em `sincronizacao.ts`):
+  // daqui, o microfone que a música segurava ainda saía por ela.
+  if (mudo) portaDeMalha?.definirMudo(true);
+  return portaDeMalha?.entrar(a);
+}
+
+/**
+ * O que o host fica sabendo do mudo próprio. Com música, nada: ele é só da captura (§17.5 item 5), a
+ * música segue saindo, e o `muted` do roster continua dizendo apenas o que o host impôs.
+ */
+function mudoParaOHost(mudo: boolean): { muted?: boolean } {
+  return mudo && useVoiceStore.getState().musicaAtiva ? {} : { muted: mudo };
+}
+
+/**
+ * O mudo do PRÓPRIO microfone. São três coisas: refletir no estado local, contar ao host (que
+ * acende o ícone dos outros) e desligar a trilha, sem a qual ela continuaria transmitindo.
+ *
+ * O estado muda ANTES dos efeitos: quem aplica a saída de áudio lê o store, e lê-lo antes do
+ * `setState` devolveria o valor velho.
+ */
+function definirMudoProprio(mudo: boolean): void {
+  const s = useVoiceStore.getState();
+  // Desmutar com o áudio ensurdecido não faz sentido: sair do mudo também tira do ensurdecido
+  // (convenção do gênero).
+  const saiDoSurdo = !mudo && s.selfDeafened;
+  useVoiceStore.setState({
+    selfMuted: mudo,
+    selfDeafened: mudo ? s.selfDeafened : false,
+    mudoPelaMusica: false,
+    participants: s.participants.map((p) =>
+      p.identityId === s.localId
+        ? { ...p, muted: mudo || s.mudoImposto, deafened: mudo ? p.deafened : false, speaking: false }
+        : p,
+    ),
+  });
+  portaDeMalha?.mudarSelf({
+    ...mudoParaOHost(mudo),
+    ...(mudo ? { speaking: false } : {}),
+    ...(saiDoSurdo ? { deafened: false } : {}),
+  });
+  portaDeMalha?.definirMudo(mudo);
+  if (saiDoSurdo) portaDeMalha?.definirSurdo(false);
+}
+
+/** §17.5 (US-02) — "Microfone mudo enquanto toca". */
+function fecharPelaMusica(): void {
+  const { selfMuted, selfDeafened, mudoAntesDeEnsurdecer } = useVoiceStore.getState();
+  if (!selfMuted) definirMudoProprio(true);
+  // Ensurdecido, o microfone já está fechado, e o que a música segura é a volta dele.
+  else if (selfDeafened && !mudoAntesDeEnsurdecer) useVoiceStore.setState({ mudoAntesDeEnsurdecer: true });
+  else return;
+  useVoiceStore.setState({ mudoPelaMusica: true });
+}
+
+/**
+ * O microfone como estava antes da música, que acabou. Só volta o que ela fechou: com "Apertar para
+ * falar" quem abre é a tecla, e ensurdecido ele volta junto com o som.
+ */
+function semOMudoDaMusica(
+  s: VoiceState,
+): Pick<VoiceState, "mudoPelaMusica" | "selfMuted" | "mudoAntesDeEnsurdecer"> {
+  const volta = s.mudoPelaMusica && !useSettingsStore.getState().pttAtivo;
+  return {
+    mudoPelaMusica: false,
+    selfMuted: s.selfMuted && (s.selfDeafened || !volta),
+    mudoAntesDeEnsurdecer: s.mudoAntesDeEnsurdecer && !volta,
+  };
+}
+
+/** Com a chamada de pé, devolver o microfone é também abrir a trilha. Diz se ele abriu. */
+function devolverMicrofone(): boolean {
+  const estavaMudo = useVoiceStore.getState().selfMuted;
+  useVoiceStore.setState(semOMudoDaMusica);
+  const s = useVoiceStore.getState();
+  if (s.selfMuted === estavaMudo) return false;
+  // Sem contar ao host: com música ele não soube deste mudo, e um `muted: false` daqui desfaria o
+  // silêncio que alguém tivesse posto.
+  useVoiceStore.setState({
+    participants: s.participants.map((p) => (p.identityId === s.localId ? { ...p, muted: s.mudoImposto } : p)),
+  });
+  portaDeMalha?.definirMudo(false);
+  return true;
+}
+
+/** A música parou com a chamada de pé. Sem ela, o mudo próprio cala tudo, e o host volta a saber dele. */
+function musicaParou(): boolean {
+  useVoiceStore.setState({ musicaAtiva: false, musicaPendente: false, musicaErro: null });
+  const abriu = devolverMicrofone();
+  if (useVoiceStore.getState().selfMuted) portaDeMalha?.mudarSelf({ muted: true });
+  return abriu;
 }
 
 /**
@@ -364,6 +505,13 @@ interface VoiceState {
    */
   selfMuted: boolean;
   selfDeafened: boolean;
+  /** Já estava mudo ao ensurdecer: voltar a ouvir não abre o microfone dele. */
+  mudoAntesDeEnsurdecer: boolean;
+  /**
+   * §17.4 — quem me cala é o host: fora da vez no karaokê, canal em que só fala quem administra, ou
+   * alguém que me silenciou. Corta tudo o que sai, música incluída, e só o roster desfaz.
+   */
+  mudoImposto: boolean;
   /**
    * §17.5 (emenda de 2026-08-28) — Modo Música. `ativa` é estado da CHAMADA (morre com
    * ela — a captura é da sessão); `volume` e `mutarMicJunto` são preferência da
@@ -376,6 +524,8 @@ interface VoiceState {
   musicaErro: string | null;
   musicaVolume: number;
   musicaMutarMic: boolean;
+  /** Quem fechou o microfone foi a música (US-02), e não a pessoa: quando ela acaba, ele volta. */
+  mudoPelaMusica: boolean;
   /**
    * §16.4 (emenda de 2026-08-28) — a fila de karaokê do canal em chamada, como o último
    * `voice.queueChanged` a entregou. Estado efêmero: morre com a chamada e é reconstruído
@@ -404,11 +554,10 @@ interface VoiceState {
    */
   lugarNaFilaAntes: boolean;
   /**
-   * §17.4 — a chamada foi encerrada PELO HOST e o banner explicativo está de pé. Distingue
-   * o "failed com motivo" do host do "failed" de uma entrada que não deu certo: só o
-   * segundo pode voltar sozinho num resync de epoch (B43).
+   * §11 B7 — `null` enquanto há chamada. Recusada ou encerrada pelo host, ela não volta sozinha
+   * num resync de epoch (B43); a que nem chegou a ele, sim.
    */
-  terminadaPeloHost: boolean;
+  semChamada: SemChamada | null;
   /**
    * §17.2 — a captura da câmera está em curso. Entre o gesto e a imagem há o diálogo de
    * permissão do sistema, que pode demorar o tempo que a pessoa levar para responder.
@@ -448,14 +597,16 @@ interface VoiceState {
   /** `voice.roster` — o host publicou a lista. É ela que manda, não o palpite local. */
   aplicarRoster: (participantes: ReadonlyArray<{ keyHex: string; muted?: boolean; deafened?: boolean; speaking?: boolean; cameraOn?: boolean; sharing?: boolean }>) => void;
   /** Estado da conexão com UM par (§9, 2.3 — a falha é assimétrica e nomeada). */
-  aplicarEstadoDoPar: (peerHex: string, estado: "ok" | "degraded" | "failed") => void;
+  /** `null`: a conexão com esta pessoa foi fechada por este lado, e não há estado a guardar. */
+  aplicarEstadoDoPar: (peerHex: string, estado: MeshStatus | null) => void;
   /**
    * `voice.revoked` para mim ou `voice.failed`: a chamada acabou por decisão do host
    * (§17.4). O motivo é **opcional** porque os dois eventos do MESMO encerramento chegam
    * separados e sem ordem garantida (§16.3 regra 1) — quem tem o motivo o entrega, quem
-   * não tem preserva o que já foi entregue.
+   * não tem preserva o que já foi entregue. `adiantaTentar` é `false` quando não há mais para
+   * onde voltar: canal ou comunidade que acabaram.
    */
-  encerradaPeloHost: (motivo?: string) => void;
+  encerradaPeloHost: (motivo?: string, adiantaTentar?: boolean) => void;
   /** A malha desistiu: prazo vencido sem par conectado, com o motivo já traduzido. */
   falhouAoConectar: (motivo: string) => void;
   join: (channel: Channel, localId: string) => void;
@@ -474,6 +625,8 @@ interface VoiceState {
    */
   voltarAChamada: () => void;
   leave: () => void;
+  /** O host respondeu que não falo agora: na entrada, ou recusando que eu abra o microfone. */
+  caladoPeloHost: () => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
   /** §17.5 (emenda de 2026-08-28) — ligar/desligar o Modo Música. */
@@ -482,6 +635,8 @@ interface VoiceState {
   definirMusicaVolume: (volume: number) => void;
   /** Preferência US-02: mutar o mic enquanto a música toca. */
   definirMusicaMutarMic: (quer: boolean) => void;
+  /** A captura do som acabou por fora: o sistema a encerrou, ou o dispositivo sumiu. */
+  musicaCaiu: () => void;
   /** §16.4 — aplica o instantâneo da fila vindo do evento (ou da consulta). */
   aplicarFila: (fila: { channelId: string; open: boolean; items: Array<{ keyHex: string; queuedAt: number }>; turn: { keyHex: string; endsAt: number } | null }) => void;
   /** §16.4 — entrar/sair da fila; recusas viram motivo nomeado. */
@@ -747,10 +902,12 @@ const IDLE = {
   cameraSeq: 0,
   telaSeq: 0,
   consentRequest: null,
+  mudoImposto: false,
   // §17.5 (emenda de 2026-08-28) — Modo Música. Estado da chamada: morre com ela.
   musicaAtiva: false,
   musicaPendente: false,
   musicaErro: null as string | null,
+  mudoPelaMusica: false,
   // §16.4 — a fila é da chamada: morre com ela, como a música.
   fila: null as {
     channelId: string;
@@ -762,15 +919,14 @@ const IDLE = {
   avisoDaFila: null as string | null,
   lugarNaFilaAntes: false,
   /**
-   * §17.4 — a chamada acabou porque o HOST a encerrou (canal apagado, comunidade
-   * encerrada). Fica ligada junto com o banner explicativo, que preserva `channelId`/
-   * `communityId`/`localId` de propósito para poder dizer de qual chamada fala.
+   * Fica preenchido junto com a tela que explica, que preserva `channelId`/`communityId`/`localId`
+   * de propósito para poder dizer de qual chamada fala.
    *
    * Existe porque a reentrada de B43 olhava só esses três ids: um `epoch` posterior — de
-   * outro reinício qualquer — apagava o banner e mandava `voice.join` contra um canal que
+   * outro reinício qualquer — apagava a explicação e mandava `voice.join` contra um canal que
    * o host tinha acabado de encerrar.
    */
-  terminadaPeloHost: false,
+  semChamada: null as SemChamada | null,
 };
 
 /**
@@ -807,7 +963,7 @@ export function motivoDaEntrada(e: unknown): string {
     case "E_TIMED_OUT":
       return "Você está em timeout nesta comunidade e não pode entrar na chamada até ele acabar.";
     case "E_BANNED":
-      return "Você foi banido desta comunidade.";
+      return motivoDaRecusa("E_BANNED");
     case "E_NOT_MEMBER":
       return "Você não é mais membro desta comunidade.";
     default:
@@ -815,23 +971,59 @@ export function motivoDaEntrada(e: unknown): string {
   }
 }
 
+/** O que `voice.join` recusa pelo nome (§17.4). O resto é queda: a resposta não veio do host. */
+const RECUSAS_DA_ENTRADA = new Set([
+  "E_PERMISSION_DENIED",
+  "E_CHANNEL_NOT_VOICE",
+  "E_CHANNEL_NOT_FOUND",
+  "E_COMMUNITY_ENDED",
+  "E_CHANNEL_FULL",
+  "E_TIMED_OUT",
+  "E_BANNED",
+  "E_NOT_MEMBER",
+]);
+
+/**
+ * A entrada que não aconteceu (§11 B7, emenda de 2026-12-01). Contra uma recusa, só adianta
+ * insistir com o canal cheio: alguém pode sair a qualquer momento.
+ *
+ * Recusada uma troca de canal, o host deixa a pessoa no anterior (§17.4, B38), e aquela chamada já
+ * foi fechada deste lado. Sem a saída, ela ficava na lista de lá, muda para todos.
+ */
+function entradaFalhou(e: unknown): void {
+  const codigo = codigoDoErro(e);
+  const recusada = RECUSAS_DA_ENTRADA.has(codigo);
+  void portaDeMalha?.sair().catch(() => undefined);
+  useVoiceStore.setState({
+    stage: "failed",
+    motivoDaFalha: motivoDaEntrada(e),
+    semChamada: {
+      por: recusada ? "recusa" : "falha",
+      adiantaTentar: !recusada || codigo === "E_CHANNEL_FULL",
+    },
+    participants: [],
+  });
+}
+
 /**
  * §20.1 — o desfecho nomeado do Modo Música vira frase. Cada ramo diz o que aconteceu e
  * o que a pessoa pode fazer; nenhum deles acusa a plataforma sem que a plataforma seja a
  * causa (emenda de 2026-09-03 — era uma frase só para quatro falhas, e ela mentia).
  */
-function motivoDaMusica(erro: string | null | undefined): string {
+function motivoDaMusica(erro: string | null | undefined): string | null {
   switch (erro) {
-    case undefined:
-      return "A ponte de captura não está disponível.";
     case "indisponivel":
-      return "Modo Música indisponível nesta plataforma — use Compartilhar tela (com áudio).";
+      return "Modo Música indisponível nesta plataforma. Use Compartilhar tela com o áudio ligado.";
     case "negado":
-      return "Sem permissão ou sem chamada para transmitir música.";
+      return "Seu cargo não tem permissão para transmitir música nesta chamada.";
+    case "sem-chamada":
+      return "A chamada ainda não está pronta. Tente de novo quando ela conectar.";
+    case "cancelada":
+      return null;
     case "recusada":
-      return "A captura do áudio do sistema foi recusada — veja o log do aplicativo para o motivo.";
+      return "Não foi possível capturar o som do computador. Tente de novo.";
     case "sem-som":
-      return "A captura subiu sem som — o sistema não entregou o áudio da máquina.";
+      return "A captura começou sem som: o sistema não entregou o áudio do computador.";
     case "sem-mistura":
       return "Não foi possível misturar a música com a sua voz nesta chamada.";
     default:
@@ -851,9 +1043,11 @@ export const useVoiceStore = create<VoiceState>()(
       musicaVolume: 100,
       musicaMutarMic: true,
       selfDeafened: false,
+      mudoAntesDeEnsurdecer: false,
 
       join: (channel, localId) => {
-
+        estadoDosPares.clear();
+        set(semOMudoDaMusica);
         // Hex é hex em qualquer caixa: o resto do arquivo compara identidade por
         // `toLowerCase()` (`minhaTela`, `telaComecou`, `cameraDoParChegou`) e esta linha
         // era a exceção. Um `localId` que chegasse com caixa diferente da do roster punha
@@ -862,39 +1056,38 @@ export const useVoiceStore = create<VoiceState>()(
         const others = (channel.voiceParticipantIds ?? []).filter(
           (id) => id.toLowerCase() !== eu,
         );
-        const participants: VoiceParticipant[] = [
-          ...others.map((identityId) => ({
-            identityId,
-            speaking: false,
-            muted: false,
-            deafened: false,
-            cameraOn: false,
-            sharingScreen: false,
-            connectionToMe: "ok" as MeshStatus,
-          })),
-          {
-            identityId: localId,
-            speaking: false,
-            // Entrar mudo é o ponto da preferência de §8, 1.1: quem desligou o
-            // microfone na barra não o liga de volta ao trocar de canal.
-            muted: get().selfMuted,
-            deafened: get().selfDeafened,
-            cameraOn: false,
-            sharingScreen: false,
-            connectionToMe: "ok",
-          },
-        ];
+        const participants: VoiceParticipant[] = others.map((identityId) => ({
+          identityId,
+          speaking: false,
+          muted: false,
+          deafened: false,
+          cameraOn: false,
+          sharingScreen: false,
+          connectionToMe: "ok" as MeshStatus,
+        }));
 
         // Entrar em outra chamada (ou na mesma, pelo clique) encerra a espera pela volta.
-        esquecerVolta();
-        set({
+        const minha = abandonarEntrada();
+
+        // A câmera e a tela da chamada ANTERIOR não sobrevivem a esta. `malha.entrar()`
+        // limpa o próprio estado (fecha as conexões, zera o vídeo local), mas quem possui
+        // os DISPOSITIVOS é a captura, e ela não fica sabendo pelo store trocar de canal —
+        // o mesmo motivo pelo qual `leave` desliga as duas explicitamente. Sem isto,
+        // trocar de canal com a câmera ligada deixava a luz acesa transmitindo para
+        // ninguém, e a tela continuava sendo capturada pelo SO.
+        void portaDeCamera?.desligar().catch(() => undefined);
+        void portaDeTela?.parar().catch(() => undefined);
+
+        // Sem porta não há chamada: o estado fica em `connecting` e é honesto sobre isso.
+        // Com porta, quem tira de `connecting` é o par conectando de verdade.
+        void entrarNaMalha({ communityId: channel.communityId, channelId: channel.id, localId }, {
           channelId: channel.id,
           communityId: channel.communityId,
           localId,
           stage: "connecting",
           motivoDaFalha: null,
-          // Entrar de novo desfaz o encerramento anterior: o banner do host sai com ele.
-          terminadaPeloHost: false,
+          // Entrar de novo desfaz a recusa ou o encerramento anterior: a explicação sai com ele.
+          semChamada: null,
           participants,
           // Entrar mostra a grade (§9, 2.3) — por cima do conteúdo, que
           // continua o canal de texto que estava aberto (§4).
@@ -915,28 +1108,16 @@ export const useVoiceStore = create<VoiceState>()(
           cameraSeq: 0,
           telaSeq: 0,
           consentRequest: null,
+        })?.catch((e) => {
+          if (minha === geracaoDaEntrada) entradaFalhou(e);
         });
-
-        // A câmera e a tela da chamada ANTERIOR não sobrevivem a esta. `malha.entrar()`
-        // limpa o próprio estado (fecha as conexões, zera o vídeo local), mas quem possui
-        // os DISPOSITIVOS é a captura, e ela não fica sabendo pelo store trocar de canal —
-        // o mesmo motivo pelo qual `leave` desliga as duas explicitamente. Sem isto,
-        // trocar de canal com a câmera ligada deixava a luz acesa transmitindo para
-        // ninguém, e a tela continuava sendo capturada pelo SO.
-        void portaDeCamera?.desligar().catch(() => undefined);
-        void portaDeTela?.parar().catch(() => undefined);
-
-        // Sem porta não há chamada: o estado fica em `connecting` e é honesto sobre isso.
-        // Com porta, quem tira de `connecting` é o par conectando de verdade.
-        void portaDeMalha
-          ?.entrar({ communityId: channel.communityId, channelId: channel.id, localId })
-          .then(() => aplicarPreferenciaDeAudio(get()))
-          .catch((e) => set({ stage: "failed", motivoDaFalha: motivoDaEntrada(e) }));
       },
 
       retryJoin: () => {
-        const { channelId, communityId, localId } = get();
+        const { channelId, communityId, localId, cameraSeq, telaSeq, lugarNaFilaAntes, fila } = get();
         if (channelId === null || communityId === null || localId === null) return;
+        const minha = abandonarEntrada();
+        set(semOMudoDaMusica);
         /*
          * §17.2/§17.5 — **a reentrada nasce sem mídia, e a tela precisa dizer isso.**
          *
@@ -952,10 +1133,14 @@ export const useVoiceStore = create<VoiceState>()(
          */
         void portaDeCamera?.desligar().catch(() => undefined);
         void portaDeTela?.parar().catch(() => undefined);
-        set((state) => ({
-          stage: "connecting" as VoiceStage,
+        // **O roster ANTIGO não sobrevive à sessão antiga**: seriam pessoas de uma sessão que o
+        // host já esqueceu, desenhadas como se estivessem na chamada. O novo chega pelo
+        // `voice.join` (`aplicarRoster`), como em toda entrada; até lá, quem está na chamada é
+        // quem a está refazendo.
+        void entrarNaMalha({ communityId, channelId, localId }, {
+          stage: "connecting",
           motivoDaFalha: null,
-          terminadaPeloHost: false,
+          semChamada: null,
           erroDeMicrofone: null,
           erroDeCamera: null,
           cameraPendente: false,
@@ -965,32 +1150,21 @@ export const useVoiceStore = create<VoiceState>()(
           shares: [],
           shareSessionId: null,
           capturaDaTela: CAPTURA_LIVRE,
-          cameraSeq: state.cameraSeq + 1,
-          telaSeq: state.telaSeq + 1,
+          cameraSeq: cameraSeq + 1,
+          telaSeq: telaSeq + 1,
           // §16.4 (B48) — a fila desenhada era a da sessão antiga. Ela some até a reconsulta
           // da entrada trazer a de agora, e é essa que decide se o lugar se perdeu.
           fila: null,
           motivoDaFila: null,
           avisoDaFila: null,
-          lugarNaFilaAntes: state.lugarNaFilaAntes || estouNaFila(state.fila, state.localId),
-          // **O roster ANTIGO não sobrevive à sessão antiga.** O `map` que estava aqui só
-          // corrigia as flags do participante local e mantinha todos os outros — pessoas de
-          // uma sessão que o host já esqueceu, desenhadas como se estivessem na chamada. O
-          // roster novo chega pelo `voice.join` (`aplicarRoster`), como em toda entrada;
-          // até lá, quem está na chamada é quem a está refazendo.
-          participants: state.participants
-            .filter((p) => p.identityId === state.localId)
-            .map((p) => ({ ...p, cameraOn: false, sharingScreen: false, connectionToMe: "ok" as MeshStatus })),
-        }));
-        void portaDeMalha
-          ?.entrar({ communityId, channelId, localId })
-          // A malha é nova: as trilhas voltam abertas, e a preferência precisa ser
-          // aplicada de novo — senão a retentativa devolve o microfone ligado.
-          .then(() => aplicarPreferenciaDeAudio(get()))
-          .catch((e) => set({ stage: "failed", motivoDaFalha: motivoDaEntrada(e) }));
+          lugarNaFilaAntes: lugarNaFilaAntes || estouNaFila(fila, localId),
+        })?.catch((e) => {
+          if (minha === geracaoDaEntrada) entradaFalhou(e);
+        });
       },
 
       leave: () => {
+        estadoDosPares.clear();
         limparTodosTimeoutsDeTela();
         // A luz da câmera não sobrevive à chamada. `sair()` derruba a malha, mas quem possui
         // o dispositivo é a captura — e ela não fica sabendo pelo estado ir para IDLE.
@@ -1000,15 +1174,15 @@ export const useVoiceStore = create<VoiceState>()(
         // sessão que acabou. Sem porta de malha (teste, Storybook) nada mais pararia.
         void portaDeTela?.parar().catch(() => undefined);
         void portaDeMalha?.sair().catch(() => undefined);
-        esquecerVolta();
-        set({ ...IDLE });
+        abandonarEntrada();
+        set((state) => ({ ...IDLE, ...semOMudoDaMusica(state) }));
       },
 
       perdeuOHost: () => {
         const st = get();
         if (st.channelId === null || st.communityId === null || st.localId === null) return false;
-        if (st.terminadaPeloHost) return false;
-        esquecerVolta();
+        if (st.semChamada !== null) return false;
+        abandonarEntrada();
         // A mídia local morre com a sessão (§17.5 item 1): a malha fecha, e câmera, tela e
         // música nascem desligadas na volta, como em toda reentrada (item 3).
         limparTodosTimeoutsDeTela();
@@ -1016,6 +1190,7 @@ export const useVoiceStore = create<VoiceState>()(
         void portaDeTela?.parar().catch(() => undefined);
         void portaDeMalha?.sair().catch(() => undefined);
         set((state) => ({
+          ...semOMudoDaMusica(state),
           stage: "reconnecting" as VoiceStage,
           motivoDaFalha: null,
           erroDeMicrofone: null,
@@ -1053,24 +1228,23 @@ export const useVoiceStore = create<VoiceState>()(
         }
         voltaEmCurso = true;
         voltaPedidaDeNovo = false;
-        const minha = geracaoDaVolta;
-        const tentativa = portaDeMalha?.entrar({ communityId, channelId, localId }) ?? Promise.resolve();
+        const minha = geracaoDaEntrada;
+        const tentativa = entrarNaMalha({ communityId, channelId, localId }, {}) ?? Promise.resolve();
         void tentativa
           .then(() => {
-            if (minha !== geracaoDaVolta) return;
+            if (minha !== geracaoDaEntrada) return;
             // A grade sai de "Reconectando" para o caminho normal da entrada: o par que
             // conectar (ou o roster de quem está sozinho) leva a `connected`.
             if (get().stage === "reconnecting") set({ stage: "connecting" });
-            aplicarPreferenciaDeAudio(get());
           })
           .catch((e: unknown) => {
-            if (minha !== geracaoDaVolta || get().stage !== "reconnecting") return;
+            if (minha !== geracaoDaEntrada || get().stage !== "reconnecting") return;
             if (falhaPassageira(e)) return;
             // Recusa que nova tentativa não muda: a espera acaba, com o motivo na tela.
-            set({ stage: "failed", motivoDaFalha: motivoDaEntrada(e) });
+            entradaFalhou(e);
           })
           .finally(() => {
-            if (minha !== geracaoDaVolta) return;
+            if (minha !== geracaoDaEntrada) return;
             voltaEmCurso = false;
             if (voltaPedidaDeNovo) get().voltarAChamada();
           });
@@ -1081,11 +1255,19 @@ export const useVoiceStore = create<VoiceState>()(
       },
 
       aplicarRoster: (participantes) => {
+        // Sem chamada, o roster é da sessão de antes, e o host ainda pode publicá-la até saber da
+        // saída. Aplicado, ele povoava a sala que recusou a pessoa e, sozinho, a dava por conectada.
+        if (get().semChamada !== null) return;
         set((state) => {
           const local = state.localId;
           const euHex = local?.toLowerCase() ?? null;
           const sozinho =
             participantes.length === 1 && participantes[0]?.keyHex.toLowerCase() === euHex;
+          // §17.4 (emenda de 2026-08-28) — o `muted` do host a meu respeito é o eco do que contei ou
+          // uma imposição dele. É imposição se não contei nada, e continua sendo até ele dizer que
+          // não: o mudo próprio que vier por cima não a esconde.
+          const doHost = participantes.find((p) => p.keyHex.toLowerCase() === euHex)?.muted ?? false;
+          const contei = state.selfMuted && !state.musicaAtiva;
           // §9, 2.3.2 — quem estava fixado saiu da chamada: o destaque volta para a
           // grade, senão a área grande ficaria reservada a alguém que não está mais lá.
           const fixadoContinua =
@@ -1094,6 +1276,7 @@ export const useVoiceStore = create<VoiceState>()(
               (p) => p.keyHex.toLowerCase() === state.fixadoId?.toLowerCase(),
             );
           return {
+            mudoImposto: doHost && (state.mudoImposto || !contei),
             fixadoId: fixadoContinua ? state.fixadoId : null,
             stage:
               sozinho && (state.stage === "connecting" || state.stage === "reconnecting" || state.stage === "failed")
@@ -1107,45 +1290,54 @@ export const useVoiceStore = create<VoiceState>()(
               const anterior = state.participants.find(
                 (x) => x.identityId.toLowerCase() === p.keyHex.toLowerCase(),
               );
+              const souEu = p.keyHex.toLowerCase() === euHex;
+              // O mudo e o ensurdecer DESTA máquina já valem quando o roster chega sem eles: o que
+              // ele traz a meu respeito é o eco do que contei, e o primeiro de cada chamada sai
+              // antes. Do host vem só o que se soma: quem ele calou aparece calado.
+              const muted = (p.muted ?? false) || (souEu && state.selfMuted);
               return {
                 identityId: p.keyHex,
-                speaking: p.muted ? false : (p.speaking ?? false),
-                muted: p.muted ?? false,
-                deafened: p.deafened ?? false,
+                speaking: muted ? false : (p.speaking ?? false),
+                muted,
+                deafened: souEu ? state.selfDeafened : (p.deafened ?? false),
                 // A câmera do PRÓPRIO nó não vem do host: `cameraOn` no roster é o eco do
                 // que esta máquina contou por `voice.setSelf`, e entre contar e o eco voltar
                 // existe um roster publicado por outro motivo — quem entrou, quem saiu. Ler
                 // esse eco como verdade apagaria a própria imagem no meio da chamada, com a
                 // câmera acesa e transmitindo. Quem possui o dispositivo responde por ele,
                 // pela mesma razão que `connectionToMe` é local logo abaixo.
-                cameraOn:
-                  p.keyHex.toLowerCase() === euHex
-                    ? (anterior?.cameraOn ?? false)
-                    : (p.cameraOn ?? false),
+                cameraOn: souEu ? (anterior?.cameraOn ?? false) : (p.cameraOn ?? false),
                 sharingScreen: p.sharing ?? false,
                 // O roster é do host e não sabe como ESTA máquina enxerga cada par: o
                 // estado da conexão é local e sobrevive à republicação da lista.
-                connectionToMe:
-                  p.keyHex.toLowerCase() === euHex
-                    ? ("ok" as MeshStatus)
-                    : (anterior?.connectionToMe ?? ("ok" as MeshStatus)),
+                connectionToMe: souEu
+                  ? ("ok" as MeshStatus)
+                  : (anterior?.connectionToMe ??
+                    estadoDosPares.get(p.keyHex.toLowerCase()) ??
+                    // Está na sala e a conexão ainda nem abriu: é o que acontece enquanto o
+                    // microfone de quem entra não responde. Sem malha não há o que esperar.
+                    (portaDeMalha === null ? "ok" : "connecting")),
               };
             }),
           };
         });
-        // §17.4 (emenda de 2026-08-28) — o mute IMPOSTO pelo modo de fala/fila chega pelo
-        // mesmo roster. Host dizendo "muted" sem pedido meu é imposição: corta a trilha que
-        // sai (mic + música). O próprio muto continua sendo L-12 — quem aqui desmuta é o
-        // roster mudando de ideia (turno acabou de chegar), nunca um timer local.
-        const st = get();
-        const eu = st.participants.find(
-          (p) => p.identityId.toLowerCase() === st.localId?.toLowerCase(),
-        );
-        const imposto = (eu?.muted ?? false) && !st.selfMuted;
-        portaDeMalha?.definirMudoImpositivo?.(imposto);
+        // A imposição corta a trilha que sai (mic + música), e quem a desfaz é o roster mudando de
+        // ideia (a vez acabou de chegar), nunca um timer local.
+        portaDeMalha?.definirMudoImpositivo?.(get().mudoImposto);
+        // Quem ganha a vez no karaokê com o microfone fechado por escolha: o host o abre no roster,
+        // e aos outros a pessoa parecia estar no ar. O mudo daqui é o que vale; ele fica sabendo.
+        const { localId, selfMuted, musicaAtiva } = get();
+        const euNoHost = participantes.find((p) => p.keyHex.toLowerCase() === localId?.toLowerCase());
+        if (euNoHost?.muted === false && selfMuted && !musicaAtiva) portaDeMalha?.mudarSelf({ muted: true });
       },
 
-      aplicarEstadoDoPar: (peerHex, estado) =>
+      aplicarEstadoDoPar: (peerHex, estado) => {
+        const par = peerHex.toLowerCase();
+        if (estado === null) {
+          estadoDosPares.delete(par);
+          return;
+        }
+        estadoDosPares.set(par, estado);
         set((state) => ({
           // Um par conectado já basta para a chamada estar de pé; a falha de outro é
           // assimétrica e aparece no tile dele, não na chamada inteira (§9, 2.3).
@@ -1162,13 +1354,16 @@ export const useVoiceStore = create<VoiceState>()(
           motivoDaFalha:
             estado === "ok" && state.stage === "failed" ? null : state.motivoDaFalha,
           participants: state.participants.map((p) =>
-            p.identityId === peerHex ? { ...p, connectionToMe: estado } : p,
+            p.identityId.toLowerCase() === par ? { ...p, connectionToMe: estado } : p,
           ),
-        })),
+        }));
+      },
 
       falhouAoConectar: (motivo) => set({ stage: "failed", motivoDaFalha: motivo }),
 
-      encerradaPeloHost: (motivo) => {
+      encerradaPeloHost: (motivo, adiantaTentar = true) => {
+        // Já não há chamada a encerrar, e a explicação que está na tela é a dela.
+        if (get().semChamada !== null) return;
         // §VOZ-12 — o hardware de câmera e tela não pode continuar ligado após encerramento
         // pelo host (kick, ban, canal apagado, community-ended).
         void portaDeCamera?.desligar().catch(() => undefined);
@@ -1177,64 +1372,39 @@ export const useVoiceStore = create<VoiceState>()(
         set((state) => {
           const razao = motivo ?? state.motivoDaFalha;
           // Sem motivo é o encerramento limpo de sempre: a chamada some da tela.
-          if (razao === null || razao === undefined) return { ...IDLE };
+          if (razao === null || razao === undefined) return { ...IDLE, ...semOMudoDaMusica(state) };
           // Com motivo, a chamada acaba mas o overlay **fica**: o banner de `stage:"failed"`
           // é a única superfície que carrega o "por quê" (§9, 2.3), e ela vive dentro dele.
           // Zerar tudo faria o usuário ver a chamada evaporar sem explicação — que é o
           // defeito que este caminho existe para corrigir.
           return {
             ...IDLE,
+            ...semOMudoDaMusica(state),
             channelId: state.channelId,
             communityId: state.communityId,
             localId: state.localId,
             expanded: state.expanded,
             stage: "failed" as VoiceStage,
             motivoDaFalha: razao,
-            terminadaPeloHost: true,
+            semChamada: { por: "encerramento", adiantaTentar },
           };
         });
       },
 
-      /**
-       * §17.4 L-12 — silenciar a si mesmo é **efetivo**, não conselho. São três coisas, e
-       * antes só a primeira acontecia: contar ao host (que acende o ícone dos outros),
-       * desligar a trilha do microfone, e refletir no estado local.
-       *
-       * O estado muda ANTES dos efeitos: quem aplica a saída de áudio lê o store, e lê-lo
-       * antes do `set` devolveria o valor velho.
-       */
+      caladoPeloHost: () => {
+        set((state) => ({
+          mudoImposto: true,
+          participants: state.participants.map((p) =>
+            p.identityId === state.localId ? { ...p, muted: true, speaking: false } : p,
+          ),
+        }));
+        portaDeMalha?.definirMudoImpositivo?.(true);
+      },
+
       toggleMute: () => {
         const eu = get().participants.find((p) => p.identityId === get().localId);
         // Fora da chamada não há participante local: quem responde é a preferência.
-        const mudo = !(eu?.muted ?? get().selfMuted);
-        const saiDoSurdo = !mudo && (eu?.deafened ?? get().selfDeafened);
-
-        set((state) => ({
-          selfMuted: mudo,
-          selfDeafened: mudo ? state.selfDeafened : false,
-          participants: state.participants.map((p) =>
-            p.identityId === state.localId
-              ? // Desmutar com o áudio ensurdecido não faz sentido: sair do
-                // mudo também tira do ensurdecido (convenção do gênero).
-                {
-                  ...p,
-                  muted: mudo,
-                  deafened: mudo ? p.deafened : false,
-                  speaking: false,
-                }
-              : p,
-          ),
-        }));
-
-        portaDeMalha?.mudarSelf({
-          muted: mudo,
-          ...(mudo ? { speaking: false } : {}),
-          ...(saiDoSurdo ? { deafened: false } : {}),
-        });
-        // O mudo de verdade: sem esta linha a trilha continuava transmitindo e o ícone do
-        // outro lado mentia.
-        portaDeMalha?.definirMudo(mudo);
-        if (saiDoSurdo) portaDeMalha?.definirSurdo(false);
+        definirMudoProprio(!(eu?.muted ?? get().selfMuted));
       },
 
       /**
@@ -1245,26 +1415,28 @@ export const useVoiceStore = create<VoiceState>()(
       toggleDeafen: () => {
         const eu = get().participants.find((p) => p.identityId === get().localId);
         const surdo = !(eu?.deafened ?? get().selfDeafened);
+        // Ensurdecer implica mudo. Voltar a ouvir devolve o microfone como ele estava: quem já
+        // estava mudo continua, e com "segurar para falar" ele só abre com a tecla.
+        const mudo = surdo || get().mudoAntesDeEnsurdecer || useSettingsStore.getState().pttAtivo;
 
         set((state) => ({
           selfDeafened: surdo,
-          // Ensurdecer implica mudo também na preferência; desensurdecer devolve a voz.
-          selfMuted: surdo,
+          selfMuted: mudo,
+          mudoAntesDeEnsurdecer: surdo && state.selfMuted,
           participants: state.participants.map((p) =>
             p.identityId === state.localId
               ? {
                   ...p,
                   deafened: surdo,
-                  // Ensurdecer implica mudo; desensurdecer devolve a voz.
-                  muted: surdo,
+                  muted: mudo || state.mudoImposto,
                   speaking: false,
                 }
               : p,
           ),
         }));
 
-        portaDeMalha?.mudarSelf({ deafened: surdo, muted: surdo });
-        portaDeMalha?.definirMudo(surdo);
+        portaDeMalha?.mudarSelf({ deafened: surdo, ...mudoParaOHost(mudo) });
+        portaDeMalha?.definirMudo(mudo);
         portaDeMalha?.definirSurdo(surdo);
       },
 
@@ -1296,13 +1468,27 @@ export const useVoiceStore = create<VoiceState>()(
             set({ musicaAtiva: false, musicaPendente: false, musicaErro: motivoDaMusica(r?.erro) });
             return;
           }
-          const mutarMic = get().musicaMutarMic;
+          // Quem já estava mudo contou ao host, e com música isso calaria a música também.
+          const contei = get().selfMuted && !get().mudoImposto;
           set({ musicaAtiva: true, musicaPendente: false, musicaErro: null });
-          if (mutarMic && !get().selfMuted) get().toggleMute();
+          if (contei) portaDeMalha?.mudarSelf({ muted: false });
+          if (get().musicaMutarMic) fecharPelaMusica();
           return;
         }
         await portaDeMalha?.definirMusica(false);
-        set({ musicaAtiva: false, musicaErro: null });
+        if (get().musicaAtiva) musicaParou();
+      },
+
+      musicaCaiu: () => {
+        if (!get().musicaAtiva && !get().musicaPendente) return;
+        void portaDeMalha?.definirMusica(false).catch(() => undefined);
+        // Ninguém mexeu no microfone: se ele abre sozinho, a tela diz.
+        const abriu = musicaParou();
+        set({
+          musicaErro:
+            "A música parou: o sistema encerrou a captura do som." +
+            (abriu ? " Seu microfone está aberto de novo." : ""),
+        });
       },
 
       /** Volume da música, 0–100 como os outros sliders; efeito imediato no grafo. */
@@ -1311,10 +1497,12 @@ export const useVoiceStore = create<VoiceState>()(
         portaDeMalha?.definirVolumeMusica(get().musicaVolume);
       },
 
-      /** Preferência US-02: ligada, muta o microfone na hora (a música não precisa de mic). */
+      /** Preferência US-02: com a música tocando, fecha ou devolve o microfone na hora. */
       definirMusicaMutarMic: (quer: boolean) => {
         set({ musicaMutarMic: quer });
-        if (quer && get().musicaAtiva && !get().selfMuted) get().toggleMute();
+        if (!get().musicaAtiva) return;
+        if (quer) fecharPelaMusica();
+        else devolverMicrofone();
       },
 
       aplicarFila: (fila) => {
@@ -1331,6 +1519,19 @@ export const useVoiceStore = create<VoiceState>()(
           avisoDaFila: estou ? null : st.lugarNaFilaAntes ? AVISO_DE_LUGAR_PERDIDO : st.avisoDaFila,
           lugarNaFilaAntes: false,
         });
+        // A vez abre o microfone sozinha. Com a grade à vista o painel da fila diz isso; recolhida,
+        // a pessoa está em outro canal e passaria a ser ouvida sem saber (emenda de 2026-12-24).
+        const minhaVezChegou =
+          fila.turn !== null && fila.turn.keyHex === st.localId && st.fila?.turn?.keyHex !== st.localId;
+        if (minhaVezChegou && !st.expanded) {
+          const semVoz = st.selfMuted && !st.musicaAtiva;
+          useToastStore
+            .getState()
+            .showToast(
+              semVoz ? "É a sua vez no karaokê. Ative o microfone para cantar" : "É a sua vez no karaokê. Seu microfone está aberto",
+              "warning",
+            );
+        }
       },
 
       entrarNaFila: async () => {
@@ -1350,7 +1551,7 @@ export const useVoiceStore = create<VoiceState>()(
                 : code === "E_SESSION_GONE"
                   ? "Entre na chamada para entrar na fila."
                   : code === "E_UNKNOWN_COMMAND"
-                    ? "O núcleo desta instalação é mais antigo que a interface — reinicie o aplicativo."
+                    ? motivoDaRecusa(code)
                     : "Não foi possível entrar na fila agora.",
           });
         }
@@ -1385,10 +1586,10 @@ export const useVoiceStore = create<VoiceState>()(
       },
 
       aplicarPTT: (pressionado) => {
-        const mudoDesejado = !pressionado;
-        const atual = get().participants.find((p) => p.identityId === get().localId)?.muted ?? get().selfMuted;
-        if (atual === mudoDesejado) return; // já está como o PTT quer: nada a fazer
-        get().toggleMute();
+        // A tecla manda no mudo PRÓPRIO. A linha da chamada junta o do host: comparada com ela,
+        // soltar a tecla fora da vez no karaokê não fechava nada, e a vez chegava com o microfone
+        // aberto.
+        if (get().selfMuted === pressionado) definirMudoProprio(!pressionado);
       },
 
       consultarFluxos: () => portaDeMalha?.fluxosParaGravacao() ?? null,
@@ -1483,7 +1684,13 @@ export const useVoiceStore = create<VoiceState>()(
           telaSeq: state.telaSeq + 1,
         })),
 
-      setExpanded: (expanded) => set({ expanded }),
+      setExpanded: (expanded) => {
+        // §11 B7 — quem pediu para entrar já leu por que não entrou, e não há chamada para levar ao
+        // painel. O encerramento, que chega sem ninguém pedir, espera lá até ser fechado.
+        const por = get().semChamada?.por;
+        if (!expanded && (por === "recusa" || por === "falha")) get().leave();
+        else set({ expanded });
+      },
 
       /**
        * §9, 2.3.2 — fixar/desfixar o tile principal.
@@ -1956,20 +2163,28 @@ export const useVoiceStore = create<VoiceState>()(
       version: 1,
       // Sobrevivem ao reload a escolha de repasse (§9, 2.4.1) e a preferência de
       // áudio da barra de usuário (§8, 1.1); a chamada em si é estado do agora.
-      partialize: ({ relayDecisionByCommunity, selfMuted, selfDeafened, musicaVolume, musicaMutarMic }) => ({
-        relayDecisionByCommunity,
-        // §8, 1.1 — o estado dos dois botões da barra de usuário sobrevive ao reload:
-        // é preferência da instalação, não estado de chamada.
-        selfMuted,
-        selfDeafened,
-        // §17.5 (emenda de 2026-08-28) — preferências do Modo Música; `musicaAtiva` é da
-        // chamada e morre com ela.
-        musicaVolume,
-        musicaMutarMic,
-      }),
+      partialize: (state) => {
+        const { relayDecisionByCommunity, selfDeafened, musicaVolume, musicaMutarMic } = state;
+        // O mudo da música é da chamada: guardado, o Uniduni reabria com o microfone fechado.
+        const { selfMuted, mudoAntesDeEnsurdecer } = semOMudoDaMusica(state);
+        return {
+          relayDecisionByCommunity,
+          // §8, 1.1 — o estado dos dois botões da barra de usuário sobrevive ao reload:
+          // é preferência da instalação, não estado de chamada.
+          selfMuted,
+          selfDeafened,
+          mudoAntesDeEnsurdecer,
+          // §17.5 (emenda de 2026-08-28) — preferências do Modo Música; `musicaAtiva` é da
+          // chamada e morre com ela.
+          musicaVolume,
+          musicaMutarMic,
+        };
+      },
       // §3.6/U-35 — mudo, ensurdecer e as preferências do Modo Música são da máquina; a
       // decisão de repasse é por comunidade, e comunidade é da conta.
-      storage: armazenamentoPorConta({ globais: ["selfMuted", "selfDeafened", "musicaVolume", "musicaMutarMic"] }),
+      storage: armazenamentoPorConta({
+        globais: ["selfMuted", "selfDeafened", "mudoAntesDeEnsurdecer", "musicaVolume", "musicaMutarMic"],
+      }),
     },
   ),
 );
@@ -2000,9 +2215,13 @@ export function useSelfAudio(): { muted: boolean; deafened: boolean } {
   );
 }
 
+/** Estou na sala deste canal. A tela aberta para dizer por que não entrei não conta (§11 B7). */
+const estouNaSala = (state: VoiceState, channelId: string): boolean =>
+  state.channelId === channelId && state.semChamada === null;
+
 /** `true` quando a chamada ativa é justamente a deste canal. */
 export function useIsInVoiceChannel(channelId: string): boolean {
-  return useVoiceStore((state) => state.channelId === channelId);
+  return useVoiceStore((state) => estouNaSala(state, channelId));
 }
 
 /**
@@ -2013,7 +2232,7 @@ export function useIsInVoiceChannel(channelId: string): boolean {
 export function useVoiceChannelParticipantIds(channel: Channel): string[] {
   return useVoiceStore(
     useShallow((state) =>
-      state.channelId === channel.id
+      estouNaSala(state, channel.id)
         ? state.participants.map((p) => p.identityId)
         : (channel.voiceParticipantIds ?? []),
     ),
@@ -2027,7 +2246,7 @@ export function useVoiceChannelParticipantIds(channel: Channel): string[] {
  */
 export function useVoiceChannelCount(channel: Channel): number {
   return useVoiceStore((state) =>
-    state.channelId === channel.id
+    estouNaSala(state, channel.id)
       ? state.participants.length
       : (channel.voiceParticipantCount ?? channel.voiceParticipantIds?.length ?? 0),
   );

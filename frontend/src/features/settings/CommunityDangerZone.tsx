@@ -1,6 +1,10 @@
 import { useState } from "react";
+import type { FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
+import { TextField } from "../../components/ui/TextField";
+import { AcoesComMotivo } from "../channels/Recusa";
+import { nomeParaConferir, palavraParaEncerrar } from "./nomeParaConferir";
 import { SairDaComunidadeModal } from "./SairDaComunidadeModal";
 import { DangerZone } from "./SettingsLayout";
 import { api } from "../../ipc/api";
@@ -24,35 +28,7 @@ export function CommunityDangerZone({
   semHost: boolean;
   onClose: () => void;
 }) {
-  const leaveVoice = useVoiceStore((state) => state.leave);
-  const voiceCommunityId = useVoiceStore((state) => state.communityId);
-
-  const [confirmingLeave, setConfirmingLeave] = useState(false);
-  const [confirmingEnd, setConfirmingEnd] = useState(false);
-  const [endStep, setEndStep] = useState(1);
-  const [saindo, setSaindo] = useState(false);
-  const [recusa, setRecusa] = useState<string | null>(null);
-
-  async function encerrar() {
-    if (saindo) return;
-    setSaindo(true);
-    setRecusa(null);
-    try {
-      await api.communityEnd({ communityId: community.id });
-      // Sair da comunidade que hospeda a chamada encerra a chamada junto.
-      if (voiceCommunityId === community.id) leaveVoice();
-      await sincronizarComunidades();
-      onClose();
-    } catch (e) {
-      // §15.3 — cancelar o diálogo nativo é desfecho normal, não falha: a pessoa desistiu
-      // e a tela não a acusa por isso (mesma forma de sincronizacao.ts/Composer).
-      if (codigoDoErro(e) !== "E_CANCELLED") {
-        setRecusa(motivoDaRecusa(codigoDoErro(e)));
-      }
-    } finally {
-      setSaindo(false);
-    }
-  }
+  const [confirmando, setConfirmando] = useState<"sair" | "encerrar" | null>(null);
 
   return (
     <>
@@ -60,18 +36,14 @@ export function CommunityDangerZone({
         {community.isHostedByMe ? (
           <>
             <p className="text-body text-text-secondary">
-              Você hospeda {community.name} neste dispositivo. Quem é host
-              não sai da própria comunidade — precisa encerrá-la.
+              Você hospeda {community.name} neste computador. Quem hospeda não
+              sai da própria comunidade: para deixá-la, precisa encerrá-la.
             </p>
             <Button
               variant="danger"
               size="sm"
               className="self-start"
-              onClick={() => {
-                setEndStep(1);
-                setRecusa(null);
-                setConfirmingEnd(true);
-              }}
+              onClick={() => setConfirmando("encerrar")}
             >
               Encerrar comunidade
             </Button>
@@ -79,14 +51,14 @@ export function CommunityDangerZone({
         ) : (
           <>
             <p className="text-body text-text-secondary">
-              Sair remove {community.name} do seu rail. Para voltar você
-              precisa de um convite novo.
+              Sair tira {community.name} da sua lista de comunidades. Para
+              voltar, você precisa de um convite novo.
             </p>
             <Button
               variant="danger"
               size="sm"
               className="self-start"
-              onClick={() => setConfirmingLeave(true)}
+              onClick={() => setConfirmando("sair")}
             >
               Sair da comunidade
             </Button>
@@ -94,54 +66,104 @@ export function CommunityDangerZone({
         )}
       </DangerZone>
 
-      {confirmingLeave && (
+      {confirmando === "sair" && (
         <SairDaComunidadeModal
           community={community}
           semHost={semHost}
-          onClose={() => setConfirmingLeave(false)}
+          onClose={() => setConfirmando(null)}
           onSaiu={onClose}
         />
       )}
-
-      {/* Dupla confirmação: encerrar desconecta todo mundo (§10, 3.1b). */}
-      {confirmingEnd && (
-        <Modal
-          open
-          onClose={() => setConfirmingEnd(false)}
-          title={`Encerrar ${community.name}?`}
-          size="sm"
-        >
-          <div className="flex flex-col gap-4">
-            <p className="text-body text-text-secondary">
-              {endStep === 1
-                ? "Isso desconecta todos os membros permanentemente. Não pode ser desfeito."
-                : `Confirme mais uma vez: ${community.memberCount} ${
-                    community.memberCount === 1 ? "pessoa perde" : "pessoas perdem"
-                  } o acesso a todo o histórico assim que a comunidade for encerrada.`}
-            </p>
-            {/* A recusa dentro do modal: atrás dele, na zona de perigo, ninguém a via. */}
-            {recusa !== null && (
-              <p role="alert" className="rounded-md border border-feedback-danger/40 bg-surface-primary p-3 text-meta text-feedback-danger">
-                {recusa}
-              </p>
-            )}
-            <div className="mt-2 flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setConfirmingEnd(false)}>
-                Cancelar
-              </Button>
-              <Button
-                variant="danger"
-                loading={saindo}
-                onClick={() =>
-                  endStep === 1 ? setEndStep(2) : void encerrar()
-                }
-              >
-                {endStep === 1 ? "Continuar" : "Encerrar para sempre"}
-              </Button>
-            </div>
-          </div>
-        </Modal>
+      {confirmando === "encerrar" && (
+        <EncerrarComunidadeModal
+          community={community}
+          onClose={() => setConfirmando(null)}
+          onEncerrou={onClose}
+        />
       )}
     </>
+  );
+}
+
+/**
+ * A dupla confirmação de encerrar (§10, 3.1b): digitar o nome aqui, e depois o diálogo nativo do
+ * main. Eram dois botões, um no lugar do outro, e um duplo clique passava pelos dois. O nome
+ * também é o que separa duas comunidades hospedadas na mesma conta.
+ */
+function EncerrarComunidadeModal({
+  community,
+  onClose,
+  onEncerrou,
+}: {
+  community: Community;
+  onClose: () => void;
+  onEncerrou: () => void;
+}) {
+  const leaveVoice = useVoiceStore((state) => state.leave);
+  const voiceCommunityId = useVoiceStore((state) => state.communityId);
+  const [digitado, setDigitado] = useState("");
+  const [encerrando, setEncerrando] = useState(false);
+  const [recusa, setRecusa] = useState<string | null>(null);
+
+  const palavra = palavraParaEncerrar(community.name);
+  const confere = nomeParaConferir(digitado) === nomeParaConferir(palavra);
+
+  async function encerrar(event: FormEvent) {
+    event.preventDefault();
+    if (encerrando || !confere) return;
+    setEncerrando(true);
+    setRecusa(null);
+    try {
+      await api.communityEnd({ communityId: community.id });
+      // Sair da comunidade que hospeda a chamada encerra a chamada junto.
+      if (voiceCommunityId === community.id) leaveVoice();
+      await sincronizarComunidades();
+      onEncerrou();
+    } catch (e) {
+      // §15.3 — cancelar o diálogo nativo é desfecho normal, não falha: a pessoa desistiu
+      // e a tela não a acusa por isso (mesma forma de sincronizacao.ts/Composer).
+      if (codigoDoErro(e) !== "E_CANCELLED") {
+        setRecusa(motivoDaRecusa(codigoDoErro(e)));
+      }
+    } finally {
+      setEncerrando(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Encerrar ${community.name}?`}
+      size="md"
+      guardClose={() => !encerrando}
+    >
+      <form className="flex flex-col gap-4" onSubmit={(event) => void encerrar(event)}>
+        <p className="text-body text-text-secondary">
+          Isso desconecta todos os membros permanentemente. Não pode ser desfeito.
+        </p>
+        <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
+          Ninguém mais escreve nem entra. O que cada pessoa já recebeu continua legível no
+          computador dela.
+        </p>
+        <TextField
+          label={`Digite “${palavra}” para confirmar`}
+          value={digitado}
+          onChange={setDigitado}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          disabled={encerrando}
+        />
+        <AcoesComMotivo recusa={recusa} className="mt-2">
+          <Button variant="secondary" onClick={onClose} disabled={encerrando}>
+            Cancelar
+          </Button>
+          <Button type="submit" variant="danger" loading={encerrando} disabled={!confere}>
+            Encerrar comunidade
+          </Button>
+        </AcoesComMotivo>
+      </form>
+    </Modal>
   );
 }

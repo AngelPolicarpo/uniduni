@@ -332,6 +332,9 @@ describe('§54.2 presença e digitando ponta a ponta (§16.2/§16.3, §17.6)', (
       // Typing: publica com rate limit próprio e vai SÓ a quem assinou o canal.
       const assinou = await chamar('subscribeChannel', { channelId: defaultChannelId, on: true });
       assert.equal(assinou.ok, true);
+      // Quem hospeda também assina, pela porta local, ao abrir o canal.
+      const noHost = (on: boolean) => r.request('channel.subscribeTyping', { communityId, channelId: defaultChannelId, on });
+      assert.equal((await noHost(true)).ok, true);
       const typing1 = await chamar('presencePublish', { status: 'dnd', typingChannelId: defaultChannelId });
       assert.equal(typing1.ok, true, 'typing dentro da janela de 2 s não pode ser barrado pelo teto de presença');
       const frameTyping = recebidas.filter((x) => x.topic === 'typing.changed').at(-1)!;
@@ -348,7 +351,9 @@ describe('§54.2 presença e digitando ponta a ponta (§16.2/§16.3, §17.6)', (
 
       // Assinatura desligada: sem interesse, o typing NÃO chega mais (fan-out por canal).
       await chamar('subscribeChannel', { channelId: defaultChannelId, on: false });
+      assert.equal((await noHost(false)).ok, true);
       relogio.now += 3_000;
+      const typingNoHostAntes = eventosTyping.length;
       const quadrosTypingAntes = recebidas.filter((x) => x.topic === 'typing.changed').length;
       const typing2 = await chamar('presencePublish', { status: 'dnd', typingChannelId: defaultChannelId });
       assert.equal(typing2.ok, true);
@@ -357,6 +362,7 @@ describe('§54.2 presença e digitando ponta a ponta (§16.2/§16.3, §17.6)', (
         quadrosTypingAntes,
         'typing publicado sem assinante não cruza o fio',
       );
+      assert.equal(eventosTyping.length, typingNoHostAntes, 'nem chega a quem hospeda com outro canal aberto');
 
       // §17.6 — o delta tem duas metades, e a que declara quem SAIU também cruza o fio.
       // Mandar só `entries` fazia o membro esquecer quem saiu apenas pelo TTL de 45 s, e

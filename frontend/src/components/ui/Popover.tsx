@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "../../lib/cn";
+import { BARRA_DE_TITULO } from "./menuDeContexto";
 
 /** Distância entre o gatilho e o popover, e margem mínima da viewport. */
 const GAP = 8;
@@ -71,9 +72,12 @@ export function Popover({
   // efeito que mede: um `<dialog>` fechado é `display: none` e mede zero.
   // O foco volta ao gatilho no desmonte, que o `show()` sozinho não faz.
   useLayoutEffect(() => {
+    const dialogo = ref.current;
     const gatilho = document.activeElement;
-    ref.current?.show();
+    dialogo?.show();
     return () => {
+      // Aberto, o segundo `show()` do StrictMode não faria nada, nem levaria o foco.
+      dialogo?.close();
       if (gatilho instanceof HTMLElement && gatilho.isConnected) gatilho.focus();
     };
   }, []);
@@ -90,7 +94,7 @@ export function Popover({
       const x = placement === "below" ? anchor.left : lateral;
       const y = placement === "below" ? anchor.bottom + GAP : anchor.top;
       const left = Math.max(EDGE, Math.min(x, window.innerWidth - el.offsetWidth - EDGE));
-      const top = Math.max(EDGE, Math.min(y, window.innerHeight - el.offsetHeight - EDGE));
+      const top = Math.max(BARRA_DE_TITULO + EDGE, Math.min(y, window.innerHeight - el.offsetHeight - EDGE));
       setPosition((atual) => atual?.left === left && atual.top === top ? atual : { left, top });
     }
 
@@ -121,14 +125,15 @@ export function Popover({
         "bg-surface-elevated text-text-primary shadow-elevated animate-modal-in",
         // Zera o estilo de agente de usuário do `<dialog>` (caixa centrada com
         // margem, padding e largura `fit-content`), como em `Modal`.
-        "m-0 w-auto max-h-[calc(100dvh-24px)] max-w-none p-0",
+        "m-0 w-auto max-h-[calc(100dvh-56px)] max-w-none p-0",
         // Mobile: bottom sheet colado na base, largura total (§8, 1.4).
         "inset-x-0 top-auto bottom-0 rounded-t-xl",
         // Tablet+: popover ancorado no gatilho.
         "tablet:inset-x-auto tablet:bottom-auto tablet:rounded-xl",
         "tablet:left-(--popover-x) tablet:top-(--popover-y) tablet:w-(--popover-w)",
-        // Só aparece depois de medido, para não piscar no canto.
-        position === null && "tablet:invisible",
+        // Só aparece depois de medido, para não piscar no canto. Transparente, e não `invisible`:
+        // o `show()` leva o foco ao primeiro controle, e o invisível não o recebe.
+        position === null && "tablet:opacity-0",
       )}
     >
       {children}

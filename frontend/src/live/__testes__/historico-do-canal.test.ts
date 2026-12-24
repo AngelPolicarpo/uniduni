@@ -3,11 +3,13 @@
  * primeira leitura e o "lido" que chega ao núcleo (§6.15).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Message } from "../../domain/types";
 import type { MessageDto } from "../../ipc/dto";
 
 const api = vi.hoisted(() => ({
   messages: vi.fn(),
   message: vi.fn(),
+  thread: vi.fn(async () => null),
   threadUnread: vi.fn(async () => ({ items: [] })),
   channelMarkRead: vi.fn(async () => ({ unreadCount: 0, pendingMentions: 0 })),
 }));
@@ -22,7 +24,8 @@ vi.mock("../../ipc/api", () => ({
 }));
 
 import { useCommunityStore } from "../../store/communityStore";
-import { useMessageStore } from "../../store/messageStore";
+import { compose, trechoDaTela, useMessageStore } from "../../store/messageStore";
+import { useUiStore } from "../../store/uiStore";
 import {
   assinarSincronizacao,
   carregarMensagensAnteriores,
@@ -31,6 +34,7 @@ import {
   sincronizarMensagens,
 } from "../sincronizacao";
 import { ESPELHO_VAZIO } from "../../store/communityStore";
+import { irAteMensagem } from "../irAteMensagem";
 
 const C = "c1";
 const CH = "ch1";
@@ -58,8 +62,12 @@ const faixa = (de: number, ate: number) => Array.from({ length: ate - de + 1 }, 
 const seqs = () => (useMessageStore.getState().remoteMessages[CH] ?? []).map((m) => m.seq);
 
 const inicial = useMessageStore.getState();
+const comunidades = useCommunityStore.getState();
+const destacar = vi.fn();
 beforeEach(() => {
   useMessageStore.setState(inicial, true);
+  useCommunityStore.setState(comunidades, true);
+  useUiStore.setState({ highlightMessage: destacar });
   vi.clearAllMocks();
 });
 
@@ -114,6 +122,161 @@ describe("a página nova e o trecho que se carregou rolando", () => {
     await carregarMensagensAnteriores(C, CH);
     expect(useMessageStore.getState().paginaPorCanal[CH]).toMatchObject({ anteriores: "falhou" });
     expect(seqs()).toHaveLength(50);
+  });
+});
+
+describe("mais mensagens novas de uma vez do que cabe numa página", () => {
+  const pagina = () => useMessageStore.getState().paginaPorCanal[CH];
+  const sequencia = (de: number, ate: number) => faixa(de, ate).map((m) => m.seq);
+  const naTela = () => {
+    const { remoteMessages, paginaPorCanal } = useMessageStore.getState();
+    return trechoDaTela(remoteMessages[CH] ?? [], paginaPorCanal[CH]).map((m) => m.seq);
+  };
+  const abrirCanal = () =>
+    useCommunityStore.setState({ activeCommunityId: C, activeChannelByCommunity: { [C]: CH } });
+  async function ler(de: number, ate: number, opcoes?: { soAPaginaNova?: boolean }) {
+    api.messages.mockResolvedValueOnce({
+      messages: faixa(de, ate),
+      ...(de > 1 ? { nextCursor: `c-${de}`, hasMore: true } : { hasMore: false }),
+    });
+    await sincronizarMensagens(C, CH, opcoes);
+  }
+  async function rolarParaCima(de: number, ate: number) {
+    api.messages.mockResolvedValueOnce({
+      messages: faixa(de, ate),
+      ...(de > 1 ? { nextCursor: `c-${de}`, hasMore: true } : { hasMore: false }),
+    });
+    await carregarMensagensAnteriores(C, CH);
+  }
+
+  it("a tela fica só com a página nova, e o que faltou volta ao rolar", async () => {
+    await ler(1, 40);
+    await ler(81, 130);
+    expect(naTela()).toEqual(sequencia(81, 130));
+
+    await rolarParaCima(31, 80);
+    expect(api.messages).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "c-81" }));
+    expect(naTela()).toEqual(sequencia(31, 130));
+    await rolarParaCima(1, 30);
+    expect(naTela()).toEqual(sequencia(1, 130));
+    expect(pagina()).toMatchObject({ temMais: false });
+  });
+
+  it("no canal aberto, o trecho que se lê fica inteiro até a pessoa ir ao fim", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    await ler(81, 130);
+    expect(naTela()).toEqual(sequencia(1, 40));
+    await ler(82, 131);
+    expect(naTela()).toEqual(sequencia(1, 40));
+
+    useMessageStore.getState().irParaAPaginaNova(CH);
+    expect(naTela()).toEqual(sequencia(81, 131));
+    expect(pagina()).toMatchObject({ cursorAnterior: "c-81", temMais: true });
+  });
+
+  it("outra leva grande durante a espera não emenda nada do que está no meio", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    await ler(81, 130);
+    await ler(181, 230);
+    expect(naTela()).toEqual(sequencia(1, 40));
+    useMessageStore.getState().irParaAPaginaNova(CH);
+    expect(naTela()).toEqual(sequencia(181, 230));
+    await rolarParaCima(131, 180);
+    expect(naTela()).toEqual(sequencia(131, 230));
+  });
+
+  it("a thread aberta é relida: as respostas do meio também faltam nela", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    const raiz = useMessageStore.getState().remoteMessages[CH]![0]!;
+    useMessageStore.getState().aplicarThreadRemota("t1", { root: raiz, respostas: [], total: 0 });
+    await ler(41, 90);
+    expect(api.thread).toHaveBeenCalledExactlyOnceWith({ communityId: C, threadId: "t1" });
+    await ler(42, 91);
+    expect(api.thread).toHaveBeenCalledOnce();
+  });
+
+  it("editada no trecho que se lê, a mensagem é relida", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    api.messages.mockResolvedValueOnce({ messages: faixa(81, 130), nextCursor: "c-81", hasMore: true });
+    api.message.mockResolvedValueOnce(dto(20, "editada"));
+    assinarSincronizacao();
+    ouvintes.get("message.updated")!({ communityId: C, channelId: CH, messageId: "m20" });
+    await vi.waitFor(() =>
+      expect(useMessageStore.getState().remoteMessages[CH]?.[19]?.content).toBe("editada"),
+    );
+  });
+
+  it("carregar para trás durante a espera não perde a página nova", async () => {
+    abrirCanal();
+    await ler(51, 100);
+    await ler(151, 200);
+    await rolarParaCima(1, 50);
+    expect(naTela()).toEqual(sequencia(1, 100));
+    useMessageStore.getState().irParaAPaginaNova(CH);
+    expect(naTela()).toEqual(sequencia(151, 200));
+  });
+
+  it("a página anterior pedida antes da troca não vale para o trecho novo", async () => {
+    await ler(51, 100);
+    let responder: (p: unknown) => void = () => {};
+    api.messages.mockReturnValueOnce(new Promise((r) => (responder = r)));
+    const anteriores = carregarMensagensAnteriores(C, CH);
+    await ler(151, 200);
+    responder({ messages: faixa(1, 50), hasMore: false });
+    await anteriores;
+    expect(naTela()).toEqual(sequencia(151, 200));
+    expect(pagina()).toMatchObject({ cursorAnterior: "c-151", temMais: true });
+  });
+
+  it("o ban não espera: o trecho antigo mostraria o que §18.2 ocultou", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    await ler(81, 130);
+    await ler(81, 130, { soAPaginaNova: true });
+    expect(seqs()).toEqual(sequencia(81, 130));
+    expect(naTela()).toEqual(sequencia(81, 130));
+  });
+
+  it("ir a uma mensagem do meio procura a partir da página nova, não para trás do trecho", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    await ler(81, 130);
+    api.messages.mockResolvedValueOnce({ messages: faixa(31, 80), nextCursor: "c-31", hasMore: true });
+    await irAteMensagem({ communityId: C, channelId: CH, messageId: "m60" });
+    expect(destacar).toHaveBeenCalledExactlyOnceWith("m60");
+    expect(naTela()).toEqual(sequencia(31, 130));
+  });
+
+  it("ir a uma que a store guarda, mas fora da tela, traz o que falta até ela", async () => {
+    await ler(1, 40);
+    await ler(81, 130);
+    api.messages.mockResolvedValueOnce({ messages: faixa(31, 80), nextCursor: "c-31", hasMore: true });
+    await irAteMensagem({ communityId: C, channelId: CH, messageId: "m35" });
+    expect(destacar).toHaveBeenCalledExactlyOnceWith("m35");
+    expect(naTela()).toEqual(sequencia(31, 130));
+  });
+
+  it("o que a tela deixou para trás continua na store: a thread aberta e a bolha aceita dependem disso", async () => {
+    abrirCanal();
+    await ler(1, 40);
+    const bolha = (id: string) => ({ id, channelId: CH, content: id, timestamp: "" }) as Message;
+    useMessageStore.setState({
+      sentByChannel: { [CH]: [bolha("aceita"), bolha("enviando")] },
+      aceitasRefs: { aceita: "m40" },
+    });
+    await ler(81, 130);
+    useMessageStore.getState().irParaAPaginaNova(CH);
+    const s = useMessageStore.getState();
+    const linhas = trechoDaTela(
+      compose([CH], s.sentByChannel, {}, {}, [], s.remoteMessages, s.aceitasRefs, {}),
+      s.paginaPorCanal[CH],
+    );
+    expect(linhas.map((m) => m.id).slice(-2)).toEqual(["m130", "enviando"]);
+    expect(seqs()).toEqual([...sequencia(1, 40), ...sequencia(81, 130)]);
   });
 });
 
@@ -197,4 +360,21 @@ describe("§8 1.1 — marcar a comunidade como lida (emenda de 2026-12-11)", () 
     const lidos = api.channelMarkRead.mock.calls.map((c) => (c as unknown as [{ channelId: string }])[0].channelId);
     expect(lidos.sort()).toEqual(["a", "b", "d"]);
   });
+});
+
+it("ir até uma mensagem com a primeira página ainda a caminho espera por ela", async () => {
+  const destacar = vi.fn();
+  useUiStore.setState({ highlightMessage: destacar });
+  let responder = (_p: unknown) => {};
+  api.messages.mockImplementationOnce(() => new Promise((ok) => (responder = ok)));
+  api.messages.mockResolvedValue({ messages: faixa(1, 50), hasMore: false });
+  const primeira = sincronizarMensagens(C, CH);
+  const ida = irAteMensagem({ communityId: C, channelId: CH, messageId: "m40" });
+  await new Promise((r) => setTimeout(r, 0));
+  expect(destacar).not.toHaveBeenCalled();
+  responder({ messages: faixa(51, 100), nextCursor: "c-51", hasMore: true });
+  await primeira;
+  await ida;
+  expect(destacar).toHaveBeenCalledExactlyOnceWith("m40");
+  expect(seqs()).toContain(40);
 });

@@ -1,4 +1,4 @@
-import type { Message } from "../../domain/types";
+import type { Message, PessoaDoFio } from "../../domain/types";
 
 /** O texto da linha apagada e da citação de uma apagada — o mesmo da conversa direta (B75). */
 export const TEXTO_MENSAGEM_APAGADA = "Mensagem apagada";
@@ -9,10 +9,11 @@ export const TEXTO_MENSAGEM_APAGADA = "Mensagem apagada";
  */
 export const TEXTO_MENSAGEM_OCULTA = "Mensagem oculta";
 export const DETALHE_MENSAGEM_OCULTA =
-  "Quem escreveu foi banido desta comunidade. A mensagem volta se o ban for revogado.";
+  "Quem escreveu foi banido desta comunidade. A mensagem volta se o banimento for revogado.";
 
 export interface Citacao {
   authorId: string;
+  autor?: PessoaDoFio | undefined;
   /** O trecho citado; `null` quando a citada foi apagada ou está oculta. */
   texto: string | null;
   apagada: boolean;
@@ -32,13 +33,20 @@ export function citacaoDe(message: Message, citada: Message | undefined): Citaca
   if (citada !== undefined) {
     const apagada = citada.deleted === true;
     const oculta = !apagada && citada.hiddenByBan === true;
-    return { authorId: citada.authorId, texto: apagada || oculta ? null : citada.content, apagada, oculta };
+    return {
+      authorId: citada.authorId,
+      autor: citada.autor,
+      texto: apagada || oculta ? null : citada.content,
+      apagada,
+      oculta,
+    };
   }
   const projetada = message.replyTo;
   if (projetada === undefined) return undefined;
   const oculta = !projetada.deleted && projetada.hiddenByBan === true;
   return {
     authorId: projetada.authorId,
+    autor: projetada.autor,
     texto: projetada.deleted || oculta ? null : projetada.excerpt,
     apagada: projetada.deleted,
     oculta,

@@ -9,6 +9,7 @@ import { aparenciaDoPar, corDoPar, nomeComHandle, palcoDeVideo } from "./dmRegra
 import { useEscapeExitsFullscreen } from "../voice/screenShareHooks";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useIdentityStore } from "../../store/identityStore";
+import { useVoiceStore } from "../../store/voiceStore";
 import type { DmPeerRef } from "../../ipc/dto";
 import type { AvatarColor } from "../../domain/types";
 
@@ -209,9 +210,8 @@ interface DmVideoTileProps {
    * é o m-line 0, e quem a toca é o `<audio>` de `dmVoz`), e a minha própria tela tocaria
    * de volta o que estou transmitindo.
    *
-   * Numa DM não há ensurdecer nem volume por participante — os dois são superfície de uma
-   * chamada com mais de duas pessoas (§31.15) —, então o que resta é o volume geral desta
-   * máquina, que o elemento já respeita.
+   * Numa DM não há volume por participante: é superfície de uma chamada com mais de duas
+   * pessoas (§31.15). Ficam o volume geral desta máquina e o ensurdecer da barra de usuário.
    */
   comSom?: boolean;
   obterStream: () => MediaStream | null;
@@ -235,6 +235,7 @@ function DmVideoTile({
   seq,
 }: DmVideoTileProps) {
   const ref = useRef<HTMLVideoElement>(null);
+  const ensurdecido = useVoiceStore((s) => s.selfDeafened);
 
   useEffect(() => {
     const el = ref.current;
@@ -281,7 +282,7 @@ function DmVideoTile({
           ref={ref}
           autoPlay
           playsInline
-          muted={!comSom}
+          muted={!comSom || ensurdecido}
           className={cn(
             "size-full",
             inteira ? "object-contain" : "object-cover",

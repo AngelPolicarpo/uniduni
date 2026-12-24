@@ -150,6 +150,28 @@ describe("nome de exibição (§10, 3.1) — rascunho, gravado ao sair do campo"
     expect(canal.atualizar).toHaveBeenCalledWith({ displayName: "Ana" });
   });
 
+  it("fechar com o nome digitado grava: o Esc tira o campo da tela sem blur", () => {
+    const canal = porta();
+    const { unmount } = render(<AccountIdentityTab identity={EU} />);
+    fireEvent.change(campo(), { target: { value: "Ana Torres" } });
+    unmount();
+    expect(canal.atualizar).toHaveBeenCalledTimes(1);
+    expect(canal.atualizar).toHaveBeenCalledWith({ displayName: "Ana Torres" });
+  });
+
+  it("fechar com o nome inválido, ou já gravado, não manda nada", () => {
+    const canal = porta();
+    const vazio = render(<AccountIdentityTab identity={EU} />);
+    fireEvent.change(campo(), { target: { value: "" } });
+    vazio.unmount();
+    expect(canal.atualizar).not.toHaveBeenCalled();
+    const gravado = render(<AccountIdentityTab identity={EU} />);
+    fireEvent.change(campo(), { target: { value: "Ana Torres" } });
+    fireEvent.blur(campo());
+    gravado.unmount();
+    expect(canal.atualizar).toHaveBeenCalledTimes(1);
+  });
+
   it("vazio não grava: o erro aparece no campo, uma vez", () => {
     const canal = porta();
     render(<AccountIdentityTab identity={EU} />);

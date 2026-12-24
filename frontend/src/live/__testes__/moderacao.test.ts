@@ -215,6 +215,72 @@ describe("sincronizarModeracao — as três leituras de §15.6", () => {
     expect(await carregarMaisAuditoria(COM)).toBe(false);
   });
 
+  it("registro novo entra no topo sem jogar fora o que \"Carregar mais\" trouxe", async () => {
+    const ids = () => useModerationStore.getState().auditLog.map((e) => e.id);
+    api.bans.mockResolvedValue({ items: [] });
+    api.timeouts.mockResolvedValue({ items: [] });
+    api.auditLog.mockResolvedValueOnce({ items: [audit({ id: "a4" }), audit({ id: "a3" })], nextCursor: "apos-a3" });
+    await sincronizarModeracao(COM);
+    api.auditLog.mockResolvedValueOnce({ items: [audit({ id: "a2" })], nextCursor: "apos-a2" });
+    await carregarMaisAuditoria(COM);
+
+    api.auditLog.mockResolvedValueOnce({ items: [audit({ id: "a5" }), audit({ id: "a4" })], nextCursor: "apos-a4" });
+    await sincronizarModeracao(COM);
+    expect(ids()).toEqual(["a5", "a4", "a3", "a2"]);
+    // A página seguinte continua de onde a leitura parou, e não do meio dela.
+    expect(useModerationStore.getState().auditCursor).toBe("apos-a2");
+
+    // Rede fora: nem a lista nem o caminho para o resto dela se perdem.
+    api.auditLog.mockRejectedValueOnce(new Error("E_HOST_UNAVAILABLE"));
+    await sincronizarModeracao(COM);
+    expect(ids()).toHaveLength(4);
+    expect(useModerationStore.getState().auditCursor).toBe("apos-a2");
+
+    // Mais registros novos do que cabem numa página: juntar esconderia os do meio.
+    api.auditLog.mockResolvedValueOnce({ items: [audit({ id: "a9" }), audit({ id: "a8" })], nextCursor: "apos-a8" });
+    await sincronizarModeracao(COM);
+    expect(ids()).toEqual(["a9", "a8"]);
+    expect(useModerationStore.getState().auditCursor).toBe("apos-a8");
+  });
+
+  it("o log de uma comunidade não se junta ao da outra, nem a página pedida para a primeira", async () => {
+    api.bans.mockResolvedValue({ items: [] });
+    api.timeouts.mockResolvedValue({ items: [] });
+    api.auditLog.mockResolvedValueOnce({ items: [audit({ id: "x" })], nextCursor: "da-primeira" });
+    await sincronizarModeracao(COM);
+
+    let responder!: (pagina: unknown) => void;
+    api.auditLog.mockReturnValueOnce(new Promise((r) => (responder = r)));
+    const maisDaPrimeira = carregarMaisAuditoria(COM);
+    api.auditLog.mockResolvedValueOnce({ items: [audit({ id: "x" })], nextCursor: "da-segunda" });
+    await sincronizarModeracao("c2");
+    responder({ items: [audit({ id: "w" })], nextCursor: "outro-da-primeira" });
+    await maisDaPrimeira;
+
+    const s = useModerationStore.getState();
+    expect(s.auditLog.map((e) => [e.communityId, e.id])).toEqual([["c2", "x"]]);
+    expect(s.auditCursor).toBe("da-segunda");
+  });
+
+  it("banidos e timeouts são lidos até o fim: o 26º também aparece e pode ser revogado", async () => {
+    api.auditLog.mockResolvedValue({ items: [] });
+    api.bans
+      .mockResolvedValueOnce({ items: [ban({})], nextCursor: "p2" })
+      .mockResolvedValueOnce({ items: [ban({ target: ref("ee".repeat(32), "Antiga") })] });
+    // O vigente pode estar atrás de uma página inteira de vencidos: o núcleo ordena por data.
+    api.timeouts
+      .mockResolvedValueOnce({ items: [timeoutDto({ expired: true })], nextCursor: "p2" })
+      .mockResolvedValueOnce({ items: [timeoutDto({ target: ref("dd".repeat(32), "Longo") })] });
+
+    await sincronizarModeracao(COM);
+    const s = useModerationStore.getState();
+    expect(api.bans).toHaveBeenLastCalledWith({ communityId: COM, cursor: "p2" });
+    expect(s.bans.map((b) => b.label)).toEqual(["Márcia", "Antiga"]);
+    expect(s.timeouts.map((t) => t.label)).toEqual(["Longo"]);
+    // Quem aplicou vem do fio, e não do roster: a pessoa pode ter saído.
+    expect(s.bans[0]?.byLabel).toBe("Host");
+  });
+
   it("tipo de auditoria desconhecido (host mais novo) passa pelo espelho sem derrubar", async () => {
     api.auditLog.mockResolvedValue({ items: [audit({ type: "algoNovoDoFuturo" as never })] });
     api.bans.mockResolvedValue({ items: [] });

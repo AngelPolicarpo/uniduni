@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
   messages: vi.fn<() => Promise<unknown>>(),
   thread: vi.fn<() => Promise<unknown>>(),
   threadUnread: vi.fn<() => Promise<unknown>>(),
+  members: vi.fn(async () => null),
+  selfModeration: vi.fn(async () => null),
 }));
 
 vi.mock("../../ipc/api", () => ({
@@ -28,7 +30,8 @@ vi.mock("../../ipc/api", () => ({
   cliente: { subscribe: vi.fn(), onResync: vi.fn(), handleCoreEpoch: vi.fn() },
 }));
 
-import { relerMensagensDaComunidade, sincronizarComunidade, sincronizarComunidades } from "../sincronizacao";
+import { cliente } from "../../ipc/api";
+import { assinarSincronizacao, relerMensagensDaComunidade, sincronizarComunidade, sincronizarComunidades } from "../sincronizacao";
 import { comunidade } from "../adaptadores";
 import { useCommunityStore } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
@@ -50,8 +53,10 @@ function item(id: string, name: string): CommunityListItem {
   };
 }
 
-const A = comunidade(item("a".repeat(32), "Alfa"));
-const B = comunidade(item("b".repeat(32), "Beta"));
+const itemA = item("a".repeat(32), "Alfa");
+const itemB = item("b".repeat(32), "Beta");
+const A = comunidade(itemA);
+const B = comunidade(itemB);
 
 function semear(comunidades: Community[], ativa: string | null): void {
   useCommunityStore.setState({
@@ -71,7 +76,7 @@ beforeEach(() => {
 describe("sincronizarComunidades — a ativa segue a lista autoritativa", () => {
   it("comunidade excluída sai do rail e deixa de ser a ativa", async () => {
     semear([A, B], A.id);
-    api.communities.mockResolvedValue([B]);
+    api.communities.mockResolvedValue([itemB]);
 
     await sincronizarComunidades();
 
@@ -93,7 +98,7 @@ describe("sincronizarComunidades — a ativa segue a lista autoritativa", () => 
 
   it("ativa que continua na lista não é perturbada pela sincronização", async () => {
     semear([A, B], B.id);
-    api.communities.mockResolvedValue([A, B]);
+    api.communities.mockResolvedValue([itemA, itemB]);
 
     await sincronizarComunidades();
 
@@ -267,4 +272,17 @@ describe("relerMensagensDaComunidade — ban e revogação chegam sem `message.u
     expect(api.thread).toHaveBeenCalledTimes(1);
     expect(api.thread).toHaveBeenCalledWith({ communityId: A.id, threadId: "t-a" });
   });
+});
+
+it("o meu cargo mudou: o que posso em cada canal é relido; o de outra pessoa não relê nada", () => {
+  semear([A], A.id);
+  const eu = "ee".repeat(32);
+  useCommunityStore.getState().aplicarRemoto({ euId: eu });
+  assinarSincronizacao();
+  const mudou = vi.mocked(cliente.subscribe).mock.calls.find(([topico]) => topico === "members.changed")![1];
+  api.structure.mockReturnValue(new Promise(() => {}));
+  mudou({ communityId: A.id, identityKeys: ["dd".repeat(32)] });
+  expect(api.structure).not.toHaveBeenCalled();
+  mudou({ communityId: A.id, identityKeys: [eu] });
+  expect(api.structure).toHaveBeenCalledTimes(1);
 });

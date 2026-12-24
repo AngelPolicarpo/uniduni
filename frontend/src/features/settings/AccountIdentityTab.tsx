@@ -1,101 +1,83 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ProfileHeader } from "../../components/ui/ProfileHeader";
-import { Camera, Copy } from "lucide-react";
+import { Camera, Check, Copy, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
+import { StatusBanner } from "../../components/ui/StatusBanner";
 import { TextField } from "../../components/ui/TextField";
-import { DangerZone, SettingsSection } from "./SettingsLayout";
+import { Tooltip } from "../../components/ui/Tooltip";
+import { DangerZone, SettingsSection, SettingsStatus } from "./SettingsLayout";
 import {
   TEXTO_CHAVE_PRIVADA,
   TEXTO_CHAVE_PUBLICA,
+  TEXTO_EM_CLARO_NO_DISCO,
+  TEXTO_SEM_COFRE,
+  TITULO_SEM_COFRE,
   chaveParaExibir,
 } from "./chaveDeIdentidade";
 import { useToastStore } from "../../store/toastStore";
 import { copiarTexto } from "../../lib/copiar";
+import { formatDate } from "../../lib/format";
 import { AMOSTRAS_DE_AVATAR } from "../../lib/amostrasDeCor";
 import { ColorPicker } from "../../components/ui/ColorPicker";
 import { FotoDePerfilModal } from "./FotoDePerfilModal";
 import { useIdentityStore } from "../../store/identityStore";
 import { selectJoinedCommunities, useCommunityStore } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
+import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { usePendingInviteStore } from "../../store/inviteStore";
+import type { SecaoDaConta } from "../../store/uiStore";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
+import { useSessao } from "../../live/sessao";
 import type { AvatarColor, Identity, PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
 import { NOME_AVISO_EM, NOME_MAX, validarNomeDeExibicao } from "../../lib/nomeDeExibicao";
 import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
-import { TEXTO_BACKUP_SEM_RECUPERACAO } from "./fraseDoBackup";
+import { useChegarNaSecao } from "./useChegarNaSecao";
 import { ContasNesteComputador } from "../contas/ContasNesteComputador";
 import { ponteDeContas, textoDaRemocaoQueHospeda } from "../contas/contasDoComputador";
 import { DmContactPolicySection } from "../dm/DmContactPolicySection";
 import { contaDoDocumento, esquecerConta } from "../../store/persistenciaPorConta";
 
 /**
- * §10, 3.1 — as contas deste computador, a identidade local e a zona de perigo.
+ * §10, 3.1 — a identidade local, o backup dela, as contas deste computador e a zona de perigo.
+ *
+ * A identidade vem primeiro: quem abre Minha conta procura o próprio nome, e a lista de contas,
+ * que ocupava o topo, empurrava-o para baixo da dobra. O backup vem logo depois, porque é o
+ * que falta fazer.
  *
  * U-35 (emenda de 2026-12-08): a zona de perigo deixou de ser "Sair desta identidade" — que
  * apagava a instalação inteira e era a única forma de ter outra conta — e passou a ser
  * "Remover esta conta deste computador". As outras contas não são tocadas, e o backup (U-01)
  * fica a um clique antes da remoção: sem conta central, não há outra recuperação.
  */
-export function AccountIdentityTab({ identity }: { identity: Identity }) {
+export function AccountIdentityTab({
+  identity,
+  irPara = null,
+}: {
+  identity: Identity;
+  /** A seção pedida por quem abriu as configurações. */
+  irPara?: SecaoDaConta | null;
+}) {
   const updateIdentity = useIdentityStore((state) => state.updateIdentity);
-  const clearIdentity = useIdentityStore((state) => state.clearIdentity);
   const setPresence = useIdentityStore((state) => state.setPresence);
-  const resetCommunities = useCommunityStore((state) => state.resetCommunities);
-  const resetMessages = useMessageStore((state) => state.reset);
-  const leaveVoice = useVoiceStore((state) => state.leave);
-  const clearPendingInvite = usePendingInviteStore(
-    (state) => state.clearPendingInvite,
-  );
+  const semCofre = useSessao((s) => s.status?.keystore === "insecure-fallback");
 
-  const showToast = useToastStore((state) => state.showToast);
-
-  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
+  const [removendoConta, setRemovendoConta] = useState(false);
   const [fazendoBackup, setFazendoBackup] = useState(false);
   const [escolhendoFoto, setEscolhendoFoto] = useState(false);
   const [removendoFoto, setRemovendoFoto] = useState(false);
-  const [saindo, setSaindo] = useState(false);
-  // U-35 — quantas comunidades deixam de existir para todos se esta conta sair.
-  const hospedadas = useCommunityStore((s) => selectJoinedCommunities(s).filter((c) => c.isHostedByMe).length);
-  // U-34 — a chave **inteira**. `null` só enquanto a identidade não carregou.
-  const chavePublica = chaveParaExibir(identity.publicKey);
 
-  async function signOut() {
-    if (saindo) return;
-    setSaindo(true);
-    try {
-      await api.identityWipe();
-      // §3.6 — o wipe é da conta. O que o renderer guardava dela sai daqui; quem tira a
-      // conta do registro, apaga o diretório e recarrega o documento na próxima é o main.
-      esquecerConta(contaDoDocumento());
-      leaveVoice();
-      if (ponteDeContas() === null) {
-        // Sem o main de contas (harness, shell anterior) não há recarga: a tela se limpa aqui.
-        resetCommunities();
-        resetMessages();
-        clearPendingInvite();
-        clearIdentity();
-      }
-    } catch (e) {
-      if (codigoDoErro(e) !== "E_CANCELLED") {
-        showToast(motivoDaRecusa(codigoDoErro(e)), "error");
-      }
-    } finally {
-      setSaindo(false);
-      setConfirmingSignOut(false);
-    }
-  }
+  const privacidade = useRef<HTMLDivElement>(null);
+  useChegarNaSecao(privacidade, irPara === "privacidade");
 
   return (
     <>
-      <ContasNesteComputador />
-
       <SettingsSection title="Identidade">
         <ProfileHeader color={identity.avatarColor} rgb={identity.avatarRgb}>
           <Avatar
@@ -109,11 +91,15 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           />
           <div className="min-w-0 flex-1">
             <p className="truncate text-heading-3 text-text-primary">{identity.displayName}</p>
-            <p className="truncate text-meta text-text-secondary">{identity.handle}</p>
+            <p className="truncate font-mono text-meta text-text-secondary">{identity.handle}</p>
           </div>
-          <div className="flex flex-col items-end gap-1">
-            <Button variant="secondary" size="sm" onClick={() => setEscolhendoFoto(true)}>
-              <Camera size={16} aria-hidden="true" />
+          <div className="flex shrink-0 flex-col items-stretch gap-1">
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Camera size={16} strokeWidth={2} />}
+              onClick={() => setEscolhendoFoto(true)}
+            >
               {identity.avatarImageId !== undefined ? "Trocar foto" : "Escolher foto"}
             </Button>
             {identity.avatarImageId !== undefined && (
@@ -125,6 +111,33 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
             )}
           </div>
         </ProfileHeader>
+
+        {/*
+          §5.4 define quatro estados de presença, com dot e cor. Este é o caminho principal
+          para escolher um; o popover do próprio perfil (§8, 1.4) é o atalho.
+        */}
+        <div className="grid items-start gap-4 tablet:grid-cols-2">
+          <CampoDoNome
+            atual={identity.displayName}
+            salvar={(displayName) => updateIdentity({ displayName })}
+          />
+          <Select
+            label="Presença"
+            value={identity.presence}
+            onChange={(value) => setPresence(value as PresenceStatus)}
+            options={[
+              { value: "online", label: "Online" },
+              { value: "idle", label: "Ausente" },
+              { value: "dnd", label: "Ocupado" },
+              { value: "invisible", label: "Invisível" },
+            ]}
+          />
+          {identity.presence === "invisible" && (
+            <p role="status" className="-mt-2 text-meta text-text-tertiary tablet:col-span-2">
+              {TEXTO_PRESENCA_INVISIVEL}
+            </p>
+          )}
+        </div>
 
         {/*
           §6.4.2 (emenda de 2026-12-08) — as oito cores do catálogo, mais a personalizada.
@@ -147,112 +160,46 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
           rotuloAplicar="Usar esta cor"
         />
 
-        <CampoDoNome
-          atual={identity.displayName}
-          salvar={(displayName) => updateIdentity({ displayName })}
-        />
-
-        {/*
-          §5.4 define quatro estados de presença, com dot e cor; até
-          aqui não havia onde escolher um. Este é o caminho principal;
-          o popover do próprio perfil (§8, 1.4) é o atalho.
-        */}
-        <Select
-          label="Presença"
-          value={identity.presence}
-          onChange={(value) => setPresence(value as PresenceStatus)}
-          hint={
-            identity.presence === "invisible"
-              ? TEXTO_PRESENCA_INVISIVEL
-              : undefined
-          }
-          options={[
-            { value: "online", label: "Online" },
-            { value: "idle", label: "Ausente" },
-            { value: "dnd", label: "Ocupado" },
-            { value: "invisible", label: "Invisível" },
-          ]}
-        />
-
-        {/*
-          **U-34** — a chave pública é um ENDEREÇO, e a tela precisa deixar entregá-lo.
-          Truncada (`a1b2…f9e2`, como era até 2026-09-02) ela não é fornecível, e por
-          **L-24** não existe outro caminho: sem diretório e sem busca, quem quiser abrir
-          uma conversa direta com esta pessoa precisa destes 64 caracteres (§31.8,
-          §31.16.1 `dm.open`).
-        */}
-        <div>
-          <p className="text-caption text-text-tertiary uppercase">
-            Identificador local
-          </p>
-          <p className="mt-1 font-mono text-body text-text-secondary">{identity.handle}</p>
-
-          <p className="mt-4 text-caption text-text-tertiary uppercase">
-            Chave pública
-          </p>
-          {/*
-            Caixa, e não texto solto: são 64 caracteres monoespaçados que quebram no
-            meio da string, e sem moldura eles liam como saída de depuração caída no
-            meio da tela em vez de um valor que se seleciona e se entrega. O contorno
-            é o mesmo dos campos de §6, que é o que este valor é — só que de leitura.
-          */}
-          <div className="mt-2 flex items-center gap-2 rounded-md border border-border-default bg-surface-app py-2 pr-2 pl-3">
-            <p className="min-w-0 flex-1 select-all font-mono text-meta break-all text-text-secondary">
-              {chavePublica ?? "—"}
-            </p>
-            {chavePublica !== null && (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Copiar chave pública"
-                className="shrink-0"
-                onClick={() => {
-                  // O que se copia é o valor exato exibido: a chave não é reformatada na
-                  // tela justamente para que as duas coisas não possam divergir.
-                  void copiarTexto(chavePublica).then((ok) =>
-                    showToast(
-                      ok ? "Chave copiada" : "Não foi possível copiar a chave",
-                      ok ? "success" : "error",
-                    ),
-                  );
-                }}
-              >
-                <Copy size={16} strokeWidth={2} aria-hidden="true" />
-              </Button>
-            )}
-          </div>
-          <p className="mt-2 text-meta text-text-tertiary">{TEXTO_CHAVE_PUBLICA}</p>
-
-          {/*
-            A frase que estava sob a chave PÚBLICA e é verdade só da privada. Colada ali,
-            ela lia como "não compartilhe" — o oposto do que §31.8 exige. U-34 separa as
-            duas, e a UI continua sem oferecer exibir, exportar ou copiar a privada
-            (§3.2 item 5; `identity.export` é backup cifrado, não exibição).
-          */}
-          <p className="mt-2 text-meta text-text-tertiary">{TEXTO_CHAVE_PRIVADA}</p>
-        </div>
+        <ChavePublica chave={chaveParaExibir(identity.publicKey)} />
       </SettingsSection>
 
-      {/* §31.9 regra 5 — quem pode me abrir conversa é sobre a chave logo acima, não sobre
+      {/* U-01 — a única recuperação que existe (§5.5). */}
+      <SecaoDoBackup onFazer={() => setFazendoBackup(true)} />
+
+      {/* §31.9 regra 5 — quem pode me abrir conversa é sobre a chave acima, não sobre
           notificação: morava na aba de Notificações (emenda de 2026-12-11 a U-33). */}
       <DmContactPolicySection />
 
-      {/* U-01 — a recuperação que a zona de perigo negava até 2026-12-08 (§5.5). */}
-      <SettingsSection title="Backup da identidade">
-        <p className="text-body text-text-secondary">
-          Um arquivo cifrado por uma frase secreta, para restaurar esta
-          identidade — com as comunidades dela — neste ou em outro computador.
-        </p>
-        <p className="text-meta text-text-tertiary">{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => setFazendoBackup(true)}
-          className="self-start"
-        >
-          Fazer backup da identidade
-        </Button>
+      <ContasNesteComputador irPara={irPara === "contas"} />
+
+      {/* U-28 — o que está em claro no disco, e L-2 quando nem a chave tem cofre. */}
+      <SettingsSection title="Privacidade">
+        <div ref={privacidade} tabIndex={-1} className="rounded-lg">
+          {semCofre ? (
+            <StatusBanner tone="degraded" inset>
+              <span className="flex flex-col gap-1">
+                <strong className="font-semibold">{TITULO_SEM_COFRE}</strong>
+                <span className="text-text-secondary">{TEXTO_SEM_COFRE}</span>
+              </span>
+            </StatusBanner>
+          ) : (
+            <div className="flex flex-col gap-2 text-body text-text-secondary">
+              <p>{TEXTO_EM_CLARO_NO_DISCO}</p>
+              <p>{TEXTO_CHAVE_PRIVADA}</p>
+            </div>
+          )}
+        </div>
       </SettingsSection>
+
+      <DangerZone>
+        <p className="text-body text-text-secondary">
+          Remover esta conta apaga deste computador a identidade, as comunidades e as mensagens
+          dela. As outras contas não são tocadas. Sem um backup, não há como recuperá-la.
+        </p>
+        <Button variant="danger" size="sm" onClick={() => setRemovendoConta(true)} className="self-start">
+          Remover esta conta deste computador
+        </Button>
+      </DangerZone>
 
       {escolhendoFoto && (
         <FotoDePerfilModal
@@ -261,26 +208,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
         />
       )}
 
-      {fazendoBackup && (
-        <BackupDaIdentidadeModal onClose={() => setFazendoBackup(false)} />
-      )}
-
-      <DangerZone>
-        <p className="text-body text-text-secondary">
-          Remover esta conta apaga deste computador a identidade dela, as
-          comunidades e as mensagens. As outras contas não são tocadas. Sem um
-          backup, não há como recuperá-la — nem voltar às comunidades em que
-          você entrou com ela.
-        </p>
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={() => setConfirmingSignOut(true)}
-          className="self-start"
-        >
-          Remover esta conta deste computador
-        </Button>
-      </DangerZone>
+      {fazendoBackup && <BackupDaIdentidadeModal onClose={() => setFazendoBackup(false)} />}
 
       {removendoFoto && (
         <Modal open onClose={() => setRemovendoFoto(false)} title="Remover a foto de perfil?" size="sm">
@@ -290,7 +218,7 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
               mostrar a cor. Quem já a recebeu continua com ela no histórico. Para usá-la de
               novo, você escolhe o arquivo outra vez.
             </p>
-            <div className="mt-2 flex justify-end gap-2">
+            <AcoesDoModal className="mt-2">
               <Button variant="secondary" onClick={() => setRemovendoFoto(false)}>
                 Cancelar
               </Button>
@@ -303,55 +231,211 @@ export function AccountIdentityTab({ identity }: { identity: Identity }) {
               >
                 Remover foto
               </Button>
-            </div>
+            </AcoesDoModal>
           </div>
         </Modal>
       )}
 
-      {confirmingSignOut && (
-        <Modal
-          open
-          onClose={() => setConfirmingSignOut(false)}
-          title="Remover esta conta deste computador?"
-          size="sm"
-        >
-          <div className="flex flex-col gap-4">
-            <p className="text-body text-text-secondary">
-              A conta {identity.displayName} será apagada deste computador. Não
-              há conta central: sem um backup, não existe recuperação, e você
-              precisaria de um convite novo para voltar a qualquer comunidade.
-            </p>
-            {hospedadas > 0 && (
-              <p role="alert" className="text-body text-feedback-danger">
-                {textoDaRemocaoQueHospeda(hospedadas)}
-              </p>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              className="self-start"
-              onClick={() => {
-                setConfirmingSignOut(false);
-                setFazendoBackup(true);
-              }}
-            >
-              Fazer backup antes
-            </Button>
-            <div className="mt-2 flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => setConfirmingSignOut(false)}
-              >
-                Cancelar
-              </Button>
-              <Button variant="danger" onClick={signOut} disabled={saindo}>
-                Remover conta
-              </Button>
-            </div>
-          </div>
-        </Modal>
+      {removendoConta && (
+        <RemoverConta
+          nome={identity.displayName}
+          onClose={() => setRemovendoConta(false)}
+          onFazerBackup={() => {
+            setRemovendoConta(false);
+            setFazendoBackup(true);
+          }}
+        />
       )}
     </>
+  );
+}
+
+/**
+ * **U-34** — a chave pública é um ENDEREÇO, e a tela precisa deixar entregá-lo.
+ *
+ * Truncada (`a1b2…f9e2`, como era até 2026-09-02) ela não é fornecível, e por **L-24** não
+ * existe outro caminho: sem diretório e sem busca, quem quiser abrir uma conversa direta com
+ * esta pessoa precisa destes 64 caracteres (§31.8, §31.16.1 `dm.open`). O que se copia é o
+ * valor exato exibido, para as duas coisas não poderem divergir.
+ */
+function ChavePublica({ chave }: { chave: string | null }) {
+  const showToast = useToastStore((state) => state.showToast);
+  const [copiada, setCopiada] = useState(false);
+
+  // §17 — o ícone vira check por 1,5 s.
+  useEffect(() => {
+    if (!copiada) return;
+    const volta = window.setTimeout(() => setCopiada(false), 1500);
+    return () => window.clearTimeout(volta);
+  }, [copiada]);
+
+  async function copiar(valor: string) {
+    const ok = await copiarTexto(valor);
+    setCopiada(ok);
+    showToast(ok ? "Chave copiada" : "Não foi possível copiar a chave", ok ? "success" : "error");
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-meta font-semibold text-text-secondary">Chave pública</p>
+      {/* Caixa, e não texto solto: sem moldura, 64 caracteres monoespaçados liam como saída de
+          depuração em vez de um valor que se seleciona e se entrega. */}
+      <div className="flex items-center gap-2 rounded-md border border-border-default bg-surface-app py-2 pr-2 pl-3">
+        <p className="min-w-0 flex-1 select-all font-mono text-meta text-balance break-all text-text-secondary">
+          {chave ?? "—"}
+        </p>
+        {chave !== null && (
+          <Tooltip label="Copiar chave pública" side="top" className="shrink-0">
+            <Button variant="icon" size="sm" aria-label="Copiar chave pública" onClick={() => void copiar(chave)}>
+              {copiada ? (
+                <Check size={16} strokeWidth={2} className="text-feedback-success" aria-hidden="true" />
+              ) : (
+                <Copy size={16} strokeWidth={2} aria-hidden="true" />
+              )}
+            </Button>
+          </Tooltip>
+        )}
+      </div>
+      <p className="text-meta text-text-tertiary">{TEXTO_CHAVE_PUBLICA}</p>
+    </div>
+  );
+}
+
+/**
+ * U-01 — o backup, com o que se sabe dele. O arquivo leva as comunidades do momento em que foi
+ * feito: as que vieram depois só voltam com outro, e perder a semente de uma que você hospeda
+ * é perdê-la para todos. Quem fez um antes desta versão cai no convite, que não afirma nada
+ * sobre o passado.
+ */
+function SecaoDoBackup({ onFazer }: { onFazer: () => void }) {
+  const ultimo = useSettingsStore((s) => s.ultimoBackup);
+  const deFora = useCommunityStore((s) =>
+    ultimo === null
+      ? 0
+      : selectJoinedCommunities(s).filter(
+          (c) => c.removedReason === undefined && c.endedAt === undefined && !ultimo.comunidades.includes(c.id),
+        ).length,
+  );
+  const emDia = ultimo !== null && deFora === 0;
+
+  return (
+    <SettingsSection
+      title="Backup da identidade"
+      description="Um arquivo, protegido por uma frase secreta, que traz sua identidade e suas comunidades de volta."
+    >
+      <SettingsStatus
+        icon={
+          emDia ? (
+            <ShieldCheck size={24} strokeWidth={2} className="text-feedback-success" />
+          ) : (
+            <ShieldAlert size={24} strokeWidth={2} className="text-conn-degraded" />
+          )
+        }
+        title={
+          ultimo === null ? "Faça um backup desta identidade" : `Último backup em ${formatDate(new Date(ultimo.em))}`
+        }
+        action={
+          <Button variant={emDia ? "secondary" : "primary"} size="sm" onClick={onFazer}>
+            {ultimo === null ? "Fazer backup" : "Fazer outro backup"}
+          </Button>
+        }
+      >
+        {ultimo === null
+          ? "Se este computador falhar, só ele traz você de volta. Não existe “esqueci minha senha”."
+          : deFora === 0
+            ? "Ele leva todas as suas comunidades. Guarde o arquivo fora deste computador."
+            : deFora === 1
+              ? "1 comunidade ainda não está nele. Faça outro para incluí-la."
+              : `${deFora} comunidades ainda não estão nele. Faça outro para incluí-las.`}
+      </SettingsStatus>
+    </SettingsSection>
+  );
+}
+
+/** U-35 — remover a conta aberta. O main pede a própria confirmação e recarrega o documento. */
+function RemoverConta({
+  nome,
+  onClose,
+  onFazerBackup,
+}: {
+  nome: string;
+  onClose: () => void;
+  onFazerBackup: () => void;
+}) {
+  const clearIdentity = useIdentityStore((state) => state.clearIdentity);
+  const resetCommunities = useCommunityStore((state) => state.resetCommunities);
+  const resetMessages = useMessageStore((state) => state.reset);
+  const leaveVoice = useVoiceStore((state) => state.leave);
+  const clearPendingInvite = usePendingInviteStore((state) => state.clearPendingInvite);
+  // U-35 — quantas comunidades deixam de existir para todos se esta conta sair.
+  const hospedadas = useCommunityStore(
+    (s) => selectJoinedCommunities(s).filter((c) => c.isHostedByMe && c.endedAt === undefined).length,
+  );
+  const [removendo, setRemovendo] = useState(false);
+  const [recusa, setRecusa] = useState<string | undefined>();
+
+  async function remover() {
+    setRecusa(undefined);
+    setRemovendo(true);
+    try {
+      await api.identityWipe();
+    } catch (e) {
+      setRemovendo(false);
+      // Desistir na caixa do sistema é desistir da remoção.
+      if (codigoDoErro(e) === "E_CANCELLED") onClose();
+      else setRecusa(motivoDaRecusa(codigoDoErro(e)));
+      return;
+    }
+    // §3.6 — o wipe é da conta. O que o renderer guardava dela sai daqui; quem tira a
+    // conta do registro, apaga o diretório e recarrega o documento na próxima é o main.
+    esquecerConta(contaDoDocumento());
+    leaveVoice();
+    if (ponteDeContas() === null) {
+      // Sem o main de contas (harness, shell anterior) não há recarga: a tela se limpa aqui.
+      resetCommunities();
+      resetMessages();
+      clearPendingInvite();
+      clearIdentity();
+      onClose();
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      guardClose={() => !removendo}
+      title="Remover esta conta deste computador?"
+      size="md"
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-body text-text-secondary">
+          A conta {nome} será apagada deste computador, com as comunidades e as mensagens dela. Sem
+          um backup, não há como recuperá-la, e voltar a cada comunidade pede um convite novo.
+        </p>
+        {hospedadas > 0 && (
+          <p role="alert" className="text-body text-feedback-danger">
+            {textoDaRemocaoQueHospeda(hospedadas)}
+          </p>
+        )}
+        {recusa !== undefined && (
+          <p role="alert" className="text-meta text-feedback-danger">
+            {recusa}
+          </p>
+        )}
+        <AcoesDoModal className="mt-2">
+          <Button variant="ghost" className="mr-auto -ml-3" disabled={removendo} onClick={onFazerBackup}>
+            Fazer backup antes
+          </Button>
+          <Button variant="secondary" disabled={removendo} onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button variant="danger" loading={removendo} onClick={() => void remover()}>
+            Remover conta
+          </Button>
+        </AcoesDoModal>
+      </div>
+    </Modal>
   );
 }
 
@@ -379,6 +463,14 @@ function CampoDoNome({ atual, salvar }: { atual: string; salvar: (nome: string) 
     setRascunho(null);
     setErro(undefined);
   }
+
+  // Fechar pelo `Esc` tira o campo da tela sem passar pelo blur, e o nome digitado se perdia
+  // sem aviso; pelo X, o mesmo nome era gravado.
+  const aoSair = useRef(gravar);
+  useLayoutEffect(() => {
+    aoSair.current = gravar;
+  });
+  useEffect(() => () => aoSair.current(), []);
 
   return (
     <TextField

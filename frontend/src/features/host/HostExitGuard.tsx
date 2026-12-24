@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CloudUpload, Users, Volume2 } from "lucide-react";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { cancelarSaida, confirmarSaida, ouvirPedidoDeSaida } from "../../ipc/bridge";
 import { medirImpactoAgora, useImpactoDoNucleo, type HostedImpact } from "./hostExit";
 
@@ -35,11 +35,13 @@ export function HostExitListener() {
   useEffect(
     () =>
       ouvirPedidoDeSaida(() => {
+        useImpactoDoNucleo.setState({ conferindoSaida: true });
         void medir().then(({ impacto: agora, medido }) => {
           // Impacto vazio E medido = ninguém cai por este fechamento, e não há o que
           // perguntar. Vazio por não ter sido medido é outra coisa, e `montarImpacto`
           // já não produz lista vazia nesse caso.
           if (agora.length === 0 && medido) {
+            useImpactoDoNucleo.setState({ conferindoSaida: false });
             void confirmarSaida();
             return;
           }
@@ -50,19 +52,23 @@ export function HostExitListener() {
     [medir],
   );
 
+  // O prazo de 10 s do main existe para o silêncio do renderer, e o aviso na tela não é
+  // silêncio: sem desarmá-lo aqui, a janela fechava sozinha na cara de quem ainda lia quantas
+  // pessoas cairiam. Num efeito, e não no pedido, para só valer com o diálogo já desenhado.
+  // Desistir de sair, depois disto, é só fechar o diálogo.
+  useEffect(() => {
+    if (impacto === null) return;
+    void cancelarSaida();
+    useImpactoDoNucleo.setState({ conferindoSaida: false });
+  }, [impacto]);
+
   if (impacto === null) return null;
 
   return (
     <HostExitDialog
       impact={impacto}
       semMedicao={semMedicao}
-      // Fechar o modal por qualquer caminho — botão, `Esc`, clique fora — é desistir de
-      // sair, e o main precisa saber: ele está com a janela segurada e um prazo correndo.
-      // Sem o aviso, "Cancelar" só adiava o fechamento em dez segundos.
-      onClose={() => {
-        setImpacto(null);
-        void cancelarSaida();
-      }}
+      onClose={() => setImpacto(null)}
       onConfirm={() => {
         setImpacto(null);
         void confirmarSaida();
@@ -121,7 +127,9 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
       : totalEmChamada > 0
         ? `${sujeito} encerra ${totalEmChamada === 1 ? "a chamada de voz" : "as chamadas de voz"}`
         : totalPendente > 0
-          ? `${totalPendente} ${totalPendente === 1 ? "operação ainda não foi" : "operações ainda não foram"} para outro dispositivo`
+          ? totalPendente === 1
+            ? "1 mudança ainda está só neste computador"
+            : `${totalPendente} mudanças ainda estão só neste computador`
           // §18.7: sem a leitura do núcleo não há como dizer que nada ficou para trás. O
           // título passa a ser a pergunta que de fato está sendo feita.
           : acao === "trocar"
@@ -173,7 +181,7 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
                         aria-hidden="true"
                         className="shrink-0"
                       />
-                      {inCall} {inCall === 1 ? "em chamada" : "em chamada"}
+                      {inCall} em chamada
                     </span>
                   )}
                   {/*
@@ -191,7 +199,7 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
                         aria-hidden="true"
                         className="shrink-0"
                       />
-                      não deu para medir o que falta replicar
+                      não foi possível conferir o que falta enviar
                     </span>
                   ) : (
                     pendingReplication > 0 && (
@@ -202,8 +210,8 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
                           aria-hidden="true"
                           className="shrink-0"
                         />
-                        {pendingReplication}{" "}
-                        {pendingReplication === 1 ? "op sem replicar" : "ops sem replicar"}
+                        {pendingReplication} {pendingReplication === 1 ? "mudança" : "mudanças"} só neste
+                        computador
                       </span>
                     )
                   )}
@@ -230,15 +238,22 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
             */}
             {(semMedicao || algoNaoMedido) && (
               <p>
-                O núcleo não respondeu quanto ainda falta replicar, então não dá para
-                afirmar que nada se perde ao {acao === "trocar" ? "trocar de conta" : "fechar"} agora.
+                Não foi possível conferir se tudo já chegou a outro computador. Cancele e tente de
+                novo em instantes, ou {acao === "trocar" ? "troque" : "feche"} assim mesmo.
+              </p>
+            )}
+            {totalPendente > 0 && (
+              <p>
+                O que está só neste computador ainda está sendo enviado. Espere alguns segundos,
+                ou as outras pessoas só recebem quando você{" "}
+                {acao === "trocar" ? "voltar para esta conta" : "abrir o Uniduni de novo"}.
               </p>
             )}
             <p>
-              {acao === "trocar" ? "Enquanto esta conta estiver fechada," : "Enquanto seu dispositivo estiver fechado,"}{" "}
+              {acao === "trocar" ? "Enquanto esta conta estiver fechada," : "Enquanto o Uniduni estiver fechado,"}{" "}
               ninguém envia novas mensagens{" "}
-              {impact.length === 1 ? "nesta comunidade" : "nestas comunidades"} — só leem o
-              que já sincronizaram.
+              {impact.length === 1 ? "nesta comunidade" : "nestas comunidades"}: as pessoas só leem o
+              que já receberam.
             </p>
           </div>
         </div>
@@ -251,23 +266,21 @@ export function HostExitDialog({ impact, semMedicao = false, onClose, onConfirm,
           aqui, no botão de largura inteira acima do par de decisão. O que fica no lugar é o
           que a delta pede: os números, incluindo o que ainda não replicou.
         */}
-        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
-          <div className="flex flex-col gap-2 tablet:flex-row tablet:justify-end">
-            {/* A ação segura é a padrão e leva o foco inicial (§10, 3.5); a
-                destrutiva vai por último, como nos outros diálogos (§15). */}
-            <Button autoFocus onClick={onClose}>
-              Cancelar
-            </Button>
-            {/*
-              Antes, "Cancelar" e "Fechar mesmo assim" chamavam o MESMO `onClose`: os dois
-              fechavam o modal e nenhum fechava o app. Agora a ação destrutiva responde ao
-              main, que é quem segura a janela.
-            */}
-            <Button variant="danger" onClick={onConfirm ?? onClose}>
-              {acao === "trocar" ? "Trocar mesmo assim" : "Fechar mesmo assim"}
-            </Button>
-          </div>
-        </div>
+        <AcoesDoModal className="pt-2">
+          {/* A ação segura é a padrão e leva o foco inicial (§10, 3.5); a
+              destrutiva vai por último, como nos outros diálogos (§15). */}
+          <Button autoFocus onClick={onClose}>
+            Cancelar
+          </Button>
+          {/*
+            Antes, "Cancelar" e "Fechar mesmo assim" chamavam o MESMO `onClose`: os dois
+            fechavam o modal e nenhum fechava o app. Agora a ação destrutiva responde ao
+            main, que é quem segura a janela.
+          */}
+          <Button variant="danger" onClick={onConfirm ?? onClose}>
+            {acao === "trocar" ? "Trocar mesmo assim" : "Fechar mesmo assim"}
+          </Button>
+        </AcoesDoModal>
       </div>
     </Modal>
   );

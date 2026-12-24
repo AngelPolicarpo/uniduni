@@ -6,13 +6,7 @@ import { useUiStore } from "../../store/uiStore";
 import { useCommunityStore } from "../../store/communityStore";
 import type { Channel } from "../../domain/types";
 
-/**
- * Ícone de ação do cabeçalho (§9, 2.1). Os quatro destinos — thread (2.2),
- * fixados, busca (1.2) e membros (1.3) — são painéis que ainda não existem,
- * então o controle fica visível e inativo (`aria-disabled`), nunca some: a
- * regra de esconder-em-vez-de-desabilitar de §15 vale para permissão de
- * moderação, não para navegação.
- */
+/** Ícone de ação do cabeçalho (§9, 2.1). A dica desce: para cima, cobriria a barra de título. */
 function HeaderAction({
   label,
   icon: Icon,
@@ -21,24 +15,21 @@ function HeaderAction({
 }: {
   label: string;
   icon: LucideIcon;
-  onSelect?: () => void;
+  onSelect: () => void;
   active?: boolean;
 }) {
   return (
-    <Tooltip label={label} side="top">
+    <Tooltip label={label} side="bottom">
       <button
         type="button"
         onClick={onSelect}
-        aria-disabled={onSelect ? undefined : "true"}
-        aria-pressed={onSelect ? active : undefined}
+        aria-pressed={active}
         className={cn(
           "grid size-9 place-items-center rounded-md",
           "transition-colors duration-(--duration-fast) ease-out",
-          onSelect
-            ? active
-              ? "bg-accent-muted-bg text-accent-readable"
-              : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
-            : "cursor-default text-text-disabled",
+          active
+            ? "bg-accent-muted-bg text-accent-readable"
+            : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
         )}
       >
         <Icon size={20} strokeWidth={2} aria-hidden="true" />

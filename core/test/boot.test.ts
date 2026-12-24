@@ -590,6 +590,95 @@ describe('§44 boot — mapa conexão↔membro (§43.3, §16.3 regra 4)', () => 
   });
 });
 
+describe('§16.4 (emenda de 2026-12-24) — a vez e o microfone são a mesma coisa no host', () => {
+  type Sala = {
+    readonly rig: Awaited<ReturnType<typeof bootRig>>;
+    readonly anaHex: string;
+    readonly beaHex: string;
+    readonly sessionId: string;
+    pedir(quem: 'ana' | 'bea', cmd: string, arg?: Record<string, unknown>): Promise<Record<string, unknown>>;
+    /** Quem está mudo no ÚLTIMO roster que Bea recebeu: é o que a tela dela desenha. */
+    mudos(): Record<string, boolean>;
+  };
+
+  /** Quem hospeda, Ana e Bea na chamada de um canal em modo fila. */
+  async function sala(corpo: (s: Sala) => Promise<void>): Promise<void> {
+    const rig = await bootRig({ hosted: true, speechMode: 1 });
+    try {
+      const anaHex = rig.ana.publicKey.toString('hex');
+      const beaHex = rig.bea.publicKey.toString('hex');
+      const cliente = (peerKeyHex: string): RpcClient => {
+        const [ladoHost, lado] = rpcPair();
+        rig.runtime.attachMemberConnection({ communityId: rig.communityId, peerKeyHex, transport: ladoHost });
+        return new RpcClient({ protocol: 'community', transport: lado, role: 'member' });
+      };
+      const clientes = { ana: cliente(anaHex), bea: cliente(beaHex) };
+      let ultimo: Array<{ keyHex: string; muted: boolean }> = [];
+      clientes.bea.onNotify((topic, body) => {
+        if (topic !== 'voice.roster') return;
+        ultimo = (JSON.parse(Buffer.from(body).toString('utf8')) as { participants: typeof ultimo }).participants;
+      });
+      const pedir: Sala['pedir'] = async (quem, cmd, arg = {}) => {
+        const r = await clientes[quem].call(cmd, new Uint8Array(Buffer.from(JSON.stringify(arg), 'utf8')));
+        assert.ok(r.ok, `${cmd} de ${quem} recusado: ${JSON.stringify(r)}`);
+        await tick(20);
+        return JSON.parse(Buffer.from(r.body).toString('utf8')) as Record<string, unknown>;
+      };
+      const sessaoDeAna = await pedir('ana', 'voiceJoin', { channelId: rig.voiceChannelId });
+      await pedir('bea', 'voiceJoin', { channelId: rig.voiceChannelId });
+      const entrada = await rig.request('voice.join', { communityId: rig.communityId, channelId: rig.voiceChannelId });
+      assert.ok(entrada.ok, `voice.join de quem hospeda recusou: ${JSON.stringify(entrada)}`);
+      await corpo({ rig, anaHex, beaHex, sessionId: String(sessaoDeAna['sessionId']), pedir, mudos: () => Object.fromEntries(ultimo.map((p) => [p.keyHex, p.muted])) });
+    } finally {
+      await rig.cleanup();
+    }
+  }
+
+  it('quem recebe a vez porque o titular saiu da chamada fica de microfone aberto', async () => {
+    await sala(async ({ rig, anaHex, beaHex, sessionId, pedir, mudos }) => {
+      await pedir('ana', 'voiceQueueJoin', { channelId: rig.voiceChannelId });
+      await pedir('bea', 'voiceQueueJoin', { channelId: rig.voiceChannelId });
+      assert.deepEqual([mudos()[anaHex], mudos()[beaHex]], [false, true]);
+
+      await pedir('ana', 'voiceLeave', { sessionId });
+      assert.equal(mudos()[anaHex], undefined, 'ana saiu da lista');
+      assert.equal(mudos()[beaHex], false, 'bea está no palco: o último roster não pode calá-la');
+    });
+  });
+
+  it('mudança na fila não desfaz o silêncio que quem modera pôs em quem está no palco', async () => {
+    await sala(async ({ rig, anaHex, pedir, mudos }) => {
+      await pedir('ana', 'voiceQueueJoin', { channelId: rig.voiceChannelId });
+      const r = await rig.request('voice.muteParticipant', { communityId: rig.communityId, identityKey: anaHex, muted: true });
+      assert.ok(r.ok, `voice.muteParticipant recusou: ${JSON.stringify(r)}`);
+      await tick(20);
+      assert.equal(mudos()[anaHex], true);
+
+      await pedir('bea', 'voiceQueueJoin', { channelId: rig.voiceChannelId });
+      assert.equal(mudos()[anaHex], true, 'bea entrou na fila, e a vez continua sendo de ana');
+      const mais = await rig.request('voice.queueModerate', { communityId: rig.communityId, channelId: rig.voiceChannelId, action: 'addTime', seconds: 60 });
+      assert.ok(mais.ok);
+      await tick(20);
+      assert.equal(mudos()[anaHex], true, 'mais tempo não é microfone aberto');
+    });
+  });
+
+  it('a vez que atravessa uma troca de modo volta com o microfone aberto', async () => {
+    await sala(async ({ rig, anaHex, pedir, mudos }) => {
+      await pedir('ana', 'voiceQueueJoin', { channelId: rig.voiceChannelId });
+      const modo = async (speechMode: number): Promise<void> => {
+        const r = await rig.request('channel.update', { communityId: rig.communityId, channelId: rig.voiceChannelId, speechMode });
+        assert.ok(r.ok, `channel.update recusou: ${JSON.stringify(r)}`);
+        await tick(60);
+      };
+      await modo(2);
+      assert.equal(mudos()[anaHex], true, 'só quem administra fala');
+      await modo(1);
+      assert.equal(mudos()[anaHex], false, 'ana ainda é quem tem a vez');
+    });
+  });
+});
+
 describe('§17.4 (emenda de 2026-12-01, B48) — membro: a queda do canal com o host encerra a chamada com nome', () => {
   it('o canal cai com a chamada de pé: `voice.failed{host-unavailable}` no ato, e a fila velha some', async () => {
     // O medido: host morto com `kill -9`, nada em voo. Nenhum evento de voz chegava — nem na
@@ -687,6 +776,56 @@ describe('§44 boot — as portas de §35.2/§37.2 no roteador de §15.4', () =>
       const r = await rig.runtime.succession.assumeHost({ communityId: rig.communityId });
       assert.equal(r.ok, false);
       assert.equal((r as { code: string }).code, 'E_SUCCESSION_DENIED');
+    } finally {
+      await rig.cleanup();
+    }
+  });
+});
+
+describe('§15.5 — quem hospeda só recebe o que é da chamada em que está (emenda de 2026-12-24)', () => {
+  it('nem o roster de outra sala, nem o fim da transmissão para outra pessoa', async () => {
+    const rig = await bootRig({ hosted: true });
+    try {
+      for (const t of ['voice.roster', 'voice.revoked', 'share.failed', 'voice.occupancyChanged']) await rig.subscribe(t);
+      const conectar = (p: { publicKey: Buffer }): RpcClient => {
+        const [host, membro] = rpcPair();
+        rig.runtime.attachMemberConnection({ communityId: rig.communityId, peerKeyHex: p.publicKey.toString('hex'), transport: host });
+        return new RpcClient({ protocol: 'community', transport: membro, role: 'member' });
+      };
+      const ana = conectar(rig.ana);
+      const bea = conectar(rig.bea);
+      const chamar = async (c: RpcClient, cmd: string, arg: unknown): Promise<Record<string, unknown>> => {
+        const r = await c.call(cmd, new Uint8Array(Buffer.from(JSON.stringify(arg), 'utf8')));
+        assert.ok(r.ok, `${cmd}: ${JSON.stringify(r)}`);
+        return JSON.parse(Buffer.from(r.body).toString('utf8')) as Record<string, unknown>;
+      };
+      const chegaram = async (): Promise<string[]> => {
+        await tick(20);
+        return rig.eventos.splice(0).map((e) => e.topic);
+      };
+
+      const { categories } = (await rig.request('query.structure', { communityId: rig.communityId })).data as { categories: Array<{ id: string }> };
+      const criada = await rig.request('channel.create', { communityId: rig.communityId, categoryId: categories[0]!.id, type: 1, name: 'voz-2' });
+      assert.ok(criada.ok, JSON.stringify(criada));
+      const outraSala = (criada.data as { channelId: string }).channelId;
+      await chegaram();
+
+      assert.ok((await rig.request('voice.join', { communityId: rig.communityId, channelId: rig.voiceChannelId })).ok);
+      assert.ok((await chegaram()).includes('voice.roster'), 'o da minha sala chega');
+
+      await chamar(ana, 'voiceJoin', { channelId: outraSala });
+      assert.deepEqual(await chegaram(), ['voice.occupancyChanged'], 'da outra, só a ocupação, que é da comunidade');
+
+      await chamar(ana, 'voiceJoin', { channelId: rig.voiceChannelId });
+      const entrada = await chamar(bea, 'voiceJoin', { channelId: rig.voiceChannelId });
+      const tela = await chamar(ana, 'shareStart', { channelId: rig.voiceChannelId, quality: 'balanced' });
+      await chamar(bea, 'shareJoin', { sessionId: tela['sessionId'] });
+      assert.ok((await rig.request('share.join', { sessionId: tela['sessionId'] })).ok);
+      await chegaram();
+      await chamar(bea, 'voiceLeave', { sessionId: entrada['sessionId'] });
+      const naSaida = await chegaram();
+      assert.ok(naSaida.includes('voice.revoked') && naSaida.includes('voice.roster'), 'quem saiu da minha sala, eu fico sabendo');
+      assert.ok(!naSaida.includes('share.failed'), 'o “você não assiste mais” era para ela');
     } finally {
       await rig.cleanup();
     }

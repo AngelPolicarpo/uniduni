@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { empilhar, type Toast } from "../toastStore";
 
-const t = (id: string, variant: Toast["variant"]): Toast => ({ id, message: id, variant });
+const t = (id: string, variant: Toast["variant"]): Toast => ({ id, message: id, variant, venceEm: 0 });
 
 describe("empilhar", () => {
   it("até 3, só acrescenta", () => {

@@ -1,5 +1,5 @@
 import { useShallow } from "zustand/react/shallow";
-import { renderMarkdown } from "../../lib/markdown";
+import { CorpoDaMensagem } from "../mensagens/CorpoDaMensagem";
 import { selectMemberLabel, selectRole, useCommunityStore, useFindMember } from "../../store/communityStore";
 import type { Message } from "../../domain/types";
 
@@ -41,25 +41,8 @@ export interface MessageContentProps {
   communityId: string;
 }
 
-/**
- * Corpo da mensagem (§9, 2.1) — markdown básico renderizado só depois do
- * envio (§11, C9: sem preview WYSIWYG no composer), menções em pill
- * `accent-muted-bg` (§5.3) e o rótulo "(editado)" fechando o texto inline.
- *
- * O container é `div`, não `p`: bloco de código é `<pre>`, que não pode
- * viver dentro de parágrafo.
- */
+/** O corpo da mensagem do canal: o comum (`CorpoDaMensagem`) com as menções desta comunidade. */
 export function MessageContent({ message, communityId }: MessageContentProps) {
-  const tokens = useMentionTokens(message, communityId);
-
-  return (
-    <div className="text-message wrap-anywhere whitespace-pre-wrap text-text-primary">
-      {renderMarkdown(message.content, tokens)}
-      {message.edited && (
-        <span className="ml-1 align-baseline text-caption text-text-tertiary">
-          (editado)
-        </span>
-      )}
-    </div>
-  );
+  const mencoes = useMentionTokens(message, communityId);
+  return <CorpoDaMensagem texto={message.content} mencoes={mencoes} editada={message.edited} />;
 }

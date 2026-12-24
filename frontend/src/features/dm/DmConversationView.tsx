@@ -1,63 +1,53 @@
-import { useManterFimVisivel } from "../../lib/useManterFimVisivel";
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Ban,
   ChevronLeft,
-  Mic,
-  MicOff,
+  Clock,
   MoreVertical,
   Phone,
-  PhoneOff,
-  Video,
-  VideoOff,
 } from "lucide-react";
 
+import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
-import { Spinner } from "../../components/ui/Spinner";
+import { Skeleton } from "../../components/ui/Skeleton";
 import { StatusBanner } from "../../components/ui/StatusBanner";
+import { Tooltip } from "../../components/ui/Tooltip";
 import { cn } from "../../lib/cn";
-import { MESSAGE_GROUP_WINDOW_MS, formatFileSize } from "../../lib/format";
+import { formatFileSize } from "../../lib/format";
 import { destinoDm, useCampoRascunho } from "../../store/rascunhos";
-import { DmBotaoDeTela } from "./DmBotaoDeTela";
+import { LinhaDeDigitando } from "../channel/TypingIndicator";
+import { DmBarraDaChamada } from "./DmBarraDaChamada";
 import { DmComposer } from "./DmComposer";
 import { DmDialogosDaConversa } from "./DmDialogosDaConversa";
 import { DmPessoaCard } from "./DmPessoaCard";
-import { DmMessageRow } from "./DmMessageRow";
-import { DmPeerLabel } from "./DmPeerLabel";
-import { DmVideoPanel } from "./DmVideoPanel";
+import { DmMessageList } from "./DmMessageList";
+import { DicaDoNome, DmPeerLabel } from "./DmPeerLabel";
 import { useEmComum, useNomeLocalDoContato } from "./useNomeDoContato";
 import { itensDoMenuDaConversa, type DialogoDaConversa } from "./menuDaConversa";
 import {
   acoesDaConversa,
   acoesDeChamada,
-  acoesDeVideo,
+  aparenciaDoPar,
   composerDaConversa,
-  faixaDeCamera,
-  faixaDeChamada,
-  faixaDeMicrofone,
-  faixaDeTela,
+  corDoPar,
   faixaDeSincronizacao,
   nomeDoAutor,
   nomeDoContato,
-  primeiraNaoLida,
   textoDoArmazenamentoDaConversa,
+  textoDoLadoInvalido,
   textoEmComum,
+  TEXTO_CONVERSA_DESATUALIZADA,
 } from "./dmRegras";
 import {
+  abrirConversa,
   aceitarConversa,
-  carregarMensagens,
   desbloquearConversa,
 } from "../../live/dm";
-import {
-  chamar,
-  definirMudo,
-  desligar,
-  desligarCamera,
-  ligarCamera,
-} from "../../live/dmVoz";
+import { chamar } from "../../live/dmVoz";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useDmStore } from "../../store/dmStore";
-import { useIdentityStore } from "../../store/identityStore";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { DmConversationItem } from "../../ipc/dto";
@@ -70,22 +60,6 @@ import type { DmConversationItem } from "../../ipc/dto";
  * ler. O texto de cada estado está em `dmRegras.ts` — inclusive a igualdade entre
  * `unauthorized` e `peer-offline`, que é requisito de **L-28** e não descuido.
  */
-/**
- * O divisor de "Novas mensagens" — o MESMO de §9 2.1, na mesma gramática do canal: régua
- * `feedback-danger` com o rótulo colado à esquerda. U-33 manda a conversa reusar a anatomia
- * de 2.1, e a lista dela nomeia este divisor.
- */
-function DivisorDeNaoLidas() {
-  return (
-    <div className="mt-4 flex items-center px-4" role="separator">
-      <span className="h-px flex-1 bg-feedback-danger" aria-hidden="true" />
-      <span className="ml-2 rounded-sm bg-feedback-danger px-1.5 py-px text-caption text-surface-app">
-        Novas mensagens
-      </span>
-    </div>
-  );
-}
-
 export interface DmConversationViewProps {
   conversa: DmConversationItem;
   onBack: () => void;
@@ -97,21 +71,15 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const carregada = useDmStore((s) => s.porConversa[conversa.conversationId]);
   const digitando = useDmStore((s) => s.digitando[conversa.conversationId] ?? false);
 
-  // §31.15 — a chamada de dois. Uma conversa por vez ("voz é uma só", §15.4), então o
-  // estado só vale para ESTA conversa quando é ela que está na chamada.
-  const chamadaId = useDmCallStore((s) => s.conversationId);
-  const chamadaEstado = useDmCallStore((s) => s.estado);
-  const chamadaFalha = useDmCallStore((s) => s.falha);
-  const chamadaMuda = useDmCallStore((s) => s.mudo);
-  const cameraLigada = useDmCallStore((s) => s.cameraLigada);
-  const erroDeCamera = useDmCallStore((s) => s.erroDeCamera);
-  const erroDeMicrofone = useDmCallStore((s) => s.erroDeMicrofone);
-  const erroDeTela = useDmCallStore((s) => s.erroDeTela);
-  const daConversa = chamadaId === conversa.conversationId;
-  // Emenda de 2026-09-13 — a chamada que chega tem cartão próprio, por cima de tudo. Aqui,
-  // nesse estado, o cabeçalho não repete "Atender" nem a faixa "Chamada recebida".
-  const recebendoAqui = daConversa && chamadaEstado === "recebendo";
+  // §31.15 — "voz é uma só" (§15.4): com chamada de pé, aqui, noutra conversa ou numa
+  // comunidade, ligar não aparece. A que está nesta conversa mora em `DmBarraDaChamada`.
+  const emCurso = useDmCallStore(
+    (s) => s.conversationId === conversa.conversationId && s.estado !== "recebendo",
+  );
+  const emChamada = useDmCallStore((s) => s.conversationId !== null);
   const emVozComunitaria = useVoiceStore((s) => s.channelId !== null);
+  const podeLigar =
+    !emChamada && !emVozComunitaria && acoesDeChamada(conversa.state, "fora").includes("chamar");
 
   const [menuAberto, setMenuAberto] = useState(false);
   const [dialogo, setDialogo] = useState<DialogoDaConversa | null>(null);
@@ -131,72 +99,48 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const conversaMuda = useSettingsStore((s) => s.dmMutedByConversation[conversa.conversationId] === true);
   const alternarMudoConversa = useSettingsStore((s) => s.setDmMuted);
 
-  const rolagem = useRef<HTMLDivElement>(null);
-  const mensagens = carregada?.mensagens ?? [];
-  const respondendoA = mensagens.find((m) => m.id === respostaId) ?? null;
+  const respondendoA = carregada?.mensagens.find((m) => m.id === respostaId) ?? null;
 
-  /**
-   * A conversa nasce no fim, como qualquer canal de texto (§9, 2.1) — **e só volta para lá
-   * quem já estava lá.**
-   *
-   * O efeito antigo rolava para o rodapé a qualquer variação de `mensagens.length`, e
-   * "carregar mensagens anteriores" é exatamente isso: a página anterior entra no TOPO, o
-   * comprimento cresce, e quem tinha subido para ler o histórico era arremessado de volta
-   * ao fim — a única coisa que ele acabara de pedir para não fazer. U-33 nomeia o requisito
-   * ao falar da recarga de `dm.reordered` ("o desenho precisa aguentá-la sem salto de
-   * rolagem"), e ele vale igual aqui.
-   *
-   * A medida é a mesma do `MessageList` do canal, e ela é feita no **gesto de rolar**, não
-   * depois do render: um efeito de layout já roda com a lista nova no DOM e mediria a
-   * posição de depois — sempre "não está no fim" — em vez da intenção de quem rolou.
-   */
-  const PERTO_DO_FIM = 80;
-  const noFim = useRef(true);
-  useManterFimVisivel(rolagem, noFim);
-  function aoRolar(event: React.UIEvent<HTMLDivElement>) {
-    const node = event.currentTarget;
-    noFim.current = node.scrollHeight - node.scrollTop - node.clientHeight <= PERTO_DO_FIM;
-  }
-  useLayoutEffect(() => {
-    const node = rolagem.current;
-    if (node === null) return;
-    if (noFim.current) node.scrollTop = node.scrollHeight;
-  }, [mensagens.length]);
-
-  /*
-    U-33 — o divisor de "Novas mensagens", que a conversa herda da anatomia de 2.1.
-    O corte vem do watermark de §31.12 (`query.dmMessages`, emenda de 2026-09-05) e está
-    congelado na abertura pela store: abrir marca como lida logo em seguida, e um divisor
-    que seguisse o watermark sumiria no mesmo quadro em que apareceu.
-  */
-  const corte = useDmStore((s) => s.cortes[conversa.conversationId]);
-  const euHex = useIdentityStore((s) => s.identity?.publicKey ?? null);
-  const idDaPrimeiraNova = primeiraNaoLida(mensagens, corte, euHex);
+  // Só há "falhou" a dizer sem página na tela. Com ela, a recusa de uma releitura não apaga o
+  // que se está lendo.
+  const falhou =
+    useDmStore((s) => s.falhouAoCarregar[conversa.conversationId] === true) &&
+    (carregada === undefined || carregada.recarregando);
+  const semMensagens =
+    falhou ||
+    carregada === undefined ||
+    (carregada.mensagens.length === 0 && !carregada.temMais && !carregada.recarregando);
 
   const sync = detalhe?.sync ?? conversa.sync;
-  const faixa = faixaDeSincronizacao(sync);
-  const composer = composerDaConversa(conversa.state, sync);
+  // Bloqueada, a conversa não sincroniza porque eu quis: "sem conexão com esta pessoa" diria
+  // outra coisa.
+  const faixa = conversa.state === "blocked" ? null : faixaDeSincronizacao(sync);
+  const ladoInvalido = textoDoLadoInvalido(detalhe, nome);
+  const composer = composerDaConversa(conversa.state, sync, detalhe);
   const acoes = acoesDaConversa(conversa.state);
-  // §15.4 "voz é uma só" / §15 / emenda de 2026-09-09: se já existe chamada noutra conversa ou em voz comunitária, não oferece "chamar" aqui
-  const acoesChamada =
-    (chamadaId !== null && !daConversa) || (emVozComunitaria && !daConversa) || recebendoAqui
-      ? []
-      : acoesDeChamada(conversa.state, daConversa ? chamadaEstado : "fora");
-  const bannerChamada = recebendoAqui
-    ? null
-    : faixaDeChamada(daConversa ? chamadaEstado : "fora", daConversa ? chamadaFalha : null);
-  const acoesVideo = acoesDeVideo(
-    conversa.state,
-    daConversa ? chamadaEstado : "fora",
-    daConversa ? chamadaFalha : null,
-  );
-  const bannerCamera = faixaDeCamera(daConversa ? erroDeCamera : null);
-  const bannerMicrofone = faixaDeMicrofone(daConversa ? erroDeMicrofone : null);
-  const bannerTela = faixaDeTela(daConversa ? erroDeTela : null);
-  const agora = Date.now();
+  const emComumTexto = textoEmComum(emComum);
+
+  // Abrir a conversa põe o cursor no composer, como no canal. Depois disso, só recolhe o foco
+  // que se perdeu: aceitar, desbloquear, ligar e desligar tiram da tela o botão que estava com
+  // ele. Em chamada o cursor não vai ao composer: a tecla de "segurar para falar" não vale
+  // dentro de campo de texto.
+  const area = useRef<HTMLElement>(null);
+  const abriu = useRef(false);
+  const podeEscrever = composer.visivel && composer.habilitado;
+  useEffect(() => {
+    if (abriu.current && document.activeElement !== document.body) return;
+    abriu.current = true;
+    const composerAberto = area.current?.querySelector<HTMLElement>("textarea:enabled");
+    (emCurso ? area.current : (composerAberto ?? area.current))?.focus();
+  }, [podeEscrever, emCurso]);
 
   return (
-    <div className={cn("flex min-w-0 flex-1 flex-col bg-surface-primary", className)}>
+    <section
+      ref={area}
+      tabIndex={-1}
+      aria-label={`Conversa com ${nome}`}
+      className={cn("flex min-w-0 flex-1 flex-col bg-surface-primary outline-none", className)}
+    >
       {/* `px-4`: é o cabeçalho equivalente ao do canal (`ChannelHeader`), e a
           conversa ocupa a mesma área de conteúdo que ele. */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
@@ -216,273 +160,150 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           comum, a chave, "Dar um nome a este contato"), e a linha de baixo já diz onde vocês
           se cruzam. O `handle` continua ao lado do nome (L-5).
         */}
-        <button
-          type="button"
-          onClick={(event) => {
-            // Medido aqui, e não dentro do updater: com atualização pendente no componente, o
-            // updater roda na renderização, quando o `currentTarget` do evento já é null.
-            const ancora = event.currentTarget.getBoundingClientRect();
-            setCartao((aberto) => (aberto ? null : ancora));
-          }}
-          aria-haspopup="dialog"
-          aria-expanded={cartao !== null}
-          className="-mx-1 flex min-w-0 flex-1 rounded-md px-1 py-0.5 text-left transition-colors duration-(--duration-fast) hover:bg-surface-elevated"
+        <DicaDoNome
+          peer={conversa.peer}
+          conversationId={conversa.conversationId}
+          side="bottom"
+          className="-ml-1 mr-auto min-w-0"
         >
-          <span className="sr-only">Sobre</span>{" "}
-          <DmPeerLabel
-            peer={conversa.peer}
-            conversationId={conversa.conversationId}
-            subtitulo={textoEmComum(emComum)}
-            className="min-w-0"
-          />
-        </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              // Medido aqui, e não dentro do updater: com atualização pendente no componente, o
+              // updater roda na renderização, quando o `currentTarget` do evento já é null.
+              const ancora = event.currentTarget.getBoundingClientRect();
+              setCartao((aberto) => (aberto ? null : ancora));
+            }}
+            aria-haspopup="dialog"
+            aria-expanded={cartao !== null}
+            className="flex min-w-0 rounded-md px-1 py-0.5 text-left transition-colors duration-(--duration-fast) hover:bg-surface-elevated"
+          >
+            <span className="sr-only">Sobre</span>{" "}
+            <DmPeerLabel
+              peer={conversa.peer}
+              conversationId={conversa.conversationId}
+              subtitulo={
+                emComumTexto !== null && (
+                  <span className="truncate text-meta text-text-tertiary">{emComumTexto}</span>
+                )
+              }
+              className="min-w-0"
+            />
+          </button>
+        </DicaDoNome>
+
+        {/* §31.15 — ligar. O resto da chamada está na barra dela, logo abaixo. */}
+        {podeLigar && (
+          <Tooltip label="Ligar" side="bottom">
+            <Button
+              variant="icon"
+              onClick={() => void chamar(conversa.conversationId)}
+              aria-label="Ligar"
+              className="shrink-0"
+            >
+              <Phone size={20} strokeWidth={2} aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        )}
 
         {/*
-          §31.15 — chamar, atender, desligar e a câmera de §17.2. §15: item aparece só quando
-          a ação existe naquele estado, e não há **nada** que ofereça relay: o da conversa
-          passa pelo túnel que ela já tem (§17.3), sem ninguém precisar pedir.
-
-          A tela entrou em §31.15 (emenda de 2026-09-03): numa dupla a estrela de §17.5 É a
-          malha de dois. O que ela NÃO traz é o resto de §17.5 — não há contador de
-          espectadores, não há perfil de qualidade e não há barra de saúde, porque nenhum
-          deles existe com um espectador só.
+          §15 — item aparece só quando a ação existe naquele estado. O pedido recebido não tem
+          menu: aceitar, recusar e bloquear já estão na barra dele.
         */}
-        {acoesChamada.includes("chamar") && (
-          <Button
-            variant="icon"
-            size="sm"
-            onClick={() => void chamar(conversa.conversationId)}
-            aria-label="Chamar"
-            className="shrink-0"
-          >
-            <Phone size={16} strokeWidth={2} aria-hidden="true" />
-          </Button>
+        {conversa.state !== "pending-in" && (
+          <div className="relative shrink-0">
+            <Tooltip label="Ações da conversa" side="bottom">
+              <Button
+                variant="icon"
+                onClick={() => setMenuAberto((a) => !a)}
+                aria-haspopup="menu"
+                aria-expanded={menuAberto}
+                aria-label="Ações da conversa"
+              >
+                <MoreVertical size={20} strokeWidth={2} aria-hidden="true" />
+              </Button>
+            </Tooltip>
+            <Menu
+              open={menuAberto}
+              onClose={() => setMenuAberto(false)}
+              side="bottom-end"
+              label="Ações da conversa"
+              items={itensDoMenuDaConversa({
+                state: conversa.state,
+                temNomeLocal: nomeLocal !== undefined,
+                muda: conversaMuda,
+                alternarMudo: (muda) => alternarMudoConversa(conversa.conversationId, muda),
+                desbloquear: () => void desbloquearConversa(conversa.conversationId),
+                abrir: setDialogo,
+              })}
+            />
+          </div>
         )}
-        {acoesChamada.includes("atender") && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void chamar(conversa.conversationId)}
-            className="shrink-0"
-          >
-            Atender
-          </Button>
-        )}
-        {/*
-          §9 (2.3.1) / **L-12** — o mudo do próprio microfone, e só ele. Não há ensurdecer
-          (numa dupla é desligar), não há silenciar o outro (isso é moderação, e §31.15
-          remove a moderação inteira) e não há volume por participante.
-        */}
-        {daConversa && chamadaEstado === "na-chamada" && (
-          <Button
-            variant="icon"
-            size="sm"
-            onClick={() => definirMudo(!chamadaMuda)}
-            aria-label={chamadaMuda ? "Ligar o microfone" : "Desligar o microfone"}
-            aria-pressed={chamadaMuda}
-            className="shrink-0"
-          >
-            {chamadaMuda ? (
-              <MicOff size={16} strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <Mic size={16} strokeWidth={2} aria-hidden="true" />
-            )}
-          </Button>
-        )}
-        {/*
-          §17.2 — a câmera na MESMA malha da voz. Ela aparece só com a chamada de pé porque a
-          `RTCPeerConnection` só nasce quando o par atende (§31.15, consequência 1 / §99.13):
-          antes disso não há a que anexar a trilha. Quem decide é `acoesDeVideo`.
-        */}
-        {acoesVideo.includes("camera") && (
-          <Button
-            variant="icon"
-            size="sm"
-            onClick={() => void (cameraLigada ? desligarCamera() : ligarCamera())}
-            aria-label={cameraLigada ? "Desligar a câmera" : "Ligar a câmera"}
-            aria-pressed={cameraLigada}
-            className="shrink-0"
-          >
-            {cameraLigada ? (
-              <VideoOff size={16} strokeWidth={2} aria-hidden="true" />
-            ) : (
-              <Video size={16} strokeWidth={2} aria-hidden="true" />
-            )}
-          </Button>
-        )}
-        {acoesVideo.includes("tela") && <DmBotaoDeTela />}
-        {acoesChamada.includes("desligar") && (
-          <Button
-            variant="icon"
-            size="sm"
-            onClick={() => void desligar()}
-            aria-label="Desligar"
-            /*
-              Desligar é a ação destrutiva desta fileira, e era a única do produto sem a
-              cor que diz isso: o `DmCallPanel` a pinta de `danger`, e na comunidade o
-              `VoicePanel`, o `VoiceControlBar` e o `VoiceCallBar` também. Aqui ela saía
-              igualzinha a "câmera" e "compartilhar a tela" — três ícones cinzas de 32px
-              lado a lado, um deles encerrando a chamada.
-            */
-            className="shrink-0 text-feedback-danger hover:bg-feedback-danger/15 hover:text-feedback-danger"
-          >
-            <PhoneOff size={16} strokeWidth={2} aria-hidden="true" />
-          </Button>
-        )}
-
-        <div className="relative shrink-0">
-          <Button
-            variant="icon"
-            size="sm"
-            onClick={() => setMenuAberto((a) => !a)}
-            aria-haspopup="menu"
-            aria-expanded={menuAberto}
-            aria-label="Ações da conversa"
-          >
-            <MoreVertical size={16} strokeWidth={2} aria-hidden="true" />
-          </Button>
-          {/*
-            §15 — item aparece só quando a ação existe naquele estado; nada de
-            desabilitado-mas-visível. `acoesDaConversa` é quem decide, e é o que o teste
-            afirma.
-          */}
-          <Menu
-            open={menuAberto}
-            onClose={() => setMenuAberto(false)}
-            label="Ações da conversa"
-            items={itensDoMenuDaConversa({
-              state: conversa.state,
-              temNomeLocal: nomeLocal !== undefined,
-              muda: conversaMuda,
-              alternarMudo: (muda) => alternarMudoConversa(conversa.conversationId, muda),
-              aceitar: () => void aceitarConversa(conversa.conversationId),
-              desbloquear: () => void desbloquearConversa(conversa.conversationId),
-              abrir: setDialogo,
-            })}
-          />
-        </div>
       </header>
+
+      <DmBarraDaChamada conversa={conversa} nome={nome} />
 
       {faixa && <StatusBanner tone={faixa.tone}>{faixa.texto}</StatusBanner>}
 
-      {/*
-        §31.15 — o desfecho da chamada. O texto vem de `faixaDeChamada`: o diagnóstico de
-        §99, sem oferta de relay — o teste afirma a ausência, porque não há caminho de
-        recuperação a oferecer (o relay do túnel já é automático, §17.3).
-      */}
-      {bannerChamada && (
-        <StatusBanner tone={bannerChamada.tone}>{bannerChamada.texto}</StatusBanner>
-      )}
-
-      {/*
-        §20.1 — a câmera que o sistema recusou, em faixa PRÓPRIA. Emendá-la a
-        `faixaDeChamada` poria um defeito de dispositivo ao lado do diagnóstico de rede e
-        mandaria a pessoa procurar problema na rede.
-      */}
-      {bannerCamera && <StatusBanner tone={bannerCamera.tone}>{bannerCamera.texto}</StatusBanner>}
-      {bannerMicrofone && <StatusBanner tone={bannerMicrofone.tone}>{bannerMicrofone.texto}</StatusBanner>}
-      {bannerTela && <StatusBanner tone={bannerTela.tone}>{bannerTela.texto}</StatusBanner>}
-
-      {/* §17.2/§31.15 — as imagens da chamada. Nunca mais que duas câmeras e uma tela. */}
-      {daConversa && <DmVideoPanel peer={conversa.peer} nomeDoPar={nome} />}
-
-      {/*
-        §31.4 — `kind` ou versão desconhecidos nesta conversa. As listas de §31.16.2 saem
-        vazias enquanto a fonte não existir (§105.7), então a faixa diz o FATO e não
-        enumera: um "kind desconhecido: —" seria pior do que a frase honesta.
-      */}
       {/*
         §31.18 `P2P_DM_STORAGE_WARN_BYTES` — a conversa passou do limiar. Avisa e oferece as
         duas saídas da seção; nada é truncado sem a pessoa escolher.
       */}
       {detalhe?.storageWarning !== undefined && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-feedback-warning/10 px-4 py-2"
-        >
-          <p className="min-w-0 flex-1 text-meta text-text-secondary">
-            {textoDoArmazenamentoDaConversa(nome, formatFileSize(detalhe.storageWarning.bytes))}
-          </p>
-          <div className="flex shrink-0 gap-2">
-            {acoes.includes("esquecer") && (
-              <Button size="sm" variant="ghost" onClick={() => setDialogo("esquecer")}>
-                Esquecer conversa
-              </Button>
-            )}
-            {acoes.includes("bloquear") && (
-              <Button size="sm" variant="ghost" onClick={() => setDialogo("bloquear")}>
-                Bloquear
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {detalhe?.partialInterpretation && (
         <StatusBanner tone="degraded">
-          Parte desta conversa foi escrita por uma versão mais nova do aplicativo e não pode
-          ser interpretada aqui. Escrever nela está suspenso.
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="min-w-0 flex-1 basis-72">
+              {textoDoArmazenamentoDaConversa(nome, formatFileSize(detalhe.storageWarning.bytes))}
+            </p>
+            <div className="flex shrink-0 gap-2">
+              {acoes.includes("esquecer") && (
+                <Button size="sm" variant="secondary" onClick={() => setDialogo("esquecer")}>
+                  Esquecer conversa
+                </Button>
+              )}
+              {acoes.includes("bloquear") && (
+                <Button size="sm" variant="secondary" onClick={() => setDialogo("bloquear")}>
+                  Bloquear
+                </Button>
+              )}
+            </div>
+          </div>
         </StatusBanner>
       )}
 
-      <div ref={rolagem} onScroll={aoRolar} className="min-h-0 flex-1 overflow-y-auto py-2">
-        {carregada?.temMais && (
-          <div className="flex justify-center py-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                void carregarMensagens(conversa.conversationId, carregada.cursorAnterior)
-              }
-            >
-              Carregar mensagens anteriores
-            </Button>
-          </div>
-        )}
-
-        {/*
-          §31.13 — a faixa foi descartada por `dm.reordered` e a reconsulta está em voo.
-          Mostrar o carregando é o que impede a tela de exibir a história antiga com as
-          mensagens novas penduradas no fim.
-        */}
-        {carregada?.recarregando && (
-          <div className="flex items-center justify-center gap-2 py-3 text-meta text-text-tertiary">
-            <Spinner />
-            A ordem da conversa mudou. Recarregando…
-          </div>
-        )}
-
-        {mensagens.map((m, i) => {
-          const anterior = mensagens[i - 1];
-          const nova = m.id === idDaPrimeiraNova;
-          const agrupada =
-            !nova &&
-            anterior !== undefined &&
-            anterior.author.key === m.author.key &&
-            m.ts - anterior.ts < MESSAGE_GROUP_WINDOW_MS;
-          const propria = euHex !== null && m.author.key.toLowerCase() === euHex.toLowerCase();
-          return (
-            <Fragment key={m.id}>
-              {nova && <DivisorDeNaoLidas />}
-              <DmMessageRow
-                mensagem={m}
-                agrupada={agrupada}
-                agora={agora}
-                propria={propria}
-                nomeDe={nomeDe}
-                onResponder={(alvo) => setRespostaId(alvo.id)}
-                {...(propria ? {} : { onAbrirAutor: (ancora: DOMRect) => setCartao(ancora) })}
-              />
-            </Fragment>
-          );
-        })}
-      </div>
-
-      {digitando && (
-        <p className="px-4 pb-1 text-caption text-text-tertiary" role="status">
-          {nome} está digitando…
-        </p>
+      {/*
+        O que falta nesta conversa e não vai chegar sozinho. Um lado `invalid` (§31.7.4) não tem
+        volta, e por isso vem antes do `kind` ou versão desconhecidos (§31.4), que atualizar
+        resolve. As listas de §31.16.2 podem sair vazias (§105.7): a faixa diz o FATO e não enumera.
+      */}
+      {ladoInvalido !== null ? (
+        <StatusBanner tone="failed">{ladoInvalido}</StatusBanner>
+      ) : (
+        detalhe?.partialInterpretation === true && (
+          <StatusBanner tone="degraded">{TEXTO_CONVERSA_DESATUALIZADA}</StatusBanner>
+        )
       )}
+
+      {semMensagens ? (
+        <SemMensagens
+          conversa={conversa}
+          nome={nome}
+          situacao={falhou ? "falhou" : carregada === undefined ? "carregando" : "vazia"}
+          podeEscrever={podeEscrever}
+        />
+      ) : (
+        <DmMessageList
+          conversationId={conversa.conversationId}
+          nomeDe={nomeDe}
+          onResponder={(alvo) => setRespostaId(alvo.id)}
+          onAbrirPar={setCartao}
+          somenteLeitura={!podeEscrever}
+        />
+      )}
+
+      <div role="status" className="px-4">
+        {digitando && <LinhaDeDigitando nomes={[nome]} />}
+      </div>
 
       {/*
         §31.9 regra 1 — em `pending-out` o outro lado ainda não aceitou, logo não existe
@@ -490,27 +311,10 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
         isso em vez de deixar todas as mensagens com "não entregue" sem explicação.
       */}
       {conversa.state === "pending-out" && (
-        <p className="px-4 pb-2 text-caption text-text-tertiary">
-          {nome} ainda não aceitou esta conversa. Até lá, nada aparece
-          como entregue.
+        <p className="flex items-start gap-1.5 px-4 pb-2 text-meta text-text-tertiary">
+          <Clock size={12} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0" />
+          {nome} ainda não aceitou seu pedido. Até lá, nada aparece como entregue.
         </p>
-      )}
-
-      {/* Ações de aceite quando o pedido aberto é recebido */}
-      {conversa.state === "pending-in" && (
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface-sidebar p-3">
-          <p className="text-body text-text-secondary">
-            {nome} enviou um pedido de conversa.
-          </p>
-          <div className="flex shrink-0 gap-2">
-            <Button size="sm" onClick={() => void aceitarConversa(conversa.conversationId)}>
-              Aceitar
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setDialogo("bloquear")}>
-              Bloquear
-            </Button>
-          </div>
-        </div>
       )}
 
       {composer.visivel ? (
@@ -524,11 +328,43 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
           {...(composer.motivo !== undefined ? { motivo: composer.motivo } : {})}
         />
       ) : (
-        <p className="px-4 pb-4 text-meta text-text-tertiary">
-          {conversa.state === "blocked"
-            ? "Você bloqueou esta conversa. Ela continua legível."
-            : "Esta conversa é somente leitura."}
-        </p>
+        // No lugar do composer, com a cara dele: o que a conversa é e o que dá para fazer.
+        <div className="mx-4 mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-border-default bg-surface-elevated px-4 py-3">
+          {conversa.state === "pending-in" ? (
+            <>
+              <div className="min-w-0 flex-1 basis-60">
+                <p className="text-body-emphasis wrap-anywhere text-text-primary">
+                  {nome} quer conversar com você
+                </p>
+                <p className="mt-0.5 text-meta text-text-secondary">
+                  Aceite para responder. Ler não avisa a outra pessoa.
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button onClick={() => void aceitarConversa(conversa.conversationId)}>Aceitar</Button>
+                <Button variant="secondary" onClick={() => setDialogo("recusar")}>
+                  Recusar
+                </Button>
+                <Button variant="secondary" onClick={() => setDialogo("bloquear")}>
+                  Bloquear
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <Ban size={16} strokeWidth={2} aria-hidden="true" className="shrink-0 text-text-tertiary" />
+              <p className="min-w-0 flex-1 basis-60 text-body text-text-secondary">
+                Você bloqueou esta pessoa. A conversa continua aqui para ler.
+              </p>
+              <Button
+                variant="secondary"
+                onClick={() => void desbloquearConversa(conversa.conversationId)}
+              >
+                Desbloquear
+              </Button>
+            </>
+          )}
+        </div>
       )}
 
       <DmDialogosDaConversa
@@ -547,6 +383,83 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
             setDialogo("renomear");
           }}
         />
+      )}
+    </section>
+  );
+}
+
+/**
+ * A área das mensagens quando não há nenhuma a mostrar: ainda carregando, a consulta falhou ou
+ * a conversa está mesmo vazia. As três eram a mesma tela em branco.
+ */
+function SemMensagens({
+  conversa,
+  nome,
+  situacao,
+  podeEscrever,
+}: {
+  conversa: DmConversationItem;
+  nome: string;
+  situacao: "carregando" | "falhou" | "vazia";
+  podeEscrever: boolean;
+}) {
+  if (situacao === "carregando") {
+    return (
+      <div
+        role="status"
+        aria-label={`Carregando a conversa com ${nome}`}
+        className="mt-auto flex flex-col gap-5 px-4 py-4"
+      >
+        {["w-3/4", "w-1/2", "w-2/3", "w-2/5"].map((largura) => (
+          <div key={largura} className="flex gap-3">
+            <Skeleton className="size-8 shrink-0 rounded-full" />
+            <div className="flex flex-1 flex-col gap-2 pt-1">
+              <Skeleton className="h-3 w-32" />
+              <Skeleton className={cn("h-3", largura)} />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-8 py-6 text-center">
+      {situacao === "falhou" ? (
+        <>
+          <AlertTriangle
+            size={28}
+            strokeWidth={1.5}
+            aria-hidden="true"
+            className="text-feedback-warning"
+          />
+          <p role="alert" className="max-w-[420px] text-body text-text-secondary">
+            Não foi possível carregar a conversa com {nome}.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void abrirConversa(conversa.conversationId)}
+          >
+            Tentar de novo
+          </Button>
+        </>
+      ) : (
+        <>
+          <Avatar
+            name={nome}
+            color={corDoPar(conversa.peer.avatarColor)}
+            {...aparenciaDoPar(conversa.peer)}
+            size="lg"
+          />
+          <p className="mt-1 text-heading-2 text-balance wrap-anywhere text-text-primary">
+            {podeEscrever ? `Diga oi para ${nome}` : "Nenhuma mensagem aqui"}
+          </p>
+          {podeEscrever && conversa.state === "pending-out" && (
+            <p className="max-w-sm text-body text-pretty text-text-secondary">
+              O que você escrever vai junto com o pedido e ajuda {nome} a decidir.
+            </p>
+          )}
+        </>
       )}
     </div>
   );

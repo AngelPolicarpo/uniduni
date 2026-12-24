@@ -1,17 +1,19 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { Calendar, Hash, Paperclip, User, X } from "lucide-react";
+import { Calendar, Check, Hash, Paperclip, User, X } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { Avatar } from "../../components/ui/Avatar";
+import { FilterField } from "../../components/ui/FilterField";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuItem } from "../../components/ui/Menu";
-import { rotuloDoMembro, useFindMember, useFindMembers, useTextChannels } from "../../store/communityStore";
+import { Popover } from "../../components/ui/Popover";
+import { Tooltip } from "../../components/ui/Tooltip";
+import { normalize } from "../../lib/normalize";
+import { rotuloDoMembro, useFindMembers, useTextChannels } from "../../store/communityStore";
 import { useUiStore } from "../../store/uiStore";
+import { andarPelasSetas } from "../../lib/andarPelasSetas";
 import type { DateFilter, KindFilter, SearchFilters } from "./searchIndex";
-import type { Channel, Community, Member } from "../../domain/types";
-
-function rotuloDoFiltro(m: Member | undefined): string | undefined {
-  return m === undefined ? undefined : rotuloDoMembro(m);
-}
+import type { Channel, Community } from "../../domain/types";
 
 const DATE_LABEL: Record<DateFilter, string> = {
   today: "Hoje",
@@ -25,60 +27,204 @@ const KIND_LABEL: Record<KindFilter, string> = {
   pinned: "Fixado",
 };
 
-function FilterChip({
+/** O chip de um filtro: abre a escolha e, com valor, tem ao lado o botão que o remove. */
+function Chip({
   label,
   value,
   icon,
-  items,
+  haspopup,
+  aberto,
+  onAbrir,
   onClear,
 }: {
   label: string;
   value?: string;
   icon: ReactNode;
-  items: MenuItem[];
+  haspopup: "menu" | "dialog";
+  aberto: boolean;
+  onAbrir: (gatilho: DOMRect) => void;
   onClear: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-
   return (
-    <div className="relative shrink-0">
-      <div
-        className={cn(
-          "flex h-7 items-center gap-1 rounded-full border pl-2",
-          value
-            ? "border-accent-default bg-accent-muted-bg text-accent-readable"
-            : "border-border-default text-text-secondary",
-          value ? "pr-1" : "pr-2",
-        )}
+    <div
+      className={cn(
+        "flex h-7 max-w-64 items-center rounded-full border text-meta",
+        value === undefined
+          ? "border-border-default text-text-secondary hover:border-border-strong hover:text-text-primary"
+          : "border-accent-default bg-accent-muted-bg text-accent-readable",
+      )}
+    >
+      <button
+        type="button"
+        onClick={(evento) => onAbrir(evento.currentTarget.getBoundingClientRect())}
+        aria-haspopup={haspopup}
+        aria-expanded={aberto}
+        className={cn("flex h-full min-w-0 items-center gap-1.5 rounded-full pl-2.5", value === undefined ? "pr-3" : "pr-1")}
       >
-        <button
-          type="button"
-          onClick={() => setOpen((isOpen) => !isOpen)}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          className="flex items-center gap-1 text-meta"
-        >
-          {icon}
-          {value ? `${label}: ${value}` : label}
-        </button>
-        {value && (
+        {icon}
+        <span className="truncate">{value === undefined ? label : `${label}: ${value}`}</span>
+      </button>
+      {value !== undefined && (
+        <Tooltip label="Remover filtro" side="bottom">
           <button
             type="button"
             onClick={onClear}
-            className="grid size-5 place-items-center rounded-full hover:bg-accent-muted-bg"
+            aria-label={`Remover filtro ${label}`}
+            className="grid size-6.5 place-items-center rounded-full hover:text-text-primary"
           >
-            <X size={12} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Remover filtro {label}</span>
+            <X size={14} strokeWidth={2} aria-hidden="true" />
           </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+interface OpcaoDeEscolha {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: ReactNode;
+}
+
+/** Até este tanto, a lista se lê de uma vez e o campo de filtro só atrapalharia. */
+const SEM_CAMPO_ATE = 8;
+
+/**
+ * A escolha de um filtro que pode ter centenas de opções: pessoas e canais da comunidade. O
+ * `Menu` mostrava todas, de uma ponta à outra da janela, sem jeito de procurar.
+ */
+function EscolhaComBusca({
+  anchor,
+  titulo,
+  opcoes,
+  escolhida,
+  vazio,
+  onEscolher,
+  onClose,
+}: {
+  anchor: DOMRect;
+  /** "Buscar autor" — o nome do campo e da lista. */
+  titulo: string;
+  opcoes: readonly OpcaoDeEscolha[];
+  escolhida: string | undefined;
+  /** O que dizer quando nenhuma opção casa com o filtro. */
+  vazio: string;
+  onEscolher: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [filtro, setFiltro] = useState("");
+  const agulha = normalize(filtro.trim());
+  const visiveis = opcoes.filter((opcao) =>
+    [opcao.label, opcao.description].some((texto) => texto !== undefined && normalize(texto).includes(agulha)),
+  );
+
+  return (
+    <Popover anchor={anchor} onClose={onClose} label={titulo} width={280} placement="below">
+      <div
+        className="flex max-h-80 flex-col gap-1.5 p-1.5"
+        onKeyDown={(evento) => {
+          // O Esc é do `Popover`, que ouve no documento.
+          if (evento.key === "Escape") return;
+          // As setas daqui não movem os resultados da busca, e Enter no campo pega o primeiro.
+          evento.stopPropagation();
+          if (evento.key === "Enter" && evento.target instanceof HTMLInputElement && visiveis[0]) {
+            evento.preventDefault();
+            onEscolher(visiveis[0].id);
+          } else andarPelasSetas(evento, '[role="option"]');
+        }}
+      >
+        {opcoes.length > SEM_CAMPO_ATE && <FilterField label={titulo} value={filtro} onChange={setFiltro} />}
+        <div role="listbox" aria-label={titulo} className="min-h-0 overflow-y-auto overscroll-contain">
+          {visiveis.map((opcao) => (
+            <button
+              key={opcao.id}
+              type="button"
+              role="option"
+              aria-selected={opcao.id === escolhida}
+              // Um Tab por opção tornaria a lista intransitável: dentro dela andam as setas.
+              tabIndex={-1}
+              onClick={() => onEscolher(opcao.id)}
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left",
+                "hover:bg-accent-muted-bg focus-visible:bg-accent-muted-bg focus-visible:outline-none",
+              )}
+            >
+              {opcao.icon}
+              <span className="min-w-0 flex-1 truncate text-body text-text-primary" title={opcao.label}>
+                {opcao.label}
+              </span>
+              {opcao.description !== undefined && (
+                <span className="shrink-0 text-meta text-text-tertiary">{opcao.description}</span>
+              )}
+              {opcao.id === escolhida && (
+                <Check size={16} strokeWidth={2} aria-hidden="true" className="shrink-0 text-accent-readable" />
+              )}
+            </button>
+          ))}
+        </div>
+        {visiveis.length === 0 && (
+          <p role="status" className="px-2 pt-1 pb-2 text-body text-text-secondary">
+            {vazio}
+          </p>
         )}
       </div>
+    </Popover>
+  );
+}
 
-      <Menu
-        open={open}
-        onClose={() => setOpen(false)}
-        items={items}
-        side="bottom"
+type ChipProps = { label: string; value?: string; icon: ReactNode; onClear: () => void };
+
+/** Poucas opções fixas: o menu basta. */
+function FiltroDeMenu({ items, ...chip }: ChipProps & { items: MenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative shrink-0">
+      <Chip {...chip} haspopup="menu" aberto={open} onAbrir={() => setOpen((aberto) => !aberto)} />
+      <Menu open={open} onClose={() => setOpen(false)} items={items} side="bottom" label={chip.label} />
+    </div>
+  );
+}
+
+/** Tantas opções quantas a comunidade tiver: com campo para procurar. */
+function FiltroComBusca({
+  titulo,
+  opcoes,
+  escolhida,
+  vazio,
+  onEscolher,
+  ...chip
+}: ChipProps & {
+  titulo: string;
+  opcoes: () => OpcaoDeEscolha[];
+  escolhida: string | undefined;
+  vazio: string;
+  onEscolher: (id: string) => void;
+}) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const fechar = useRef(() => setAnchor(null)).current;
+  return (
+    <div className="shrink-0">
+      <Chip
+        {...chip}
+        haspopup="dialog"
+        aberto={anchor !== null}
+        onAbrir={(gatilho) => setAnchor((atual) => (atual === null ? gatilho : null))}
       />
+      {anchor !== null && (
+        <EscolhaComBusca
+          anchor={anchor}
+          titulo={titulo}
+          opcoes={opcoes()}
+          escolhida={escolhida}
+          vazio={vazio}
+          onEscolher={(id) => {
+            onEscolher(id);
+            fechar();
+          }}
+          onClose={fechar}
+        />
+      )}
     </div>
   );
 }
@@ -99,81 +245,99 @@ export function SearchFilterBar({
   filters,
   setFilters,
 }: SearchFilterBarProps) {
-  const findMember = useFindMember();
-  const findMembers = useFindMembers();
+  const members = useFindMembers()(community.id);
   const setSearchScope = useUiStore((state) => state.setSearchScope);
   const textChannels = useTextChannels(community.id);
-  const members = findMembers(community.id);
 
-  const authorName = filters.authorId
-    ? rotuloDoFiltro(findMember(community.id, filters.authorId))
-    : undefined;
-  const channelName = filters.channelId
-    ? textChannels.find((channel) => channel.id === filters.channelId)?.name
-    : undefined;
+  const autor = members.find((member) => member.identityId === filters.authorId);
+  const canal = textChannels.find((channel) => channel.id === filters.channelId);
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-2">
+    <div role="group" aria-label="Filtros" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-2">
       {scope === "channel" && activeChannel && (
-        <button
-          type="button"
-          onClick={() => setSearchScope("community")}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-accent-default bg-accent-muted-bg px-2 text-meta text-accent-readable"
-        >
-          Em #{activeChannel.name}
-          <X size={12} strokeWidth={2} aria-hidden="true" />
-          <span className="sr-only">Buscar em toda a comunidade</span>
-        </button>
+        <Tooltip label="Buscar em toda a comunidade" side="bottom">
+          <button
+            type="button"
+            onClick={() => setSearchScope("community")}
+            aria-label={`Em #${activeChannel.name}. Buscar em toda a comunidade`}
+            className="flex h-7 max-w-56 items-center gap-1.5 rounded-full border border-accent-default bg-accent-muted-bg pr-2 pl-2.5 text-meta text-accent-readable hover:text-text-primary"
+          >
+            <span className="truncate">Em #{activeChannel.name}</span>
+            <X size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />
+          </button>
+        </Tooltip>
       )}
 
-      <FilterChip
+      <FiltroComBusca
         label="Autor"
-        value={authorName}
-        icon={<User size={14} strokeWidth={2} aria-hidden="true" />}
+        // Quem saiu da comunidade depois da escolha some da lista, e o filtro continua valendo.
+        value={filters.authorId === undefined ? undefined : autor ? rotuloDoMembro(autor) : "alguém que saiu"}
+        icon={<User size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
         onClear={() => setFilters((f) => ({ ...f, authorId: undefined }))}
-        items={members.map((member) => ({
-          id: member.identityId,
-          label: rotuloDoMembro(member),
-          // Duas pessoas com o mesmo nome no filtro só se separam pelo `handle` (L-5).
-          description: member.handle,
-          onSelect: () =>
-            setFilters((f) => ({ ...f, authorId: member.identityId })),
-        }))}
+        titulo="Buscar autor"
+        vazio="Ninguém com esse nome."
+        escolhida={filters.authorId}
+        onEscolher={(authorId) => setFilters((f) => ({ ...f, authorId }))}
+        opcoes={() =>
+          members
+            .map((member) => ({
+              id: member.identityId,
+              label: rotuloDoMembro(member),
+              // Duas pessoas com o mesmo nome no filtro só se separam pelo `handle` (L-5).
+              description: member.handle,
+              icon: (
+                <Avatar
+                  name={rotuloDoMembro(member)}
+                  color={member.avatarColor}
+                  rgb={member.avatarRgb}
+                  imageId={member.avatarImageId}
+                  size="sm"
+                />
+              ),
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label, "pt-BR") || a.description.localeCompare(b.description))
+        }
       />
-      <FilterChip
+      <FiltroComBusca
         label="Canal"
-        value={channelName ? `#${channelName}` : undefined}
-        icon={<Hash size={14} strokeWidth={2} aria-hidden="true" />}
+        value={filters.channelId === undefined ? undefined : canal ? `#${canal.name}` : "canal excluído"}
+        icon={<Hash size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
         onClear={() => setFilters((f) => ({ ...f, channelId: undefined }))}
-        items={textChannels.map((channel) => ({
-          id: channel.id,
-          label: `#${channel.name}`,
-          onSelect: () => setFilters((f) => ({ ...f, channelId: channel.id })),
-        }))}
+        titulo="Buscar canal"
+        vazio="Nenhum canal com esse nome."
+        escolhida={filters.channelId}
+        onEscolher={(channelId) => setFilters((f) => ({ ...f, channelId }))}
+        opcoes={() =>
+          textChannels.map((channel) => ({
+            id: channel.id,
+            label: channel.name,
+            icon: <Hash size={16} strokeWidth={2} aria-hidden="true" className="shrink-0 text-text-tertiary" />,
+          }))
+        }
       />
-      <FilterChip
+      <FiltroDeMenu
         label="Data"
         value={filters.date ? DATE_LABEL[filters.date] : undefined}
-        icon={<Calendar size={14} strokeWidth={2} aria-hidden="true" />}
+        icon={<Calendar size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
         onClear={() => setFilters((f) => ({ ...f, date: undefined }))}
         items={(["today", "7d", "30d"] as DateFilter[]).map((date) => ({
           id: date,
           label: DATE_LABEL[date],
+          marcado: filters.date === date,
           onSelect: () => setFilters((f) => ({ ...f, date })),
         }))}
       />
-      <FilterChip
+      <FiltroDeMenu
         label="Tipo"
         value={filters.kind ? KIND_LABEL[filters.kind] : undefined}
-        icon={<Paperclip size={14} strokeWidth={2} aria-hidden="true" />}
+        icon={<Paperclip size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
         onClear={() => setFilters((f) => ({ ...f, kind: undefined }))}
-        items={(["attachment", "link", "pinned"] as KindFilter[]).map(
-          (kind) => ({
-            id: kind,
-            label: KIND_LABEL[kind],
-            onSelect: () => setFilters((f) => ({ ...f, kind })),
-          }),
-        )}
+        items={(["attachment", "link", "pinned"] as KindFilter[]).map((kind) => ({
+          id: kind,
+          label: KIND_LABEL[kind],
+          marcado: filters.kind === kind,
+          onSelect: () => setFilters((f) => ({ ...f, kind })),
+        }))}
       />
     </div>
   );

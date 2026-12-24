@@ -175,7 +175,7 @@ describe('§46 admissão — criar, convidar, resolver e resgatar pela rede', { 
     assert.equal(preview.invitedBy?.displayName, 'Dona');
 
     // §12.4/§5.3 — redeem: participação no manifest, comunidade no runtime, sem reiniciar.
-    const red = await cand.request('invite.redeem', { codeOrLink: `comunidadep2p://join/${code}` });
+    const red = await cand.request('invite.redeem', { codeOrLink: `uniduni://join/${code}` });
     assert.ok(red.ok, `invite.redeem falhou: ${JSON.stringify(red)}`);
     const resgate = red.data as { communityId: string; defaultChannelId: string; seq: number };
     assert.equal(resgate.communityId, communityId);

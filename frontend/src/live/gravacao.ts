@@ -8,8 +8,11 @@
 // controles), não como estado de chamada.
 
 export interface GravadorDeCanal {
-  /** Liga a captura sobre os streams dados. Chamar de novo reinicia limpo. */
-  iniciar(streams: readonly MediaStream[]): void;
+  /**
+   * Liga a captura sobre o que `fluxos` devolver, e volta a perguntar a cada fatia: gente entra,
+   * cai e volta, e o microfone troca no meio da gravação. Chamar de novo reinicia limpo.
+   */
+  iniciar(fluxos: () => readonly MediaStream[]): void;
   /** Para e devolve o arquivo; `null` se nada foi gravado (sem trilhas, sem dados). */
   parar(): Promise<Blob | null>;
   /**
@@ -37,34 +40,44 @@ export function criarGravadorDeCanal(): GravadorDeCanal | null {
   // ativação que o misturador do Modo Música tinha (§17.5).
   void ctx.resume().catch(() => undefined);
   const destino = ctx.createMediaStreamDestination();
-  const fontes: MediaStreamAudioSourceNode[] = [];
+  const fontes = new Map<MediaStreamTrack, MediaStreamAudioSourceNode>();
   let recorder: MediaRecorder | null = null;
   const partes: Blob[] = [];
+
+  function acertarFontes(streams: readonly MediaStream[]) {
+    const agora = new Map<MediaStreamTrack, MediaStream>();
+    for (const stream of streams) for (const trilha of stream.getAudioTracks().slice(0, 1)) agora.set(trilha, stream);
+    for (const [trilha, fonte] of fontes) {
+      if (agora.has(trilha)) continue;
+      fonte.disconnect();
+      fontes.delete(trilha);
+    }
+    for (const [trilha, stream] of agora) {
+      if (fontes.has(trilha)) continue;
+      const fonte = ctx.createMediaStreamSource(stream);
+      fonte.connect(destino);
+      fontes.set(trilha, fonte);
+    }
+  }
 
   return {
     get gravando() {
       return recorder?.state === "recording";
     },
 
-    iniciar(streams) {
+    iniciar(fluxos) {
       recorder?.stop();
-      for (const f of fontes) f.disconnect();
-      fontes.length = 0;
       partes.length = 0;
-      let comAudio = false;
-      for (const stream of streams) {
-        if (stream.getAudioTracks().length === 0) continue;
-        const fonte = ctx.createMediaStreamSource(stream);
-        fonte.connect(destino);
-        fontes.push(fonte);
-        comAudio = true;
-      }
-      if (!comAudio) return;
-      recorder = new MediaRecorder(destino.stream);
-      recorder.ondataavailable = (ev) => {
+      acertarFontes(fluxos());
+      if (fontes.size === 0) return;
+      const novo = new MediaRecorder(destino.stream);
+      recorder = novo;
+      novo.ondataavailable = (ev) => {
         if (ev.data.size > 0) partes.push(ev.data);
+        if (novo.state === "recording") acertarFontes(fluxos());
       };
-      recorder.start(1_000); // fatia de 1 s: parar devolve rápido e nada se perde
+      // Fatia curta: parar devolve rápido, nada se perde, e quem chega entra em meio segundo.
+      novo.start(500);
     },
 
     parar() {
@@ -86,8 +99,7 @@ export function criarGravadorDeCanal(): GravadorDeCanal | null {
         await this.parar().catch(() => null);
       }
       recorder = null;
-      for (const f of fontes) f.disconnect();
-      fontes.length = 0;
+      acertarFontes([]);
       partes.length = 0;
       await ctx.close().catch(() => undefined);
     },
@@ -113,11 +125,11 @@ export function gravacaoEmCurso(): boolean {
   return gravador?.gravando === true;
 }
 
-/** Liga a gravação sobre os streams dados. `false` quando não há o que gravar. */
-export function iniciarGravacao(streams: readonly MediaStream[]): boolean {
-  if (streams.length === 0) return false;
+/** Liga a gravação sobre o que `fluxos` for devolvendo. `false` quando não há o que gravar. */
+export function iniciarGravacao(fluxos: () => readonly MediaStream[]): boolean {
+  if (fluxos().length === 0) return false;
   gravador ??= criarGravadorDeCanal();
-  gravador?.iniciar(streams);
+  gravador?.iniciar(fluxos);
   return gravacaoEmCurso();
 }
 

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
 vi.mock("../composerAttachment", () => ({
-  useAttachmentStaging: () => ({ anexo: null, anexando: false, anexar: vi.fn(), limpar: vi.fn() }),
+  useAttachmentStaging: () => ({ anexo: null, anexar: vi.fn(), limpar: vi.fn() }),
 }));
 vi.mock("../../../live/sincronizacao", async (original) => ({
   ...(await original<typeof import("../../../live/sincronizacao")>()),
@@ -26,6 +26,7 @@ import { useIdentityStore } from "../../../store/identityStore";
 import { useMessageStore } from "../../../store/messageStore";
 import { useUiStore } from "../../../store/uiStore";
 import { ChannelView } from "../ChannelView";
+import { ThreadPanel } from "../ThreadPanel";
 import { Composer } from "../Composer";
 import { MessageRow } from "../MessageRow";
 import { useMentionCandidates } from "../mentions";
@@ -154,6 +155,18 @@ describe("§9 2.1 — o composer pelo canal", () => {
     montar(ch);
     render(<ChannelView community={comunidade} channel={ch} onBack={() => {}} />);
     expect(screen.getByText("Você não pode enviar mensagens neste canal")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("nem a thread dele oferece onde responder", () => {
+    const ch = canal(["add_reactions"]);
+    montar(ch);
+    useMessageStore.setState({
+      remoteMessages: { [ch.id]: [{ ...mensagem, threadId: "t1" }] },
+      remoteThreads: { t1: { id: "t1", rootMessageId: "m1", channelId: ch.id, replyIds: [], participantIds: [], unreadCount: 0 } },
+    });
+    render(<ThreadPanel channel={ch} rootMessageId="m1" readOnly={false} onClose={() => {}} />);
+    expect(screen.getByText("Nenhuma resposta ainda")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 

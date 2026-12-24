@@ -97,7 +97,7 @@ function dispor(container: HTMLElement) {
 const centro = (i: number) => 100 + i * 32 + 16;
 
 function linhaDe(nome: string): HTMLElement {
-  return screen.getByRole("button", { name: (n) => n.startsWith(nome) && !n.startsWith("Opções") }).parentElement!;
+  return screen.getByRole("button", { name: (n) => n.startsWith(nome) && !n.startsWith("Opções") }).closest<HTMLElement>(".group")!;
 }
 
 function arrastar(de: HTMLElement, ate: number, { soltar = true } = {}) {

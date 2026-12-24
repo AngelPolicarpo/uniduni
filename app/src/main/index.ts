@@ -33,13 +33,13 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 // Deep link: gramática fechada de §3.5 (emenda B64), em `main/deeplink.ts` — uma
 // implementação só, e é esta que o `smoke:deeplink` exercita.
-import { parseDeepLink, type DeepLink } from './deeplink';
+import { acharDeepLink, parseDeepLink, type DeepLink } from './deeplink';
 import { permissaoConcedida } from './permissoes';
 import { inicializarAtualizacao, definirJanelaAtualizacao } from './atualizacao';
 import { ligarMenuDeEdicao } from './menuDeEdicao';
 import { MINIMO, tamanhoInicialNaTela } from './janela';
 import { ambienteDoNucleo, argumentosDoNucleo } from './ambienteDoNucleo';
-import { CAIXA_POR_COMANDO } from './caixas';
+import { CAIXA_POR_COMANDO, textoDaRecusa, type RecusaDeAbertura } from './caixas';
 import {
   aplicarResumo,
   apagarDiretorioDaConta,
@@ -119,7 +119,7 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 } else {
   app.on('second-instance', (_e, argv) => {
-    const link = argv.find((a) => a.startsWith('comunidadep2p://'));
+    const link = acharDeepLink(argv);
     if (link) handleDeepLinkRaw(link);
     // `mainWindow` pode estar destruída e ainda não ter sido zerada por um `closed` que não
     // rodou: durante o draining a referência sobrevive à janela, e tocá-la lança
@@ -379,14 +379,14 @@ function spawnUtility(): void {
        *
        * A saída que vem logo depois é `exit(3)`/`exit(1)`, e sem esta marca ela caía na
        * lógica de respawn de §15.2 — o núcleo subia de novo, batia no mesmo lock, e a caixa
-       * "Núcleo bloqueado" aparecia mais três vezes antes de a cota de 60 s se esgotar.
+       * da recusa aparecia mais três vezes antes de a cota de 60 s se esgotar.
        * Quatro caixas para um problema que a primeira já descreveu inteiro.
        */
       nucleoBloqueado = true;
       trocaEmCurso = false;
       // §3.6 "Conta que não abre" — a recusa é terminal PARA ESTA CONTA; havendo outra com
       // identidade, a caixa oferece abri-la. A resposta é lida no `exit` que vem logo depois.
-      decisaoDoBloqueio = oferecerOutraConta(conta, 'Núcleo bloqueado', `O núcleo não pôde iniciar (${m.code}). ${m.message ?? ''}`);
+      decisaoDoBloqueio = oferecerOutraConta(conta, textoDaRecusa(m.code ?? ''), `${m.message ?? ''} (${m.code})`.trim());
     } else if (m.e === 'account.identity') {
       // §15.7 — o resumo depois de create/import/update; `null` é o wipe concluído.
       if (m.resumo === null) {
@@ -605,7 +605,7 @@ function spawnUtility(): void {
         console.error('utilityProcess falhou 3 vezes em 60s — não reinicia mais');
         trocaEmCurso = false;
         // §3.6 — o esgotamento dos reinícios é terminal para a conta, não para a instalação.
-        void oferecerOutraConta(conta, 'Erro irrecuperável', 'O núcleo falhou repetidamente.').then((outra) => {
+        void oferecerOutraConta(conta, textoDaRecusa(''), 'o núcleo falhou repetidamente').then((outra) => {
           if (outra === null || encerrando) {
             app.quit();
             return;
@@ -773,16 +773,16 @@ function abrirOutraConta(id: string): void {
  * §3.6 "Conta que não abre" — havendo outra conta com identidade, oferece abri-la; sem
  * outra, a caixa de antes, e o app encerra. Resolve com o `id` escolhido ou `null`.
  */
-async function oferecerOutraConta(conta: string, titulo: string, texto: string): Promise<string | null> {
+async function oferecerOutraConta(conta: string, { titulo, texto }: RecusaDeAbertura, diagnostico: string): Promise<string | null> {
   const outra = outraContaParaAbrir(registro, conta);
   if (outra === null) {
-    dialog.showErrorBox(titulo, `${texto} O aplicativo será encerrado.`);
+    dialog.showErrorBox(titulo, `${texto} O aplicativo será encerrado.\n\nDetalhe: ${diagnostico}`);
     return null;
   }
   const opcoes = {
     type: 'error' as const,
     message: titulo,
-    detail: `${texto}\n\nConta: ${nomeDaConta(buscarConta(registro, conta))}`,
+    detail: `${texto}\n\nConta: ${nomeDaConta(buscarConta(registro, conta))}\nDetalhe: ${diagnostico}`,
     buttons: ['Fechar o aplicativo', `Abrir ${nomeDaConta(outra)}`],
     defaultId: 1,
     cancelId: 0,
@@ -1053,7 +1053,7 @@ app.whenReady().then(() => {
   // §3.6 — o registro de contas vem antes do primeiro núcleo: é ele que diz qual conta abrir.
   carregarRegistro();
 
-  const link = process.argv.find((a) => a.startsWith('comunidadep2p://'));
+  const link = acharDeepLink(process.argv);
   if (link) handleDeepLinkRaw(link);
 
   /*

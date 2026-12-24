@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { textoDoRelogioAtrasado } from "./avisoDeRelogio";
 import { useQueuedCount } from "../../store/messageStore";
+import { AvisoDeTimeout, CaixaFechada } from "./CaixaFechada";
 import { ChannelHeader } from "./ChannelHeader";
 import { Composer } from "./Composer";
 import { ModoHistorico } from "../moderation/ModoHistorico";
@@ -18,6 +19,7 @@ import {
   useCommunityStore,
 } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
+import { useMeuTimeout } from "../../store/meuTimeout";
 import type { Channel, Community } from "../../domain/types";
 
 /**
@@ -43,23 +45,6 @@ const TEXTO_SOMENTE_LEITURA: Record<MotivoSomenteLeitura, string> = {
   // §18.9 (emenda de 2026-12-02, B70) — a faixa acima diz quem escolhe e como.
   bifurcada: "Escrever aqui está suspenso até a escolha da cópia que fica",
 };
-
-function ReadOnlyNotice({ motivo }: { motivo: MotivoSomenteLeitura }) {
-  return (
-    // `surface-elevated`, não `sidebar`: este aviso ocupa exatamente o lugar
-    // do composer, que é elevado. Mais escuro que o conteúdo, o canal parecia
-    // ter perdido o composer num buraco em vez de ganhado uma explicação.
-    <div className="mx-4 mb-4 flex items-center gap-2 rounded-md border border-border-default bg-surface-elevated px-4 py-3">
-      <Lock
-        size={16}
-        strokeWidth={2}
-        aria-hidden="true"
-        className="shrink-0 text-text-tertiary"
-      />
-      <p className="text-body text-text-tertiary">{TEXTO_SOMENTE_LEITURA[motivo]}</p>
-    </div>
-  );
-}
 
 export interface ChannelViewProps {
   community: Community;
@@ -110,6 +95,8 @@ export function ChannelView({
     selectHasChannelPermission(state, community.id, channel.id, "send_messages"),
   );
   const motivoSomenteLeitura: MotivoSomenteLeitura = suspensa ?? (porCargo ? "cargo" : "permissao");
+  // Também não entra em `readOnly`: em timeout as ações continuam à vista, desligadas.
+  const timeout = useMeuTimeout(community.id);
   const hostStatus = useHostStatus(community);
   const queuedCount = useQueuedCount(channel.id);
 
@@ -175,7 +162,7 @@ export function ChannelView({
       {!removida && hostStatus === "offline" && (
         <StatusBanner tone="offline">
           {community.name} está offline — mostrando histórico salvo neste
-          dispositivo
+          computador
           {/* A fila é durável (premissa 5): ao reabrir o app com pendências,
               a contagem é o que confirma que elas não se perderam. */}
           {queuedCount > 0 &&
@@ -197,10 +184,19 @@ export function ChannelView({
         <StatusBanner tone="reconnecting">Conectando a {community.name}…</StatusBanner>
       )}
 
-      <MessageList channel={channel} readOnly={readOnly} canCompose={podeEnviar} onReply={({ id, authorId }) => setReplyTo({ id, authorId })} />
+      <MessageList
+        channel={channel}
+        readOnly={readOnly}
+        canCompose={podeEnviar && timeout === null}
+        onReply={({ id, authorId, autor }) => setReplyTo({ id, authorId, ...(autor && { autor }) })}
+      />
 
       {readOnly || !podeEnviar ? (
-        <ReadOnlyNotice motivo={motivoSomenteLeitura} />
+        <CaixaFechada icone={Lock}>
+          <p>{TEXTO_SOMENTE_LEITURA[motivoSomenteLeitura]}</p>
+        </CaixaFechada>
+      ) : timeout !== null ? (
+        <AvisoDeTimeout timeout={timeout} />
       ) : (
         <Composer
           channel={channel}

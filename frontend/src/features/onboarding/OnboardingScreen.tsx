@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { ArchiveRestore, ArrowRight, KeyRound, ShieldAlert } from "lucide-react";
+import { ArchiveRestore, ArrowRight, KeyRound } from "lucide-react";
 import { UniduniMark } from "../../components/brand/UniduniMark";
 import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
+import { Detalhes } from "../../components/ui/Detalhes";
 import { TextField } from "../../components/ui/TextField";
 import { cn } from "../../lib/cn";
 import { avatarColorFromSeed } from "../../lib/avatar";
-import { mensagemDeErro, useSessao } from "../../live/sessao";
+import { useSessao } from "../../live/sessao";
 import { numeroDaCor } from "../../ipc/cores";
 import { NOME_AVISO_EM, NOME_MAX, validarNomeDeExibicao } from "../../lib/nomeDeExibicao";
 import type { AvatarColor } from "../../domain/types";
@@ -16,14 +17,12 @@ import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useToastStore } from "../../store/toastStore";
 import { avisoDeRestauracao } from "./avisoDeRestauracao";
+import { PortaoDoCofre } from "./PortaoDoCofre";
 import { VoltarParaOutraConta } from "../contas/VoltarParaOutraConta";
 import {
   TEXTO_BACKUP_DOIS_COMPUTADORES,
   TEXTO_BACKUP_SEM_RECUPERACAO,
 } from "../settings/fraseDoBackup";
-
-/** Casado com `--duration-slow` (§5.9) — transição de tela cheia. */
-const SUCCESS_TRANSITION_MS = 320;
 
 type Phase = "editing" | "submitting" | "gate" | "success";
 
@@ -48,34 +47,31 @@ export function OnboardingScreen() {
   const [avatarColor, setAvatarColor] = useState<AvatarColor>(() =>
     avatarColorFromSeed(crypto.randomUUID()),
   );
-  const [error, setError] = useState<string | undefined>();
-  /**
-   * O que deu errado ao criar — a recusa do núcleo, não a validação do nome. Antes as duas
-   * dividiam um estado só, e o erro de nome aparecia duas vezes: no campo e embaixo do avatar.
-   */
-  const [erroDoEnvio, setErroDoEnvio] = useState<string | undefined>();
   const [phase, setPhase] = useState<Phase>("editing");
-  /** L-2 — o aceite do modo inseguro; o botão só abre com a caixa marcada. */
-  const [aceite, setAceite] = useState(false);
-  const [aceitando, setAceitando] = useState(false);
+  const [aceitandoOCofre, setAceitandoOCofre] = useState(false);
   /** U-01 — criar uma identidade nova ou restaurar uma de backup. */
   const [modo, setModo] = useState<"criar" | "restaurar">("criar");
-  /** Qual ação o aceite de L-2 retoma: o portão vale para as duas (§5.5 item 2). */
-  const [aposAceite, setAposAceite] = useState<"criar" | "restaurar">("criar");
+  /** O nome não passou na validação: a frase vai no campo. */
+  const [error, setError] = useState<string | undefined>();
   const [frase, setFrase] = useState("");
-  const [erroRestaurar, setErroRestaurar] = useState<string | undefined>();
-  const [restaurando, setRestaurando] = useState(false);
+  const [mostrarFrase, setMostrarFrase] = useState(false);
+  const [erroDaFrase, setErroDaFrase] = useState<string | undefined>();
+  /** A ação não saiu, e o motivo não é de campo nenhum: cofre, arquivo, disco. */
+  const [erroDoEnvio, setErroDoEnvio] = useState<string | undefined>();
   const showToast = useToastStore((s) => s.showToast);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const timers = useRef<number[]>([]);
-
-  useEffect(() => {
-    const pending = timers.current;
-    return () => pending.forEach(window.clearTimeout);
-  }, []);
+  const fraseRef = useRef<HTMLInputElement>(null);
 
   const isValid = validate(name) === undefined;
+  const ocupado = phase === "submitting";
+
+  // A frase não abriu o backup: o cursor volta para ela, já selecionada para digitar por cima.
+  useEffect(() => {
+    if (erroDaFrase === undefined || phase !== "editing") return;
+    fraseRef.current?.focus();
+    fraseRef.current?.select();
+  }, [erroDaFrase, phase]);
 
   function handleNameChange(value: string) {
     setName(value);
@@ -84,13 +80,32 @@ export function OnboardingScreen() {
     if (error && validate(value) === undefined) setError(undefined);
   }
 
+  function trocarDeModo(novo: "criar" | "restaurar") {
+    setModo(novo);
+    setError(undefined);
+    setErroDaFrase(undefined);
+    setErroDoEnvio(undefined);
+  }
+
+  function recusado(e: unknown) {
+    const code = codigoDoErro(e);
+    if (code === "E_KEYSTORE_INSECURE") {
+      setPhase("gate");
+      return;
+    }
+    setPhase("editing");
+    // Desistir de uma das caixas do sistema não é erro: a pessoa sabe que desistiu.
+    if (code === "E_CANCELLED") return;
+    if (code === "E_BAD_PASSPHRASE") setErroDaFrase(motivoDaRecusa(code));
+    else setErroDoEnvio(motivoDaRecusa(code));
+  }
+
   async function criar() {
     // Cor é u8 na escrita (§6.4.2): o token de tema vira constante de
     // protocolo só no limite da fronteira.
     const cor = numeroDaCor(avatarColor);
     if (cor === null) {
-      setErroDoEnvio("Cor fora do catálogo do protocolo.");
-      setPhase("editing");
+      setErroDoEnvio("Escolha outra cor para o avatar.");
       return;
     }
     setErroDoEnvio(undefined);
@@ -100,21 +115,10 @@ export function OnboardingScreen() {
         displayName: name.trim(),
         avatarColor: cor,
       });
+      // A rota troca quando `query.identity` encher a store.
       setPhase("success");
-      // A rota troca quando `query.identity` encher a store; a transição
-      // de saída só precisa durar o suficiente para ser vista (§7, 0.1).
-      timers.current.push(
-        window.setTimeout(() => {}, SUCCESS_TRANSITION_MS),
-      );
     } catch (e) {
-      if ((e as { code?: string }).code === "E_KEYSTORE_INSECURE") {
-        setAceite(false);
-        setAposAceite("criar");
-        setPhase("gate");
-        return;
-      }
-      setErroDoEnvio(mensagemDeErro(e));
-      setPhase("editing");
+      recusado(e);
     }
   }
 
@@ -123,46 +127,19 @@ export function OnboardingScreen() {
    * L-2 aparecer no meio, o aceite refaz o import sem pedir a frase de novo.
    */
   async function restaurar() {
-    if (restaurando) return;
     if (frase.length === 0) {
-      setErroRestaurar("Digite a frase secreta do backup.");
+      setErroDaFrase("Digite a frase secreta do backup.");
       return;
     }
-    setErroRestaurar(undefined);
-    setRestaurando(true);
+    setErroDaFrase(undefined);
+    setErroDoEnvio(undefined);
+    setPhase("submitting");
     try {
       const r = await useSessao.getState().importarIdentidade(frase);
       showToast(avisoDeRestauracao(r.communities), "success");
       setPhase("success");
     } catch (e) {
-      const code = codigoDoErro(e);
-      if (code === "E_KEYSTORE_INSECURE") {
-        setAceite(false);
-        setAposAceite("restaurar");
-        setPhase("gate");
-        return;
-      }
-      // Desistir de uma das caixas do sistema não é erro: a pessoa sabe que desistiu.
-      if (code !== "E_CANCELLED") setErroRestaurar(motivoDaRecusa(code));
-      setPhase("editing");
-    } finally {
-      setRestaurando(false);
-    }
-  }
-
-  /** L-2 — aceite registrado no núcleo; a ação que o pediu é reencaixada em seguida. */
-  async function aceitarEContinuar() {
-    setAceitando(true);
-    try {
-      await useSessao.getState().aceitarCofreInseguro();
-      setPhase("editing");
-      if (aposAceite === "restaurar") await restaurar();
-      else await criar();
-    } catch (e) {
-      setErroDoEnvio(mensagemDeErro(e));
-      setPhase("editing");
-    } finally {
-      setAceitando(false);
+      recusado(e);
     }
   }
 
@@ -191,12 +168,18 @@ export function OnboardingScreen() {
     void criar();
   }
 
+  const falha = erroDoEnvio !== undefined && (
+    <p className="text-meta text-feedback-danger" role="alert">
+      {erroDoEnvio}
+    </p>
+  );
+
   return (
     <main className="welcome flex h-full overflow-y-auto p-4 tablet:p-5">
       <div
         className={cn(
           "m-auto grid w-full max-w-[470px] rounded-2xl border border-border-default bg-surface-primary shadow-elevated",
-          "min-[780px]:max-w-[924px] min-[780px]:grid-cols-[0.9fr_1fr]",
+          "min-[780px]:min-h-[500px] min-[780px]:max-w-[924px] min-[780px]:grid-cols-[0.9fr_1fr]",
           "transition-[opacity,transform] ease-in duration-(--duration-slow)",
           phase === "success" && "-translate-y-2 opacity-0",
         )}
@@ -215,116 +198,73 @@ export function OnboardingScreen() {
           <h1 className="text-[26px] leading-8 font-bold tracking-tight text-text-primary">
             {modo === "restaurar" ? "Restaure sua identidade" : "Crie sua identidade"}
           </h1>
-          <p className="mt-2 text-body text-text-secondary">
-            {modo === "restaurar"
-              ? "Digite a frase secreta e escolha o arquivo de backup para restaurar sua identidade e suas comunidades."
-              : "Escolha como você vai aparecer nas conversas. Suas chaves são criadas e guardadas neste dispositivo."}
-          </p>
+          {phase !== "gate" && (
+            <p className="mt-2 text-body text-text-secondary">
+              {modo === "restaurar"
+                ? "Digite a frase secreta e escolha o arquivo do backup. Sua identidade e suas comunidades voltam para este computador."
+                : "É como as pessoas vão ver você. Não há cadastro nem senha: ela nasce e fica neste computador."}
+            </p>
+          )}
 
           {phase === "gate" ? (
-            <div className="mt-6 flex flex-col gap-4 rounded-lg border border-border-subtle bg-surface-sidebar p-3">
-              <div className="flex items-center gap-2">
-                <ShieldAlert
-                  size={20}
-                  strokeWidth={2}
-                  className="shrink-0 text-conn-degraded"
-                  aria-hidden="true"
-                />
-                <p className="text-body-emphasis text-text-primary">
-                  Sem cofre de chaves neste sistema
-                </p>
-              </div>
-              <p className="text-meta text-text-secondary">
-                Não há um cofre de chaves do sistema disponível. A identidade
-                seria guardada com proteção local fraca: quem tiver acesso aos
-                arquivos deste dispositivo pode ler as chaves.
-              </p>
-              {/* O `Checkbox` de §6, e não um `<input type="checkbox">` cru: o
-                  nativo chega com a pintura do sistema — quadro claro, marca azul —
-                  e era a única caixa do produto com essa cara, justamente na tela
-                  em que a pessoa aceita um risco de segurança. */}
-              <Checkbox
-                checked={aceite}
-                onChange={setAceite}
-                label={
-                  aposAceite === "restaurar"
-                    ? "Entendo os riscos e quero restaurar a identidade assim mesmo."
-                    : "Entendo os riscos e quero criar a identidade assim mesmo."
-                }
-              />
-              {error !== undefined && (
-                <p className="text-meta text-feedback-danger">{error}</p>
-              )}
-              <div className="mt-2 flex justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setAceite(false);
-                    setErroDoEnvio(undefined);
-                    setPhase("editing");
-                  }}
-                >
-                  Voltar
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={!aceite}
-                  loading={aceitando}
-                  onClick={() => void aceitarEContinuar()}
-                >
-                  Aceitar e continuar
-                </Button>
-              </div>
-            </div>
+            <PortaoDoCofre
+              acao={modo}
+              aceitando={aceitandoOCofre}
+              onAceitando={setAceitandoOCofre}
+              onVoltar={() => setPhase("editing")}
+              onAceito={() => void (modo === "restaurar" ? restaurar() : criar())}
+            />
           ) : modo === "restaurar" ? (
-            <form
-              className="mt-6 flex flex-col gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void restaurar();
-              }}
-            >
-              <TextField
-                label="Frase secreta do backup"
-                type="password"
-                value={frase}
-                onChange={(v) => {
-                  setFrase(v);
-                  if (erroRestaurar !== undefined) setErroRestaurar(undefined);
+            // Com `key`: os dois formulários têm a mesma forma, e o React reaproveitava o campo
+            // de um no outro sem passar o cursor para ele.
+            <Fragment key="restaurar">
+              <form
+                className="mt-6 flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!ocupado) void restaurar();
                 }}
-                error={erroRestaurar}
-                autoComplete="current-password"
-                autoFocus
-                disabled={restaurando}
-              />
-              <p className="text-meta text-text-secondary">{TEXTO_BACKUP_DOIS_COMPUTADORES}</p>
-              <p className="text-meta text-text-tertiary">{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
-              <Button
-                type="submit"
-                size="lg"
-                fullWidth
-                loading={restaurando}
-                leadingIcon={<ArchiveRestore size={18} strokeWidth={2} />}
               >
-                Escolher o arquivo e restaurar
-              </Button>
+                <TextField
+                  ref={fraseRef}
+                  label="Frase secreta do backup"
+                  type={mostrarFrase ? "text" : "password"}
+                  value={frase}
+                  onChange={(v) => {
+                    setFrase(v);
+                    if (erroDaFrase !== undefined) setErroDaFrase(undefined);
+                  }}
+                  error={erroDaFrase}
+                  autoComplete="current-password"
+                  autoFocus
+                  spellCheck={false}
+                  disabled={ocupado}
+                />
+                <Checkbox checked={mostrarFrase} onChange={setMostrarFrase} label="Mostrar a frase" className="self-start" />
+                <p className="text-meta text-text-secondary">{TEXTO_BACKUP_DOIS_COMPUTADORES}</p>
+                {falha}
+                <Button
+                  type="submit"
+                  size="lg"
+                  fullWidth
+                  loading={ocupado}
+                  leadingIcon={<ArchiveRestore size={20} strokeWidth={2} />}
+                >
+                  Escolher o arquivo e restaurar
+                </Button>
+              </form>
               <Button
                 variant="ghost"
                 size="sm"
-                className="self-center"
-                disabled={restaurando}
-                onClick={() => {
-                  setModo("criar");
-                  setErroRestaurar(undefined);
-                }}
+                className="mt-2 w-full"
+                disabled={ocupado}
+                onClick={() => trocarDeModo("criar")}
               >
                 Criar uma identidade nova
               </Button>
-            </form>
+            </Fragment>
           ) : (
-            <>
+            <Fragment key="criar">
               <form className="mt-5 flex flex-col gap-4" onSubmit={handleSubmit}>
                 <TextField
                   ref={inputRef}
@@ -332,8 +272,12 @@ export function OnboardingScreen() {
                   value={name}
                   onChange={handleNameChange}
                   onKeyDown={handleKeyDown}
-                  onBlur={() => setError(validate(name))}
+                  // Vazio não acusa: o erro empurrava o formulário entre apertar e soltar o
+                  // mouse, e o primeiro clique em "Restaurar" se perdia. A dica guarda a linha
+                  // em que o erro entra.
+                  onBlur={() => setError(name === "" ? undefined : validate(name))}
                   error={error}
+                  hint="Você pode mudar quando quiser."
                   placeholder="Seu nome ou apelido"
                   limiteCp={NOME_MAX}
                   counterWarningAt={NOME_AVISO_EM}
@@ -341,29 +285,25 @@ export function OnboardingScreen() {
                   autoFocus
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={phase !== "editing"}
+                  disabled={ocupado}
                 />
 
                 <AvatarPicker
                   name={name}
                   color={avatarColor}
                   onChange={setAvatarColor}
-                  disabled={phase !== "editing"}
+                  disabled={ocupado}
                 />
 
-                {erroDoEnvio !== undefined && (
-                  <p className="text-meta text-feedback-danger" role="alert">
-                    {erroDoEnvio}
-                  </p>
-                )}
+                {falha}
 
                 <Button
                   type="submit"
                   size="lg"
                   fullWidth
                   disabled={!isValid}
-                  loading={phase === "submitting"}
-                  trailingIcon={<ArrowRight size={18} />}
+                  loading={ocupado}
+                  trailingIcon={<ArrowRight size={20} strokeWidth={2} />}
                 >
                   Criar identidade
                 </Button>
@@ -373,26 +313,36 @@ export function OnboardingScreen() {
                 variant="ghost"
                 size="sm"
                 className="mt-2 w-full"
-                leadingIcon={<ArchiveRestore size={16} />}
-                disabled={phase !== "editing"}
-                onClick={() => {
-                  setModo("restaurar");
-                  setError(undefined);
-                  setErroDoEnvio(undefined);
-                }}
+                leadingIcon={<ArchiveRestore size={16} strokeWidth={2} />}
+                disabled={ocupado}
+                onClick={() => trocarDeModo("restaurar")}
               >
                 Restaurar a partir de um backup
               </Button>
-
-              <div className="mt-4 flex gap-2.5 border-t border-border-default pt-4 text-meta text-text-tertiary">
-                <KeyRound size={16} className="shrink-0" aria-hidden="true" />
-                <p>Para recuperar sua identidade em outro dispositivo, faça um backup em Configurações → Minha conta.</p>
-              </div>
-            </>
+            </Fragment>
           )}
 
           {/* U-35 — numa conta adicionada, a porta de volta para a conta anterior. */}
-          <VoltarParaOutraConta desabilitado={phase !== "editing" || restaurando} />
+          <VoltarParaOutraConta desabilitado={ocupado || aceitandoOCofre || phase === "success"} />
+
+          {phase !== "gate" && (
+            <div className="mt-4 border-t border-border-default pt-4">
+              {modo === "restaurar" ? (
+                <Detalhes resumo="Perdi o arquivo ou a frase secreta">
+                  <p>{TEXTO_BACKUP_SEM_RECUPERACAO}</p>
+                  <p>Você pode criar uma identidade nova e pedir outro convite para cada comunidade.</p>
+                </Detalhes>
+              ) : (
+                <div className="flex gap-2 text-meta text-text-secondary">
+                  <KeyRound size={16} strokeWidth={2} className="shrink-0" aria-hidden="true" />
+                  <p>
+                    Não existe “esqueci minha senha”. Se este computador falhar, só um backup traz sua
+                    identidade de volta. Faça o seu em Configurações, na aba Minha conta.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </main>

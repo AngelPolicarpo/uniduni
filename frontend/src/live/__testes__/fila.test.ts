@@ -31,7 +31,7 @@ describe("estadoDeEntrega — os cinco estados da outbox nos quatro da UI", () =
     expect(estadoDeEntrega("awaiting-confirmation")).toBe("sending"));
   it("failed → failed", () =>
     expect(estadoDeEntrega("failed")).toBe("failed"));
-  it("dropped não vira bolha", () =>
+  it("dropped não é estado de entrega: é o fim da op", () =>
     expect(estadoDeEntrega("dropped")).toBeNull());
 });
 
@@ -47,7 +47,14 @@ describe("bolhaDaFila — o recorte de F-16", () => {
       timestamp: new Date(1_757_030_400_000).toISOString(),
       deliveryState: "queued",
       semEspaco: false,
+      descartada: false,
     });
+  });
+
+  it("a descartada é bolha que falhou, menos a que a própria pessoa descartou", () => {
+    const descartada = (droppedReason: string) => bolhaDaFila(item({ clientRef: "b-9", channelId: "ch-1", state: "dropped", droppedReason }));
+    expect(descartada("expired")).toMatchObject({ ref: "b-9", content: "olá", deliveryState: "failed", descartada: true });
+    expect(descartada("cancelled")).toBeNull();
   });
 
   it("B65 — a retentativa que voltou E_STORAGE_FULL marca a bolha: o host está sem espaço", () => {

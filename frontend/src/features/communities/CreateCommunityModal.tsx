@@ -3,16 +3,19 @@ import type { FormEvent } from "react";
 import { AlertTriangle } from "lucide-react";
 import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { TextArea } from "../../components/ui/TextArea";
 import { TextField } from "../../components/ui/TextField";
-import { avatarColorFromSeed } from "../../lib/avatar";
+import { nextAvatarColor } from "../../lib/avatar";
 import { useCommunityStore, useJoinedCommunities } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
-import { mensagemDeErro, useSessao } from "../../live/sessao";
+import { motivoDaRecusa } from "../../live/recusas";
+import { useSessao } from "../../live/sessao";
 import { numeroDaCor } from "../../ipc/cores";
+import { codigoDoErro } from "../../ipc/frames";
 import type { AvatarColor } from "../../domain/types";
+import { useDescarte } from "../channels/useDescarte";
 import { codePoints } from "../../lib/texto";
 
 /** §13 — Nome: obrigatório, 2-40 · Descrição: opcional, até 120. */
@@ -41,21 +44,25 @@ function validate(rawName: string): string | undefined {
  */
 export function CreateCommunityModal() {
   const closeOverlay = useUiStore((state) => state.closeOverlay);
-  const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
   const joinedCommunities = useJoinedCommunities();
   const showToast = useToastStore((state) => state.showToast);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [iconColor, setIconColor] = useState<AvatarColor>(() =>
-    avatarColorFromSeed(crypto.randomUUID()),
-  );
-  const [error, setError] = useState<string | undefined>();
+  // Sorteada, menos o cinza: é a aparência de comunidade encerrada no rail (U-17).
+  const [iconColor, setIconColor] = useState<AvatarColor>(() => nextAvatarColor("role-neutral"));
+  /** Já saiu de um campo com algo escrito: antes disso, cancelar acusava "Digite um nome". */
+  const [tocou, setTocou] = useState(false);
+  /** A criação falhou. É da ação, não do nome: fica junto dos botões. */
+  const [falha, setFalha] = useState<string | undefined>();
   const [phase, setPhase] = useState<Phase>("editing");
-  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
 
-  const isValid = validate(name) === undefined;
+  const invalido = validate(name);
+  const error = tocou ? invalido : undefined;
   const isDirty = name.trim().length > 0 || description.trim().length > 0;
+  const aoSairDoCampo = () => {
+    if (isDirty) setTocou(true);
+  };
 
   /**
    * Não há unicidade global em P2P: nome repetido é só risco de confusão
@@ -66,34 +73,27 @@ export function CreateCommunityModal() {
       community.name.trim().toLowerCase() === name.trim().toLowerCase(),
   );
 
-  function handleNameChange(value: string) {
-    setName(value);
-    if (error && validate(value) === undefined) setError(undefined);
-  }
-
   async function criar() {
-    // Cor é u8 na escrita (§6.4.2) — constante de protocolo, não tema.
-    const cor = numeroDaCor(iconColor);
-    if (cor === null) {
-      setError("Cor fora do catálogo do protocolo.");
-      setPhase("editing");
-      return;
-    }
     setPhase("creating");
+    setFalha(undefined);
     try {
       const r = await useSessao.getState().criarComunidade({
         name: name.trim(),
         ...(description.trim() !== "" ? { description: description.trim() } : {}),
-        iconColor: cor,
+        // Cor é u8 na escrita (§6.4.2), e o seletor só oferece as oito do catálogo.
+        iconColor: numeroDaCor(iconColor) ?? 0,
       });
-      // O `recarregar()` dentro de `criarComunidade` trouxe o rail e a
-      // estrutura do núcleo; o canal padrão vem da própria resposta.
+      // §7 0.4 — "ao concluir, navega pra 1.1 já na comunidade nova", também de quem estava
+      // noutra comunidade ou nas conversas diretas.
+      const { setActiveCommunity, setActiveChannel } = useCommunityStore.getState();
+      useUiStore.getState().abrirComunidades();
+      setActiveCommunity(r.communityId);
       setActiveChannel(r.communityId, r.defaultChannelId);
       useUiStore.getState().abrirParaEscrever(r.defaultChannelId);
       showToast(`${name.trim()} criada — você é o host`, "success");
       closeOverlay();
     } catch (e) {
-      setError(mensagemDeErro(e));
+      setFalha(motivoDaRecusa(codigoDoErro(e)));
       setPhase("editing");
     }
   }
@@ -101,23 +101,21 @@ export function CreateCommunityModal() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (phase !== "editing") return;
-
-    const validationError = validate(name);
-    if (validationError) {
-      setError(validationError);
+    if (invalido !== undefined) {
+      setTocou(true);
       return;
     }
-
     void criar();
   }
 
   /** `Esc`/scrim com formulário preenchido pedem confirmação (§15). */
-  function guardClose() {
-    if (phase === "creating") return false;
-    if (!isDirty) return true;
-    setConfirmingDiscard(true);
-    return false;
-  }
+  const descarte = useDescarte({
+    sujo: isDirty,
+    ocupado: phase === "creating",
+    fechar: closeOverlay,
+    titulo: "Descartar esta comunidade?",
+    texto: "Ela ainda não foi criada. Fechar agora descarta o nome, o ícone e a descrição.",
+  });
 
   return (
     <>
@@ -126,14 +124,14 @@ export function CreateCommunityModal() {
         onClose={closeOverlay}
         title="Criar comunidade"
         size="lg"
-        guardClose={guardClose}
+        guardClose={descarte.guardClose}
       >
         <form className="flex flex-col gap-5" onSubmit={handleSubmit}>
           <TextField
             label="Nome da comunidade"
             value={name}
-            onChange={handleNameChange}
-            onBlur={() => setError(validate(name))}
+            onChange={setName}
+            onBlur={aoSairDoCampo}
             error={error}
             placeholder="Ex.: Clã Noturno"
             limiteCp={NAME_MAX}
@@ -146,8 +144,8 @@ export function CreateCommunityModal() {
 
           {duplicateName && !error && (
             <p className="-mt-4 text-meta text-feedback-warning">
-              Você já participa de uma comunidade com este nome. Dá pra criar
-              assim mesmo — só fica difícil diferenciar as duas no rail.
+              Você já participa de uma comunidade com este nome. Dá para criar
+              assim mesmo, mas vai ser difícil diferenciar as duas.
             </p>
           )}
 
@@ -163,6 +161,7 @@ export function CreateCommunityModal() {
             label="Descrição (opcional)"
             value={description}
             onChange={setDescription}
+            onBlur={aoSairDoCampo}
             placeholder="Do que essa comunidade trata?"
             limiteCp={DESCRIPTION_MAX}
             counterWarningAt={DESCRIPTION_WARNING_AT}
@@ -179,17 +178,23 @@ export function CreateCommunityModal() {
               aria-hidden="true"
             />
             <p className="text-meta text-text-secondary">
-              Esta comunidade fica hospedada neste dispositivo. Se ele ficar
+              Esta comunidade fica hospedada neste computador. Se ele ficar
               offline, outras pessoas não conseguem enviar novas mensagens até
               você voltar.
             </p>
           </div>
 
-          <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
+          {falha !== undefined && (
+            <p role="alert" className="rounded-md border border-feedback-danger/40 bg-surface-primary p-3 text-meta text-feedback-danger">
+              {falha}
+            </p>
+          )}
+
+          <AcoesDoModal>
             <Button
               variant="secondary"
               size="lg"
-              onClick={() => (guardClose() ? closeOverlay() : undefined)}
+              onClick={descarte.cancelar}
               disabled={phase !== "editing"}
             >
               Cancelar
@@ -197,45 +202,16 @@ export function CreateCommunityModal() {
             <Button
               type="submit"
               size="lg"
-              disabled={!isValid}
+              disabled={invalido !== undefined}
               loading={phase === "creating"}
             >
               Criar e virar host
             </Button>
-          </div>
+          </AcoesDoModal>
         </form>
       </Modal>
 
-      {confirmingDiscard && (
-        <Modal
-          open
-          onClose={() => setConfirmingDiscard(false)}
-          title="Descartar esta comunidade?"
-          size="sm"
-        >
-          <p className="text-body text-text-secondary">
-            O que você preencheu ainda não foi criado. Fechar agora descarta o
-            nome, o ícone e a descrição.
-          </p>
-          <div className="mt-6 flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-            <Button
-              variant="secondary"
-              onClick={() => setConfirmingDiscard(false)}
-            >
-              Continuar editando
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setConfirmingDiscard(false);
-                closeOverlay();
-              }}
-            >
-              Descartar
-            </Button>
-          </div>
-        </Modal>
-      )}
+      {descarte.confirmacao}
     </>
   );
 }

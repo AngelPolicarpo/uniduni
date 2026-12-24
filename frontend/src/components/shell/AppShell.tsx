@@ -2,6 +2,7 @@ import { cn } from "../../lib/cn";
 import { ShellLeftColumn } from "./ShellLeftColumn";
 import { ShellOverlays } from "./ShellOverlays";
 import { ShellRightPanel } from "./ShellRightPanel";
+import { SemCanalDeTexto } from "./SemCanalDeTexto";
 import {
   useActiveCommunityFallback,
   usePendingInviteOverlay,
@@ -136,11 +137,11 @@ export function AppShell() {
   /**
    * Entrar em voz **não** troca a área de conteúdo (§4): abre a grade por
    * cima dela e a barra persistente. Clicar no canal em que já se está só
-   * traz a grade de volta.
+   * traz a grade de volta; no que recusou a pessoa, pergunta de novo (§11 B7).
    */
   function handleJoinVoice(channelId: string) {
     if (!activeCommunityId) return;
-    if (voiceChannelId === channelId) {
+    if (voiceChannelId === channelId && useVoiceStore.getState().semChamada === null) {
       setVoiceExpanded(true);
       return;
     }
@@ -219,7 +220,7 @@ export function AppShell() {
               !contentPaneVisible && "hidden tablet:flex",
             )}
           >
-            {activeChannel && (
+            {activeChannel ? (
               <ChannelView
                 // O histórico e o cursor recomeçam por canal. O rascunho pertence à conta.
                 key={JSON.stringify([activeCommunity.id, activeChannel.id])}
@@ -233,6 +234,12 @@ export function AppShell() {
                 className={cn(
                   mobilePane === "channels" && "hidden tablet:flex",
                 )}
+              />
+            ) : (
+              <SemCanalDeTexto
+                community={activeCommunity}
+                inerte={voiceExpanded}
+                className={cn(mobilePane === "channels" && "hidden tablet:flex")}
               />
             )}
 
@@ -250,7 +257,12 @@ export function AppShell() {
       )}
 
       {searchScope !== null && activeCommunity && destino === "comunidade" && (
-        <SearchPanel community={activeCommunity} activeChannel={activeChannel} />
+        <SearchPanel
+          community={activeCommunity}
+          activeChannel={activeChannel}
+          onSelectChannel={handleSelectChannel}
+          onJoinVoice={handleJoinVoice}
+        />
       )}
 
       <ShellOverlays community={activeCommunity} />

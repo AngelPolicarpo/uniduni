@@ -27,4 +27,14 @@ if (typeof HTMLDialogElement !== "undefined") {
   }
 }
 
+// O aviso com um modal aberto é um `popover`, que o jsdom esconde e não sabe abrir.
+if (typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover !== "function") {
+  HTMLElement.prototype.showPopover = function showPopover(this: HTMLElement) {
+    this.style.display = "flex";
+  };
+  HTMLElement.prototype.hidePopover = function hidePopover(this: HTMLElement) {
+    this.style.display = "";
+  };
+}
+
 export {};

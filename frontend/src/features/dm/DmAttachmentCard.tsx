@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 
-import { AttachmentCard } from "../channel/AttachmentCard";
-import { Button } from "../../components/ui/Button";
+import { AttachmentCard, AttachmentCardFailed, AttachmentCardSkeleton } from "../channel/AttachmentCard";
 import { anexo as paraDominio } from "../../live/adaptadores";
 import { carregarAnexo } from "../../live/dm";
 import { useDmStore, type DmAnexo } from "../../store/dmStore";
@@ -32,9 +31,11 @@ import { useDmStore, type DmAnexo } from "../../store/dmStore";
 export interface DmAttachmentCardProps {
   conversationId: string;
   messageId: string;
+  /** O arquivo é meu: o cartão não o dá por "baixado". */
+  propria?: boolean;
 }
 
-export function DmAttachmentCard({ conversationId, messageId }: DmAttachmentCardProps) {
+export function DmAttachmentCard({ conversationId, messageId, propria = false }: DmAttachmentCardProps) {
   const anexo = useDmStore((s) => s.anexos[messageId]);
 
   // §31.16.3 — a lista de mensagens traz só `hasAttachment`; o anexo inteiro é uma query
@@ -43,11 +44,7 @@ export function DmAttachmentCard({ conversationId, messageId }: DmAttachmentCard
     if (anexo === undefined) void carregarAnexo(conversationId, messageId);
   }, [anexo, conversationId, messageId]);
 
-  if (anexo === undefined) {
-    return (
-      <div className="mt-1 h-12 w-64 animate-pulse rounded-md border border-border-subtle bg-surface-elevated" />
-    );
-  }
+  if (anexo === undefined) return <AttachmentCardSkeleton />;
 
   /*
    * `null` = a consulta não devolveu o anexo. Antes isto era indistinguível de "ainda
@@ -60,23 +57,10 @@ export function DmAttachmentCard({ conversationId, messageId }: DmAttachmentCard
    * falhou. Por isso a frase fala de carregar, não de replicar, e por isso há um botão.
    */
   if (anexo === null) {
-    return (
-      <div className="mt-1 flex max-w-md items-center gap-2 rounded-md border border-border-default bg-surface-elevated px-2 py-1.5">
-        <span className="min-w-0 flex-1 text-meta text-text-tertiary">
-          Não foi possível carregar este anexo.
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => void carregarAnexo(conversationId, messageId)}
-        >
-          Tentar de novo
-        </Button>
-      </div>
-    );
+    return <AttachmentCardFailed onRetry={() => void carregarAnexo(conversationId, messageId)} />;
   }
 
-  return <AttachmentCard attachment={paraDominio(comKind(anexo), conversationId)} />;
+  return <AttachmentCard attachment={paraDominio(comKind(anexo), conversationId)} own={propria} />;
 }
 
 /**

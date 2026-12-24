@@ -6,8 +6,8 @@ import type { HostStatus } from "../domain/types";
  * As escritas de estrutura, cargo e comunidade são **confirma-depois-desenha** (A25, U-02):
  * exigem host online, não enfileiram, e quando o núcleo recusa a tela mostra o motivo em vez
  * de desfazer um otimismo que nunca existiu. Os códigos abaixo são os declarados em §15.4
- * para esses comandos — nada é inventado aqui, e um código fora da lista aparece cru, que é
- * melhor do que uma frase genérica escondendo um caso não previsto.
+ * para esses comandos — nada é inventado aqui. O que está fora da lista (o núcleo repassa
+ * também o código do sistema, como `EACCES`) ganha a frase de `E_INTERNAL`, que diz o que fazer.
  */
 const FRASES: Record<string, string> = {
   // Estrutura (§15.4, channel.* / category.*)
@@ -15,8 +15,8 @@ const FRASES: Record<string, string> = {
   E_CHANNEL_NAME_EMPTY: "O canal precisa de um nome.",
   E_CHANNEL_NOT_FOUND: "Esse canal não existe mais.",
   E_CATEGORY_NOT_FOUND: "Essa categoria não existe mais.",
-  E_LAST_CHANNEL: "A comunidade precisa de pelo menos um canal.",
-  E_LIMIT_EXCEEDED: "Limite da comunidade atingido.",
+  E_LAST_CHANNEL: "A comunidade precisa de pelo menos um canal de texto.",
+  E_LIMIT_EXCEEDED: "A comunidade já chegou ao máximo permitido. Para criar mais, exclua o que não usa.",
   // §7.4 (emenda de 2026-12-11) — uma op nova dentro do `v = 3` (`category.move`) chega a um
   // host num binário anterior, que não a conhece e a recusa. Do lado de cá nada está errado.
   E_UNKNOWN_KIND: "O host desta comunidade ainda usa uma versão anterior do Uniduni, que não aceita esta mudança.",
@@ -30,6 +30,12 @@ const FRASES: Record<string, string> = {
   E_BASE_ROLE_REQUIRED: "O cargo base não pode ser removido.",
   E_NICKNAME_SELF_ONLY: "Só dá para mudar o próprio apelido.",
 
+  // Moderação (§15.4 mod.*, §9.3)
+  E_FOUNDER_IMMUNE: "O Fundador não pode ser moderado.",
+  E_HOST_IMMUNE: "Quem hospeda a comunidade não pode ser moderado.",
+  E_SELF_TARGET: "Você não pode moderar a si mesmo.",
+  E_NOT_BANNED: "Esta pessoa já não está banida.",
+
   // Comunidade (§15.4, community.*)
   E_NOT_HOST: "Só quem hospeda a comunidade pode fazer isso.",
   E_HOST_CANNOT_LEAVE: "Quem hospeda não pode sair da própria comunidade.",
@@ -40,13 +46,21 @@ const FRASES: Record<string, string> = {
   E_PERMISSION_DENIED: "Seu cargo não tem permissão para esta ação.",
   E_HOST_UNAVAILABLE: "Sem conexão com quem hospeda agora.",
   E_RATE_LIMITED: "Ações demais em pouco tempo. Espere um instante.",
-  E_VALIDATION: "Algum campo está fora do permitido.",
-  E_NOT_FOUND: "Não encontrado.",
+  E_VALIDATION: "Algum campo não foi aceito. Confira o que você preencheu e tente de novo.",
+  E_NOT_FOUND: "Isso não existe mais. Alguém pode ter excluído agora há pouco.",
+  E_INTERNAL: "Algo deu errado no Uniduni. Tente de novo; se continuar, feche e abra o aplicativo.",
+  E_BUSY: "Quem hospeda está com muita coisa para processar. Tente de novo em instantes.",
+  E_SWARM_DEGRADED: "Sem conexão com a rede agora.",
+  E_PEER_UNREACHABLE: "Não foi possível alcançar a outra pessoa agora.",
+  E_CLOCK_UNREASONABLE: "A data ou a hora deste computador está errada. Acerte o relógio e tente de novo.",
+  // A porta com o processo que guarda os dados caiu e ainda não voltou (§15.2 passo 2).
+  E_NO_PORT: "O Uniduni ainda está se reconectando. Tente de novo em instantes.",
+  E_UNKNOWN_COMMAND: "Parte do Uniduni ainda está na versão anterior. Feche e abra o aplicativo.",
   // §15.2 passo 5 / §15.1 r. 6 (emenda de 2026-12-01, B18) — a resposta se perdeu, não a
   // ação: ela pode ter acontecido. "Tente de novo" convidava a repetir o que talvez já
   // estivesse feito; a tela relida (o reinício relê sozinho, o evento relê no prazo
   // estourado) é quem diz.
-  E_CORE_RESTARTED: "O núcleo reiniciou antes de responder. Confira se a mudança aconteceu antes de tentar de novo.",
+  E_CORE_RESTARTED: "O Uniduni reiniciou antes de responder. Confira se a mudança aconteceu antes de tentar de novo.",
   E_TIMEOUT: "A resposta demorou demais. Confira se a mudança aconteceu antes de tentar de novo.",
   // §11.4 passo 5 (emenda de 2026-12-01, B65) — a escrita não foi gravada porque faltou
   // espaço: no host, quando a mudança vai até ele; aqui, quando é o disco desta máquina (e aí
@@ -64,17 +78,24 @@ const FRASES: Record<string, string> = {
 
   // Mensagens (§15.4 message.*, §11.4; o catálogo de §20.2 em core/src/l1/errors/codes.ts)
   E_MESSAGE_DELETED: "A mensagem foi apagada.",
+  E_CANNOT_EDIT_OTHERS: "Só quem escreveu pode editar a mensagem.",
+  E_ALREADY_SENT: "A mensagem já foi enviada.",
+  E_PAYLOAD_TOO_LARGE: "A mensagem é grande demais para enviar.",
   E_CHANNEL_READ_ONLY: "Este canal é somente leitura para o seu cargo.",
   E_TIMED_OUT: "Você está em timeout nesta comunidade.",
-  E_BANNED: "Você foi banido desta comunidade.",
+  E_BANNED: "Seu acesso a esta comunidade foi encerrado por banimento.",
   E_NOT_MEMBER: "Você não é mais membro desta comunidade.",
   E_REACTION_LIMIT: "Esta mensagem já tem 20 emojis diferentes.",
   E_THREAD_EXISTS: "Esta mensagem já tem uma thread.",
-  E_QUOTA_EXCEEDED: "Mensagens demais em pouco tempo. Espere um instante.",
+  // R-15 — a janela conta registros da comunidade, e não tempo: esperar parado não a abre.
+  E_QUOTA_EXCEEDED:
+    "Você chegou ao limite de mensagens e mudanças nesta comunidade. Ele abre de novo conforme as outras pessoas escrevem.",
   E_OUTBOX_FULL: "A fila de envio desta comunidade está cheia. Espere ela andar.",
-  E_ATTACHMENT_TOO_LARGE: "O arquivo passa do tamanho máximo de anexo.",
+  // §13.8 — não há teto de tamanho: o que chega aqui com este código é o arquivo de 0 byte.
+  E_ATTACHMENT_TOO_LARGE: "O arquivo está vazio.",
   E_FILE_UNREADABLE: "Não foi possível ler o arquivo.",
   E_BLOB_NOT_STAGED: "O anexo ainda não terminou de ser preparado.",
+  E_NO_PEERS: "Ninguém com este arquivo está online agora.",
 
   // Identidade e backup (§15.4 "Identidade e app", §5.5; U-01 e U-35, emenda de 2026-12-08)
   E_BAD_PASSPHRASE: "A frase secreta não abre este backup. Confira a frase, ou se o arquivo é o certo.",
@@ -82,22 +103,33 @@ const FRASES: Record<string, string> = {
   E_IDENTITY_EXISTS: "Esta conta já tem uma identidade.",
   E_IDENTITY_IN_OTHER_ACCOUNT: "Esta identidade já está neste computador, em outra conta. Use Trocar de conta.",
   E_KEYSTORE_UNAVAILABLE: "O cofre de chaves do sistema não respondeu. Tente de novo em instantes.",
-  E_WIPE_INCOMPLETE: "Nem tudo foi apagado. Tente de novo — o que já saiu não volta.",
+  E_WIPE_INCOMPLETE: "Nem tudo foi apagado. Tente de novo. O que já saiu não volta.",
 };
 
+/** §13.2 — a única `E_VALIDATION` de quem anexa: longo demais, ou um nome que o Windows não aceita. */
+export const NOME_DE_ARQUIVO_RECUSADO =
+  "O nome deste arquivo é longo demais ou não funciona em todos os computadores. Renomeie e tente de novo.";
+
+/** O `E_NOT_FOUND` de quem mexe num cargo: outra pessoa o excluiu enquanto ele estava aberto aqui. */
+export const CARGO_SUMIU = "Esse cargo não existe mais.";
+
 export function motivoDaRecusa(code: string): string {
-  return FRASES[code] ?? `Não foi possível concluir (${code}).`;
+  const frase = FRASES[code];
+  if (frase !== undefined) return frase;
+  // O código não serve a quem lê a tela, mas serve a quem investiga.
+  console.warn("[recusas] código sem frase:", code);
+  return FRASES.E_INTERNAL;
 }
 
 /** §11.7 — os motivos nomeados de `message.dropped`, ditos a quem escreveu. */
 const DESCARTES: Record<string, string> = {
-  "channel-deleted": "o canal foi apagado",
+  "channel-deleted": "o canal foi excluído",
   "community-ended": "a comunidade foi encerrada",
   "left-community": "você saiu da comunidade",
-  banned: "você foi banido desta comunidade",
-  kicked: "você foi expulso desta comunidade",
+  banned: "seu acesso a esta comunidade foi encerrado por banimento",
+  kicked: "seu acesso a esta comunidade foi encerrado por expulsão",
   "permission-lost": "seu cargo perdeu a permissão para isso",
-  expired: "ficou tempo demais na fila sem chegar ao registro da comunidade",
+  expired: "esperou tempo demais para chegar a quem hospeda",
   "client-outdated": "este aplicativo e esta comunidade estão em versões diferentes do Uniduni",
   cancelled: "o envio foi descartado",
 };
@@ -105,18 +137,20 @@ const DESCARTES: Record<string, string> = {
 /**
  * O motivo guardado de uma escrita que falhou, no formato que §9 2.1 fixa para a linha e o
  * aviso — "Não foi possível enviar (motivo)" (emendas B18 e B65): minúsculo, sem ponto final.
- * A store guarda o que o fio disse — um código (`E_…`), um descarte (`descartada (motivo)`)
- * ou uma frase já pronta — e a tela traduz aqui: antes o código ia cru para os parênteses.
+ * A store guarda o que o fio disse — um código (`E_…`, ou do sistema, como `EACCES`), um
+ * descarte (`descartada (motivo)`) ou uma frase já pronta — e a tela traduz aqui. Entre
+ * parênteses cabe só a primeira frase da recusa: o que fazer está nos botões ao lado.
  */
 export function explicarFalha(motivo: string): string {
-  if (/^E_[A-Z0-9_]+$/.test(motivo)) {
-    const frase = FRASES[motivo];
-    if (frase === undefined) return `código ${motivo}`;
-    return (frase.charAt(0).toLowerCase() + frase.slice(1)).replace(/\.$/, "");
+  const descarte = /^descartada \((.+)\)$/.exec(motivo)?.[1];
+  if (descarte !== undefined) {
+    const frase = DESCARTES[descarte];
+    if (frase === undefined) console.warn("[recusas] descarte sem frase:", descarte);
+    return frase ?? DESCARTES.cancelled;
   }
-  const descarte = /^descartada \((.+)\)$/.exec(motivo);
-  if (descarte !== null) return DESCARTES[descarte[1]!] ?? `descartada: ${descarte[1]}`;
-  return motivo.trim();
+  if (!/^[A-Z][A-Z0-9_]+$/.test(motivo)) return motivo.trim();
+  const [frase] = motivoDaRecusa(motivo).split(/\.(?: |$)/);
+  return frase.charAt(0).toLowerCase() + frase.slice(1);
 }
 
 /**

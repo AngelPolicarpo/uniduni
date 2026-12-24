@@ -16,7 +16,9 @@ import { TelaDaDm, motivoDoErroDeTela } from "./dmTela";
 import { opcoesDeCaptura } from "./opcoesDeCaptura";
 import { capturarTela } from "./recusaDeCaptura";
 import { MalhaDeVoz, motivoDoErroDeMicrofone, type OrigemDaTrilha } from "./voz";
+import { nomeDoContato, TEXTO_SEM_ENDERECO_NA_DIRETA } from "../features/dm/dmRegras";
 import { useDmCallStore } from "../store/dmCallStore";
+import { useDmStore } from "../store/dmStore";
 import { useIdentityStore } from "../store/identityStore";
 import { useSettingsStore } from "../store/settingsStore";
 import { useToastStore } from "../store/toastStore";
@@ -89,9 +91,9 @@ function tocar(stream: MediaStream): void {
 }
 
 /**
- * B47 — a saída e o volume geral da tela de ajustes. **Não** há volume por participante nem
- * ensurdecer aqui: os dois são superfície da chamada de comunidade (§9, 2.3), e numa dupla
- * "ensurdecer o único par" é desligar.
+ * B47 — a saída e o volume geral da tela de ajustes, mais o ensurdecer da barra de usuário
+ * (§8, 1.1): ela mostra o áudio cortado, então ele está cortado. **Não** há volume por
+ * participante aqui: é superfície da chamada de comunidade (§9, 2.3).
  */
 function aplicarSaida(el: HTMLAudioElement): void {
   const ajustes = useSettingsStore.getState();
@@ -101,6 +103,19 @@ function aplicarSaida(el: HTMLAudioElement): void {
     void el.setSinkId(saida === "default" ? "" : saida).catch(() => undefined);
   }
   el.volume = Math.max(0, Math.min(100, ajustes.outputVolume)) / 100;
+  el.muted = useVoiceStore.getState().selfDeafened;
+}
+
+/**
+ * §8, 1.1 — mudo e ensurdecer são preferência da instalação: o mesmo interruptor em mais de um
+ * lugar. Sem isto a chamada direta nascia com o microfone aberto enquanto a barra de usuário o
+ * mostrava cortado, e ignorava também o "segurar para falar", que mexe na mesma preferência.
+ */
+function aplicarPreferenciaDeAudio(): void {
+  const { selfMuted } = useVoiceStore.getState();
+  malha.definirMudo(selfMuted);
+  useDmCallStore.getState().definirMudo(selfMuted);
+  if (audioDoPar !== null) aplicarSaida(audioDoPar);
 }
 
 function pararAudio(): void {
@@ -221,7 +236,10 @@ const malha = new MalhaDeVoz(
     aoSumirVideo: (peerHex, origem) => videoDoParSumiu(peerHex, origem),
     // §99 — o motivo nomeado. O que a tela faz com ele é `faixaDeChamada`, que não oferece
     // relay: o do túnel da conversa é automático (§17.3), e o voluntário está fora do v1.
-    aoFalhar: (motivo) => useDmCallStore.getState().falhou(motivo),
+    aoFalhar: (motivo, codigo) =>
+      useDmCallStore
+        .getState()
+        .falhou(codigo === "sem-endereco-publico" ? TEXTO_SEM_ENDERECO_NA_DIRETA : motivo),
     aoSair: () => pararAudio(),
     // O mic morreu e a chamada segue em somente-escuta — a mesma política da
     // comunidade (§17.4), aqui sem roster a contradizer.
@@ -229,8 +247,32 @@ const malha = new MalhaDeVoz(
   },
 );
 
+/** Quem é o par, pelo nome que a tela usa — para as frases de aviso. */
+function quemE(conversationId: string): string {
+  const { conversas, emComum } = useDmStore.getState();
+  const peer = conversas.find((c) => c.conversationId === conversationId)?.peer;
+  if (peer === undefined) return "Alguém";
+  const nomeLocal = useSettingsStore.getState().dmNomeDoContato[conversationId];
+  return nomeDoContato(peer, nomeLocal, emComum[peer.key]);
+}
+
+function avisar(mensagem: string, tom: "info" | "error"): void {
+  useToastStore.getState().showToast(mensagem, tom);
+}
+
+/**
+ * Quanto se espera por resposta. O outro lado toca **em laço** até quem ligou desistir (§10,
+ * 3.1a): quem ligou e saiu de perto deixava o computador da outra pessoa tocando sem fim.
+ */
+export const ESPERA_POR_RESPOSTA_MS = 60_000;
+let espera: ReturnType<typeof setTimeout> | undefined;
+
 /** A malha sobe agora: o par está do outro lado e o serviço dele já chegou. */
 async function subirMalha(conversationId: string): Promise<void> {
+  clearTimeout(espera);
+  const esta = corrente;
+  // O par já está lá: daqui até o áudio passar é conexão, e não mais "Chamando…".
+  useDmCallStore.getState().parMudou("connecting");
   const eu = useIdentityStore.getState().identity?.id ?? "";
   try {
     const r = await malha.entrar({
@@ -241,15 +283,21 @@ async function subirMalha(conversationId: string): Promise<void> {
       agora: Date.now(),
       volumeEntrada: useSettingsStore.getState().inputVolume,
     });
+    // Desligou enquanto o microfone abria (a caixa de permissão do sistema demora): a malha
+    // descartou esta entrada, e seguir daqui marcaria o app como em chamada depois de sair.
+    if (corrente !== esta) return;
+    // Depois de `entrar`, porque é ele que captura: a trilha nasce ligada.
+    aplicarPreferenciaDeAudio();
     // Somente-escuta: sem mic a chamada está de pé do mesmo jeito — o aviso pede a
     // troca, nunca a saída.
     if (r.microfoneAusente !== null) useDmCallStore.getState().microfoneFalhou(r.microfoneAusente);
     useDmCallStore.getState().conectou();
     void window.electron?.setVoiceActive?.(true);
   } catch {
+    if (corrente !== esta) return;
     // Falha do JOIN (não da captura — essa vira somente-escuta): a malha já desfez
     // o próprio estado; o que falta é não deixar a conversa em "na chamada".
-    useToastStore.getState().showToast("Não foi possível abrir o microfone", "error");
+    avisar(`Não foi possível entrar na chamada com ${quemE(conversationId)}. Tente de novo.`, "error");
     await desligar();
   }
 }
@@ -384,10 +432,12 @@ export async function pararTela(): Promise<void> {
  * §9 (2.3.1) / **L-12** — o mudo do próprio microfone é **efetivo**, não conselho: quem
  * controla o microfone é quem o possui. E numa DM não há host a quem contá-lo, então ele não
  * sai da máquina: não existe `voiceState` aqui, e inventá-lo seria mecanismo sem destinatário.
+ *
+ * O que muda é a preferência; quem corta a trilha é a assinatura de `assinarDmVoz`, a mesma
+ * para este botão, para a barra de usuário e para a tecla de falar.
  */
 export function definirMudo(mudo: boolean): void {
-  useDmCallStore.getState().definirMudo(mudo);
-  malha.definirMudo(mudo);
+  if (useVoiceStore.getState().selfMuted !== mudo) useVoiceStore.getState().toggleMute();
 }
 
 /** Chamar, ou atender: os dois são `dm.callJoin` — não há convite a aceitar (§31.15). */
@@ -395,33 +445,45 @@ export async function chamar(conversationId: string): Promise<void> {
   const store = useDmCallStore.getState();
   if (store.conversationId !== null && store.conversationId !== conversationId) {
     // §15.4 "voz é uma só".
-    useToastStore.getState().showToast("Você já está numa chamada", "error");
+    avisar("Você já está numa chamada", "error");
     return;
   }
   // §15.4 "voz é uma só": iniciar ou atender chamada de DM encerra chamada de comunidade ativa.
   if (useVoiceStore.getState().channelId !== null) {
     useVoiceStore.getState().leave();
   }
+  // "Segurar para falar" começa cortado: o microfone só abre com a tecla.
+  if (useSettingsStore.getState().pttAtivo) useVoiceStore.getState().aplicarPTT(false);
   try {
     const r = await api.dmCallJoin(conversationId);
     corrente = { conversationId, peerKey: r.peerKey };
+    useDmCallStore.getState().chamando({ conversationId, peerKey: r.peerKey });
+    aplicarPreferenciaDeAudio();
     if (r.peerOnCall) {
-      useDmCallStore.getState().chamando({ conversationId, peerKey: r.peerKey });
       await subirMalha(conversationId);
       return;
     }
-    useDmCallStore.getState().chamando({ conversationId, peerKey: r.peerKey });
+    const esta = corrente;
+    clearTimeout(espera);
+    espera = setTimeout(() => {
+      if (corrente !== esta || useDmCallStore.getState().estado !== "chamando") return;
+      avisar(`${quemE(conversationId)}: a chamada não foi atendida.`, "info");
+      void desligar();
+    }, ESPERA_POR_RESPOSTA_MS);
   } catch {
-    useToastStore.getState().showToast("Não foi possível iniciar a chamada", "error");
+    avisar(
+      `Não foi possível ${store.estado === "recebendo" ? "atender" : "ligar para"} ${quemE(conversationId)}. Tente de novo.`,
+      "error",
+    );
   }
 }
 
 export async function desligar(): Promise<void> {
   void window.electron?.setVoiceActive?.(false);
+  clearTimeout(espera);
   const id = corrente?.conversationId ?? useDmCallStore.getState().conversationId;
   corrente = null;
   useDmCallStore.getState().encerrou();
-  malha.definirMudo(false);
   pararAudio();
   // A câmera é dispositivo desta máquina e ninguém a apaga por ela: sair da chamada sem isto
   // deixaria a luz acesa para ninguém. Vem antes de `malha.sair()` porque `desligar` ainda
@@ -467,8 +529,14 @@ export function assinarDmVoz(): void {
     const store = useDmCallStore.getState();
     if (!ev.on) {
       // Ele saiu, caiu ou bloqueou — e os três são indistinguíveis (§31.9 regra 2, L-28).
-      // A tela encerra sem afirmar a causa, exatamente como "não entregue" não a afirma.
-      if (store.conversationId === ev.conversationId) void desligar();
+      // A tela diz que acabou sem afirmar a causa, exatamente como "não entregue" não a afirma.
+      if (store.conversationId !== ev.conversationId) return;
+      const nome = quemE(ev.conversationId);
+      avisar(
+        store.estado === "recebendo" ? `Chamada perdida de ${nome}.` : `A chamada com ${nome} terminou.`,
+        "info",
+      );
+      void desligar();
       return;
     }
     if (store.conversationId === null) {
@@ -477,9 +545,7 @@ export function assinarDmVoz(): void {
         // se uma chamada de DM for recebida com sessão de voz já em andamento, o sistema recusa
         // a nova chamada e emite notificação informativa em toast avisando sobre a chamada descartada do par.
         void api.dmCallLeave(ev.conversationId).catch(() => undefined);
-        useToastStore
-          .getState()
-          .showToast("Chamada de DM descartada porque você já está em uma chamada de voz", "info");
+        avisar(`${quemE(ev.conversationId)} ligou, mas você já está numa chamada de voz.`, "info");
         return;
       }
       // Ninguém pediu esta chamada deste lado: é o outro ligando.
@@ -491,9 +557,7 @@ export function assinarDmVoz(): void {
     }
     if (store.conversationId !== ev.conversationId) {
       // §15.4 "voz é uma só", §20.3 feedback da chamada recebida enquanto ocupado.
-      useToastStore
-        .getState()
-        .showToast("Chamada recebida de outro contato enquanto você está em chamada", "warning");
+      avisar(`${quemE(ev.conversationId)} está ligando, mas você já está numa chamada.`, "info");
       return;
     }
     // Eu já estava chamando e ele atendeu: agora existe serviço do outro lado, e é agora que
@@ -504,6 +568,13 @@ export function assinarDmVoz(): void {
     }
     // Chamada já de pé e a lista mudou (ele reanunciou): renova sem renegociar.
     if (ev.iceServers !== undefined) malha.aplicarIceServers(ev.iceServers);
+  });
+
+  useVoiceStore.subscribe((estado, anterior) => {
+    if (useDmCallStore.getState().conversationId === null) return;
+    if (estado.selfMuted !== anterior.selfMuted || estado.selfDeafened !== anterior.selfDeafened) {
+      aplicarPreferenciaDeAudio();
+    }
   });
 
   // §10, 3.1 — a escolha de microfone, saída e volume valem DURANTE a chamada da conversa, como na

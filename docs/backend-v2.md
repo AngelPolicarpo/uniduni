@@ -391,14 +391,19 @@ concluída, disparando então a finalização efetiva.
 
 ### 3.5 Deep links
 
-Rota de protocolo `comunidadep2p://`. **Gramática fechada, tudo fora dela é recusado sem
+Rota de protocolo `uniduni://`. **Gramática fechada, tudo fora dela é recusado sem
 processamento:**
 
 ```
-comunidadep2p://join/<CODE16>                  CODE16 = 16 chars Crockford Base32
-comunidadep2p://m/<MSGREF>                     MSGREF = base64url, 64 bytes exatos (§15.6)
-comunidadep2p://u/<KEY64>                      KEY64 = 64 hex (a chave de identidade, §31.16.1)
+uniduni://join/<CODE16>                        CODE16 = 16 chars Crockford Base32
+uniduni://m/<MSGREF>                           MSGREF = base64url, 64 bytes exatos (§15.6)
+uniduni://u/<KEY64>                            KEY64 = 64 hex (a chave de identidade, §31.16.1)
 ```
+
+**Emenda de 2026-12-24 — o esquema é `uniduni`.** Até a 1.7.0 era `comunidadep2p`, o nome de
+antes do produto. O antigo continua registrado e aceito nas três rotas, porque há links dele em
+conversas e fora do app, e nada mais o gera. Um link novo colado num app de até a 1.7.0 funciona
+no campo de convite (§15.4 lê o que vem depois da última `/`), mas clicado não abre nada lá.
 
 Regras normativas:
 
@@ -491,7 +496,7 @@ mensagem, e sem ele não monta a referência: o produto copiava um formato próp
 (`https://p2p.app/m/<json>`) que nenhuma rota abria, com ids legíveis e um domínio que ninguém
 do projeto possui. Agora todo `MessageDto` projetado traz `ref`, o MSGREF dele (§15.6.1),
 achado em `observed_ops` pela posição no log (índice `(community_id, seq)`), e "Copiar link
-da mensagem" copia `comunidadep2p://m/<ref>` — a forma que esta gramática define e que
+da mensagem" copia `uniduni://m/<ref>` — a forma que esta gramática define e que
 `query.resolveMessageLink` resolve. A bolha que ainda não foi observada não tem `ref`, e a
 ação de copiar não aparece para ela.
 
@@ -590,7 +595,10 @@ mesmo `id`.
 **Conta que não abre.** As recusas de abertura de §3.3 (lock, schema à frente, keystore) e o
 esgotamento dos reinícios de §15.2 são terminais **para aquela conta**. Havendo outra conta
 com identidade, a caixa de erro do main oferece abri-la em vez de só encerrar o app; sem
-outra, encerra como antes.
+outra, encerra como antes. **Emenda de 2026-12-22:** a caixa diz o que houve e o que fazer,
+por código (`textoDaRecusa`, em `caixas.ts`): já aberto em outra janela, dados de uma versão
+mais nova, cofre do sistema que não respondeu, e uma frase geral para o resto. O motivo do
+núcleo, antes no lugar da explicação, vem no fim, como "Detalhe".
 
 **Deep links** (§3.5) vão para a conta ativa. O convite pendente que a UI guarda não é de
 conta nenhuma: é resgatado pela conta que estiver aberta quando a pessoa confirmar.
@@ -3683,6 +3691,12 @@ nada nesta seção depende de como os bytes se dividem dentro do core, desde que
   fim, e os blocos de um `stage` interrompido ficavam no core sem ninguém que os achasse.
   Quem os solta é §13.5.
 
+**Emenda de 2026-12-23 — um arquivo por vez em cada core de blobs.** O `blobId` é uma faixa
+contígua, e dois `blob.stage` juntos no mesmo core (o anexo do canal e o da thread) liam o
+mesmo comprimento, ou intercalavam os lotes do passo 5: quem baixava recebia blocos do outro
+arquivo, com o hash errado. O segundo espera o primeiro terminar, mesmo que ele falhe. O ticket
+(§13.3) vale no pedido, e não na vez.
+
 ### 13.3 Origem do caminho — ticket, nunca string
 
 **O núcleo recusa qualquer `path` vindo do renderer, sempre.** O único caminho aceito é o
@@ -4469,12 +4483,12 @@ renderer comprometido). As três regras que faltavam:
 | `identity.wipe` | — | ~~"Apagar esta instalação?" / "Identidade, comunidades e mensagens locais são removidas. Não há desfazer."~~ **Emenda de 2026-12-08 (§3.6):** "Remover esta conta deste computador?" / "A identidade, as comunidades e as mensagens locais desta conta são apagadas deste computador. As outras contas não são tocadas. Não há desfazer." O detalhe nomeia a conta — "Conta: <nome> (@handle)" —, lido pelo main do registro de §3.6, nunca do renderer |
 | `identity.export` | — | "Exportar a identidade?" / "Grava um backup cifrado pela frase secreta que você digitou." |
 | `identity.import` | — | ~~"Restaurar identidade de um backup?" / "Substitui o estado local desta instalação pelo backup escolhido."~~ **Emenda de 2026-12-08 (§3.6):** "Restaurar uma identidade de um backup?" / "A identidade do arquivo escolhido passa a ser a desta conta." |
-| `community.end` | `communityId` | "Encerrar a comunidade?" / "Quem está conectado cai, e a comunidade deixa de existir para todos." |
-| `community.forget` | `communityId` | "Esquecer esta comunidade?" / "A réplica local é apagada desta máquina." |
-| `community.assumeHost` | `communityId` | "Assumir a hospedagem?" / "Cria a continuação da comunidade sob esta máquina (§18.8)." |
+| `community.end` | `communityId` | "Encerrar a comunidade?" / ~~"Quem está conectado cai, e a comunidade deixa de existir para todos."~~ **Emenda de 2026-12-22:** "Ninguém mais escreve nem entra. O que cada pessoa já recebeu continua no computador dela." (U-17: o histórico não some de ninguém) |
+| `community.forget` | `communityId` | ~~"Esquecer esta comunidade?" / "A réplica local é apagada desta máquina."~~ **Emenda de 2026-12-22:** "Excluir a cópia desta comunidade?" / "A cópia guardada neste computador é apagada. Nada muda para os outros membros." |
+| `community.assumeHost` | `communityId` | "Assumir a hospedagem?" / ~~"Cria a continuação da comunidade sob esta máquina (§18.8)."~~ **Emenda de 2026-12-22:** "Cria neste computador a continuação da comunidade. Os membros precisam entrar de novo." (§18.8) |
 | `core.reproject` | `communityId` (ausente = todas) | "Reprojetar o estado?" / "O núcleo congela enquanto reabre o estado a partir do log." |
 | `blob.reveal` | `blobId` (registro de §13.2, comparado na forma canônica) | "Abrir este arquivo compactado?" / "O arquivo será aberto pelo aplicativo do sistema." |
-| `dm.forget` | `conversationId` | "Esquecer esta conversa?" / "As mensagens locais desta conversa são apagadas desta máquina." |
+| `dm.forget` | `conversationId` | ~~"Esquecer esta conversa?" / "As mensagens locais desta conversa são apagadas desta máquina."~~ **Emenda de 2026-12-22:** "Apagar as mensagens desta conversa?" / "Elas são apagadas deste computador e não há como recuperá-las." A caixa serve a esquecer e a recusar um pedido (U-33), e o texto vale para os dois |
 - **A classe `dev` foi removida (decisão do operador, 2026-08-28).** Ela existia para o
   roteador `dev.*` de injeção de falha, que o v1 não terá: o produto não expõe superfície
   que derrube, atrase ou degrade o próprio núcleo, nem em build separado. Um roteador
@@ -4710,7 +4724,7 @@ com `E_HIERARCHY`/`E_FOUNDER_IMMUNE`/`E_HOST_IMMUNE`/`E_SELF_TARGET` é o `fold`
 entrada := codigo | link
 codigo  := 16 caracteres do alfabeto Crockford Base32 (0-9 A-H J-N P-T V-Z),
            case-insensitive, aceitando '-' e espaço como separadores ignorados
-link    := 'comunidadep2p://join/' codigo
+link    := ('uniduni' | 'comunidadep2p') '://join/' codigo     (o segundo: até a 1.7.0, §3.5)
          | scheme '://' host '/invite/' codigo        (qualquer host — o host do link
                                                        é ignorado e nunca contactado)
 ```
@@ -4796,9 +4810,9 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `typing.changed` | `{communityId, channelId, identityKeys[]}` | TTL 5 s |
 | `unread.changed` | `{communityId, channelId?, threadId?, unreadCount, pendingMentions}` | Recalculado |
 | `voice.occupancyChanged` | `{communityId, channelId, count, firstKeys[]}` | **Novo** — alimenta a sidebar (fecha `RT-05`) |
-| `voice.roster` | `{communityId, channelId, participants[]}` | Só a participantes |
+| `voice.roster` | `{communityId, channelId, participants[]}` | Só a participantes **Emenda de 2026-12-24:** quem hospeda entra na mesma regra. O núcleo dele recebia localmente todo evento da comunidade, e o roster de uma sala em que ele não estava trocava o da chamada em curso. Evento endereçado (`voice.*`, `share.*`, `typing.changed`) só chega ao renderer de quem hospeda se ele é um dos destinatários. No renderer, o roster de outro canal é ignorado. Ao entrar num canal de fala livre, o `muted` da própria pessoa é eco do que ela publicou antes, e não silêncio imposto: a tela não diz que foi calada e republica o estado certo |
 | `voice.failed` | `{reason, sessionId?}` | Falha total. **Emenda de 2026-08-26:** `reason` é o motivo da revogação que encerrou a sessão inteira (§17.4) — `channel-deleted`, `community-ended` — ou `host-unavailable`, quando quem perdeu a sessão foi o **próprio nó** por silêncio do host (§17.4). O tópico entrou na tabela fechada de §16.3, sem a qual ele não descia ao membro. `sessionId` não viaja no caso `host-unavailable`: quem o emite é o núcleo local, sobre uma sessão que já deixou de existir para ele. **Emenda de 2026-12-01 (B48):** `host-unavailable` também sai quando o canal de §16.1 com o host cai e quando o host responde `E_SESSION_GONE` sobre a sessão de voz que ninguém revogou (§17.4, itens 1 a 3) — e, com chamada de pé, o renderer **não** a encerra por ele: passa a reconectar e volta sozinho (item 5) |
-| `voice.revoked` | `{communityId, targetKey, sessionId}` | Moderação (§17.4) |
+| `voice.revoked` | `{communityId, targetKey, sessionId}` | Moderação (§17.4) **Emenda de 2026-12-24:** quando o alvo é outra pessoa, o renderer só fecha a conexão com ela; o mudo e as imposições de quem fica não mudam |
 | `voice.signal` | `{peerKey, ticketId, sdp?, ice?}` | Sinalização recebida |
 | `voice.tickets` | `{communityId, sessionId, tickets[], iceServers?}` | **Novo (2026-08-22)** — renovação de §17.4 na cadência `MEDIA_TICKET_TTL_MS/3`, empurrada pelo núcleo. **Emenda de 2026-08-30:** ganha `iceServers` **opcional** — a credencial TURN vence junto do ticket (§17.3) e não tem evento próprio, então a renovação embute o `voiceJoin` idempotente (§21.2) e traz a lista com a credencial recém-costurada. O renderer a aplica por `setConfiguration` nas conexões vivas — sem isto, chamada que dependia de relay morria no vencimento da credencial, com o `Allocate` novo a responder 401. Ausente = sem renovação a anunciar (a renovação de tickets falhou, ou a sessão não tem TURN anunciado) |
 | `voice.queueChanged` | `{communityId, channelId, open, items[{keyHex, queuedAt}], turn: {keyHex, endsAt} \| null}` | **Novo (2026-08-28)** — a fila de karaokê mudou (§16.4). A cada mudança, **e como instantâneo na conexão** de quem entra na comunidade (mesma regra de `voice.occupancyChanged`: fila é NÍVEL, não sequência) |
@@ -4997,9 +5011,16 @@ uma vez só. Editar reescreve os links do conteúdo novo; o tombstone os remove 
 reações. Sem unfurl, nunca — buscar a página vazaria o IP de todo mundo. A mesma
 allowlist de esquema vale para o renderizador de markdown (fecha `T-18`): links com
 esquema fora de `http`/`https`/`mailto` são renderizados como **texto**, não como âncora.
+**Emenda de 2026-12-24:** o link de convite (`join/`, §3.5) também não é âncora, mas ganha um
+cartão com “Entrar” embaixo da mensagem (`frontend.md` §9 2.1). O cartão não nomeia a comunidade:
+`invite.resolve` só corre depois do clique, porque resolvê-lo ao desenhar a mensagem mostraria o
+IP de quem lê a um host escolhido por quem escreveu, que é a razão de não haver unfurl.
 
 **Cursor:** `base64url({seq, id})`, opaco. Inválido, de outra tabela ou de outra
 comunidade → `E_BAD_CURSOR`, e a UI recomeça do início. Nunca resultado errado em silêncio.
+**Emenda de 2026-12-23 (`query.links`):** uma mensagem pode ter vários links, e o `id` do
+cursor desta consulta é o `idx` do último link entregue. Com o da mensagem, a virada da
+página no meio dela pulava os links que faltavam.
 
 **Emenda de 2026-08-22 — ordenação de `query.bans`/`query.timeouts`.** As duas tabelas não
 têm `seq`: o "mais recente primeiro" de §23.2 se dá por `at`, com desempate pela chave do
@@ -5424,6 +5445,21 @@ a morrer com nome e a chamada voltando sozinha (§17.4, itens 1 a 5), fica norma
    automático desta seção. Não há prioridade para quem a tinha antes: o host que voltou não
    sabe quem era, e nenhum membro é testemunha confiável disso.
 
+**Emenda de 2026-12-24 — a vez abre o microfone uma vez, e por último.**
+
+1. **A imposição vale na troca de titular**, e não a cada mudança da fila. Alguém entrar nela, ou
+   o turno ganhar tempo, reabria o microfone de quem estava no palco: desfazia o `voiceMute` de
+   quem modera, e o áudio voltava a sair. Com a mesma pessoa no palco, o `muted` dela não muda.
+2. **O roster de quem saiu vai antes do roster da promoção.** Quando o titular deixa a chamada, a
+   fila é reconciliada depois de publicado o roster sem ele. Na ordem contrária, o roster velho
+   chegava por último, e quem recebia a vez ficava mudo no palco.
+3. **A vez que atravessa uma troca de modo** é aplicada de novo quando o canal volta ao modo fila.
+4. **O mudo próprio continua sendo de quem o pôs.** Quem recebe a vez com o microfone fechado por
+   escolha conta isso ao host de novo (`voiceState {muted: true}`), e os outros veem o que é
+   verdade.
+5. **Fora da vez, o microfone fecha também no cliente**, ao saber que a vez é de outra pessoa.
+   Esperar a recusa do host deixava a tecla de falar transmitir por uma fração de segundo.
+
 ---
 
 ## 17. Mídia: voz, câmera e tela
@@ -5528,6 +5564,11 @@ andamento não muda, porque o agente ICE dela já recebeu a lista. Desligada, **
 do núcleo contata o terceiro**: nem `iceServers` (§17.3), nem a porta relayada do host (nota de
 `relayPort` em §17.3), nem a sonda de `stunReachable` de `diag.run` (§15.4). A sonda seguir a
 lista do ambiente com a chave desligada faria a chave mentir.
+
+**Emenda de 2026-12-24 — a sonda resolve o nome antes.** O servidor padrão é um nome, e a socket do
+UDX só aceita IP: `stunReachable` vinha `false` em toda instalação, e a aba Rede dizia “Sem resposta
+da rede” a quem estava atrás de CGNAT sem ninguém conectado. A resolução (IPv4) corre dentro do
+prazo da sonda.
 
 O aviso sai do log e vai para a tela, ao lado da chave (`frontend.md` §10 3.1): a quem o app
 pergunta primeiro, quando ele escala ao terceiro (§99.13), que o terceiro vê o IP, o que
@@ -6051,11 +6092,13 @@ O renderer passa a derivar um **motivo nomeado** do que o ICE efetivamente colet
 | Código | O que o ICE viu | O que significa |
 |---|---|---|
 | `sem-candidatos` | nenhum candidato | UDP bloqueado na saída, ou sem rede. Não é L-11 |
-| `sem-endereco-publico` | só `host`, sem IPv6 | **(a)** — nenhum STUN respondeu |
+| `sem-endereco-publico` | só `host`, sem IPv6 | **(a)** — nenhum STUN respondeu. **Emenda de 2026-12-22:** numa conversa direta não há quem hospede, e o texto é “Sem endereço público: este computador não descobriu o próprio endereço na internet, e a conexão direta não fechou.” |
 | `so-ipv6-local` | só `host`, com IPv6 presente | Esta ponta tem endereço roteável; quem não tem é a outra |
 | `furo-falhou` | `srflx`, sem `turn:` anunciado | **(b)** — mapeamento por destino; precisa de relay, e não há |
 | `turn-nao-alocou` | `srflx`, `turn:` anunciado, sem `relay` | **(b)** com relay anunciado que não abriu |
 | `relay-falhou` | `relay` coletado e sem conexão | O relay respondeu e os dados não atravessaram |
+
+**Emenda de 2026-12-24 — o código é do log, a frase é de quem lê.** A tela diz o que houve e o que dá para fazer, sem UDP, NAT, CGNAT nem IPv6: “A conexão direta não fechou, o que é comum em rede móvel e em alguns provedores, e não havia relay disponível. Tente em outra rede.” (`furo-falhou`). Cada código tem a sua.
 
 **IPv6 entra no diagnóstico porque é a única travessia de CGNAT que não custa servidor
 nenhum.** Um endereço IPv6 é roteável fim a fim: não há tradução, não há mapeamento a
@@ -6426,6 +6469,28 @@ conversa direta (§17.2, emenda de 2026-12-07). Fica:
    que chegou, assim que as conexões existem.
 
 Nada disso é campo novo no fio.
+
+**Emenda de 2026-12-22 — uma negociação por vez em cada par.** Descrições e candidatos de um par
+são aplicados na ordem em que chegam, um de cada vez. Cada conexão tem uma só oferta inicial,
+mesmo que os tickets sejam renovados no meio dela. Oferta recusada pelo núcleo continua
+pendente, sob a repetição; renegociação que não sai não derruba a conexão de pé.
+
+**Emenda de 2026-12-22 — o roster espera a entrada, e o prazo é de cada par.** Até o microfone
+responder, `voice.roster` não abre conexão: o mais novo fica guardado e é o que a entrada usa, e
+cada par abre uma vez só. Com a chamada de pé, quem não conecta em 20 s aparece como sem conexão,
+sem encerrar a chamada.
+
+**Emenda de 2026-12-23 — quem cai e volta reabre o par.** Quem fecha o aplicativo sem sair e entra
+de novo oferece de um `RTCPeerConnection` novo, e quem responde guardava o antigo até ele falhar:
+cerca de 6,6 s sem se ouvirem, medidos. O segundo campo da linha `o=` da SDP identifica a conexão de quem ofertou. Quando
+ele muda, quem responde fecha a sua e abre outra: 0,3 a 0,6 s, na mesma medida. A exceção é o par
+que está recebendo a minha tela, que segue o caminho antigo. Quando quem volta é o lado que responde,
+nada disso alcança: ele espera a oferta do outro, que ainda não sabe da queda (cerca de 10 s).
+
+**Emenda de 2026-12-23 — quem entra calado não transmite nem o primeiro quadro.** A trilha do
+microfone nasce cortada quando a barra de usuário o mostra cortado, e o host fica sabendo logo
+depois do `voice.join`. Antes ela nascia aberta e só fechava quando o estado voltava do host: quem
+entrava mudo era ouvido nesse intervalo. Com "Apertar para falar" a entrada é sempre calada.
 
 **Isso é o que faz ban alcançar mídia** (`T-32`): em v1 a sessão direta sobrevivia ao ban
 indefinidamente; em v2 ela morre por revogação ativa e, no pior caso, por expiração de
@@ -6802,13 +6867,13 @@ declarada, não acidente:**
 
 | | Numa comunidade | Numa conversa direta (§31.15) |
 |---|---|---|
-| Quem escuta | Ensurdecer (§9, 2.3) e o **volume por participante**, que vale para o som da tela daquele par como vale para a voz dele | Só o volume geral da máquina (§10, 3.1). Ensurdecer e volume por participante **não existem** — são superfície de uma chamada com mais de duas pessoas |
+| Quem escuta | Ensurdecer (§9, 2.3) e o **volume por participante**, que vale para o som da tela daquele par como vale para a voz dele | O volume geral do computador (§10, 3.1) e o ensurdecer da barra de usuário (emenda de 2026-12-22, §31.15). Volume por participante **não existe** — é superfície de uma chamada com mais de duas pessoas |
 | Quem apresenta | Não ouve a própria tela: o `<video>` local é mudo, ou seria eco | Idem |
 | Moderação | **Nenhum verbo novo.** Quem quer calar a tela de alguém encerra a sessão, e esse verbo já existe. Um "silenciar o som da tela dele" seria mecanismo que nada aqui pede | Não há moderação (§31.15) |
 
 **A ausência de volume por participante numa DM é a metade de B39 que sobra**, e ela é
-consequência de §31.15, não escolha desta emenda: numa dupla o único controle é o volume
-geral. Se isso se mostrar insuficiente em uso, é decisão de produto — não lacuna de texto.
+consequência de §31.15, não escolha desta emenda: numa dupla os controles são o volume geral e,
+desde 2026-12-22, o ensurdecer. Se isso se mostrar insuficiente em uso, é decisão de produto — não lacuna de texto.
 
 **Emenda de 2026-09-03 — o m-line reservado, e o que ele NÃO muda aqui.**
 
@@ -7045,6 +7110,15 @@ de `getDisplayMedia` com `systemAudio: include`, Windows loopback); o Modo Músi
    **Emenda de 2026-09-06:** é justamente esta assimetria que faz o VAD precisar da regra
    nova de §6.16 — com o Modo Música ligado, o mudo imposto não toca no microfone, e um VAD
    que só olha o microfone publica `speaking` de quem está calado.
+   **Emenda de 2026-12-23 — o `muted` do roster a meu respeito.** Ele é o eco do que contei ou uma
+   imposição do host. É imposição quando não contei nada, e continua sendo até ele publicar que não.
+   Com a música tocando, o mudo próprio não é contado: o host o leria como mudo de tudo. Quem já
+   estava mudo ao ligá-la desfaz o aviso, e ele volta quando ela para. “Microfone mudo enquanto
+   toca” devolve o microfone como estava antes, menos com "Apertar para falar", em que quem abre é a
+   tecla. Se a captura cai sozinha e o microfone reabre, a tela diz.
+   **Emenda de 2026-12-23 — cada recusa tem a sua frase:** plataforma sem loopback, cargo sem
+   permissão, chamada que ainda não conectou, captura recusada, captura sem som e mistura que não
+   montou. Cancelar a caixa do sistema não é erro, e não mostra nenhuma.
 5-bis. **A fonte de sistema sobrevive à remontagem do grafo (emenda de 2026-09-06).**
    Trocar de microfone durante a chamada (B47, §10 3.1) remonta o grafo de mixagem com o
    dispositivo novo, e a perna de sistema é **reaproveitada** — não recapturada: pedir a
@@ -7866,7 +7940,10 @@ Deletar: própria, ou `manage_messages` + hierarquia. Uma transação: `deleted_
 `{code, message, details?, field?, retryAfterMs?}`.
 
 - `code`: da tabela abaixo. **É o contrato.**
-- `message`: em inglês, para log e depuração. O texto em português é do renderer.
+- `message`: em inglês, para log e depuração. O texto em português é do renderer. **Emenda de
+  2026-12-23:** a recusa de um comando nunca mostra o código nem o `message`: o que não tem frase
+  própria vai para o console, e a tela diz o que a pessoa pode fazer. Os diagnósticos das telas de
+  falha (`frontend.md` §12) continuam como estão.
 - `field`: presente em `E_VALIDATION`; nomeia o campo, para o erro inline de formulário.
 - `retryAfterMs`: presente em `E_RATE_LIMITED`, `E_BUSY` e nas falhas transitórias com
   backoff conhecido.
@@ -10190,6 +10267,18 @@ qualidade, que continuam não existindo aqui. O som segue opt-in, nascendo desli
 - **Desistir não é erro**, e desligar ou recomeçar com a caixa do sistema aberta descarta o que
   ela responder depois, como em §17.5.
 
+**Emenda de 2026-12-22 — o microfone e o ensurdecer são os da barra de usuário.** Eles são
+preferência do computador (`frontend.md` §8, 1.1), e a chamada direta os ignorava: nascia com o
+microfone aberto enquanto a barra o mostrava cortado. O botão da chamada é o mesmo interruptor.
+Ensurdecer cala aqui a voz do par, o som da tela dele e os sons de entrada e saída, só deste lado;
+nada vai ao fio. A chamada recebida continua tocando.
+
+**Emenda de 2026-12-22 — a chamada que ninguém atende acaba.** Quem chama espera 60 s. Sem
+resposta, o renderer encerra a chamada (`dm.callLeave`) e avisa “<nome>: a chamada não foi
+atendida.”, sem dizer a causa (L-26, L-28). Também são avisadas a que acaba, “A chamada com <nome>
+terminou.”, e a que se perde, “Chamada perdida de <nome>.” Os 60 s são escolha de produto, não
+medida.
+
 ### 31.16 IPC-R
 
 Envelope, `epoch`, `subId`, `evSeq`, janela de `evAck`, `evStale` e o procedimento de
@@ -10218,7 +10307,7 @@ nova: o núcleo não conhece mudo de DM.
 | `dm.block` | `{conversationId}` | standard | `{}` — **encerra a chamada desta conversa antes de bloquear** | `E_NOT_FOUND` |
 | `dm.unblock` | `{conversationId}` | standard | `{state}` | `E_NOT_FOUND` |
 | `dm.send` | `{conversationId, content, attachment?, replyToId?, clientRef}` | standard | `{messageId, ordSum, state:'written'}` — **o registro já está no log** | `E_VALIDATION`, `E_DM_BLOCKED`, `E_DM_FORKED`, `E_BLOB_NOT_STAGED`, `E_STORAGE_FULL`, `E_VERSION_UNSUPPORTED` |
-| `dm.edit` | `{conversationId, messageId, content}` | standard | `{ordSum}` | `E_CANNOT_EDIT_OTHERS`, `E_MESSAGE_DELETED`, `E_DM_FORKED` |
+| `dm.edit` | `{conversationId, messageId, content}` | standard | `{ordSum}` | `E_VALIDATION` (emenda de 2026-12-23: `content` fora de §31.7.5 é recusado antes de escrever, aqui e em `dm.send`, com anexo ou sem; antes a resposta era de sucesso e os dois lados recusavam o registro), `E_CANNOT_EDIT_OTHERS`, `E_MESSAGE_DELETED`, `E_DM_FORKED` |
 | `dm.delete` | `{conversationId, messageId}` | standard | `{ordSum}` | `E_CANNOT_EDIT_OTHERS`, `E_DM_FORKED` |
 | `dm.react` | `{conversationId, messageId, emoji, present}` | standard | `{ordSum}` | `E_REACTION_LIMIT`, `E_MESSAGE_DELETED`, `E_DM_FORKED` |
 | `dm.setProfile` | `{conversationId, displayName?, avatarColor?}` | standard | `{ordSum}` | `E_VALIDATION` |
@@ -10333,7 +10422,7 @@ type DmMessageDto = {
 
 | Query | Argumento | Resposta |
 |---|---|---|
-| `query.dmConversations` | `{}` | `[{ conversationId, peer: DmPeerRef, state: DmConvState, sync: DmSync, unread: {count}, lastMessage?: {ordSum, ts, excerpt, author}, pendingRecords? }]`, mais recente primeiro |
+| `query.dmConversations` | `{}` | `[{ conversationId, peer: DmPeerRef, state: DmConvState, sync: DmSync, unread: {count}, lastMessage?: {ordSum, ts, excerpt, author}, pendingRecords? }]`, mais recente primeiro. **Emenda de 2026-12-22:** a tela ordena pela hora da última mensagem (`ts`), e não por `ordSum`, que conta os registros de cada conversa e não se compara entre duas |
 | `query.dmConversation` | `{conversationId}` | `{ conversationId, peer: DmPeerRef, state, sync, lag, deliveredUpTo, selfInvalid, peerInvalid, partialInterpretation, lastReadOrdSum, lastReadAuthorKey, blockedAt?, retainUntil?, storageWarning?:{bytes} }` — **emenda de 2026-12-01 (B82):** `storageWarning` é o aviso de `P2P_DM_STORAGE_WARN_BYTES` (§31.18) |
 | `query.dmMessages` | `{conversationId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: DmMessageDto[], nextCursor?, hasMore, sync: DmSync, lastReadOrdSum, lastReadAuthorKey }` |
 | `query.dmMessage` | `{conversationId, messageId}` | `DmMessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto } \| null` |

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { ImageUp } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { Slider } from "../../components/ui/Slider";
 import { cn } from "../../lib/cn";
 import {
@@ -56,6 +56,12 @@ export function FotoDePerfilModal({
   const [salvando, setSalvando] = useState(false);
 
   useEffect(() => () => imagem?.close(), [imagem]);
+
+  // O botão que abriu o arquivo sai da tela com a imagem: sem isto o foco caía no documento, e
+  // o próximo passo é justamente enquadrar.
+  useEffect(() => {
+    if (imagem !== null) tela.current?.focus();
+  }, [imagem]);
 
   // A prévia é o mesmo recorte que vai ser salvo, no lado da tela.
   useEffect(() => {
@@ -151,44 +157,30 @@ export function FotoDePerfilModal({
         />
 
         {imagem !== null ? (
-          <>
-            <canvas
-              ref={tela}
-              width={LADO_DA_PREVIA}
-              height={LADO_DA_PREVIA}
-              role="img"
-              tabIndex={0}
-              aria-label="Prévia da foto. Arraste ou use as setas para ajustar o enquadramento."
-              onKeyDown={moverPelaSeta}
-              className={cn(
-                "size-48 cursor-grab touch-none self-center rounded-full bg-surface-app active:cursor-grabbing",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-default",
-              )}
-              onPointerDown={(event) => {
-                event.currentTarget.setPointerCapture(event.pointerId);
-                arrasto.current = { x: event.clientX, y: event.clientY, ...centro };
-              }}
-              onPointerMove={moverPara}
-              onPointerUp={() => {
-                arrasto.current = null;
-              }}
-              onPointerCancel={() => {
-                arrasto.current = null;
-              }}
-            />
-            <Slider
-              label="Aproximar"
-              value={zoom}
-              onChange={(z) => {
-                setZoom(z);
-                setCentro((c) => centroLimitado(imagem.width, imagem.height, z, c.cx, c.cy));
-              }}
-              min={ZOOM_MINIMO}
-              max={ZOOM_MAXIMO}
-              step={0.05}
-              valueLabel={`${Math.round(zoom * 100)}%`}
-            />
-          </>
+          <canvas
+            ref={tela}
+            width={LADO_DA_PREVIA}
+            height={LADO_DA_PREVIA}
+            role="img"
+            tabIndex={0}
+            aria-label="Prévia da foto. Arraste ou use as setas para ajustar o enquadramento."
+            onKeyDown={moverPelaSeta}
+            className={cn(
+              "size-48 cursor-grab touch-none self-center rounded-full bg-surface-app active:cursor-grabbing",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-default",
+            )}
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              arrasto.current = { x: event.clientX, y: event.clientY, ...centro };
+            }}
+            onPointerMove={moverPara}
+            onPointerUp={() => {
+              arrasto.current = null;
+            }}
+            onPointerCancel={() => {
+              arrasto.current = null;
+            }}
+          />
         ) : (
           <button
             type="button"
@@ -201,29 +193,44 @@ export function FotoDePerfilModal({
           </button>
         )}
 
-        {erro !== null && (
-          <p role="alert" className="text-meta text-feedback-danger">
+        {erro !== null ? (
+          <p role="alert" className="text-center text-meta text-feedback-danger">
             {erro}
           </p>
+        ) : (
+          imagem !== null && (
+            <p className="text-center text-meta text-text-tertiary">Arraste a foto para enquadrar.</p>
+          )
         )}
 
-        <div className="mt-2 flex justify-between gap-2">
-          {imagem !== null ? (
-            <Button variant="ghost" size="sm" onClick={() => entrada.current?.click()}>
+        {imagem !== null && (
+          <Slider
+            label="Aproximar"
+            value={zoom}
+            onChange={(z) => {
+              setZoom(z);
+              setCentro((c) => centroLimitado(imagem.width, imagem.height, z, c.cx, c.cy));
+            }}
+            min={ZOOM_MINIMO}
+            max={ZOOM_MAXIMO}
+            step={0.05}
+            valueLabel={`${Math.round(zoom * 100)}%`}
+          />
+        )}
+
+        <AcoesDoModal className="mt-2">
+          {imagem !== null && (
+            <Button variant="ghost" className="mr-auto" onClick={() => entrada.current?.click()}>
               Trocar imagem
             </Button>
-          ) : (
-            <span />
           )}
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={onClose}>
-              Cancelar
-            </Button>
-            <Button onClick={() => void salvar()} disabled={imagem === null || salvando}>
-              {salvando ? "Salvando…" : "Salvar"}
-            </Button>
-          </div>
-        </div>
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button onClick={() => void salvar()} disabled={imagem === null} loading={salvando}>
+            Salvar
+          </Button>
+        </AcoesDoModal>
       </div>
     </Modal>
   );

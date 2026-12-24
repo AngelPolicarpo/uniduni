@@ -57,7 +57,12 @@ export function ShareControls({
       <div
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
-        className={cn("absolute right-2 bottom-2 flex items-center gap-1.5", camada)}
+        // Com duas telas numa janela pequena os botões não cabem lado a lado: quebram em vez de sair
+        // pela esquerda.
+        className={cn(
+          "absolute right-2 bottom-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-end gap-1.5",
+          camada,
+        )}
       >
         {isPresenter && aoVivo && (
           <Button

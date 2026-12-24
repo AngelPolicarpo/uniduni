@@ -13,6 +13,8 @@ export function MusicaQuickControls() {
   const musicaErro = useVoiceStore((state) => state.musicaErro);
   const musicaVolume = useVoiceStore((state) => state.musicaVolume);
   const musicaMutarMic = useVoiceStore((state) => state.musicaMutarMic);
+  // Fora da vez no karaokê, ou silenciado por alguém: a captura segue, e nada sai deste computador.
+  const calada = useVoiceStore((state) => state.mudoImposto);
   const definirMusicaVolume = useVoiceStore((state) => state.definirMusicaVolume);
   const definirMusicaMutarMic = useVoiceStore(
     (state) => state.definirMusicaMutarMic,
@@ -31,7 +33,7 @@ export function MusicaQuickControls() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-1.5 text-meta text-text-secondary">
               <Music size={14} strokeWidth={2} aria-hidden="true" />
-              Tocando música
+              {calada ? "Ninguém ouve a música agora" : "Tocando música"}
             </span>
             <span className="flex-1" />
             <Checkbox

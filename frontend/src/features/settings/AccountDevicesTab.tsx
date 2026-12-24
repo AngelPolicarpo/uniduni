@@ -1,4 +1,4 @@
-import { Headphones, Mic, Music, TriangleAlert, Video } from "lucide-react";
+import { TriangleAlert, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
@@ -7,6 +7,8 @@ import { Toggle } from "../../components/ui/Toggle";
 import { SettingsSection } from "./SettingsLayout";
 import { escolhaValida, useDispositivos } from "../../live/dispositivos";
 import { useTesteDeDispositivo } from "./useTesteDeDispositivo";
+import { escreveNoCampo, nomeDaTecla, serveDeAtalho } from "./nomeDaTecla";
+import { tocarSom } from "../../live/sons";
 import { criarDetectorDeVoz } from "../../live/vad";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -109,6 +111,7 @@ export function AccountDevicesTab() {
   const micId = escolhaValida(settings.microphoneId, dispositivos.microfones);
   const cameraId = escolhaValida(settings.cameraId, dispositivos.cameras);
   const [capturandoTecla, setCapturandoTecla] = useState(false);
+  const teclaEscreve = !capturandoTecla && escreveNoCampo(settings.pttTecla);
 
   // A captura da tecla do push-to-talk: enquanto ativa, a PRÓXIMA tecla vira o atalho
   // (Esc cancela). O ouvinte vive em useEffect — mutar textContent do botão fora do
@@ -116,8 +119,14 @@ export function AccountDevicesTab() {
   useEffect(() => {
     if (!capturandoTecla) return;
     const capturar = (e: KeyboardEvent) => {
+      // Tab continua sendo o de sair do controle: como atalho, ele prenderia o teclado.
+      if (e.key === "Tab") {
+        setCapturandoTecla(false);
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
+      if (!serveDeAtalho(e.key)) return;
       setCapturandoTecla(false);
       if (e.key !== "Escape") useSettingsStore.getState().setPttTecla(e.key);
     };
@@ -127,7 +136,7 @@ export function AccountDevicesTab() {
 
   return (
 <>
-  <SettingsSection icon={Mic} title="Entrada">
+  <SettingsSection title="Entrada">
     <Select
       label="Microfone"
       value={micId}
@@ -160,7 +169,7 @@ export function AccountDevicesTab() {
     {microfone.erro && <AvisoDeTeste erro={microfone.erro} />}
   </SettingsSection>
 
-  <SettingsSection icon={Headphones} title="Saída">
+  <SettingsSection title="Saída">
     <Select
       label="Saída de áudio"
       value={escolhaValida(settings.outputId, dispositivos.saidas)}
@@ -173,26 +182,39 @@ export function AccountDevicesTab() {
       onChange={(value) => settings.setVolume("output", value)}
       valueLabel={`${settings.outputVolume}%`}
     />
+    <Button
+      variant="secondary"
+      size="sm"
+      className="self-start"
+      leadingIcon={<Volume2 size={16} strokeWidth={2} />}
+      onClick={() => tocarSom("notificacao")}
+    >
+      Testar som
+    </Button>
   </SettingsSection>
 
   {/* Épico 4 — voz, música e push-to-talk: preferências LOCAIS de captura.
       O teste usa o processamento selecionado ao iniciar a captura. */}
-  <SettingsSection icon={Music} title="Voz e música">
+  <SettingsSection title="Voz e música">
     <Toggle
       checked={settings.processamentoVoz}
       onChange={(v) => settings.setProcessamentoVoz(v)}
-      label="Processamento de voz (cancelamento de eco e ruído)"
-      description="Deixa a conversa limpa, mas o AGC pode abafar a voz no meio da música. Quem canta com o Modo Música costuma desligar."
+      label="Reduzir eco e ruído"
+      description="Deixa a conversa mais limpa, mas pode abafar a voz de quem canta com o Modo Música. Nesse caso, desligue."
     />
-    <Slider
-      label="Sensibilidade da voz"
-      value={settings.sensibilidadeVoz}
-      onChange={(value) => settings.setSensibilidadeVoz(value)}
-      valueLabel={`${settings.sensibilidadeVoz}%`}
-    />
-    <p className="text-meta text-text-tertiary">
-      Quanto o microfone precisa ouvir para acender o anel de fala.
-    </p>
+    <div className="flex flex-col gap-1">
+      <Slider
+        label="Sensibilidade da voz"
+        value={settings.sensibilidadeVoz}
+        onChange={(value) => settings.setSensibilidadeVoz(value)}
+        valueLabel={`${settings.sensibilidadeVoz}%`}
+      />
+      {/* 100% é o limiar mais baixo (`sincronizacao.ts`); a frase antiga dizia o contrário. */}
+      <p className="text-meta text-text-tertiary">
+        Se o anel em volta da sua foto acende com o barulho do ambiente, diminua. Se não acende quando você fala,
+        aumente.
+      </p>
+    </div>
     <Toggle
       checked={settings.pttAtivo}
       onChange={(v) => {
@@ -200,26 +222,36 @@ export function AccountDevicesTab() {
         // PTT ligado começa mudo: o microfone só abre com a tecla pressionada.
         if (v) useVoiceStore.getState().aplicarPTT(false);
       }}
-      label="Push-to-talk (aperte para falar)"
-      description="Em vez de voz aberta, o microfone só fica ligado enquanto a tecla está pressionada."
+      label="Apertar para falar"
+      description="O microfone só abre enquanto você segura a tecla."
     />
     {settings.pttAtivo && (
-      <div className="flex items-center gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => setCapturandoTecla(true)}
-        >
-          {capturandoTecla ? "Aperte a tecla… (Esc cancela)" : "Trocar tecla"}
-        </Button>
-        <span className="text-body-emphasis text-text-primary">
-          {settings.pttTecla}
-        </span>
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center gap-3">
+          <kbd className="grid h-8 min-w-8 place-items-center rounded-md border border-border-default bg-surface-app px-2 font-sans text-body-emphasis text-text-primary">
+            {nomeDaTecla(settings.pttTecla)}
+          </kbd>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setCapturandoTecla(true)}
+            // Fora do botão, a próxima tecla é de outro controle, e não o atalho.
+            onBlur={() => setCapturandoTecla(false)}
+          >
+            {capturandoTecla ? "Aperte a tecla…" : "Trocar tecla"}
+          </Button>
+          <span role="status" className="text-meta text-text-secondary">
+            {capturandoTecla ? "Esc cancela" : ""}
+          </span>
+        </div>
+        <p role="status" className={teclaEscreve ? "text-meta text-text-secondary" : "sr-only"}>
+          {teclaEscreve ? "Num campo de texto, esta tecla escreve e não abre o microfone. F2 e Ctrl abrem." : ""}
+        </p>
       </div>
     )}
   </SettingsSection>
 
-  <SettingsSection icon={Video} title="Vídeo">
+  <SettingsSection title="Vídeo">
     <Select
       label="Câmera"
       value={cameraId}

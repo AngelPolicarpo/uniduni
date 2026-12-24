@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Archive } from "lucide-react";
+import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { api } from "../../ipc/api";
@@ -8,6 +9,7 @@ import { sincronizarComunidades } from "../../live/sincronizacao";
 import { useToastStore } from "../../store/toastStore";
 import type { SelfModeration } from "../../ipc/dto";
 import type { Community } from "../../domain/types";
+import { AcoesComMotivo } from "../channels/Recusa";
 import { diasAte, tituloDoModoHistorico } from "./historico";
 
 /**
@@ -35,6 +37,7 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
   const [auditoria, setAuditoria] = useState<SelfModeration | null>(null);
   const [confirmando, setConfirmando] = useState(false);
   const [apagando, setApagando] = useState(false);
+  const [recusa, setRecusa] = useState<string | null>(null);
   const showToast = useToastStore((s) => s.showToast);
   const reason = community.removedReason;
 
@@ -61,6 +64,9 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
   // prática entre "encerrada" e "removido" é só o que o cabeçalho diz.
   const encerrada = community.endedAt !== undefined;
   if (reason === undefined && !encerrada) return null;
+  // Encerrada é fim de história, não acidente: sem o vermelho e o triângulo de quem foi removido.
+  const alerta = reason !== undefined && reason !== "left";
+  const Icone = alerta ? AlertTriangle : Archive;
 
   const dias = diasAte(community.retainUntil, Date.now());
   const porQuem = auditoria?.byLabel;
@@ -68,6 +74,7 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
 
   async function apagarAgora(): Promise<void> {
     setApagando(true);
+    setRecusa(null);
     try {
       // `community.forget` é main-confirmed (§15.3): o diálogo nativo é a segunda barreira,
       // e o `Modal` aqui é a primeira — apagar a cópia não tem desfazer.
@@ -76,28 +83,31 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
       // renderer: sem resincronizar, a comunidade excluída continuava na lista até o
       // próximo boot — não existe evento de forget no fio.
       await sincronizarComunidades();
-      showToast(`Cópia local de ${community.name} apagada.`, "success");
+      showToast(`A cópia de ${community.name} foi excluída`, "success");
+      setConfirmando(false);
     } catch (e) {
       // §15.3 — cancelar o diálogo nativo é desfecho normal, não falha (mesma forma de
       // sincronizacao.ts/Composer).
       const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      if (code !== "E_CANCELLED") {
-        showToast(motivoDaRecusa(code), "error");
-      }
+      if (code !== "E_CANCELLED") setRecusa(motivoDaRecusa(code));
     } finally {
       setApagando(false);
-      setConfirmando(false);
     }
   }
 
   return (
     <>
-      <div className="flex flex-col gap-3 border-b border-border-default bg-conn-failed/10 px-4 py-3">
-        <div className="flex items-start gap-3">
-          <AlertTriangle
-            size={18}
+      <div
+        className={cn(
+          "flex flex-wrap items-start gap-3 border-b border-border-default px-4 py-3",
+          alerta ? "bg-conn-failed/10" : "bg-surface-sidebar",
+        )}
+      >
+        <div className="flex min-w-60 flex-1 items-start gap-3">
+          <Icone
+            size={20}
             strokeWidth={2}
-            className="mt-0.5 shrink-0 text-conn-failed"
+            className={cn("mt-0.5 shrink-0", alerta ? "text-conn-failed" : "text-text-tertiary")}
             aria-hidden="true"
           />
           <div className="min-w-0 flex-1">
@@ -105,18 +115,18 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
               {tituloDoModoHistorico(reason, community.name, community.endedAt)}
             </p>
             <p className="mt-0.5 text-meta text-text-secondary">
-              {porQuem !== undefined && <>Por {porQuem}. </>}
+              {porQuem !== undefined && <>Decisão de {porQuem}. </>}
               {motivo !== undefined && <>Motivo: {motivo}. </>}
               {/* L-7, repetida onde ela importa: o que já está aqui continua aqui, e é só
                   isso que resta — leitura, sem escrita e sem novidade. */}
-              O que já sincronizou continua legível neste dispositivo. Nada novo chega, e
-              nada seu sai daqui.
+              O que já chegou continua legível neste computador. Nada novo chega, e nada seu
+              é enviado.
             </p>
             {dias !== null && (
-              <p className="mt-1 text-meta text-text-tertiary">
+              <p className="mt-1 text-meta text-text-secondary">
                 {dias === 0
-                  ? "A cópia local será apagada hoje."
-                  : `A cópia local será apagada em ${dias} ${dias === 1 ? "dia" : "dias"}.`}
+                  ? "A cópia deste computador será excluída hoje."
+                  : `A cópia deste computador será excluída em ${dias} ${dias === 1 ? "dia" : "dias"}.`}
               </p>
             )}
           </div>
@@ -129,12 +139,14 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
           direto, e este é o botão.
         */}
         <Button
-          variant="danger"
+          variant="secondary"
           size="sm"
-          className="self-start"
-          onClick={() => setConfirmando(true)}
+          onClick={() => {
+            setRecusa(null);
+            setConfirmando(true);
+          }}
         >
-          {encerrada && reason === undefined ? "Excluir" : "Apagar a cópia agora"}
+          Excluir cópia
         </Button>
       </div>
 
@@ -142,25 +154,23 @@ export function ModoHistorico({ community }: ModoHistoricoProps) {
         <Modal
           open
           onClose={() => setConfirmando(false)}
-          title={
-            encerrada && reason === undefined
-              ? `Excluir ${community.name}?`
-              : `Apagar a cópia de ${community.name}?`
-          }
+          title={`Excluir a cópia de ${community.name}?`}
+          size="sm"
+          guardClose={() => !apagando}
         >
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
-              As mensagens, os arquivos baixados e o histórico saem deste dispositivo agora,
-              sem esperar o prazo. Isto não tem desfazer.
+              As mensagens e os arquivos baixados saem deste computador agora
+              {dias !== null && ", sem esperar o prazo"}. Não pode ser desfeito.
             </p>
-            <div className="mt-2 flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setConfirmando(false)}>
+            <AcoesComMotivo recusa={recusa} className="mt-2">
+              <Button variant="secondary" onClick={() => setConfirmando(false)} disabled={apagando} autoFocus>
                 Cancelar
               </Button>
               <Button variant="danger" loading={apagando} onClick={() => void apagarAgora()}>
-                Apagar agora
+                Excluir cópia
               </Button>
-            </div>
+            </AcoesComMotivo>
           </div>
         </Modal>
       )}

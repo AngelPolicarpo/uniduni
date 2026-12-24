@@ -1,191 +1,115 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  CornerUpLeft,
-  Paperclip,
-  SendHorizontal,
-  Smile,
-  X,
-} from "lucide-react";
+import { useEffect, useRef } from "react";
 import { destinoCanal, useCampoRascunho } from "../../store/rascunhos";
-import { cn } from "../../lib/cn";
-import { useReservaInferior } from "../../lib/reservaInferior";
-import { EmojiPicker } from "./EmojiPicker";
-import { MentionAutocomplete } from "./MentionAutocomplete";
+import { idDaOpcao, MentionAutocomplete } from "./MentionAutocomplete";
 import { useComposerMentions } from "./composerMentions";
-import { AttachmentChip } from "./AttachmentChip";
 import { useAttachmentStaging } from "./composerAttachment";
-import { ComposerFormatting } from "./ComposerFormatting";
+import { CaixaDeMensagem } from "./CaixaDeMensagem";
 import { TypingIndicator } from "./TypingIndicator";
-import { useFindMember, useHasChannelPermission, useLocalMemberId, rotuloDoMembro } from "../../store/communityStore";
-import { useChannelMessages, useMessageStore } from "../../store/messageStore";
+import { conteudoDaMensagem } from "./edicaoDoCampo";
+import { TEXTO_MENSAGEM_APAGADA, TEXTO_MENSAGEM_OCULTA } from "./citacao";
+import {
+  selectHighestRole,
+  rotuloDoMembro,
+  useCommunityStore,
+  useFindMember,
+  useHasChannelPermission,
+  useLocalMemberId,
+} from "../../store/communityStore";
+import { trechoDaTela, useChannelMessages, useMessageStore } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
+import { textoSemMarcacao } from "../../live/markdown";
 import { avisarQueEstouDigitando } from "../../live/sincronizacao";
 import { corDoCargoComoTexto } from "../../lib/role";
-import { selectHighestRole, useCommunityStore } from "../../store/communityStore";
 import type { Channel, Message } from "../../domain/types";
 
-/** Barra "respondendo a X" acima do campo, com cancelar (§9, 2.1). */
-function ReplyingTo({
-  message,
-  communityId,
-  onCancel,
-}: {
-  message: Pick<Message, "id" | "authorId">;
-  communityId: string;
-  onCancel: () => void;
-}) {
-  const findMember = useFindMember();
-  const member = findMember(communityId, message.authorId);
-  const highest = useCommunityStore((state) =>
+type Respondida = Pick<Message, "id" | "authorId" | "autor">;
+
+/** O nome de quem se responde, na cor do cargo, como na lista. */
+function NomeDaRespondida({ communityId, respondida }: { communityId: string; respondida: Respondida }) {
+  const member = useFindMember()(communityId, respondida.authorId);
+  const quem = member ?? respondida.autor;
+  const cargo = useCommunityStore((state) =>
     member ? selectHighestRole(state, member.roleIds) : undefined,
   );
-
+  const cor = cargo ? corDoCargoComoTexto(cargo) : undefined;
   return (
-    <div className="flex items-center gap-2 rounded-t-md border border-b-0 border-border-default bg-surface-sidebar px-3 py-1.5">
-      <CornerUpLeft
-        size={14}
-        strokeWidth={2}
-        aria-hidden="true"
-        className="shrink-0 text-text-tertiary"
-      />
-      <p className="min-w-0 flex-1 truncate text-meta text-text-secondary">
-        respondendo a{" "}
-        <span
-          className={cn(
-            "font-semibold",
-            highest ? corDoCargoComoTexto(highest).className : "text-text-primary",
-          )}
-          style={highest ? corDoCargoComoTexto(highest).style : undefined}
-        >
-          {member ? rotuloDoMembro(member) : "membro"}
-        </span>
-      </p>
-      <button
-        type="button"
-        onClick={onCancel}
-        className="shrink-0 rounded-sm text-text-tertiary hover:text-text-primary"
-      >
-        <X size={14} strokeWidth={2} aria-hidden="true" />
-        <span className="sr-only">Cancelar resposta</span>
-      </button>
-    </div>
+    <span className={cor?.className} style={cor?.style}>
+      {quem ? rotuloDoMembro(quem) : "quem já saiu"}
+    </span>
   );
+}
+
+function trechoDe(citada: Message | undefined) {
+  if (citada === undefined) return null;
+  if (citada.deleted) return <em>{TEXTO_MENSAGEM_APAGADA}</em>;
+  if (citada.hiddenByBan) return <em>{TEXTO_MENSAGEM_OCULTA}</em>;
+  return textoSemMarcacao(citada.content).slice(0, 200);
 }
 
 export interface ComposerProps {
   channel: Channel;
-  replyTo?: Pick<Message, "id" | "authorId"> | null;
+  replyTo?: Respondida | null;
   onCancelReply?: () => void;
   /** Composer da thread (§9, 2.2) — a mensagem nasce dentro dela. */
   threadId?: string;
-  /** Nome acessível do campo. A coluna estreita usa uma dica visual mais curta. */
+  /** As que o painel da thread mostra. A página do canal pode já não ter as antigas. */
+  mensagensDaThread?: Message[];
   placeholder?: string;
-  /**
-   * Coluna estreita (painel de thread, 320px): sem os botões de formatação.
-   */
-  compact?: boolean;
 }
 
 /**
- * Composer do canal de texto (§6 · §9, 2.1 · fluxo C9).
- *
- * O textarea é nativo — cresce até 40% da viewport e depois rola. As
- * menções confirmadas aparecem destacadas por trás do texto, num espelho
- * alinhado ao textarea: é o que permite o token visual de §9 2.1.1 sem
- * trocar o campo por um `contenteditable`, que quebraria seleção, undo e IME.
+ * Composer do canal de texto e da thread (§6 · §9, 2.1 e 2.2 · fluxo C9): o que a
+ * `CaixaDeMensagem` não sabe, que são as regras de comunidade. Menção, permissão de anexar,
+ * resposta, fila de envio.
  *
  * Markdown é digitado, não renderizado aqui — §11 (C9) é explícito em não
  * ter preview WYSIWYG; o texto só vira formatação depois de enviado.
  *
- * A máquina de menção mora em `useComposerMentions` e o anexo em
- * `useAttachmentStaging`: aqui ficam o campo, o envio e a barra de botões.
+ * Cada destino tem o próprio campo: desfazer, cursor e menção em aberto não atravessam canais.
  */
-export function Composer({
+export function Composer(props: ComposerProps) {
+  return <ComposerDoDestino key={destinoCanal(props.channel, props.threadId)} {...props} />;
+}
+
+function ComposerDoDestino({
   channel,
   replyTo,
   onCancelReply,
   threadId,
-  placeholder,
-  compact = false,
+  mensagensDaThread,
+  placeholder = `Conversar em #${channel.name}`,
 }: ComposerProps) {
-  // A pilha de toasts sobe acima deste compositor (§6).
-  const raiz = useRef<HTMLDivElement>(null);
-  useReservaInferior(raiz);
   const send = useMessageStore((state) => state.send);
-
   const destino = destinoCanal(channel, threadId);
   const [value, setValue] = useCampoRascunho(destino, "texto");
-  const [emojiOpen, setEmojiOpen] = useState(false);
-
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const backdropRef = useRef<HTMLDivElement>(null);
-  const composing = useRef(false);
-  /**
-   * Cursor a reposicionar depois que o React aplicar o novo valor (inserir
-   * ou apagar uma menção mexe no texto por fora do input). Vai num efeito de
-   * layout, não num `requestAnimationFrame`: o frame pode chegar *depois* da
-   * próxima tecla e jogar o cursor no meio do que o usuário acabou de digitar.
-   */
-  const pendingCaret = useRef<number | null>(null);
+  const campo = useRef<HTMLTextAreaElement>(null);
 
   const mention = useComposerMentions({
     destino,
     communityId: channel.communityId,
     channelId: channel.id,
     value,
-    setValue,
-    textareaRef,
-    pendingCaret,
+    campo,
   });
-  const { anexo, anexando, anexar, limpar: limparAnexo } = useAttachmentStaging(
-    channel.communityId, destino,
-  );
-  const mensagens = useChannelMessages(channel.id);
+  const { anexo, anexar, limpar: limparAnexo } = useAttachmentStaging(channel.communityId, destino);
+  const doCanal = useChannelMessages(channel.id);
   const euId = useLocalMemberId(channel.communityId).toLowerCase();
   // §9 2.1 (emenda de 2026-12-11) — sem `attach_files` no canal, anexar some (§15).
   const podeAnexar = useHasChannelPermission(channel.communityId, channel.id, "attach_files");
-  const pedirEdicao = useUiStore((state) => state.pedirEdicao);
 
   // §9 2.1 — "Responder" leva ao campo: a barra "respondendo a" aparece e o cursor já está
-  // onde se escreve a resposta.
+  // onde se escreve a resposta. A resposta que já estava no rascunho não puxa o foco: a caixa
+  // também reaparece sozinha, quando um timeout acaba.
+  const respondida = useRef(replyTo);
   useEffect(() => {
-    if (replyTo && !useUiStore.getState().highlightedMessageId) textareaRef.current?.focus();
+    if (respondida.current === replyTo) return;
+    respondida.current = replyTo;
+    if (replyTo && !useUiStore.getState().highlightedMessageId) campo.current?.focus();
   }, [replyTo]);
 
-  // O Chromium calcula a altura a partir do conteúdo, inclusive quando abrir um
-  // painel muda a largura sem que o texto tenha mudado. O espelho segue o campo.
-  useLayoutEffect(() => {
-    const caret = pendingCaret.current;
-    if (caret === null) return;
-    pendingCaret.current = null;
-    const el = textareaRef.current;
-    if (!el) return;
-    el.focus();
-    el.setSelectionRange(caret, caret);
-  }, [value]);
-
-  /** Insere texto no cursor — usado pelo emoji e pela formatação. */
-  function insertAtCaret(before: string, after = "") {
-    const el = textareaRef.current;
-    if (!el) return;
-    const { selectionStart: start, selectionEnd: end } = el;
-    const selected = value.slice(start, end);
-    pendingCaret.current =
-      selected === ""
-        ? start + before.length
-        : end + before.length + after.length;
-    setValue(
-      value.slice(0, start) + before + selected + after + value.slice(end),
-    );
-  }
+  const content = conteudoDaMensagem(value);
 
   function handleSend() {
-    const content = value.trim();
-    if (content === "") return;
-    // O anexo só existe depois que o `blob.stage` resolve: enviar agora mandava a mensagem
-    // sem ele, e o arquivo ia parar na mensagem seguinte.
-    if (anexando) return;
-
     // A bolha otimista e o transporte são da store; quem decide entre envio
     // imediato e fila é a outbox do núcleo (§11.1), nunca a tela.
     void send({
@@ -195,7 +119,17 @@ export function Composer({
       mentions: mention.mentionIdsIn(content),
       replyToId: replyTo?.id,
       threadId,
-      ...(anexo !== null ? { attachment: anexo } : {}),
+      ...(anexo?.fase === "pronto"
+        ? {
+            attachment: {
+              ticketId: anexo.ticketId,
+              nome: anexo.nome,
+              tamanho: anexo.tamanho,
+              kind: anexo.guardado.kind,
+              hash: anexo.guardado.hash,
+            },
+          }
+        : {}),
     });
 
     setValue("");
@@ -204,232 +138,74 @@ export function Composer({
     onCancelReply?.();
   }
 
-  function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    // O dropdown de menção tem prioridade sobre o envio (§9, 2.1.1).
-    if (mention.handleKeyDown(event)) return;
-
-    // §9 2.1 (emenda de 2026-12-10) — `Esc` desfaz a resposta antes de qualquer outra camada.
-    if (event.key === "Escape" && replyTo && onCancelReply) {
-      event.preventDefault();
-      onCancelReply();
-      return;
-    }
-
-    // ↑ com o campo vazio edita a última mensagem própria do canal — a que o log já projetou
-    // (a bolha não tem o que editar) e que não foi apagada.
-    if (
-      event.key === "ArrowUp" &&
-      value === "" &&
-      threadId === undefined &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey
-    ) {
-      const ultima = [...mensagens]
-        .reverse()
-        .find(
-          (m) =>
-            m.authorId.toLowerCase() === euId &&
-            m.seq !== undefined &&
-            m.deleted !== true &&
-            m.hiddenByBan !== true,
-        );
-      if (ultima) {
-        event.preventDefault();
-        pedirEdicao(ultima.id);
-        return;
-      }
-    }
-
-    if (event.key === "Enter" && !event.shiftKey && !composing.current) {
-      event.preventDefault();
-      handleSend();
-    }
+  /** A que o log já projetou (a bolha não tem o que editar) e que não foi apagada. */
+  function minhaUltima() {
+    // Só as que estão na tela: numa que espera em “Novas mensagens”, o editor abria depois, sozinho.
+    const naTela = mensagensDaThread ?? trechoDaTela(doCanal, useMessageStore.getState().paginaPorCanal[channel.id]);
+    const ultima = naTela.findLast(
+      (m) =>
+        m.authorId.toLowerCase() === euId &&
+        m.seq !== undefined &&
+        m.deleted !== true &&
+        m.hiddenByBan !== true,
+    );
+    return ultima && `${threadId === undefined ? "msg" : "thread"}-${ultima.id}`;
   }
 
-  const canSend = value.trim() !== "" && !anexando;
-  // §8.6 — no canal o texto é obrigatório (1–4000), com ou sem anexo; a conversa direta é
-  // que aceita anexo sozinho (§31.5). Sem esta linha o botão ficava apagado sem motivo.
-  const anexoSemTexto = anexo !== null && value.trim() === "";
-
   return (
-    <div ref={raiz} className="@container px-4 pb-4">
-      <TypingIndicator channelId={channel.id} communityId={channel.communityId} />
-
-      {anexo !== null && (
-        <AttachmentChip anexo={anexo} onRemove={limparAnexo} />
-      )}
-      {anexando && (
-        <p role="status" className="mb-1 text-caption text-text-tertiary">
-          Preparando o anexo…
-        </p>
-      )}
-      {anexoSemTexto && (
-        <p className="mb-1 text-caption text-text-tertiary">
-          Escreva uma mensagem para enviar o anexo.
-        </p>
-      )}
-
-      <div className="relative">
-        {mention.query && (
+    <CaixaDeMensagem
+      campo={campo}
+      rotulo={placeholder}
+      valor={value}
+      onMudar={(texto, cursor) => {
+        setValue(texto);
+        mention.syncQuery(texto, cursor);
+        // §17.6 — "digitando…" é publicado por quem digita. O teto de 1 / 2 s é
+        // aplicado do lado de lá; aqui só o gesto. Campo esvaziado não publica:
+        // apagar o rascunho não é digitar.
+        if (texto.length > 0) avisarQueEstouDigitando(channel.communityId, channel.id);
+      }}
+      onCursor={mention.syncQuery}
+      onSair={mention.fechar}
+      lista={
+        mention.selecionado && {
+          id: mention.listaId,
+          marcada: idDaOpcao(mention.listaId, mention.selecionado),
+        }
+      }
+      onTecla={mention.handleKeyDown}
+      minhaUltima={minhaUltima}
+      realces={mention.segments}
+      onEnviar={handleSend}
+      podeEnviar={content !== ""}
+      resposta={
+        replyTo && {
+          nome: <NomeDaRespondida communityId={channel.communityId} respondida={replyTo} />,
+          trecho: trechoDe((mensagensDaThread ?? doCanal).find((m) => m.id === replyTo.id)),
+        }
+      }
+      onCancelarResposta={onCancelReply}
+      anexo={anexo}
+      // §8.6 — o texto é obrigatório (1–4000), com ou sem anexo. Sem esta frase o botão ficava
+      // apagado sem motivo.
+      faltaNoAnexo={content === "" ? "escreva algo para enviar" : undefined}
+      onAnexar={podeAnexar ? () => void anexar() : undefined}
+      onRemoverAnexo={limparAnexo}
+      sugestoes={
+        mention.query && (
           <MentionAutocomplete
+            id={mention.listaId}
             candidates={mention.visible}
-            selectedIndex={mention.selectedIndex}
+            selecionado={mention.selecionado}
             query={mention.query.text}
             onSelect={mention.applyMention}
-            onHover={mention.setSelectedIndex}
+            onHover={mention.selecionar}
           />
-        )}
-
-        {replyTo && onCancelReply && (
-          <ReplyingTo
-            message={replyTo}
-            communityId={channel.communityId}
-            onCancel={onCancelReply}
-          />
-        )}
-
-        <div
-          className={cn(
-            "composer-box flex items-end gap-1 border border-border-default bg-surface-elevated p-2",
-            // O textarea leva `outline-none` para o anel do sistema não desenhar
-            // dentro da moldura; sem isto a superfície principal de escrita do
-            // produto ficava **sem nenhum** indicador de foco. §6 lista foco como
-            // estado obrigatório, e quem tem a borda aqui é a caixa, não o campo.
-            "focus-within:border-accent-default focus-within:ring-2 focus-within:ring-accent-muted-bg",
-            replyTo ? "rounded-b-md" : "rounded-lg",
-          )}
-        >
-          {podeAnexar && (
-            <button
-              type="button"
-              onClick={() => void anexar()}
-              disabled={anexando || anexo !== null}
-              aria-label="Anexar arquivo"
-              className={cn(
-                "grid size-9 shrink-0 place-items-center rounded-md",
-                "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
-                "hover:bg-accent-muted-bg hover:text-accent-readable",
-                (anexando || anexo !== null) && "text-text-disabled hover:bg-transparent",
-              )}
-            >
-              <Paperclip size={20} strokeWidth={2} aria-hidden="true" />
-              <span className="sr-only">Anexar arquivo</span>
-            </button>
-          )}
-
-          <div className="relative min-w-0 flex-1">
-            {/* Espelho do textarea: só os fundos das menções aparecem. */}
-            <div
-              ref={backdropRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 overflow-hidden px-2 py-2 text-body break-words whitespace-pre-wrap text-transparent"
-            >
-              {mention.segments.map((segment, index) =>
-                segment.isMention ? (
-                  <span
-                    key={`${index}-${segment.text}`}
-                    className="rounded-sm bg-accent-muted-bg"
-                  >
-                    {segment.text}
-                  </span>
-                ) : (
-                  segment.text
-                ),
-              )}
-            </div>
-
-            <textarea
-              ref={textareaRef}
-              data-compositor=""
-              rows={1}
-              value={value}
-              placeholder={compact ? "Responder…" : placeholder ?? `Conversar em #${channel.name}`}
-              aria-label={placeholder ?? `Conversar em #${channel.name}`}
-              onChange={(event) => {
-                setValue(event.target.value);
-                mention.syncQuery(event.target.value, event.target.selectionStart);
-                // §17.6 — "digitando…" é publicado por quem digita. O teto de 1 / 2 s é
-                // aplicado do lado de lá; aqui só o gesto. Campo esvaziado não publica:
-                // apagar o rascunho não é digitar.
-                if (event.target.value.length > 0) {
-                  avisarQueEstouDigitando(channel.communityId, channel.id);
-                }
-              }}
-              onKeyUp={(event) =>
-                mention.syncQuery(event.currentTarget.value, event.currentTarget.selectionStart)
-              }
-              onClick={(event) =>
-                mention.syncQuery(event.currentTarget.value, event.currentTarget.selectionStart)
-              }
-              onKeyDown={handleKeyDown}
-              onCompositionStart={() => (composing.current = true)}
-              onCompositionEnd={() => (composing.current = false)}
-              onScroll={(event) => {
-                if (backdropRef.current)
-                  backdropRef.current.scrollTop = event.currentTarget.scrollTop;
-              }}
-              className={cn(
-                "composer-input relative block w-full resize-none bg-transparent px-2 py-2",
-                "text-body break-words text-text-primary outline-none",
-                "placeholder:text-text-tertiary",
-              )}
-            />
-          </div>
-
-          {/*
-            Negrito/itálico/código ficam DEPOIS do texto, junto do emoji e do enviar
-            — §6 lista o composer como "textarea + toolbar (anexar, emoji,
-            formatação) + enviar" e não fixa lado. Antes eles vinham entre o clipe e
-            o textarea: quatro botões de 36px empurravam o cursor ~170px para dentro
-            da barra, e o campo de escrever começava depois de meia barra de ícones.
-            Agora só o clipe abre a fileira, e as três ações que agem sobre o texto
-            escrito ficam do mesmo lado das outras duas.
-          */}
-          <ComposerFormatting
-            compact={compact}
-            onWrap={(wrap) => insertAtCaret(wrap, wrap)}
-          />
-
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setEmojiOpen((open) => !open)}
-              className={cn(
-                "grid size-9 place-items-center rounded-md",
-                "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
-                "transition-colors duration-(--duration-fast) ease-out",
-              )}
-            >
-              <Smile size={20} strokeWidth={2} aria-hidden="true" />
-              <span className="sr-only">Emoji</span>
-            </button>
-
-            {emojiOpen && (
-              <EmojiPicker
-                side="top"
-                onPick={(emoji) => insertAtCaret(emoji)}
-                onClose={() => setEmojiOpen(false)}
-              />
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={!canSend}
-            className={cn(
-              "grid size-9 shrink-0 place-items-center rounded-md",
-              "transition-colors duration-(--duration-fast) ease-out",
-              "send-message",
-            )}
-          >
-            <SendHorizontal size={20} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Enviar mensagem</span>
-          </button>
-        </div>
-      </div>
-    </div>
+        )
+      }
+    >
+      {/* `typing.changed` diz só o canal: na thread, seria dizer que a pessoa escreve ali. */}
+      {threadId === undefined && <TypingIndicator channelId={channel.id} communityId={channel.communityId} />}
+    </CaixaDeMensagem>
   );
 }

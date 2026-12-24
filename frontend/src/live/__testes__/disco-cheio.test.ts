@@ -94,9 +94,9 @@ describe("B65 — a bolha que espera o host liberar espaço", () => {
   });
 
   it("a marca vem da fila e some quando a fila não a traz mais", () => {
-    useMessageStore.getState().aplicarFila([bolha("r1", true), bolha("r2", false)]);
+    useMessageStore.getState().aplicarFila([bolha("r1", true), bolha("r2", false)], new Set(["ch-1"]));
     expect(useMessageStore.getState().semEspacoPorRef).toEqual({ r1: true });
-    useMessageStore.getState().aplicarFila([bolha("r1", false)]);
+    useMessageStore.getState().aplicarFila([bolha("r1", false)], new Set(["ch-1"]));
     expect(useMessageStore.getState().semEspacoPorRef).toEqual({});
   });
 
@@ -109,7 +109,7 @@ describe("B65 — a bolha que espera o host liberar espaço", () => {
     useMessageStore.getState().send({ communityId: "co-1", channelId: "ch-1", content: "olá", mentions: [] });
     for (let i = 0; i < 5; i++) await Promise.resolve();
     const erros = Object.values(useMessageStore.getState().errosPorRef);
-    expect(erros).toEqual(["sem espaço em disco nesta máquina"]);
+    expect(erros).toEqual(["sem espaço em disco neste computador"]);
   });
 });
 

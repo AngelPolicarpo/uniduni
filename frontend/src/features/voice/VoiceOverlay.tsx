@@ -14,6 +14,7 @@ import { VoiceCallBanners } from "./VoiceCallBanners";
 import { VoiceControlBar } from "./VoiceControlBar";
 import { VoiceTile, VoiceTileSkeleton } from "./VoiceTile";
 import { comporPalco } from "./palcoDaChamada";
+import { useReservaInferior } from "../../lib/reservaInferior";
 import { useIsMobile } from "../../lib/useMediaQuery";
 import {
   selectCanTransmitIn,
@@ -25,6 +26,7 @@ import {
   useRotuloDeMembro,
 } from "../../store/communityStore";
 import { minhaTelaEmCurso, useVoiceStore } from "../../store/voiceStore";
+import type { MeshStatus } from "../../domain/types";
 
 /**
  * 2.3 Canal de voz — grade de participantes, fala ativa, mute/deafen e
@@ -45,6 +47,7 @@ export function VoiceOverlay() {
   const communityId = useVoiceStore((state) => state.communityId);
   const localId = useVoiceStore((state) => state.localId);
   const stage = useVoiceStore((state) => state.stage);
+  const haChamada = useVoiceStore((state) => state.semChamada === null);
   const participants = useVoiceStore((state) => state.participants);
   const shares = useVoiceStore((state) => state.shares);
   const fixadoId = useVoiceStore((state) => state.fixadoId);
@@ -55,6 +58,7 @@ export function VoiceOverlay() {
   const fila = useVoiceStore((state) => state.fila);
   const motivoDaFila = useVoiceStore((state) => state.motivoDaFila);
   const avisoDaFila = useVoiceStore((state) => state.avisoDaFila);
+  const musicaAtiva = useVoiceStore((state) => state.musicaAtiva);
   const entrarNaFila = useVoiceStore((state) => state.entrarNaFila);
   const sairDaFila = useVoiceStore((state) => state.sairDaFila);
   const moderarFila = useVoiceStore((state) => state.moderarFila);
@@ -106,6 +110,9 @@ export function VoiceOverlay() {
   // Foco entra na grade ao abrir e volta ao gatilho ao recolher. Sem dependências:
   // vale uma vez por abertura, que é a vida deste componente.
   const raiz = useRef<HTMLDivElement>(null);
+  // Os avisos do canto ficam acima dos controles: por cima, tapavam "Sair da chamada".
+  const base = useRef<HTMLDivElement>(null);
+  useReservaInferior(base);
   useLayoutEffect(() => {
     const gatilho = document.activeElement;
     raiz.current?.focus();
@@ -120,15 +127,13 @@ export function VoiceOverlay() {
   // Reconectando (B48) desenha como conectando: a grade é só quem está voltando.
   const connecting = stage === "connecting" || stage === "reconnecting";
 
-  // §9, 2.3 — um peer que não conecta comigo mas conecta com os outros: a
-  // chamada segue, e a interface diz de quem se trata em vez de deixar a
-  // pessoa parecer calada (§11, B7).
-  const unstable = participants.find(
-    (p) => p.identityId !== localId && p.connectionToMe !== "ok",
-  );
-  const unstableName = unstable
-    ? (rotuloDe(communityId, unstable.identityId) ?? "um peer")
-    : null;
+  // §9, 2.3 — quem não conecta comigo mas conecta com os outros: a chamada segue, e a
+  // interface diz de quem se trata em vez de deixar a pessoa parecer calada (§11, B7). Quem
+  // ainda está conectando não entra: chegar numa chamada não é conexão ruim.
+  const pessoasCom = (estado: MeshStatus) =>
+    participants
+      .filter((p) => p.identityId !== localId && p.connectionToMe === estado)
+      .map((p) => rotuloDe(communityId, p.identityId) ?? "alguém da chamada");
 
   /** Mobile: lista vertical compacta; acima de 4, carrossel horizontal. */
   const carousel = isMobile && participants.length > 4;
@@ -188,7 +193,7 @@ export function VoiceOverlay() {
           substitui visualmente o do canal. Com `px-3` o conteúdo do cabeçalho
           escorregava 4px ao expandir e voltava ao recolher. */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
-        <button
+        {haChamada && <button
           type="button"
           onClick={() => setExpanded(false)}
           className={cn(
@@ -203,7 +208,7 @@ export function VoiceOverlay() {
             <ChevronDown size={20} strokeWidth={2} aria-hidden="true" />
           )}
           <span className="sr-only">Recolher chamada</span>
-        </button>
+        </button>}
 
         <Volume2
           size={20}
@@ -229,8 +234,9 @@ export function VoiceOverlay() {
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <VoiceCallBanners unstableName={unstableName} />
+      {/* A altura mínima é a de uma fileira da grade: a fila do karaokê encolhe antes dela. */}
+      <div className="flex min-h-42 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        <VoiceCallBanners semConexao={pessoasCom("failed")} instaveis={pessoasCom("degraded")} />
 
         {/*
           §17.5 (2026-08-26) — o canal aceita **várias** transmissões ao mesmo tempo. Uma
@@ -255,6 +261,7 @@ export function VoiceOverlay() {
                 communityId={communityId}
                 share={s}
                 isPresenter={s.presenterId === localId}
+                acompanhada={palco.itensNoPalco > 1}
               />
             ))}
 
@@ -304,7 +311,9 @@ export function VoiceOverlay() {
         </ul>}
       </div>
 
-      <VoiceControlBar
+      <div ref={base} className="flex min-h-0 flex-col">
+      {/* Recusada ou encerrada, não há o que controlar nem recolher: só o que ler (§11 B7). */}
+      {haChamada && <VoiceControlBar
         channel={channel}
         local={local}
         podeTransmitir={podeTransmitir}
@@ -312,16 +321,17 @@ export function VoiceOverlay() {
         sharing={sharing}
         onChooseSource={() => setChoosingSource(true)}
         onLeave={guard.requestLeave}
-      />
+      />}
 
       {/* §16.4 (emenda de 2026-08-28) — a fila de karaokê, só em canal do modo fila. */}
-      {channel.speechMode === "queue" && (
+      {haChamada && channel.speechMode === "queue" && (
         <FilaKaraokê
           fila={fila}
           motivo={motivoDaFila}
           aviso={avisoDaFila}
           communityId={communityId}
           localId={localId}
+          semVoz={Boolean(local?.muted) && !musicaAtiva}
           podeModerar={podeModerarFila}
           entrarNaFila={() => void entrarNaFila()}
           sairDaFila={() => void sairDaFila()}
@@ -331,6 +341,7 @@ export function VoiceOverlay() {
       )}
 
       <MusicaQuickControls />
+      </div>
 
       {/* U-33 (emenda de 2026-12-10) — o menu de membro no tile, como na linha de
           participante da lista de canais: dentro da chamada, com "silenciar nesta chamada". */}

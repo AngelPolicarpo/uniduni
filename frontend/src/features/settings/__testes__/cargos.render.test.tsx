@@ -14,7 +14,8 @@
  *   Fundador (6) > Chefia (5) > Administração (4, minha) > Moderação (3, minha)
  *     > Veterano (2) > Membro (1, base, minha)
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../../testes/dialogoJsdom";
@@ -34,6 +35,7 @@ import { ProfileModerationActions } from "../../members/ProfileModerationActions
 import { CommunitySettings } from "../CommunitySettings";
 import { ModerationTab } from "../ModerationTab";
 import { RoleEditor } from "../RoleEditor";
+import type { RascunhoDeCargo } from "../rascunhosDaComunidade";
 import { RoleList } from "../RoleList";
 import { api } from "../../../ipc/api";
 import { numeroDaCor, numeroMaisProximo } from "../../../ipc/cores";
@@ -129,23 +131,34 @@ afterEach(cleanup);
 
 /* ─── RoleEditor ──────────────────────────────────────────────────────────── */
 
-function editor(selected: Role, section: "permissions" | "members" = "permissions", membros: Member[] = []) {
-  return render(
+/** O editor com o rascunho no lugar em que ele mora de verdade: em quem o renderiza. */
+function EditorComRascunho({ selected, section, membros }: { selected: Role; section: string; membros: Member[] }) {
+  const [rascunho, setRascunho] = useState<RascunhoDeCargo | null>(null);
+  return (
     <RoleEditor
       community={comunidade}
       selected={selected}
+      rascunho={rascunho ?? {}}
+      onRascunho={setRascunho}
+      onSalvo={() => setRascunho(null)}
       membersWithRole={membros}
       semHost={false}
-      ocupado={false}
+      emCurso={null}
       recusa={null}
-      comRecusa={() => {}}
+      escrever={(_de, acao) => void acao()}
       mobileEditing
       section={section}
       onSelectSection={() => {}}
       onBack={() => {}}
-      onDeleted={() => {}}
-    />,
+      onCriado={() => {}}
+      onDescartarNovo={() => {}}
+      onExcluido={() => {}}
+    />
   );
+}
+
+function editor(selected: Role, section: "permissions" | "members" = "permissions", membros: Member[] = []) {
+  return render(<EditorComRascunho selected={selected} section={section} membros={membros} />);
 }
 
 function caixa(rotulo: string): HTMLInputElement {
@@ -157,7 +170,7 @@ function chave(rotulo: string): HTMLButtonElement {
 }
 
 describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", () => {
-  it("cargo Fundador: nome, cor, mencionável e todas as permissões inertes, sem deletar", () => {
+  it("cargo Fundador: nome, cor, mencionável e todas as permissões inertes, sem excluir", () => {
     semear(ADMIN);
     editor(CARGOS.fundador);
     expect((screen.getByLabelText("Nome do cargo") as HTMLInputElement).disabled).toBe(true);
@@ -169,26 +182,26 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     // §6.4.2 (emenda de 2026-12-08) — o seletor nomeia as cores; a personalizada também fica inerte.
     expect(screen.getByRole("button", { name: "Dourado" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Cor personalizada" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.queryByRole("button", { name: "Deletar cargo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Excluir cargo" })).toBeNull();
   });
 
-  it("cargo acima do meu continua legível, mas inerte e sem deletar (R-4)", () => {
+  it("cargo acima do meu continua legível, mas inerte e sem excluir (R-4)", () => {
     semear(ADMIN);
     editor(CARGOS.chefia);
     expect(screen.getByText(/Este cargo está acima do seu na hierarquia/)).toBeTruthy();
     expect((screen.getByLabelText("Nome do cargo") as HTMLInputElement).disabled).toBe(true);
     expect(caixa("Enviar mensagens").disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Deletar cargo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Excluir cargo" })).toBeNull();
   });
 
   it("cargo de mesmo nível que o meu também é inerte — a comparação é estrita", () => {
     semear(ADMIN);
     editor(CARGOS.administracao);
     expect(screen.getByText(/acima do seu na hierarquia/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Deletar cargo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Excluir cargo" })).toBeNull();
   });
 
-  it("cargo base: as permissões que R-11 proíbe ficam inertes, as outras não, e ele não se deleta", () => {
+  it("cargo base: as permissões que R-11 proíbe ficam inertes, as outras não, e ele não se exclui", () => {
     semear(ADMIN);
     editor(CARGOS.membro);
     expect(caixa("Enviar mensagens").disabled).toBe(false);
@@ -196,10 +209,10 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
       const c = caixa(rotulo);
       expect(c.disabled, rotulo).toBe(true);
     }
-    expect(screen.queryByRole("button", { name: "Deletar cargo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Excluir cargo" })).toBeNull();
   });
 
-  it("cargo subordinado: concedo só o que tenho (R-5), retiro o que já está salvo, e posso deletar", () => {
+  it("cargo subordinado: concedo só o que tenho (R-5), retiro o que já está salvo, e posso excluir", () => {
     semear(ADMIN);
     editor(CARGOS.veterano);
     // Tenho pela união de §9.2 — Expulsar vem de Moderação, não do cargo do topo.
@@ -210,7 +223,7 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     // Não tenho, mas JÁ está salvo no cargo: retirar não é escalada.
     expect(caixa("Aplicar timeout").checked).toBe(true);
     expect(caixa("Aplicar timeout").disabled).toBe(false);
-    expect(screen.getByRole("button", { name: "Deletar cargo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Excluir cargo" })).toBeTruthy();
   });
 
   it("buscar permissões preserva as marcas salvas e as alterações do rascunho", () => {
@@ -241,22 +254,7 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     semear(ADMIN);
     const update = vi.spyOn(api, "roleUpdate").mockResolvedValue({ seq: 1 });
     try {
-      render(
-        <RoleEditor
-          community={comunidade}
-          selected={CARGOS.veterano}
-          membersWithRole={[]}
-          semHost={false}
-          ocupado={false}
-          recusa={null}
-          comRecusa={(acao) => void acao()}
-          mobileEditing
-          section="permissions"
-          onSelectSection={() => {}}
-          onBack={() => {}}
-          onDeleted={() => {}}
-        />,
-      );
+      editor(CARGOS.veterano);
       fireEvent.click(screen.getByRole("button", { name: "Cor personalizada" }));
       fireEvent.change(screen.getByLabelText("Hex"), { target: { value: "#1b2a3c" } });
       // Escura como texto: o editor avisa, e as conversas clareiam o nome.
@@ -276,22 +274,7 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     semear(ADMIN);
     const update = vi.spyOn(api, "roleUpdate").mockResolvedValue({ seq: 1 });
     try {
-      render(
-        <RoleEditor
-          community={comunidade}
-          selected={{ ...CARGOS.veterano, colorRgb: "#336699" }}
-          membersWithRole={[]}
-          semHost={false}
-          ocupado={false}
-          recusa={null}
-          comRecusa={(acao) => void acao()}
-          mobileEditing
-          section="permissions"
-          onSelectSection={() => {}}
-          onBack={() => {}}
-          onDeleted={() => {}}
-        />,
-      );
+      editor({ ...CARGOS.veterano, colorRgb: "#336699" });
       fireEvent.click(screen.getByRole("button", { name: "Verde" }));
       fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }));
       await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
@@ -308,16 +291,16 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     const todos = useCommunityStore.getState().remote.membersByCommunity[C]!;
     editor(CARGOS.veterano, "members", todos);
     const linha = (nome: string) => screen.getByText(nome).closest("div[class]")!.parentElement!;
-    expect(within(linha("Vera")).queryByRole("button", { name: "Remover" })).toBeTruthy();
-    expect(within(linha("Hugo")).queryByRole("button", { name: "Remover" })).toBeNull();
-    expect(within(linha("Flora")).queryByRole("button", { name: "Remover" })).toBeNull();
-    expect(within(linha("Ana")).queryByRole("button", { name: "Remover" })).toBeNull();
+    expect(within(linha("Vera")).queryByRole("button", { name: /Remover/ })).toBeTruthy();
+    expect(within(linha("Hugo")).queryByRole("button", { name: /Remover/ })).toBeNull();
+    expect(within(linha("Flora")).queryByRole("button", { name: /Remover/ })).toBeNull();
+    expect(within(linha("Ana")).queryByRole("button", { name: /Remover/ })).toBeNull();
   });
 
   it("aba Membros do cargo base: ninguém tem \"Remover\" (R-3)", () => {
     semear(ADMIN);
     editor(CARGOS.membro, "members", [membro(VETERANA, "Vera", ["Veterano", "Membro"])]);
-    expect(screen.queryByRole("button", { name: "Remover" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remover/ })).toBeNull();
   });
 });
 
@@ -331,8 +314,11 @@ describe("RoleList — reordenar só o que o autor alcança (§131.2)", () => {
         selectedId="Veterano"
         onSelect={() => {}}
         mover={mover}
-        desabilitado={false}
+        motivoParado={null}
+        movendoId={null}
         minhaPosicao={4}
+        novo={null}
+        naoSalvos={new Set()}
       />,
     );
     return mover;
@@ -350,10 +336,32 @@ describe("RoleList — reordenar só o que o autor alcança (§131.2)", () => {
 
   it("subordinado não sobe acima do meu topo nem desce abaixo do cargo base", () => {
     lista();
-    expect(botao("Moderação", "cima").disabled).toBe(true);
-    expect(botao("Moderação", "baixo").disabled).toBe(false);
-    expect(botao("Veterano", "cima").disabled).toBe(false);
-    expect(botao("Veterano", "baixo").disabled).toBe(true);
+    const parado = (cargo: string, sentido: "cima" | "baixo") => botao(cargo, sentido).getAttribute("aria-disabled") === "true";
+    expect([parado("Moderação", "cima"), parado("Moderação", "baixo")]).toEqual([true, false]);
+    expect([parado("Veterano", "cima"), parado("Veterano", "baixo")]).toEqual([false, true]);
+  });
+
+  it("no limite a seta guarda o foco: quem desce o cargo pelo teclado não volta ao começo da tela", () => {
+    const mover = lista();
+    botao("Veterano", "baixo").focus();
+    fireEvent.click(botao("Veterano", "baixo"));
+    expect(mover).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(botao("Veterano", "baixo"));
+  });
+
+  it("o nome que não coube na linha aparece inteiro na dica; o que coube não ganha nenhuma", () => {
+    lista();
+    const linha = screen.getByRole("button", { name: "Veterano" });
+    const passar = () => {
+      vi.useFakeTimers();
+      fireEvent.pointerEnter(linha.parentElement!);
+      act(() => void vi.advanceTimersByTime(600));
+      vi.useRealTimers();
+      return screen.queryByRole("tooltip")?.textContent;
+    };
+    expect(passar()).toBeUndefined();
+    Object.defineProperty(within(linha).getByText("Veterano"), "scrollWidth", { value: 200 });
+    expect(passar()).toBe("Veterano");
   });
 
   it("o botão manda UMA op com o índice de destino", () => {
@@ -407,11 +415,11 @@ describe("ações de moderação no perfil (§131.1, §131.2)", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("o modal de ban diz que o que já foi replicado fica com o alvo (L-7)", () => {
+  it("o modal de banimento diz que o que já chegou ao computador do alvo fica lá (L-7)", () => {
     semear(ADMIN);
     perfil(VETERANA);
     fireEvent.click(screen.getByRole("button", { name: "Banir" }));
-    expect(document.body.textContent).toMatch(/o que já foi replicado continua/);
+    expect(document.body.textContent).toMatch(/O que já chegou ao computador de Alvo continua lá/);
   });
 });
 
@@ -438,10 +446,10 @@ describe("aba de moderação — os botões são das permissões de escrita (§1
     render(<ModerationTab community={comunidade} />);
     fireEvent.click(screen.getByRole("tab", { name: /Banidos/ }));
     expect(screen.getByText("Eva")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Revogar banimento" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Revogar banimento/ })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: /Timeouts/ }));
     expect(screen.getByText("Vera")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remover timeout" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remover timeout/ })).toBeNull();
   });
 
   it("com `ban_members` e sem `timeout_members`: revoga, mas não remove timeout", () => {
@@ -451,7 +459,7 @@ describe("aba de moderação — os botões são das permissões de escrita (§1
     // A sub-aba recusada não aparece e a primeira disponível assume.
     expect(screen.queryByRole("tab", { name: "Log de auditoria" })).toBeNull();
     expect(screen.queryByRole("tab", { name: /Timeouts/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Revogar banimento" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revogar banimento de Eva" })).toBeTruthy();
   });
 
   it("L-5 (a): o log e a lista de banidos levam o handle junto do nome", () => {
@@ -481,7 +489,10 @@ describe("aba de moderação — os botões são das permissões de escrita (§1
 
   it("\"Carregar mais\" busca o lote seguinte na fonte e some sem cursor (§14)", () => {
     semear(ADMIN);
-    useModerationStore.setState({ auditCursor: "cursor-1" });
+    useModerationStore.setState({
+      auditCursor: "cursor-1",
+      auditLog: [{ id: "a1", communityId: C, type: "ban", targetId: "x", targetLabel: "Eva", authorId: EU, authorLabel: "Ana", timestamp: "2026-12-06T00:00:00.000Z" }],
+    });
     const { rerender } = render(<ModerationTab community={comunidade} />);
     fireEvent.click(screen.getByRole("button", { name: "Carregar mais" }));
     expect(carregarMaisAuditoria).toHaveBeenCalledWith(C);

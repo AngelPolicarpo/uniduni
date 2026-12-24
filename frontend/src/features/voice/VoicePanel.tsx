@@ -1,10 +1,23 @@
 import { useState } from "react";
-import { AudioLines, Monitor, MonitorUp, Music, PhoneOff, Video, VideoOff, Volume2 } from "lucide-react";
+import {
+  AudioLines,
+  CircleAlert,
+  Monitor,
+  MonitorUp,
+  Music,
+  PhoneOff,
+  RefreshCw,
+  Video,
+  VideoOff,
+  Volume2,
+  X,
+} from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
 import { ShareSourceModal } from "./ShareSourceModal";
 import { useLeaveVoiceGuard } from "./leaveGuard";
+import { minhaVez } from "./minhaVez";
 import {
   selectChannel,
   selectCommunity,
@@ -15,30 +28,63 @@ import { useUiStore } from "../../store/uiStore";
 import { minhaTelaEmCurso, useVoiceStore } from "../../store/voiceStore";
 
 interface WideButtonProps {
+  /** Curto: são três botões em 312 px. Quem diz ligado ou desligado é o ícone e o fundo. */
   label: string;
+  /** O que o clique faz agora, por extenso. */
+  dica: string;
   icon: React.ReactNode;
   onClick: () => void;
-  pressed: boolean;
+  ligado: boolean;
+  /** O rótulo já muda com o estado ("Parar tela"): anunciar também "pressionado" o contradiria. */
+  rotuloDizOEstado?: boolean;
+  disabled?: boolean;
 }
 
-/** Ação larga da chamada: ícone + rótulo, os dois lados a mesma largura. */
-function WideButton({ label, icon, onClick, pressed }: WideButtonProps) {
+/** Ação larga da chamada: ícone + rótulo, todas com a mesma largura. */
+function WideButton({ label, dica, icon, onClick, ligado, rotuloDizOEstado, disabled }: WideButtonProps) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={pressed}
-      className={cn(
-        "flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 tablet:h-8",
-        "text-meta transition-colors duration-(--duration-fast) ease-out",
-        pressed
-          ? "bg-accent-muted-bg text-text-primary"
-          : "bg-surface-primary text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
+    <Tooltip label={dica} side="top" className="min-w-0 flex-1">
+      <button
+        type="button"
+        onClick={disabled ? undefined : onClick}
+        aria-pressed={rotuloDizOEstado ? undefined : ligado}
+        aria-disabled={disabled || undefined}
+        className={cn(
+          "flex h-11 w-full min-w-0 items-center justify-center gap-1.5 rounded-md px-2 tablet:h-8",
+          "text-meta transition-colors duration-(--duration-fast) ease-out",
+          disabled
+            ? "cursor-not-allowed bg-surface-primary text-text-disabled"
+            : ligado
+              ? "bg-accent-muted-bg text-text-primary"
+              : "bg-surface-primary text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
+        )}
+      >
+        {icon}
+        <span className="truncate">{label}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+/** A recusa que aconteceu a partir deste painel, com o caminho para resolver. */
+function AvisoDoPainel({ texto, tom, acao }: { texto: string; tom: string; acao?: string }) {
+  const openAccountSettings = useUiStore((state) => state.openAccountSettings);
+  return (
+    <p role="status" className={cn("px-1 text-meta wrap-anywhere", tom)}>
+      {texto}
+      {acao && (
+        <>
+          {" "}
+          <button
+            type="button"
+            onClick={() => openAccountSettings("devices")}
+            className="underline underline-offset-2 hover:text-text-primary"
+          >
+            {acao}
+          </button>
+        </>
       )}
-    >
-      {icon}
-      <span className="truncate">{label}</span>
-    </button>
+    </p>
   );
 }
 
@@ -66,6 +112,12 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const channelId = useVoiceStore((state) => state.channelId);
   const communityId = useVoiceStore((state) => state.communityId);
   const localId = useVoiceStore((state) => state.localId);
+  const stage = useVoiceStore((state) => state.stage);
+  const motivoDaFalha = useVoiceStore((state) => state.motivoDaFalha);
+  // Recusada ou encerrada, não há de onde sair: só o aviso a fechar (§11 B7).
+  const semChamada = useVoiceStore((state) => state.semChamada);
+  const haChamada = semChamada === null;
+  const leave = useVoiceStore((state) => state.leave);
   const expanded = useVoiceStore((state) => state.expanded);
   const participants = useVoiceStore((state) => state.participants);
   const setExpanded = useVoiceStore((state) => state.setExpanded);
@@ -73,13 +125,15 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const cameraPendente = useVoiceStore((state) => state.cameraPendente);
   const erroDeCamera = useVoiceStore((state) => state.erroDeCamera);
   const erroDeMicrofone = useVoiceStore((state) => state.erroDeMicrofone);
-  const openAccountSettings = useUiStore((state) => state.openAccountSettings);
   const startShare = useVoiceStore((state) => state.startShare);
   const stopShare = useVoiceStore((state) => state.stopShare);
   const sharing = useVoiceStore(minhaTelaEmCurso);
   // §17.5 (emenda de 2026-08-28) — o painel recolhido carrega o mesmo botão da grade.
   const musicaAtiva = useVoiceStore((state) => state.musicaAtiva);
   const musicaPendente = useVoiceStore((state) => state.musicaPendente);
+  const musicaErro = useVoiceStore((state) => state.musicaErro);
+  const fila = useVoiceStore((state) => state.fila);
+  const avisoDaFila = useVoiceStore((state) => state.avisoDaFila);
   const toggleMusica = useVoiceStore((state) => state.toggleMusica);
 
   const channel = useCommunityStore((state) =>
@@ -110,6 +164,26 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const otherCommunity =
     communityId !== activeCommunityId ? community.name : null;
 
+  // Com a grade recolhida, este painel é a única coisa que diz em que pé a chamada está: o alto-
+  // falante verde ficava aceso numa chamada que já tinha caído.
+  const situacao =
+    stage === "connecting"
+      ? "Conectando…"
+      : stage === "reconnecting"
+        ? "Reconectando…"
+        : stage === "failed"
+          ? (motivoDaFalha ?? "Não foi possível conectar à chamada de voz.")
+          : null;
+  const falhou = stage === "failed";
+  // O vermelho é do que quebrou, como na grade: a recusa e o fim da chamada não são defeito.
+  const tom = haChamada || semChamada.por === "falha" ? "text-conn-failed" : "text-text-secondary";
+  // Sem sessão no host não há a quem mandar imagem nem som.
+  const semSessao = stage === "reconnecting";
+  const naVolta = "Disponível quando a chamada voltar";
+  // §16.4 — a vez abre o microfone sozinha, e com a grade recolhida só este painel pode dizer.
+  const noKaraoke = haChamada && channel.speechMode === "queue";
+  const minha = noKaraoke ? minhaVez(fila, localId, Boolean(local?.muted) && !musicaAtiva) : null;
+
   return (
     <>
       {/*
@@ -120,7 +194,9 @@ export function VoicePanel({ className }: VoicePanelProps) {
       {!expanded && (
         <div
           className={cn(
-            "flex shrink-0 flex-col gap-2 p-2",
+            // `w-0 min-w-full`: a largura é a da coluna, e nada escrito aqui dentro a empurra. Um
+            // rótulo comprido alargava a coluna inteira e abria uma faixa ao lado dos canais.
+            "flex w-0 min-w-full shrink-0 flex-col gap-2 p-2",
             "border-t border-border-subtle bg-surface-sidebar",
             className,
           )}
@@ -129,14 +205,21 @@ export function VoicePanel({ className }: VoicePanelProps) {
             <button
               type="button"
               onClick={() => setExpanded(true)}
+              aria-label={`Expandir chamada em ${channel.name}${otherCommunity ? `, ${otherCommunity}` : ""}`}
               className="flex min-w-0 flex-1 items-center gap-1 rounded-md p-1 text-left hover:bg-surface-primary"
             >
-              <Volume2
-                size={14}
-                strokeWidth={2}
-                aria-hidden="true"
-                className="shrink-0 text-conn-ok"
-              />
+              {falhou ? (
+                <CircleAlert size={14} strokeWidth={2} aria-hidden="true" className={cn("shrink-0", tom)} />
+              ) : situacao !== null ? (
+                <RefreshCw
+                  size={14}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                  className="shrink-0 text-conn-reconnecting motion-safe:animate-conn-pulse"
+                />
+              ) : (
+                <Volume2 size={14} strokeWidth={2} aria-hidden="true" className="shrink-0 text-conn-ok" />
+              )}
               <span className="truncate text-body-emphasis text-text-primary">
                 {channel.name}
               </span>
@@ -145,29 +228,54 @@ export function VoicePanel({ className }: VoicePanelProps) {
                   · {otherCommunity}
                 </span>
               )}
-              <span className="sr-only">Expandir chamada em {channel.name}</span>
             </button>
 
-            <Tooltip label="Sair da chamada" side="top">
+            <Tooltip label={haChamada ? "Sair da chamada" : "Fechar aviso"} side="top">
               <button
                 type="button"
-                onClick={guard.requestLeave}
-                aria-label="Sair da chamada"
+                onClick={haChamada ? guard.requestLeave : leave}
+                aria-label={haChamada ? "Sair da chamada" : "Fechar aviso"}
                 className={cn(
                   "grid size-11 shrink-0 place-items-center rounded-md tablet:size-8",
-                  "text-feedback-danger transition-colors duration-(--duration-fast) ease-out",
-                  "hover:bg-feedback-danger/15",
+                  "transition-colors duration-(--duration-fast) ease-out",
+                  haChamada
+                    ? "text-feedback-danger hover:bg-feedback-danger/15"
+                    : "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
                 )}
               >
-                <PhoneOff size={18} strokeWidth={2} aria-hidden="true" />
+                {haChamada ? (
+                  <PhoneOff size={18} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <X size={18} strokeWidth={2} aria-hidden="true" />
+                )}
               </button>
             </Tooltip>
           </div>
 
-          <div className="flex items-center gap-2">
-            <WideButton
-              label={musicaPendente ? "Ligando…" : musicaAtiva ? "Música ligada" : "Música"}
-              pressed={musicaAtiva}
+          {situacao !== null && (
+            <p
+              role="status"
+              className={cn("-mt-1 px-1 text-meta wrap-anywhere", falhou ? tom : "text-text-secondary")}
+            >
+              {situacao}
+            </p>
+          )}
+
+          {minha !== null && (
+            <p className={cn("px-1 text-meta wrap-anywhere", minha.vez ? "text-feedback-warning" : "text-text-secondary")}>
+              {minha.texto}
+            </p>
+          )}
+          {noKaraoke && avisoDaFila !== null && <AvisoDoPainel texto={avisoDaFila} tom="text-feedback-warning" />}
+
+          {!falhou && <div className="flex items-center gap-2">
+            {(canShareScreen || musicaAtiva || musicaPendente) && <WideButton
+              label={musicaPendente ? "Ligando…" : "Música"}
+              dica={
+                semSessao ? naVolta : musicaAtiva ? "Desligar Modo Música" : "Modo Música (áudio do computador)"
+              }
+              disabled={semSessao}
+              ligado={musicaAtiva}
               onClick={() => void toggleMusica()}
               icon={
                 musicaAtiva ? (
@@ -176,12 +284,12 @@ export function VoicePanel({ className }: VoicePanelProps) {
                   <Music size={16} strokeWidth={2} aria-hidden="true" />
                 )
               }
-            />
+            />}
             <WideButton
-              label={
-                cameraPendente ? "Ligando…" : local?.cameraOn ? "Desligar câmera" : "Câmera"
-              }
-              pressed={Boolean(local?.cameraOn)}
+              label={cameraPendente ? "Ligando…" : "Câmera"}
+              dica={semSessao ? naVolta : local?.cameraOn ? "Desligar câmera" : "Ligar câmera"}
+              disabled={semSessao}
+              ligado={Boolean(local?.cameraOn)}
               onClick={toggleCamera}
               icon={
                 local?.cameraOn ? (
@@ -191,10 +299,13 @@ export function VoicePanel({ className }: VoicePanelProps) {
                 )
               }
             />
-            {canShareScreen && (
+            {(canShareScreen || sharing) && (
               <WideButton
                 label={sharing ? "Parar tela" : "Tela"}
-                pressed={sharing}
+                dica={semSessao ? naVolta : sharing ? "Parar compartilhamento" : "Compartilhar tela"}
+                disabled={semSessao}
+                ligado={sharing}
+                rotuloDizOEstado
                 onClick={() => (sharing ? stopShare() : setChoosingSource(true))}
                 icon={
                   sharing ? (
@@ -205,7 +316,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
                 }
               />
             )}
-          </div>
+          </div>}
 
           {/*
             O erro da câmera aparece **aqui também**, e não só na grade expandida: quem liga a
@@ -213,21 +324,13 @@ export function VoicePanel({ className }: VoicePanelProps) {
             se vê é indistinguível de um botão que não funciona.
           */}
           {erroDeCamera !== null && (
-            <p className="text-meta text-feedback-danger">{erroDeCamera}</p>
+            <AvisoDoPainel texto={erroDeCamera} tom="text-feedback-danger" acao="Escolher câmera" />
           )}
+          {musicaErro !== null && <AvisoDoPainel texto={musicaErro} tom="text-feedback-danger" />}
           {/* O mesmo vale para o microfone que sumiu: com a grade recolhida, o aviso dela não
               aparece, e a pessoa fala para ninguém sem saber (§17.2, emenda de 2026-12-11). */}
           {erroDeMicrofone !== null && (
-            <p role="status" className="text-meta text-feedback-warning">
-              {erroDeMicrofone}{" "}
-              <button
-                type="button"
-                onClick={() => openAccountSettings("devices")}
-                className="underline underline-offset-2 hover:text-text-primary"
-              >
-                Escolher microfone
-              </button>
-            </p>
+            <AvisoDoPainel texto={erroDeMicrofone} tom="text-feedback-warning" acao="Escolher microfone" />
           )}
         </div>
       )}

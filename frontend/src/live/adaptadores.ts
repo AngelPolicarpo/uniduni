@@ -29,6 +29,7 @@ import type {
   Message,
   ModerationAction,
   Permission,
+  PessoaDoFio,
   PresenceStatus,
   Reaction,
   Role,
@@ -149,15 +150,21 @@ export function identidade(d: IdentityDto): Identity {
   };
 }
 
-export function membroDeRef(communityId: string, u: UserRef, extra?: Partial<Member>): Member {
+export function pessoaDoFio(u: UserRef): PessoaDoFio {
   return {
-    identityId: u.key,
-    communityId,
     displayName: u.displayName,
-    handle: u.handle,
     avatarColor: corDeAvatar(u.avatarColor),
     ...aparencia(u),
     ...(u.nickname !== undefined ? { nickname: u.nickname } : {}),
+  };
+}
+
+export function membroDeRef(communityId: string, u: UserRef, extra?: Partial<Member>): Member {
+  return {
+    ...pessoaDoFio(u),
+    identityId: u.key,
+    communityId,
+    handle: u.handle,
     // §6.1 L-5 (b) — vinha no fio e era descartada aqui: o aviso nunca aparecia.
     ...(u.collision === true ? { collision: true as const } : {}),
     roleIds: [],
@@ -308,6 +315,7 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
     seq: m.seq,
     channelId: m.channelId,
     authorId: m.author.key,
+    autor: pessoaDoFio(m.author),
     // §15.6.1 — `null` é tombstone, e a linha diz isso por `deleted` (B75). Aqui morava a
     // nota de U-20 escrita como conteúdo: a linha apagada saía com a barra de ações inteira,
     // e editar abria o editor com a nota dentro. A nota é do modal de apagar.
@@ -333,6 +341,7 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
       ? {
           replyTo: {
             authorId: m.replyTo.author.key,
+            autor: pessoaDoFio(m.replyTo.author),
             excerpt: m.replyTo.excerpt,
             deleted: m.replyTo.deleted,
             ...(m.replyTo.hiddenByBan ? { hiddenByBan: true } : {}),
@@ -372,6 +381,8 @@ export interface BolhaDaFila {
   deliveryState: Message["deliveryState"];
   /** B65 — a última tentativa voltou `E_STORAGE_FULL`: o host está sem espaço em disco. */
   semEspaco: boolean;
+  /** `dropped` (§11.7): a op acabou, e a linha dela fica na fila para sempre. Ver `aplicarFila`. */
+  descartada: boolean;
 }
 
 /**
@@ -390,8 +401,7 @@ export function estadoDeEntrega(estado: string): Message["deliveryState"] | null
     case "failed":
       return "failed";
     default:
-      // `dropped` não vira bolha: o item saiu da fila com motivo nomeado e quem
-      // o viu como bolha recebe o desfecho por `message.dropped`.
+      // `dropped` não é estado de entrega: é o fim da op, e `bolhaDaFila` o marca à parte.
       return null;
   }
 }
@@ -407,7 +417,9 @@ export function bolhaDaFila(item: OutboxItem): BolhaDaFila | null {
   if (item.clientRef === undefined || item.channelId === undefined) return null;
   const content = item.preview.content;
   if (content === undefined) return null;
-  const deliveryState = estadoDeEntrega(item.state);
+  // `cancelled` é a própria pessoa descartando: não há falha a mostrar.
+  const descartada = item.state === "dropped" && item.droppedReason !== "cancelled";
+  const deliveryState = descartada ? "failed" : estadoDeEntrega(item.state);
   if (deliveryState === null) return null;
   return {
     ref: item.clientRef,
@@ -417,6 +429,7 @@ export function bolhaDaFila(item: OutboxItem): BolhaDaFila | null {
     timestamp: iso(item.enqueuedAt),
     deliveryState,
     semEspaco: item.lastError === "E_STORAGE_FULL",
+    descartada,
   };
 }
 
@@ -546,6 +559,7 @@ export function banido(item: BanItem, communityId: string): BanRecord {
     label: item.target.displayName || item.target.key.slice(0, 8),
     handle: item.target.handle,
     byId: item.by.key,
+    byLabel: item.by.displayName || item.by.key.slice(0, 8),
     at: iso(item.at),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
   };
@@ -560,6 +574,7 @@ export function timeout(item: TimeoutItem, communityId: string): TimeoutRecord |
     label: item.target.displayName || item.target.key.slice(0, 8),
     handle: item.target.handle,
     byId: item.by.key,
+    byLabel: item.by.displayName || item.by.key.slice(0, 8),
     at: iso(item.at),
     until: item.until,
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
@@ -567,14 +582,12 @@ export function timeout(item: TimeoutItem, communityId: string): TimeoutRecord |
 }
 
 /**
- * `query.search` (§23.1) → o que o painel desenha. A mensagem vem do FTS com o
- * trecho pronto; membro vira o `Member` do roster local (presença por ausência,
- * §6.1) para reusar o Avatar. `partial`/`partialReason` atravessam sem tradução —
- * as quatro causas são do fio, e a tela é quem as nomeia.
+ * `query.search` (§23.1) → o que o painel desenha. O membro atravessa só com o que o fio diz
+ * dele: a tela completa pelo roster, em vez de receber cor, presença e identificador inventados.
+ * `partial`/`partialReason` atravessam sem tradução — as quatro causas são do fio, e a tela é
+ * quem as nomeia.
  */
-export function resultadoDeBusca(
-  dto: SearchResultDto,
-): BuscaResults {
+export function resultadoDeBusca(dto: SearchResultDto): BuscaResults {
   return {
     messages: dto.messages.map((m) => ({
       id: m.id,
@@ -582,20 +595,12 @@ export function resultadoDeBusca(
       channelName: m.channelName,
       authorId: m.authorKeyHex,
       content: m.content,
-      snippet: m.snippet,
       timestamp: iso(m.authorTs),
     })),
-    channels: dto.channels.map((c) => ({ id: c.id, name: c.name })),
+    channels: dto.channels.map((c) => ({ id: c.id, name: c.name, type: tipoDeCanal(c.type) })),
     members: dto.members.map((m) => ({
       identityId: m.identityKeyHex,
-      communityId: "",
       displayName: m.displayName,
-      handle: m.nickname ?? m.displayName,
-      avatarColor: "role-neutral" as const,
-      roleIds: [],
-      joinedAt: iso(0),
-      presence: "offline" as const,
-      banned: false,
       ...(m.nickname !== null ? { nickname: m.nickname } : {}),
     })),
     partial: dto.partial,

@@ -13,6 +13,7 @@ import { useHostStatus } from "../../store/connectionStore";
 import { useCommunityUnread, useHasPermission } from "../../store/communityStore";
 import { useSettingsStore, type NotificationLevel } from "../../store/settingsStore";
 import { marcarComunidadeLida } from "../../live/sincronizacao";
+import { COR_DO_ESTADO, ehHistorica, estadoDaComunidade, partesDoRotulo } from "./estadoDaComunidade";
 import { SairDaComunidadeModal } from "../../features/settings/SairDaComunidadeModal";
 import type { Community } from "../../domain/types";
 import type { MenuItem } from "../ui/Menu";
@@ -22,24 +23,6 @@ const NOTIFICAR: { nivel: NotificationLevel; rotulo: string }[] = [
   { nivel: "mentions", rotulo: "Notificar só menções" },
   { nivel: "none", rotulo: "Não notificar" },
 ];
-
-/**
- * O nome acessível do ícone diz o que o desenho diz: o estado da comunidade, a não-lida e
- * as menções. Antes eram `aria-hidden` (ponto, traço) ou ficavam fora do botão (badge), e o
- * leitor de tela, no Tab pelo rail, ouvia só o nome.
- */
-function rotuloDoIcone(
-  community: Community,
-  estado: { offline: boolean; unread: boolean; mentions: number },
-): string {
-  const partes = [community.name];
-  if (community.endedAt !== undefined) partes.push("encerrada");
-  else if (community.removedReason !== undefined) partes.push("somente leitura");
-  else if (estado.offline) partes.push("host offline");
-  if (estado.mentions > 0) partes.push(mencoesPendentes(estado.mentions));
-  else if (estado.unread) partes.push("mensagens não lidas");
-  return partes.join(", ");
-}
 
 export interface CommunityIconProps {
   community: Community;
@@ -71,10 +54,14 @@ export function CommunityIcon({
   const offline = hostStatus === "offline";
   // U-17 / §18.4 passo 5 — a réplica histórica fica em tons de cinza.
   // O host offline pode voltar, por isso o ícone conserva parte da cor.
-  const historica = community.endedAt !== undefined || community.removedReason !== undefined;
+  const historica = ehHistorica(community);
+  const estado = estadoDaComunidade(community, hostStatus);
+  // §12 — o ponto é para o que dura: fora do ar, versões diferentes, cópias divergentes.
+  // Conectando fica no nome do ícone; em cada abertura, o rail inteiro pulsaria.
+  const comPonto = !historica && estado.tom !== "ok" && estado.tom !== "espera";
   // Sem isto, não-lida e menção só existem dentro da comunidade já aberta
   // — e a premissa 7 põe as duas no v1 (§8, 1.1).
-  const { unread, mentions } = useCommunityUnread(community.id);
+  const naoLidas = useCommunityUnread(community.id);
   const [menu, setMenu] = useState<{ ponto: PontoDeMenu } | null>(null);
   const gesto = useGestoDeContexto((ponto) => setMenu({ ponto }), onOpenSettings !== undefined);
   const [saindo, setSaindo] = useState(false);
@@ -82,6 +69,14 @@ export function CommunityIcon({
   const notificacoesLigadas = useSettingsStore((s) => s.notificationsEnabled);
   const nivel = useSettingsStore((s) => s.notificationByCommunity[community.id] ?? "all");
   const setNivel = useSettingsStore((s) => s.setCommunityNotification);
+  // §8 1.1 — a comunidade em "Não notificar" não mostra traço nem badge, e desligar as
+  // notificações vale por todas (§10 3.1a, regra 1). "Só menções" é o canal silenciado para a
+  // comunidade inteira (regra 2): só a menção chama. "Marcar como lida" continua no menu: as
+  // mensagens existem, só não chamam.
+  const mentions = !notificacoesLigadas || nivel === "none" ? 0 : naoLidas.mentions;
+  const unread = notificacoesLigadas && nivel === "all" ? naoLidas.unread : mentions > 0;
+
+  const rotulo = partesDoRotulo(community.name, estado, { unread, mentions });
 
   /**
    * §8 1.1 (emenda de 2026-12-11) — o menu do ícone era só "Configurações", e sair ficava a
@@ -91,7 +86,7 @@ export function CommunityIcon({
    */
   const itens: MenuItem[] = [];
   if (onOpenSettings) {
-    if (!historica && unread)
+    if (!historica && naoLidas.unread)
       itens.push({
         id: "mark-read",
         label: "Marcar como lida",
@@ -137,7 +132,13 @@ export function CommunityIcon({
   }
 
   return (
-    <div className="relative flex w-full justify-center">
+    // O rail lê estes `data-`: o que ficou fora da vista está chamando? A aberta está à vista?
+    <div
+      className="relative flex w-full shrink-0 justify-center"
+      data-mencoes={mentions}
+      data-nao-lida={unread}
+      data-atual={active || undefined}
+    >
       <span
         className={cn(
           "absolute top-1/2 left-0 w-1 -translate-y-1/2 rounded-r-full",
@@ -152,26 +153,15 @@ export function CommunityIcon({
         aria-hidden="true"
       />
 
-      <Tooltip
-        label={
-          community.endedAt !== undefined
-            ? `${community.name} — encerrada`
-            : community.removedReason !== undefined
-              ? `${community.name} — somente leitura`
-              : offline
-                ? `${community.name} — host offline`
-                : mentions > 0
-                  ? `${community.name} — ${mencoesPendentes(mentions)}`
-                  : community.name
-        }
-      >
+      <Tooltip label={rotulo.join(" · ")}>
         <button
           type="button"
+          data-linha-da-lista
           onClick={onSelect}
           {...gesto}
           // Sem isto o nome acessível do botão é o que estiver desenhado —
           // as iniciais, ou pior, só o emoji do ícone.
-          aria-label={rotuloDoIcone(community, { offline, unread, mentions })}
+          aria-label={rotulo.join(", ")}
           aria-current={active ? "true" : undefined}
           className={cn(
             "group relative grid size-12 place-items-center",
@@ -179,8 +169,8 @@ export function CommunityIcon({
             "transition-all duration-(--duration-base) ease-out",
             AVATAR_BG_CLASS[community.iconColor],
             active ? "rounded-lg ring-2 ring-accent-readable ring-offset-2 ring-offset-surface-app" : "rounded-full hover:rounded-lg",
-            offline && "grayscale-[35%]",
-            historica && "grayscale",
+            // Uma ou outra: com as duas na lista vencia a de 35%, e a encerrada ficava colorida.
+            historica ? "grayscale" : offline && "grayscale-[35%]",
           )}
         >
           {community.iconEmoji ? (
@@ -190,10 +180,14 @@ export function CommunityIcon({
           )}
 
           {/* O ponto de conexão não vale numa comunidade histórica: não há host de quem
-              esperar, e o ponto laranja sugeriria que sim. */}
-          {offline && !historica && (
+              esperar. Com menção ele sobe: o badge ocupa o canto de baixo e o cobria. */}
+          {comPonto && (
             <span
-              className="absolute right-0 bottom-0 size-3 rounded-full border-2 border-surface-app bg-conn-offline"
+              className={cn(
+                "absolute right-0 size-3 rounded-full border-2 border-surface-app",
+                mentions > 0 ? "top-0" : "bottom-0",
+                COR_DO_ESTADO[estado.tom],
+              )}
               aria-hidden="true"
             />
           )}

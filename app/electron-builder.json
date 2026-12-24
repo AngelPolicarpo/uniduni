@@ -30,7 +30,7 @@
   "protocols": [
     {
       "name": "Uniduni",
-      "schemes": ["comunidadep2p"]
+      "schemes": ["uniduni", "comunidadep2p"]
     }
   ],
   "publish": {

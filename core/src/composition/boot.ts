@@ -1777,7 +1777,10 @@ export class CoreRuntime {
           // 3, ou conexão caída) não vira fila nem retentativa.
           server.notify(topic, body);
         }
-        // O host também é destinatário: ele participa da chamada como qualquer membro.
+        // O host também é destinatário, como qualquer membro: só do que é dele. O roster da sala em
+        // que ele não está trocava o da chamada em que está (emenda de 2026-12-24).
+        const eu = selfKeyHex();
+        if (paraKeys !== null && (eu === null || !paraKeys.includes(eu))) return;
         this.fanout.emit({ topic, data: { communityId, ...data } }, { communityId });
       };
       /**
@@ -1823,14 +1826,28 @@ export class CoreRuntime {
           // módulo. Espalhar os nomes internos fez o renderer descartar o evento por
           // forma — "Entrar na fila" funcionava no host e a tela nunca ficava sabendo.
           empurra('voice.queueChanged', { channelId, ...filaParaOFio(estado) }, null);
-          // §16.4 — a troca de turno aplica no roster NO ATO: abre o mic do titular novo
-          // e silencia quem perdeu a vez. Guardado pelo modo: a fila sobrevive a uma
-          // troca de modo para livre, e impor turno num canal livre mutaria todo mundo.
-          const canal = projector.ds.channels.get(channelId);
-          if (canal?.speechMode !== SPEECH_MODE.queue) return;
-          voice.imporTurno(channelId, estado.turno?.keyHex ?? null);
+          aplicarVez(channelId);
         },
       });
+      /**
+       * §16.4 — a troca de turno aplica no roster NO ATO: abre o mic do titular novo e
+       * silencia quem perdeu a vez. Só na TROCA (emenda de 2026-12-24): a fila muda também
+       * quando alguém entra nela ou o turno ganha tempo, e reabrir o microfone nesses casos
+       * desfazia o silêncio de quem modera. Guardado pelo modo: a fila sobrevive a uma troca
+       * para livre, e impor turno num canal livre mutaria todo mundo; ao voltar para a fila,
+       * a vez que ficou de pé é aplicada de novo.
+       */
+      const vezAplicada = new Map<string, string | null>();
+      const aplicarVez = (channelId: string): void => {
+        if (projector.ds.channels.get(channelId)?.speechMode !== SPEECH_MODE.queue) {
+          vezAplicada.delete(channelId);
+          return;
+        }
+        const titular = fila.titularDe(channelId);
+        if (vezAplicada.get(channelId) === titular) return;
+        vezAplicada.set(channelId, titular);
+        voice.imporTurno(channelId, titular);
+      };
       const voice = new VoiceHostSessions({
         hostSecretKey: identidade?.secretKey ?? Buffer.alloc(64),
         hostTurnSecret: turnSecret,
@@ -1859,12 +1876,6 @@ export class CoreRuntime {
         },
         onRosterChanged: (snapshot: RosterSnapshot) => {
           const alvos = snapshot.participants.map((p) => p.keyHex);
-          // §16.4 — a fila é da SESSÃO: quem saiu do roster sai dela junto. O único
-          // chamador de `fila.sair` era o comando explícito do próprio usuário, então
-          // banido, expulso, quem saiu por `voiceLeave` e quem simplesmente desligou o
-          // computador continuavam na fila — e, como titulares, silenciavam o canal inteiro
-          // por imposição de turno até o prazo vencer, promovendo o fantasma seguinte.
-          fila.reconciliar(snapshot.channelId, new Set(alvos));
           empurra('voice.roster', { sessionId: snapshot.sessionId, channelId: snapshot.channelId, participants: snapshot.participants }, alvos);
           // §15.5 `voice.occupancyChanged` — declarado para "alimentar a sidebar" (RT-05) e
           // nunca implementado: quem NÃO está na chamada não via ninguém no canal de voz
@@ -1876,6 +1887,16 @@ export class CoreRuntime {
           renovarTickets.agora();
           // E quem saiu da chamada deixa de ser apresentador ou audiência (§17.5, A19).
           conciliarTela.agora(snapshot.channelId, alvos);
+          // §16.4 — a fila é da SESSÃO: quem saiu do roster sai dela junto. O único
+          // chamador de `fila.sair` era o comando explícito do próprio usuário, então
+          // banido, expulso, quem saiu por `voiceLeave` e quem simplesmente desligou o
+          // computador continuavam na fila — e, como titulares, silenciavam o canal inteiro
+          // por imposição de turno até o prazo vencer, promovendo o fantasma seguinte.
+          //
+          // Por ÚLTIMO (emenda de 2026-12-24): promover o próximo publica outro roster, com o
+          // microfone dele aberto. Reconciliada antes, a fila fazia este aqui, já velho,
+          // chegar depois do novo, e quem recebia a vez ficava mudo no palco.
+          fila.reconciliar(snapshot.channelId, new Set(alvos));
         },
         onRevoked: (targets: readonly RevokedTarget[]) => {
           // §19.8 — "o host encerra a sessão de voz imediatamente, emitindo
@@ -2055,6 +2076,7 @@ export class CoreRuntime {
           if (cid !== communityId) return;
           const estrutural = voiceStateOf(projector.ds);
           voice.sweepAgainst(estrutural);
+          for (const s of voice.activeSessions()) aplicarVez(s.channelId);
           share.sweepAgainst(estrutural);
         }),
       );

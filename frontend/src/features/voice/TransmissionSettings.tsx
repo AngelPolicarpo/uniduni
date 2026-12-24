@@ -106,6 +106,8 @@ function Linha({
   label,
   descricao,
   direita,
+  escolhida,
+  autoFocus = false,
   onClick,
   danger = false,
   icon,
@@ -113,6 +115,9 @@ function Linha({
   label: string;
   descricao?: string;
   direita?: React.ReactNode;
+  /** Só nas linhas de escolha única: qual vale agora, para o olho e para o leitor de tela. */
+  escolhida?: boolean;
+  autoFocus?: boolean;
   onClick: () => void;
   danger?: boolean;
   icon?: React.ReactNode;
@@ -120,6 +125,8 @@ function Linha({
   return (
     <button
       type="button"
+      aria-pressed={escolhida}
+      autoFocus={autoFocus}
       onClick={onClick}
       className={cn(
         "flex w-full items-center gap-3 rounded-md px-3 py-2 text-left",
@@ -145,6 +152,7 @@ function Linha({
           <span className="block text-meta text-text-tertiary">{descricao}</span>
         )}
       </span>
+      {escolhida !== undefined && <Radio ativo={escolhida} />}
       {direita !== undefined && <span className="shrink-0">{direita}</span>}
     </button>
   );
@@ -156,7 +164,7 @@ function Radio({ ativo }: { ativo: boolean }) {
     <span
       aria-hidden="true"
       className={cn(
-        "grid size-4 place-items-center rounded-full border-2",
+        "grid size-4 shrink-0 place-items-center rounded-full border-2",
         ativo ? "border-accent-default" : "border-border-strong",
       )}
     >
@@ -174,12 +182,17 @@ function ValorAtual({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Cabeçalho dos níveis internos: um "voltar" que também nomeia onde se está. */
+/**
+ * Cabeçalho dos níveis internos: um "voltar" que também nomeia onde se está. Recebe o foco ao abrir:
+ * a linha que se acionou some com o nível de cima.
+ */
 function Voltar({ titulo, onBack }: { titulo: string; onBack: () => void }) {
   return (
     <>
       <button
         type="button"
+        autoFocus
+        aria-label={`Voltar de ${titulo}`}
         onClick={onBack}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left",
@@ -194,7 +207,7 @@ function Voltar({ titulo, onBack }: { titulo: string; onBack: () => void }) {
   );
 }
 
-type Nivel = "raiz" | "resolucao" | "quadros" | "qualidade";
+type Nivel = "resolucao" | "quadros" | "qualidade";
 
 export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
   // A transmissão que EU apresento — os ajustes são dela (§17.5).
@@ -206,7 +219,9 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
   const definirCaptura = useVoiceStore((state) => state.definirCaptura);
   const stopShare = useVoiceStore((state) => state.stopShare);
 
-  const [nivel, setNivel] = useState<Nivel>("raiz");
+  const [nivel, setNivel] = useState<Nivel | null>(null);
+  // De onde se voltou: é a linha que recebe o foco de volta.
+  const [veioDe, setVeioDe] = useState<Nivel | null>(null);
   const [alturaLivre, setAlturaLivre] = useState("");
   const [fpsLivre, setFpsLivre] = useState("");
 
@@ -224,11 +239,16 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
   const rotuloQuadros =
     captura.frameRate === null ? "Original" : `${captura.frameRate} fps`;
   const rotuloQualidade =
-    QUALIDADES.find((q) => q.id === share.quality)?.label ?? "—";
+    QUALIDADES.find((q) => q.id === share.quality)?.label ?? "";
 
   const aplicarModo = (m: Modo) => {
     void definirCaptura({ height: m.height, frameRate: m.frameRate });
     setQuality(m.quality);
+  };
+
+  const voltar = () => {
+    setVeioDe(nivel);
+    setNivel(null);
   };
 
   if (nivel === "resolucao") {
@@ -240,13 +260,13 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
       alturaNum <= ALTURA_MAX;
     return (
       <div className="-mx-1 flex flex-col">
-        <Voltar titulo="Resolução" onBack={() => setNivel("raiz")} />
+        <Voltar titulo="Resolução" onBack={voltar} />
         {RESOLUCOES.map((r) => (
           <Linha
             key={r.label}
             label={r.label}
             onClick={() => void definirCaptura({ height: r.height })}
-            direita={<Radio ativo={captura.height === r.height} />}
+            escolhida={captura.height === r.height}
           />
         ))}
         <Divisor />
@@ -280,13 +300,13 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
       fpsLivre !== "" && Number.isInteger(fpsNum) && fpsNum >= FPS_MIN && fpsNum <= FPS_MAX;
     return (
       <div className="-mx-1 flex flex-col">
-        <Voltar titulo="Taxa de quadros" onBack={() => setNivel("raiz")} />
+        <Voltar titulo="Taxa de quadros" onBack={voltar} />
         {QUADROS.map((q) => (
           <Linha
             key={q.label}
             label={q.label}
             onClick={() => void definirCaptura({ frameRate: q.fps })}
-            direita={<Radio ativo={captura.frameRate === q.fps} />}
+            escolhida={captura.frameRate === q.fps}
           />
         ))}
         <Divisor />
@@ -315,14 +335,14 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
   if (nivel === "qualidade") {
     return (
       <div className="-mx-1 flex flex-col">
-        <Voltar titulo="Qualidade" onBack={() => setNivel("raiz")} />
+        <Voltar titulo="Qualidade" onBack={voltar} />
         {QUALIDADES.map((q) => (
           <Linha
             key={q.id}
             label={q.label}
             descricao={q.hint}
             onClick={() => setQuality(q.id)}
-            direita={<Radio ativo={share.quality === q.id} />}
+            escolhida={share.quality === q.id}
           />
         ))}
         {/*
@@ -331,8 +351,7 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
           um interruptor seria prometer um controle que não existe.
         */}
         <p className="px-3 pt-1 pb-2 text-meta text-text-tertiary">
-          Com perda alta, o sistema baixa o perfil de quem estiver recebendo mal — sem mexer
-          nos outros.
+          Se a conexão de alguém perder muitos dados, a qualidade baixa só para essa pessoa.
         </p>
       </div>
     );
@@ -358,29 +377,32 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
           label={m.label}
           descricao={m.descricao}
           onClick={() => aplicarModo(m)}
-          direita={<Radio ativo={modoAtivo?.id === m.id} />}
+          escolhida={modoAtivo?.id === m.id}
         />
       ))}
       <Linha
         label="Personalizado"
         descricao="Escolha resolução, quadros e banda"
         onClick={() => setNivel("resolucao")}
-        direita={<Radio ativo={modoAtivo === undefined} />}
+        escolhida={modoAtivo === undefined}
       />
 
       <Divisor />
       <Linha
         label="Resolução"
+        autoFocus={veioDe === "resolucao"}
         onClick={() => setNivel("resolucao")}
         direita={<ValorAtual>{rotuloResolucao}</ValorAtual>}
       />
       <Linha
         label="Taxa de quadros"
+        autoFocus={veioDe === "quadros"}
         onClick={() => setNivel("quadros")}
         direita={<ValorAtual>{rotuloQuadros}</ValorAtual>}
       />
       <Linha
         label="Qualidade"
+        autoFocus={veioDe === "qualidade"}
         onClick={() => setNivel("qualidade")}
         direita={<ValorAtual>{rotuloQualidade}</ValorAtual>}
       />

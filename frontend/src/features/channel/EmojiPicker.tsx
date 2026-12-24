@@ -67,7 +67,8 @@ export function EmojiPicker({
   // Mede depois de aberto, antes de pintar: o lado que cabe.
   useLayoutEffect(() => {
     const dialogo = ref.current;
-    const ancora = dialogo?.parentElement;
+    // Quem posiciona o seletor, que nem sempre é o pai: na thread é a caixa inteira.
+    const ancora = dialogo?.offsetParent ?? dialogo?.parentElement;
     if (!dialogo || !ancora) return;
     const altura = dialogo.getBoundingClientRect().height + 8;
     const a = ancora.getBoundingClientRect();
@@ -85,7 +86,11 @@ export function EmojiPicker({
       if (event.key === "Escape") onClose();
     }
     function handlePointerDown(event: PointerEvent) {
-      if (!ref.current?.contains(event.target as Node)) onClose();
+      const alvo = event.target as Node;
+      if (ref.current?.contains(alvo)) return;
+      // O botão que abriu o seletor alterna no clique: fechar aqui faria esse clique reabri-lo.
+      const gatilho = ref.current?.parentElement?.querySelector('[aria-expanded="true"]');
+      if (!gatilho?.contains(alvo)) onClose();
     }
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("pointerdown", handlePointerDown, true);

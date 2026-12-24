@@ -37,13 +37,6 @@ export const NOTIFICATION_LABEL: Record<NotificationLevel, string> = {
  */
 export type NatType = "open" | "moderate" | "cgnat";
 
-export const NAT_LABEL: Record<NatType, string> = {
-  open: "Sem NAT restritivo — outros pares alcançam este dispositivo diretamente",
-  moderate: "NAT moderado — conexão direta funciona na maioria dos casos",
-  cgnat:
-    "CGNAT detectado — você pode ter dificuldade para retransmitir compartilhamentos de tela para outros",
-};
-
 function natDe(v: string): NatType {
   // O núcleo já devolve o pior caso quando a sonda falha (§15.4); um nome fora dos três
   // recebe o mesmo tratamento, em vez de virar uma tela otimista.
@@ -91,6 +84,7 @@ export interface RedeDoNucleo {
 export interface ResultadoDoDiagnostico {
   natType: string;
   peerCount: number;
+  stunReachable?: boolean;
 }
 
 /**
@@ -197,11 +191,21 @@ interface SettingsState {
    * conta deste computador pode ter a sua —, e quem a aplica é `lib/tema.ts`.
    */
   corDeDestaque: string | null;
+  /**
+   * U-01 — o último backup que esta conta salvou por aqui, e as comunidades que ele levou: o
+   * arquivo guarda as do momento, e as seguintes ficam de fora até o próximo. `null` é "não
+   * sei" (backup de antes desta versão, ou de outro computador), nunca "não existe".
+   */
+  ultimoBackup: { em: number; comunidades: string[] } | null;
 
   /** `null` = ainda não medido nesta sessão — a tela não mostra número que não mediu. */
   natType: NatType | null;
   diagnosticRunning: boolean;
+  /** A última medição não voltou. O resultado anterior, se houver, continua na tela. */
+  diagnosticFailed: boolean;
   connectedPeers: number | null;
+  /** Se o servidor de endereço respondeu à sonda; `null` = não medido. */
+  stunReachable: boolean | null;
   /** `null` = o núcleo ainda não respondeu `query.preferences`. */
   stunDeTerceiro: StunDeTerceiro | null;
   /** U-21 — chaves de rede fora do default por ambiente ou flag (`backend-v2.md` §25.5). */
@@ -236,6 +240,7 @@ interface SettingsState {
   setDmNomeDoContato: (conversationId: string, nome: string | null) => void;
   /** `#rrggbb` (qualquer forma que `normalizarHex` aceite) ou `null` para voltar ao padrão. */
   setCorDeDestaque: (hex: string | null) => void;
+  registrarBackup: (comunidades: string[]) => void;
   /** §17.2 (emenda de 2026-12-01) — liga/desliga o STUN de terceiro. Travada quando a origem é o ambiente. */
   setStunDeTerceiro: (enabled: boolean) => void;
   runDiagnostic: () => Promise<void>;
@@ -263,7 +268,9 @@ export const PREFERENCIAS_DA_MAQUINA = [
 
 export function persistido({
   diagnosticRunning: _running,
+  diagnosticFailed: _falhou,
   connectedPeers: _peers,
+  stunReachable: _alcancavel,
   natType: _nat,
   stunDeTerceiro: _stun,
   redeForaDoPadrao: _fora,
@@ -291,10 +298,13 @@ export const useSettingsStore = create<SettingsState>()(
       dmMutedByConversation: {},
       dmNomeDoContato: {},
       corDeDestaque: null,
+      ultimoBackup: null,
 
       natType: null,
       diagnosticRunning: false,
+      diagnosticFailed: false,
       connectedPeers: null,
+      stunReachable: null,
       stunDeTerceiro: null,
       redeForaDoPadrao: [],
       integridade: [],
@@ -406,6 +416,8 @@ export const useSettingsStore = create<SettingsState>()(
         set({ corDeDestaque: cor });
       },
 
+      registrarBackup: (comunidades) => set({ ultimoBackup: { em: Date.now(), comunidades } }),
+
       setStunDeTerceiro: (enabled) => {
         const atual = get().stunDeTerceiro;
         // O ambiente vence a chave (§17.2): escrever aqui mudaria a tela e não a rede.
@@ -427,15 +439,24 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       runDiagnostic: async () => {
-        if (portaDeEscrita === null) return;
+        if (portaDeEscrita === null) {
+          set({ diagnosticFailed: true });
+          return;
+        }
         set({ diagnosticRunning: true });
         try {
           // A contagem de peers muda a cada medição: é o que ela é, um número do momento,
           // não um dado estável da comunidade.
           const r = await portaDeEscrita.diagnosticar();
-          set({ natType: natDe(r.natType), connectedPeers: r.peerCount });
+          set({
+            natType: natDe(r.natType),
+            connectedPeers: r.peerCount,
+            stunReachable: r.stunReachable ?? null,
+            diagnosticFailed: false,
+          });
         } catch {
-          // Sem resposta do núcleo não há medida: fica a anterior, ou nenhuma.
+          // Sem resposta do núcleo não há medida: fica a anterior, ou nenhuma, e a tela diz.
+          set({ diagnosticFailed: true });
         } finally {
           set({ diagnosticRunning: false });
         }

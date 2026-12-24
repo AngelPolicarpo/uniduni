@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
@@ -16,35 +17,40 @@ import {
   useCategories,
   useCategory,
   useChannel,
-  useChannelCount,
   useChannels,
   useCommunityStore,
   useHasPermission,
   useRoles,
+  useTextChannelCount,
 } from "../../store/communityStore";
 import { useMessageStore } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import { useHostStatus } from "../../store/connectionStore";
-import { useVoiceChannelParticipantIds, useVoiceStore } from "../../store/voiceStore";
+import { useVoiceChannelCount, useVoiceStore } from "../../store/voiceStore";
 import { ChannelForm } from "./ChannelForm";
 import { PermissoesDoEscopo } from "./PermissoesDoEscopo";
-import { Recusa } from "./Recusa";
+import type { EstadoDoRascunho } from "./sobrescritas";
+import { AcoesComMotivo } from "./Recusa";
 import { dicaParaOFim } from "./ordemDosCanais";
-import { avisoDePermissoesAoMover } from "./moverCanal";
+import { avisoDePermissoesAoMover, previaDePermissoesAoMover } from "./moverCanal";
+import { useDescarte } from "./useDescarte";
 import {
   NAME_MAX,
   NEW_CATEGORY,
   QUEUE_TURN_DEFAULT,
-  roleIdsExcluding,
-  sameRoleIds,
-  speechModeNumber,
   limiteDoFormulario,
+  quemPodePostar,
+  roleIdsExcluding,
+  rotuloDoCanal,
+  sameRoleIds,
+  somenteLeitura,
+  speechModeNumber,
   temErro,
   validateChannelForm,
 } from "./channelFormModel";
 import type { ChannelFormErrors, ChannelFormValue } from "./channelFormModel";
-import type { Category, Channel, Community, Role } from "../../domain/types";
+import type { Category, Channel, Community } from "../../domain/types";
 
 /*
  * Estrutura é **confirma-depois-desenha** (A25, U-02): a op é síncrona, exige host online e
@@ -89,24 +95,53 @@ function Painel({
     <div
       hidden={!visivel}
       {...(comLista && visivel ? { role: "tabpanel", id: `${idBase}-painel`, "aria-labelledby": `${idBase}-aba-${id}` } : {})}
-      className="flex flex-col gap-6"
+      className="flex flex-1 flex-col gap-6"
     >
       {children}
     </div>
   );
 }
 
-/** Cargos que já vêm marcados como "pode postar" ao ligar somente-leitura. */
-function moderatorRoleIds(roles: Role[]): string[] {
-  return roles
-    .filter(
-      (role) =>
-        role.isFounder ||
-        role.permissions.includes("manage_messages") ||
-        role.permissions.includes("manage_community"),
-    )
-    .map((role) => role.id);
+/** §10 3.4 — sem host a estrutura não muda; o motivo fica escrito junto do botão que ele desliga. */
+function useEstruturaParada(community: Community): string | null {
+  const status = useHostStatus(community);
+  return status === "online" ? null : `A estrutura de canais ${dicaSemHost(status)}.`;
 }
+
+/** Categoria nova entra no fim da lista (§14): sem a última como dica, o núcleo a põe no topo. */
+async function criarCategoria(communityId: string, name: string): Promise<string> {
+  const ultima = selectCategories(useCommunityStore.getState(), communityId).at(-1);
+  const criada = await api.categoryCreate({
+    communityId,
+    name,
+    ...(ultima !== undefined ? { afterCategoryId: ultima.id } : {}),
+  });
+  return criada.categoryId;
+}
+
+/** Leva o foco ao primeiro campo recusado: o erro pode estar acima do que a janela mostra. */
+function focarNoErro(form: HTMLFormElement) {
+  requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+}
+
+/** A categoria escolhida ou, se outra pessoa a excluiu, a primeira que resta: é a que o campo mostra. */
+function oQueResta(categorias: readonly Category[], escolhida: string): string | undefined {
+  return (categorias.find((item) => item.id === escolhida) ?? categorias[0])?.id;
+}
+
+/** O valor do último render, para quem só o lê quando uma escrita termina. */
+function useUltimo<T>(valor: T) {
+  const ref = useRef(valor);
+  useLayoutEffect(() => {
+    ref.current = valor;
+  });
+  return ref;
+}
+
+const SEM_CANAIS: string[] = [];
+
+/** O que ESTA janela está excluindo: some da lista antes de a resposta chegar, e não é notícia. */
+const excluindoAqui = new Set<string>();
 
 /**
  * Nomes de canal já usados na comunidade — base da checagem de duplicidade
@@ -124,6 +159,19 @@ function useExistingNames(communityId: string, exceptId?: string): string[] {
     .map((channel) => channel.name);
 }
 
+/** Zona de perigo dos dois editores, com a mesma forma da de 3.1b. */
+function ZonaDePerigo({ texto, children }: { texto: string; children?: ReactNode }) {
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-md border border-feedback-danger/40 bg-feedback-danger/5 p-4">
+      <div className="min-w-0 flex-1">
+        <h3 className="text-body-emphasis text-feedback-danger">Zona de perigo</h3>
+        <p className="mt-1 text-meta text-text-secondary">{texto}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
 /* ─── Criar canal ─────────────────────────────────────────────────── */
 
 interface CreateChannelModalProps {
@@ -137,52 +185,77 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
   const roles = useRoles(community.id);
   const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
   const existing = useExistingNames(community.id);
+  const parada = useEstruturaParada(community);
 
-  const [value, setValue] = useState<ChannelFormValue>(() => ({
+  const [digitado, setValue] = useState<ChannelFormValue>(() => ({
     type: "text",
     name: "",
     topic: "",
     categoryId: categoryId ?? categories[0]?.id ?? NEW_CATEGORY,
     newCategoryName: "",
     readOnly: false,
-    canPostRoleIds: moderatorRoleIds(roles),
+    canPostRoleIds: quemPodePostar(roles),
     speechMode: "free",
     queueTurnSeconds: QUEUE_TURN_DEFAULT,
     maxParticipants: "",
   }));
+  /** Entrou no log e a lista ainda não a trouxe: é a escolhida, e não uma que alguém excluiu. */
+  const [criadaAqui, setCriadaAqui] = useState<string | null>(null);
+  const value = {
+    ...digitado,
+    categoryId: [NEW_CATEGORY, criadaAqui].includes(digitado.categoryId)
+      ? digitado.categoryId
+      : (oQueResta(categories, digitado.categoryId) ?? NEW_CATEGORY),
+  };
   const [errors, setErrors] = useState<ChannelFormErrors>({});
   const [creating, setCreating] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
 
   const takenNames = existing.map((name) => name.toLowerCase());
-  const isDirty = value.name.trim().length > 0 || value.topic.trim().length > 0;
+  const descarte = useDescarte({
+    sujo: [value.name, value.topic, value.newCategoryName].some((texto) => texto.trim() !== ""),
+    ocupado: creating,
+    fechar: close,
+    titulo: "Descartar este canal?",
+    texto: "O canal ainda não foi criado. Fechar agora descarta o que você preencheu.",
+  });
 
   function patch(next: Partial<ChannelFormValue>) {
     setValue((current) => ({ ...current, ...next }));
-    // Tipo e nome mudam como o nome é normalizado, então o erro deixa de
-    // valer na hora — não espera o próximo blur (§12).
-    if ((next.name !== undefined || next.type) && errors.name)
-      setErrors((current) => ({ ...current, name: undefined }));
-    if (next.queueTurnSeconds !== undefined && errors.queueTurnSeconds)
-      setErrors((current) => ({ ...current, queueTurnSeconds: undefined }));
-    if (next.maxParticipants !== undefined && errors.maxParticipants)
-      setErrors((current) => ({ ...current, maxParticipants: undefined }));
+    // O erro deixa de valer assim que o campo dele muda, sem esperar o próximo blur (§12). O
+    // tipo entra com o nome porque muda como ele é normalizado.
+    setErrors((current) => ({
+      ...current,
+      ...(next.name !== undefined || next.type !== undefined ? { name: undefined } : {}),
+      ...(next.categoryId !== undefined || next.newCategoryName !== undefined ? { category: undefined } : {}),
+      ...(next.queueTurnSeconds !== undefined ? { queueTurnSeconds: undefined } : {}),
+      ...(next.maxParticipants !== undefined ? { maxParticipants: undefined } : {}),
+    }));
+    if (recusa !== null) setRecusa(null);
+  }
+
+  // Só o nome, e só com alguma letra: sair do campo vazio para escolher "Voz" não é erro.
+  function conferirNome() {
+    if (value.name.trim() === "") return;
+    const { name } = validateChannelForm(value, takenNames);
+    setErrors((current) => ({ ...current, name }));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (creating) return;
+    if (creating || parada !== null) return;
 
     const found = validateChannelForm(value, takenNames);
+    setErrors(found);
     if (temErro(found)) {
-      setErrors(found);
+      focarNoErro(event.currentTarget);
       return;
     }
     const limite = limiteDoFormulario(value.maxParticipants);
 
     setCreating(true);
     setRecusa(null);
+    let categoriaNova: string | null = null;
     try {
       // "+ Nova categoria…" cria categoria e canal na mesma confirmação (D14).
       // São DUAS ops no log, não uma: se o canal for recusado, a categoria já
@@ -190,17 +263,11 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
       // um "desfazer" aqui seria escrever regra de domínio fora do fold.
       // §14 (emenda de 2026-12-11) — o canal e a categoria novos entram **no fim**. Sem
       // dica o núcleo os põe no topo (`backend-v2.md` §6.4.1), então a dica é o último.
-      const estado = useCommunityStore.getState();
       let targetCategoryId = value.categoryId;
-      let dica = dicaParaOFim(selectCategory(estado, targetCategoryId)?.channelIds ?? []);
+      let dica = dicaParaOFim(selectCategory(useCommunityStore.getState(), targetCategoryId)?.channelIds ?? []);
       if (targetCategoryId === NEW_CATEGORY) {
-        const ultima = selectCategories(estado, community.id).at(-1);
-        const criada = await api.categoryCreate({
-          communityId: community.id,
-          name: value.newCategoryName.trim(),
-          ...(ultima !== undefined ? { afterCategoryId: ultima.id } : {}),
-        });
-        targetCategoryId = criada.categoryId;
+        categoriaNova = await criarCategoria(community.id, value.newCategoryName.trim());
+        targetCategoryId = categoriaNova;
         dica = {};
       }
 
@@ -212,11 +279,9 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
         type: value.type === "voice" ? 1 : 0,
         name: channelName(value.type, value.name),
         ...dica,
-        ...(topico !== "" ? { topic: topico } : {}),
-        ...(value.readOnly
-          ? {
-              readOnlyForRoleIds: roleIdsExcluding(roles, value.canPostRoleIds),
-            }
+        ...(value.type === "text" && topico !== "" ? { topic: topico } : {}),
+        ...(somenteLeitura(value)
+          ? { readOnlyForRoleIds: roleIdsExcluding(roles, value.canPostRoleIds) }
           : {}),
         // §6.6 (R-29) — modo de fala só existe em canal de voz; o turno só viaja
         // quando o canal FICA em modo fila.
@@ -242,17 +307,18 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
       }
       close();
     } catch (e) {
+      if (categoriaNova !== null) {
+        // A categoria entrou e o canal não: tentar de novo ainda em "+ Nova categoria…"
+        // criaria outra igual. O formulário passa a apontar para a que existe.
+        const id = categoriaNova;
+        await sincronizarComunidade(community.id).catch(() => undefined);
+        setCriadaAqui(id);
+        setValue((current) => ({ ...current, categoryId: id, newCategoryName: "" }));
+      }
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
     } finally {
       setCreating(false);
     }
-  }
-
-  function guardClose() {
-    if (creating) return false;
-    if (!isDirty) return true;
-    setConfirmingDiscard(true);
-    return false;
   }
 
   return (
@@ -262,77 +328,39 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
         onClose={close}
         title="Criar canal"
         size="md"
-        guardClose={guardClose}
+        guardClose={descarte.guardClose}
       >
-        <form className="flex flex-col gap-6" onSubmit={handleSubmit}>
+        <form className="flex flex-col gap-6" onSubmit={(event) => void handleSubmit(event)}>
           <ChannelForm
             value={value}
             onChange={patch}
             errors={errors}
-            onBlurName={() =>
-              setErrors(validateChannelForm(value, takenNames))
-            }
+            onBlurName={conferirNome}
             categories={categories}
             roles={roles}
             disabled={creating}
           />
 
-          <Recusa texto={recusa} />
-
-          <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-            <Button
-              variant="secondary"
-              size="lg"
-              onClick={() => (guardClose() ? close() : undefined)}
-              disabled={creating}
-            >
+          <AcoesComMotivo recusa={recusa} motivo={parada}>
+            <Button variant="secondary" onClick={descarte.cancelar} disabled={creating}>
               Cancelar
             </Button>
             <Button
               type="submit"
-              size="lg"
               loading={creating}
               disabled={
+                parada !== null ||
                 value.name.trim().length === 0 ||
-                (value.readOnly && value.canPostRoleIds.length === 0)
+                (somenteLeitura(value) && value.canPostRoleIds.length === 0)
               }
             >
               Criar canal
             </Button>
-          </div>
+          </AcoesComMotivo>
         </form>
       </Modal>
 
-      {confirmingDiscard && (
-        <Modal
-          open
-          onClose={() => setConfirmingDiscard(false)}
-          title="Descartar este canal?"
-          size="sm"
-        >
-          <p className="text-body text-text-secondary">
-            O canal ainda não foi criado. Fechar agora descarta o que você
-            preencheu.
-          </p>
-          <div className="mt-6 flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-            <Button
-              variant="secondary"
-              onClick={() => setConfirmingDiscard(false)}
-            >
-              Continuar editando
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setConfirmingDiscard(false);
-                close();
-              }}
-            >
-              Descartar
-            </Button>
-          </div>
-        </Modal>
-      )}
+      {descarte.confirmacao}
     </>
   );
 }
@@ -346,11 +374,10 @@ interface EditChannelModalProps {
 
 function EditChannelModal({ community, channel }: EditChannelModalProps) {
   const close = useUiStore((state) => state.closeChannelDialog);
-  const openDialog = useUiStore((state) => state.openChannelDialog);
   const categories = useCategories(community.id);
   const roles = useRoles(community.id);
-  const channelCount = useChannelCount(community.id);
-  const hostStatus = useHostStatus(community);
+  const canaisDeTexto = useTextChannelCount(community.id);
+  const parada = useEstruturaParada(community);
   const showToast = useToastStore((state) => state.showToast);
   const existing = useExistingNames(community.id, channel.id);
   // §10 3.4 (emenda de 2026-12-11) — Visão geral é de `gerenciar canais`; Permissões, de
@@ -361,25 +388,36 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
   const abas = useAbas(idsDasAbas);
 
   const readOnlyIds = channel.readOnlyForRoleIds ?? [];
-  const [value, setValue] = useState<ChannelFormValue>(() => ({
+  // Só os campos tocados: o que outra pessoa muda no canal com o editor aberto aparece aqui, e
+  // não vira alteração minha por salvar.
+  const [mexido, setMexido] = useState<Partial<ChannelFormValue>>({});
+  const [criadaAqui, setCriadaAqui] = useState<string | null>(null);
+  const value: ChannelFormValue = {
     type: channel.type,
     name: channel.name,
     topic: channel.topic ?? "",
-    categoryId: channel.categoryId,
     newCategoryName: "",
     readOnly: readOnlyIds.length > 0,
-    canPostRoleIds: roleIdsExcluding(roles, readOnlyIds),
+    canPostRoleIds: quemPodePostar(roles, readOnlyIds),
     speechMode: channel.speechMode,
     queueTurnSeconds: channel.queueTurnSeconds,
     maxParticipants: channel.maxParticipants === undefined ? "" : String(channel.maxParticipants),
-  }));
+    ...mexido,
+    categoryId:
+      mexido.categoryId !== undefined &&
+      [NEW_CATEGORY, criadaAqui, ...categories.map((item) => item.id)].includes(mexido.categoryId)
+        ? mexido.categoryId
+        : channel.categoryId,
+  };
   const [errors, setErrors] = useState<ChannelFormErrors>({});
   const [salvando, setSalvando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
+  const [permissoes, setPermissoes] = useState<EstadoDoRascunho>("limpo");
+  const [excluindo, setExcluindo] = useState(false);
 
   const takenNames = existing.map((name) => name.toLowerCase());
-  const isLastChannel = channelCount <= 1;
-  const semHost = hostStatus !== "online";
+  const ultimoDeTexto = channel.type === "text" && canaisDeTexto <= 1;
+  const rotulo = rotuloDoCanal(channel);
 
   /**
    * O que este formulário mudaria no log, se salvo agora. Serve para duas coisas: dizer se o
@@ -392,11 +430,14 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
     : [];
   const nomeResolvido = channelName(value.type, value.name);
   const topicoNovo = value.topic.trim() === "" ? undefined : value.topic.trim();
-  const mudouNome = nomeResolvido !== channel.name;
-  const mudouTopico = (topicoNovo ?? "") !== (channel.topic ?? "");
-  const mudouReadOnly = !sameRoleIds(alvoReadOnly, readOnlyIds);
-  const mudouCategoria =
-    value.categoryId !== channel.categoryId && value.categoryId !== NEW_CATEGORY;
+  // O que não foi tocado não mudou, ainda que o formulário o escreveria de outro jeito.
+  const mudouNome = mexido.name !== undefined && nomeResolvido !== channel.name;
+  const mudouTopico = mexido.topic !== undefined && (topicoNovo ?? "") !== (channel.topic ?? "");
+  const mudouReadOnly =
+    value.type === "text" &&
+    (mexido.readOnly !== undefined || mexido.canPostRoleIds !== undefined) &&
+    !sameRoleIds(alvoReadOnly, readOnlyIds);
+  const mudouCategoria = value.categoryId !== channel.categoryId;
   // §6.6 (R-29) — modo de fala é só de voz; o turno compara só no modo fila.
   const mudouModo =
     value.type === "voice" && value.speechMode !== channel.speechMode;
@@ -413,10 +454,24 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
   const sujo =
     mudouNome || mudouTopico || mudouReadOnly || mudouCategoria || mudouModo || mudouTurno || mudouLimite;
 
+  // Lidos quando a escrita termina: a outra aba continua podendo ser mexida enquanto esta salva.
+  const permissoesAgora = useUltimo(permissoes);
+  const geralAgora = useUltimo(sujo || salvando);
+
+  const descarte = useDescarte({
+    sujo: sujo || permissoes === "sujo",
+    ocupado: salvando || permissoes === "salvando",
+    fechar: close,
+    titulo: "Descartar as alterações?",
+    texto: `O que você mudou em ${rotulo} ainda não foi salvo.`,
+  });
+
   function patch(next: Partial<ChannelFormValue>) {
-    const merged = { ...value, ...next };
-    setValue(merged);
-    setErrors(validateChannelForm(merged, takenNames));
+    const found = validateChannelForm({ ...value, ...next }, takenNames);
+    // Escolher "+ Nova categoria…" abre o campo vazio; cobrar o nome antes da primeira letra não ajuda.
+    if (next.categoryId !== undefined) delete found.category;
+    setMexido((atual) => ({ ...atual, ...next }));
+    setErrors(found);
     if (recusa !== null) setRecusa(null);
   }
 
@@ -428,14 +483,19 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
    * Mover é `channel.move`, não `channel.update` — kinds diferentes em §7.4. Por isso pode
    * sair mais de uma op de um clique só, e por isso a reconsulta vem no fim, uma vez.
    */
-  async function salvar() {
-    if (salvando || !sujo) return;
+  async function salvar(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (salvando || !sujo || parada !== null) return;
     const found = validateChannelForm(value, takenNames);
     setErrors(found);
-    if (temErro(found)) return;
+    if (temErro(found)) {
+      focarNoErro(event.currentTarget);
+      return;
+    }
 
     setSalvando(true);
     setRecusa(null);
+    let categoriaNova: string | null = null;
     try {
       if (mudouNome || mudouTopico || mudouReadOnly || mudouModo || mudouTurno || mudouLimite) {
         await api.channelUpdate({
@@ -451,108 +511,132 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
       }
       let aviso: string | null = null;
       if (mudouCategoria) {
+        const nomeNovo = value.categoryId === NEW_CATEGORY ? value.newCategoryName.trim() : undefined;
+        aviso = avisoDePermissoesAoMover(channel.id, value.categoryId, nomeNovo);
+        if (nomeNovo !== undefined) categoriaNova = await criarCategoria(community.id, nomeNovo);
         // §14 — canal movido de categoria entra no fim da de destino.
         const destino = selectCategory(useCommunityStore.getState(), value.categoryId);
-        aviso = avisoDePermissoesAoMover(channel.id, value.categoryId);
         await api.channelMove({
           communityId: community.id,
           channelId: channel.id,
-          categoryId: value.categoryId,
+          categoryId: categoriaNova ?? value.categoryId,
           ...dicaParaOFim(destino?.channelIds ?? [], channel.id),
         });
       }
       await sincronizarComunidade(community.id);
+      setMexido({});
       showToast("Alterações salvas", "success");
       if (aviso !== null) showToast(aviso, "info");
-      close();
+      // Cada aba salva o que é dela. Fechar aqui levaria junto o que a outra ainda tem por salvar.
+      if (permissoesAgora.current === "limpo") close();
+      else abas.trocar("permissoes");
     } catch (e) {
+      // Parte pode ter entrado: a reconsulta traz o que o log tem, e só o resto continua por salvar.
+      await sincronizarComunidade(community.id).catch(() => undefined);
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
+      if (categoriaNova !== null) {
+        const id = categoriaNova;
+        setCriadaAqui(id);
+        setMexido((atual) => ({ ...atual, categoryId: id, newCategoryName: "" }));
+      }
     } finally {
       setSalvando(false);
     }
   }
 
   return (
-    <Modal open onClose={close} title="Editar canal" size={abas.ativa === "permissoes" ? "xl" : "md"}>
-      <div className="flex flex-col gap-6">
-        {idsDasAbas.length > 1 && (
-          <Tabs
-            items={[
-              { id: "geral", label: "Visão geral" },
-              { id: "permissoes", label: "Permissões" },
-            ]}
-            activeId={abas.ativa}
-            onSelect={abas.trocar}
-            orientation="horizontal"
-            idBase="editar-canal"
-          />
-        )}
-        <Painel idBase="editar-canal" id="geral" abas={abas} comLista={idsDasAbas.length > 1}>
-          <ChannelForm
-            value={value}
-            onChange={patch}
-            errors={errors}
-            onBlurName={() => setErrors(validateChannelForm(value, takenNames))}
-            categories={categories}
-            roles={roles}
-            lockType
-            disabled={salvando}
-          />
+    <>
+      <Modal
+        open
+        onClose={close}
+        title={`Editar canal ${rotulo}`}
+        size={podeGerirCargos ? "xl" : "md"}
+        guardClose={descarte.guardClose}
+      >
+        <div className="flex min-h-full flex-col gap-6">
+          {idsDasAbas.length > 1 && (
+            <Tabs
+              items={[
+                { id: "geral", label: "Visão geral" },
+                { id: "permissoes", label: "Permissões" },
+              ]}
+              activeId={abas.ativa}
+              onSelect={abas.trocar}
+              orientation="horizontal"
+              idBase="editar-canal"
+            />
+          )}
+          <Painel idBase="editar-canal" id="geral" abas={abas} comLista={idsDasAbas.length > 1}>
+            <form className="flex flex-1 flex-col gap-6" onSubmit={(event) => void salvar(event)}>
+              <ChannelForm
+                value={value}
+                onChange={patch}
+                errors={errors}
+                onBlurName={() => setErrors(validateChannelForm(value, takenNames))}
+                categories={categories}
+                roles={roles}
+                lockType
+                disabled={salvando}
+                efeitoDaCategoria={previaDePermissoesAoMover(channel.id, value.categoryId) ?? undefined}
+              />
 
-          <Recusa texto={recusa} />
+              <ZonaDePerigo
+                texto={
+                  ultimoDeTexto
+                    ? "Toda comunidade precisa de pelo menos um canal de texto, e este é o único."
+                    : channel.type === "text"
+                      ? "Excluir leva junto as mensagens do canal, para todo mundo."
+                      : "Excluir tira o canal da lista de todo mundo."
+                }
+              >
+                {!ultimoDeTexto && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={salvando || parada !== null}
+                    onClick={() => setExcluindo(true)}
+                  >
+                    Excluir canal
+                  </Button>
+                )}
+              </ZonaDePerigo>
 
-          <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-            <Button variant="secondary" onClick={close} disabled={salvando}>
-              Cancelar
-            </Button>
-            <Button
-              onClick={() => void salvar()}
-              loading={salvando}
-              disabled={
-                !sujo ||
-                semHost ||
-                (value.readOnly && value.canPostRoleIds.length === 0)
-              }
-              title={semHost ? dicaSemHost(hostStatus) : undefined}
-            >
-              Salvar alterações
-            </Button>
-          </div>
-
-          {/* Zona de perigo, igual à de 3.1b. */}
-          <div className="flex flex-col gap-3 border-t border-border-default pt-6">
-            <h3 className="text-heading-3 text-text-primary">Zona de perigo</h3>
-            {isLastChannel ? (
-              <p className="text-meta text-text-tertiary">
-                Toda comunidade precisa de pelo menos um canal.
-              </p>
-            ) : (
-              <>
-                <p className="text-meta text-text-secondary">
-                  Excluir remove o canal para todo mundo. Não pode ser desfeito.
-                </p>
+              <AcoesComMotivo recusa={recusa} motivo={parada} className="mt-auto">
+                <Button variant="secondary" onClick={descarte.cancelar} disabled={salvando}>
+                  Cancelar
+                </Button>
                 <Button
-                  variant="danger"
-                  onClick={() =>
-                    openDialog({ kind: "delete-channel", channelId: channel.id })
+                  type="submit"
+                  loading={salvando}
+                  disabled={
+                    !sujo ||
+                    parada !== null ||
+                    (somenteLeitura(value) && value.canPostRoleIds.length === 0)
                   }
                 >
-                  Excluir canal
+                  Salvar alterações
                 </Button>
-              </>
-            )}
-          </div>
-        </Painel>
-        <Painel idBase="editar-canal" id="permissoes" abas={abas} comLista={idsDasAbas.length > 1}>
-          <PermissoesDoEscopo
-            community={community}
-            escopo={{ tipo: "canal", channel }}
-            onConcluido={close}
-            onCancelar={close}
-          />
-        </Painel>
-      </div>
-    </Modal>
+              </AcoesComMotivo>
+            </form>
+          </Painel>
+          <Painel idBase="editar-canal" id="permissoes" abas={abas} comLista={idsDasAbas.length > 1}>
+            <PermissoesDoEscopo
+              community={community}
+              escopo={{ tipo: "canal", channel }}
+              onRascunho={setPermissoes}
+              onConcluido={() => (geralAgora.current ? abas.trocar("geral") : close())}
+              onCancelar={descarte.cancelar}
+            />
+          </Painel>
+        </div>
+      </Modal>
+
+      {descarte.confirmacao}
+      {/* Por cima do editor, e não no lugar dele: desistir devolve o que estava sendo editado. */}
+      {excluindo && (
+        <DeleteChannelDialog community={community} channel={channel} onCancelar={() => setExcluindo(false)} />
+      )}
+    </>
   );
 }
 
@@ -561,28 +645,31 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
 function DeleteChannelDialog({
   community,
   channel,
+  onCancelar,
 }: {
   community: Community;
   channel: Channel;
+  onCancelar?: () => void;
 }) {
   const close = useUiStore((state) => state.closeChannelDialog);
+  const cancelar = onCancelar ?? close;
   const showToast = useToastStore((state) => state.showToast);
-  const participantIds = useVoiceChannelParticipantIds(channel);
+  const naSala = useVoiceChannelCount(channel);
   const leaveVoice = useVoiceStore((state) => state.leave);
   const descartarCanal = useMessageStore((state) => state.descartarCanal);
-  const voiceChannelId = useVoiceStore((state) => state.channelId);
-  const hostStatus = useHostStatus(community);
+  const euEstouNele = useVoiceStore((state) => state.channelId === channel.id);
+  const parada = useEstruturaParada(community);
   const [deleting, setDeleting] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const semHost = hostStatus !== "online";
 
-  const label = channel.type === "text" ? `#${channel.name}` : channel.name;
-  const inCall = channel.type === "voice" ? participantIds.length : 0;
+  const label = rotuloDoCanal(channel);
+  const emChamada = channel.type === "voice" ? naSala : 0;
 
   async function handleDelete() {
     if (deleting) return;
     setDeleting(true);
     setRecusa(null);
+    excluindoAqui.add(channel.id);
     try {
       // §18: mensagem pendente num canal que deixou de existir é descartada com
       // aviso nomeado — nunca some calada nem fica pendente para sempre. Quem
@@ -590,7 +677,7 @@ function DeleteChannelDialog({
       // local continua, mas só para limpar o espelho da tela.
       const r = await api.channelDelete({ communityId: community.id, channelId: channel.id });
       // Excluir o canal de voz derruba a chamada — inclusive a nossa (D15).
-      if (voiceChannelId === channel.id) leaveVoice();
+      if (euEstouNele) leaveVoice();
       descartarCanal([channel.id]);
       await sincronizarComunidade(community.id);
       const dropped = r.droppedQueued;
@@ -604,48 +691,45 @@ function DeleteChannelDialog({
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
     } finally {
+      excluindoAqui.delete(channel.id);
       setDeleting(false);
     }
   }
 
   return (
-    <Modal open onClose={close} title={`Excluir ${label}?`} size="sm">
+    <Modal open onClose={cancelar} title={`Excluir ${label}?`} size="sm" guardClose={() => !deleting}>
       <div className="flex flex-col gap-4">
-        {inCall > 0 ? (
-          <p className="text-body text-text-secondary">
-            {inCall === 1
-              ? "1 pessoa está nesta chamada agora. Excluir tira ela da chamada."
-              : `${inCall} pessoas estão em ${label} agora. Excluir tira todas da chamada.`}
-          </p>
-        ) : (
-          <p className="text-body text-text-secondary">
-            As mensagens deste canal somem para todo mundo. Não pode ser
-            desfeito.
+        <p className="text-body text-text-secondary">
+          {emChamada > 1
+            ? `${emChamada} pessoas estão em ${label} agora. Excluir tira todas da chamada. Não pode ser desfeito.`
+            : emChamada === 1
+              ? `${euEstouNele ? "Você está" : "1 pessoa está"} em ${label} agora. Excluir encerra a chamada. Não pode ser desfeito.`
+              : channel.type === "voice"
+                ? "O canal some da lista para todo mundo. Não pode ser desfeito."
+                : "As mensagens deste canal somem para todo mundo. Não pode ser desfeito."}
+        </p>
+
+        {/* Nota de honestidade P2P, no mesmo espírito da nota de banimento. */}
+        {channel.type === "text" && (
+          <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
+            Quem está offline só vê o canal sumir quando voltar. Até lá, a cópia no
+            computador dessa pessoa ainda tem as mensagens.
           </p>
         )}
 
-        {/* Nota de honestidade P2P, no mesmo espírito da nota de banimento. */}
-        <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-tertiary">
-          Quem estiver offline agora só vê o canal sumir ao reconectar — até
-          lá, a réplica local dessa pessoa ainda tem as mensagens.
-        </p>
-
-        <Recusa texto={recusa} />
-
-        <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-          <Button variant="secondary" onClick={close} disabled={deleting}>
+        <AcoesComMotivo recusa={recusa} motivo={parada} className="mt-2">
+          <Button variant="secondary" onClick={cancelar} disabled={deleting} autoFocus>
             Cancelar
           </Button>
           <Button
             variant="danger"
             onClick={() => void handleDelete()}
             loading={deleting}
-            disabled={semHost}
-            title={semHost ? dicaSemHost(hostStatus) : undefined}
+            disabled={parada !== null}
           >
             Excluir canal
           </Button>
-        </div>
+        </AcoesComMotivo>
       </div>
     </Modal>
   );
@@ -654,41 +738,53 @@ function DeleteChannelDialog({
 /* ─── Categorias ──────────────────────────────────────────────────── */
 
 /** O campo de nome de "Criar categoria" e da aba Nome de "Editar categoria". */
-function CategoryNameForm({ community, category }: { community: Community; category?: Category }) {
-  const close = useUiStore((state) => state.closeChannelDialog);
-  const hostStatus = useHostStatus(community);
+function CategoryNameForm({
+  community,
+  category,
+  onRascunho,
+  onExcluir,
+  onConcluido,
+  onCancelar,
+}: {
+  community: Community;
+  category?: Category;
+  onRascunho?: (estado: EstadoDoRascunho) => void;
+  /** Só na edição: abre a exclusão por cima do editor. */
+  onExcluir?: () => void;
+  onConcluido: () => void;
+  onCancelar: () => void;
+}) {
+  const categories = useCategories(community.id);
+  const parada = useEstruturaParada(community);
 
-  const [name, setName] = useState(category?.name ?? "");
-  const [error, setError] = useState<string | undefined>();
+  /** `null` é "não mexi": o nome que outra pessoa der aparece aqui. */
+  const [digitado, setName] = useState<string | null>(null);
+  const name = digitado ?? category?.name ?? "";
   const [salvando, setSalvando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const semHost = hostStatus !== "online";
+
+  const limpo = name.trim();
+  const mudou = limpo !== (category?.name ?? "");
+  const repetido = categories.some(
+    (item) => item.id !== category?.id && item.name.toLowerCase() === limpo.toLowerCase(),
+  );
+  const estado: EstadoDoRascunho = salvando ? "salvando" : mudou ? "sujo" : "limpo";
+  useEffect(() => onRascunho?.(estado), [estado, onRascunho]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (salvando) return;
-    const limpo = name.trim();
-    if (limpo.length === 0) {
-      setError("Digite um nome para a categoria.");
-      return;
-    }
-
+    if (salvando || limpo === "" || !mudou || parada !== null) return;
     setSalvando(true);
     setRecusa(null);
     try {
       if (category) {
         await api.categoryRename({ communityId: community.id, categoryId: category.id, name: limpo });
       } else {
-        // §14 (emenda de 2026-12-11) — categoria nova no fim da lista: a última é a dica.
-        const ultima = selectCategories(useCommunityStore.getState(), community.id).at(-1);
-        await api.categoryCreate({
-          communityId: community.id,
-          name: limpo,
-          ...(ultima !== undefined ? { afterCategoryId: ultima.id } : {}),
-        });
+        await criarCategoria(community.id, limpo);
       }
       await sincronizarComunidade(community.id);
-      close();
+      setName(null);
+      onConcluido();
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
     } finally {
@@ -697,37 +793,46 @@ function CategoryNameForm({ community, category }: { community: Community; categ
   }
 
   return (
-    <form className="flex flex-col gap-6" onSubmit={handleSubmit}>
+    <form className="flex flex-1 flex-col gap-6" onSubmit={(event) => void handleSubmit(event)}>
       <TextField
         label="Nome da categoria"
         value={name}
         onChange={(value) => {
           setName(value);
-          if (error) setError(undefined);
+          if (recusa !== null) setRecusa(null);
         }}
-        error={error}
-        placeholder="Ex.: PROJETOS"
-        maxLength={NAME_MAX}
+        error={category !== undefined && limpo === "" ? "A categoria precisa de um nome." : undefined}
+        // Só avisa: o núcleo aceita duas iguais, e quem quer duas pode ter.
+        hint={repetido ? "Já existe uma categoria com esse nome." : undefined}
+        placeholder="Ex.: Projetos"
+        limiteCp={NAME_MAX}
+        counterWarningAt={NAME_MAX - 4}
+        showCounter
         autoFocus
         autoComplete="off"
         disabled={salvando}
       />
 
-      <Recusa texto={recusa} />
+      {onExcluir !== undefined && (
+        <ZonaDePerigo texto="Excluir pergunta antes o que fazer com os canais dela.">
+          <Button variant="danger" size="sm" disabled={salvando || parada !== null} onClick={onExcluir}>
+            Excluir categoria
+          </Button>
+        </ZonaDePerigo>
+      )}
 
-      <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-        <Button variant="secondary" onClick={close} disabled={salvando}>
+      <AcoesComMotivo recusa={recusa} motivo={parada} className="mt-auto">
+        <Button variant="secondary" onClick={onCancelar} disabled={salvando}>
           Cancelar
         </Button>
         <Button
           type="submit"
           loading={salvando}
-          disabled={name.trim().length === 0 || semHost}
-          title={semHost ? dicaSemHost(hostStatus) : undefined}
+          disabled={limpo === "" || !mudou || parada !== null}
         >
-          {category ? "Salvar" : "Criar categoria"}
+          {category ? "Salvar alterações" : "Criar categoria"}
         </Button>
-      </div>
+      </AcoesComMotivo>
     </form>
   );
 }
@@ -736,7 +841,7 @@ function CreateCategoryModal({ community }: { community: Community }) {
   const close = useUiStore((state) => state.closeChannelDialog);
   return (
     <Modal open onClose={close} title="Criar categoria" size="sm">
-      <CategoryNameForm community={community} />
+      <CategoryNameForm community={community} onConcluido={close} onCancelar={close} />
     </Modal>
   );
 }
@@ -747,148 +852,303 @@ function CreateCategoryModal({ community }: { community: Community }) {
  */
 function EditCategoryModal({ community, category }: { community: Community; category: Category }) {
   const close = useUiStore((state) => state.closeChannelDialog);
+  const showToast = useToastStore((state) => state.showToast);
   const podeGerirCargos = useHasPermission(community.id, "manage_roles");
   const podeGerirCanais = useHasPermission(community.id, "manage_channels") || !podeGerirCargos;
   const idsDasAbas = [...(podeGerirCanais ? ["nome"] : []), ...(podeGerirCargos ? ["permissoes"] : [])];
   const abas = useAbas(idsDasAbas);
   const comLista = idsDasAbas.length > 1;
+  const [nome, setNome] = useState<EstadoDoRascunho>("limpo");
+  const [permissoes, setPermissoes] = useState<EstadoDoRascunho>("limpo");
+  const [excluindo, setExcluindo] = useState(false);
+  const nomeAgora = useUltimo(nome);
+  const permissoesAgora = useUltimo(permissoes);
+
+  const descarte = useDescarte({
+    sujo: nome === "sujo" || permissoes === "sujo",
+    ocupado: nome === "salvando" || permissoes === "salvando",
+    fechar: close,
+    titulo: "Descartar as alterações?",
+    texto: `O que você mudou em ${category.name} ainda não foi salvo.`,
+  });
+
   return (
-    <Modal open onClose={close} title="Editar categoria" size={abas.ativa === "permissoes" ? "xl" : "sm"}>
-      <div className="flex flex-col gap-6">
-        {comLista && (
-          <Tabs
-            items={[
-              { id: "nome", label: "Nome" },
-              { id: "permissoes", label: "Permissões" },
-            ]}
-            activeId={abas.ativa}
-            onSelect={abas.trocar}
-            orientation="horizontal"
-            idBase="editar-categoria"
-          />
-        )}
-        <Painel idBase="editar-categoria" id="nome" abas={abas} comLista={comLista}>
-          <CategoryNameForm community={community} category={category} />
-        </Painel>
-        <Painel idBase="editar-categoria" id="permissoes" abas={abas} comLista={comLista}>
-          <PermissoesDoEscopo
-            community={community}
-            escopo={{ tipo: "categoria", category }}
-            onConcluido={close}
-            onCancelar={close}
-          />
-        </Painel>
-      </div>
-    </Modal>
+    <>
+      <Modal
+        open
+        onClose={close}
+        title={`Editar categoria ${category.name}`}
+        size={podeGerirCargos ? "xl" : "sm"}
+        guardClose={descarte.guardClose}
+      >
+        <div className="flex min-h-full flex-col gap-6">
+          {comLista && (
+            <Tabs
+              items={[
+                { id: "nome", label: "Nome" },
+                { id: "permissoes", label: "Permissões" },
+              ]}
+              activeId={abas.ativa}
+              onSelect={abas.trocar}
+              orientation="horizontal"
+              idBase="editar-categoria"
+            />
+          )}
+          <Painel idBase="editar-categoria" id="nome" abas={abas} comLista={comLista}>
+            <CategoryNameForm
+              community={community}
+              category={category}
+              onRascunho={setNome}
+              onExcluir={() => setExcluindo(true)}
+              onConcluido={() => {
+                showToast("Alterações salvas", "success");
+                if (permissoesAgora.current === "limpo") close();
+                else abas.trocar("permissoes");
+              }}
+              onCancelar={descarte.cancelar}
+            />
+          </Painel>
+          <Painel idBase="editar-categoria" id="permissoes" abas={abas} comLista={comLista}>
+            <PermissoesDoEscopo
+              community={community}
+              escopo={{ tipo: "categoria", category }}
+              onRascunho={setPermissoes}
+              onConcluido={() => (nomeAgora.current === "limpo" ? close() : abas.trocar("nome"))}
+              onCancelar={descarte.cancelar}
+            />
+          </Painel>
+        </div>
+      </Modal>
+
+      {descarte.confirmacao}
+      {excluindo && (
+        <DeleteCategoryDialog
+          community={community}
+          categoryId={category.id}
+          onCancelar={() => setExcluindo(false)}
+        />
+      )}
+    </>
   );
+}
+
+/**
+ * Uma das duas saídas de "Excluir categoria". O cartão inteiro escolhe, inclusive o efeito, como a
+ * descrição do `Checkbox`; o que a opção pede a mais (`children`) fica fora do rótulo.
+ */
+function Destino({
+  name,
+  marcado,
+  onEscolher,
+  disabled,
+  titulo,
+  efeito,
+  children,
+}: {
+  name: string;
+  marcado: boolean;
+  onEscolher: () => void;
+  disabled?: boolean;
+  titulo: string;
+  efeito?: string;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div
+      className={cn(
+        "rounded-md border transition-colors duration-(--duration-fast) ease-out",
+        marcado ? "border-accent-readable bg-accent-muted-bg" : "border-border-default bg-surface-sidebar",
+      )}
+    >
+      <label
+        className={cn(
+          "flex items-start gap-3 p-3 text-body",
+          disabled ? "cursor-not-allowed text-text-secondary" : "cursor-pointer text-text-primary",
+        )}
+      >
+        <input
+          type="radio"
+          name={name}
+          checked={marcado}
+          disabled={disabled}
+          onChange={onEscolher}
+          aria-labelledby={`${id}-titulo`}
+          aria-describedby={efeito !== undefined ? `${id}-efeito` : undefined}
+          className={cn(
+            "mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-border-strong bg-surface-primary",
+            "checked:border-[5px] checked:border-accent-default disabled:opacity-50",
+          )}
+        />
+        <span className="min-w-0 flex-1">
+          <span id={`${id}-titulo`} className="block">
+            {titulo}
+          </span>
+          {efeito !== undefined && (
+            <span id={`${id}-efeito`} className="mt-2 block text-meta text-text-secondary">
+              {efeito}
+            </span>
+          )}
+        </span>
+      </label>
+      {children !== undefined && <div className="pr-3 pb-3 pl-10">{children}</div>}
+    </div>
+  );
+}
+
+/** "#a", "#a e #b", "#a, #b e mais 4" — o que se perde, pelo nome. */
+function nomesDosCanais(canais: Channel[]): string {
+  const nomes = canais.map(rotuloDoCanal);
+  if (nomes.length <= 3) return new Intl.ListFormat("pt-BR").format(nomes);
+  return `${nomes.slice(0, 3).join(", ")} e mais ${nomes.length - 3}`;
 }
 
 function DeleteCategoryDialog({
   community,
   categoryId,
+  onCancelar,
 }: {
   community: Community;
   categoryId: string;
+  onCancelar?: () => void;
 }) {
   const close = useUiStore((state) => state.closeChannelDialog);
+  const cancelar = onCancelar ?? close;
+  const showToast = useToastStore((state) => state.showToast);
+  const descartarCanal = useMessageStore((state) => state.descartarCanal);
   const category = useCategory(categoryId);
   const categories = useCategories(community.id);
-  const channelCount = useChannelCount(community.id);
-  const hostStatus = useHostStatus(community);
+  const canais = useChannels(category?.channelIds ?? SEM_CANAIS);
+  const canaisDeTexto = useTextChannelCount(community.id);
+  const parada = useEstruturaParada(community);
+  const grupo = useId();
 
   const others = categories.filter((item) => item.id !== categoryId);
-  const [moveTo, setMoveTo] = useState(others[0]?.id ?? "");
+  const [escolhida, setMoveTo] = useState(others[0]?.id ?? "");
+  const moveTo = oQueResta(others, escolhida) ?? "";
+  const [excluirCanais, setExcluirCanais] = useState(false);
   const [excluindo, setExcluindo] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const semHost = hostStatus !== "online";
 
   if (!category) return null;
 
-  const inside = category.channelIds.length;
-  // Excluir tudo não pode levar junto o último canal da comunidade (§18).
-  const wouldEmptyCommunity = channelCount - inside <= 0;
+  const quantos = canais.length;
+  // Excluir tudo não pode levar junto o último canal de texto da comunidade (§18, R-7).
+  const levaOUltimo =
+    canaisDeTexto - canais.filter((canal) => canal.type === "text").length <= 0;
+  const emChamada = canais.reduce(
+    (total, canal) => total + (canal.type === "voice" ? (canal.voiceParticipantCount ?? 0) : 0),
+    0,
+  );
+  const semSaida = others.length === 0 && levaOUltimo;
 
   /**
    * §15.4: `category.delete` tem exatamente DUAS formas — mover os canais
    * (`moveChannelsTo`) **ou** apagá-los (`deleteChannels: true`). Pedir as duas na mesma
    * chamada é `E_VALIDATION`, não uma terceira forma.
    */
-  async function finish(moveChannelsToId?: string) {
-    if (excluindo) return;
+  async function excluir() {
+    if (excluindo || category === undefined) return;
     setExcluindo(true);
     setRecusa(null);
+    excluindoAqui.add(categoryId);
     try {
       await api.categoryDelete(
-        moveChannelsToId !== undefined
-          ? { communityId: community.id, categoryId, moveChannelsTo: moveChannelsToId }
-          : { communityId: community.id, categoryId, deleteChannels: true },
+        excluirCanais
+          ? { communityId: community.id, categoryId, deleteChannels: true }
+          : { communityId: community.id, categoryId, moveChannelsTo: moveTo },
       );
+      if (excluirCanais) descartarCanal(category.channelIds);
       await sincronizarComunidade(community.id);
+      const nomeDoDestino = others.find((item) => item.id === moveTo)?.name;
+      showToast(
+        excluirCanais || quantos === 0
+          ? `A categoria ${category.name} foi excluída`
+          : `A categoria ${category.name} foi excluída. ${quantos === 1 ? "O canal dela foi" : "Os canais dela foram"} para ${nomeDoDestino}`,
+        "success",
+      );
       close();
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
     } finally {
+      excluindoAqui.delete(categoryId);
       setExcluindo(false);
     }
   }
 
   return (
-    <Modal open onClose={close} title={`Excluir ${category.name}?`} size="sm">
-      <div className="flex flex-col gap-6">
-        <p className="text-body text-text-secondary">
-          {inside === 0
-            ? "A categoria está vazia."
-            : inside === 1
-              ? "Há 1 canal nesta categoria. Ele pode ir para outra em vez de sumir junto."
-              : `Há ${inside} canais nesta categoria. Eles podem ir para outra em vez de sumir junto.`}
-        </p>
-
-        {inside > 0 && others.length > 0 && (
-          <Select
-            label="Mover os canais para"
-            value={moveTo}
-            onChange={setMoveTo}
-            options={others.map((item) => ({
-              value: item.id,
-              label: item.name,
-            }))}
-          />
+    <Modal
+      open
+      onClose={cancelar}
+      title={`Excluir a categoria ${category.name}?`}
+      size="md"
+      guardClose={() => !excluindo}
+    >
+      <div className="flex flex-col gap-4">
+        {semSaida ? (
+          <p className="text-body text-text-secondary">
+            Esta é a única categoria, e toda comunidade precisa de pelo menos um canal de
+            texto. Crie outra categoria com um canal antes de excluir esta.
+          </p>
+        ) : quantos === 0 ? (
+          <p className="text-body text-text-secondary">Ela está vazia, e nenhum canal muda.</p>
+        ) : (
+          <div role="radiogroup" aria-label="O que fazer com os canais" className="flex flex-col gap-2">
+            <Destino
+              name={grupo}
+              marcado={!excluirCanais}
+              onEscolher={() => setExcluirCanais(false)}
+              disabled={excluindo || others.length === 0}
+              titulo={quantos === 1 ? "Mover o canal para outra categoria" : `Mover os ${quantos} canais para outra categoria`}
+            >
+              {!excluirCanais && others.length > 0 ? (
+                <Select
+                  label="Para a categoria"
+                  value={moveTo}
+                  onChange={setMoveTo}
+                  disabled={excluindo}
+                  options={others.map((item) => ({ value: item.id, label: item.name }))}
+                />
+              ) : undefined}
+            </Destino>
+            <Destino
+              name={grupo}
+              marcado={excluirCanais}
+              onEscolher={() => setExcluirCanais(true)}
+              disabled={excluindo || levaOUltimo}
+              titulo={quantos === 1 ? "Excluir o canal junto" : `Excluir os ${quantos} canais junto`}
+              efeito={
+                levaOUltimo
+                  ? "O último canal de texto da comunidade está aqui, e ela precisa de pelo menos um."
+                  : `${nomesDosCanais(canais)} ${quantos === 1 ? "some" : "somem"} para todo mundo, com as mensagens. Não pode ser desfeito.${
+                      emChamada > 0
+                        ? ` ${emChamada === 1 ? "1 pessoa está em chamada ali agora e sai dela" : `${emChamada} pessoas estão em chamada ali agora e saem dela`}.`
+                        : ""
+                    }`
+              }
+            />
+          </div>
         )}
 
-        <Recusa texto={recusa} />
-
-        <div className="flex flex-col gap-3">
-          {inside > 0 && others.length > 0 && (
+        <AcoesComMotivo recusa={recusa} motivo={parada} className="mt-2">
+          <Button variant="secondary" onClick={cancelar} disabled={excluindo} autoFocus>
+            {semSaida ? "Fechar" : "Cancelar"}
+          </Button>
+          {!semSaida && (
             <Button
-              onClick={() => void finish(moveTo)}
+              variant="danger"
               loading={excluindo}
-              disabled={semHost}
-              title={semHost ? dicaSemHost(hostStatus) : undefined}
+              disabled={parada !== null}
+              onClick={() => void excluir()}
             >
-              Mover os canais e excluir a categoria
+              {excluirCanais
+                ? quantos === 1
+                  ? "Excluir categoria e canal"
+                  : `Excluir categoria e ${quantos} canais`
+                : "Excluir categoria"}
             </Button>
           )}
-          <Button
-            variant="danger"
-            loading={excluindo}
-            disabled={(inside > 0 && wouldEmptyCommunity) || semHost}
-            title={semHost ? dicaSemHost(hostStatus) : undefined}
-            onClick={() => void finish()}
-          >
-            {inside === 0
-              ? "Excluir categoria"
-              : `Excluir a categoria e os ${inside} canais`}
-          </Button>
-          {inside > 0 && wouldEmptyCommunity && (
-            <p className="text-meta text-text-tertiary">
-              Toda comunidade precisa de pelo menos um canal — crie outra
-              categoria com um canal antes de excluir esta.
-            </p>
-          )}
-          <Button variant="secondary" onClick={close}>
-            Cancelar
-          </Button>
-        </div>
+        </AcoesComMotivo>
       </div>
     </Modal>
   );
@@ -903,18 +1163,18 @@ function DeleteCategoryDialog({
 function MoveChannelModal({ community, channel }: { community: Community; channel: Channel }) {
   const close = useUiStore((state) => state.closeChannelDialog);
   const categories = useCategories(community.id);
-  const hostStatus = useHostStatus(community);
+  const parada = useEstruturaParada(community);
   const outras = categories.filter((item) => item.id !== channel.categoryId);
-  const [destino, setDestino] = useState(outras[0]?.id ?? "");
+  const [escolhida, setDestino] = useState(outras[0]?.id ?? "");
+  const destino = oQueResta(outras, escolhida) ?? "";
   const [movendo, setMovendo] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const semHost = hostStatus !== "online";
-  const nome = channel.type === "text" ? `#${channel.name}` : channel.name;
+  const previa = previaDePermissoesAoMover(channel.id, destino);
 
   async function mover(event: FormEvent) {
     event.preventDefault();
     const alvo = categories.find((item) => item.id === destino);
-    if (movendo || alvo === undefined) return;
+    if (movendo || alvo === undefined || parada !== null) return;
     setMovendo(true);
     setRecusa(null);
     try {
@@ -936,31 +1196,26 @@ function MoveChannelModal({ community, channel }: { community: Community; channe
   }
 
   return (
-    <Modal open onClose={close} title={`Mover ${nome}`} size="sm">
-      <form onSubmit={(event) => void mover(event)} className="flex flex-col gap-6">
+    <Modal open onClose={close} title={`Mover ${rotuloDoCanal(channel)}`} size="sm" guardClose={() => !movendo}>
+      <form onSubmit={(event) => void mover(event)} className="flex flex-col gap-4">
         <Select
           label="Para a categoria"
           value={destino}
           onChange={setDestino}
+          disabled={movendo}
           options={outras.map((item) => ({ value: item.id, label: item.name }))}
+          hint="O canal entra no fim da categoria."
         />
-        <p className="text-meta text-text-tertiary">O canal entra no fim da categoria.</p>
+        {previa !== null && <p className="text-meta text-text-secondary">{previa}</p>}
 
-        <Recusa texto={recusa} />
-
-        <div className="flex justify-end gap-3">
-          <Button variant="secondary" onClick={close}>
+        <AcoesComMotivo recusa={recusa} motivo={parada} className="mt-2">
+          <Button variant="secondary" onClick={close} disabled={movendo}>
             Cancelar
           </Button>
-          <Button
-            type="submit"
-            loading={movendo}
-            disabled={semHost || destino === ""}
-            title={semHost ? dicaSemHost(hostStatus) : undefined}
-          >
+          <Button type="submit" loading={movendo} disabled={parada !== null || destino === ""}>
             Mover
           </Button>
-        </div>
+        </AcoesComMotivo>
       </form>
     </Modal>
   );
@@ -968,21 +1223,72 @@ function MoveChannelModal({ community, channel }: { community: Community; channe
 
 /* ─── Router ──────────────────────────────────────────────────────── */
 
-/**
- * §10, 3.4 — os sete diálogos de gestão de canal e categoria. Ficam num
- * componente só porque compartilham o mesmo slot de estado (`channelDialog`)
- * e nunca aparecem dois ao mesmo tempo.
- */
 function EditCategoryRoute({ community, categoryId }: { community: Community; categoryId: string }) {
   const category = useCategory(categoryId);
   return category ? <EditCategoryModal community={community} category={category} /> : null;
 }
 
+/**
+ * O diálogo aberto perde o chão quando outra pessoa exclui o alvo ou tira de mim a permissão
+ * (§18). Ele fecha e diz por quê: sumir calado parecia erro do aplicativo.
+ */
+function useFecharSemChao(community: Community, canal: Channel | undefined, categoria: Category | undefined) {
+  const dialog = useUiStore((state) => state.channelDialog);
+  const close = useUiStore((state) => state.closeChannelDialog);
+  const showToast = useToastStore((state) => state.showToast);
+  const gereCanais = useHasPermission(community.id, "manage_channels");
+  const gereCargos = useHasPermission(community.id, "manage_roles");
+
+  const pode = gereCanais || (gereCargos && (dialog?.kind === "edit-channel" || dialog?.kind === "edit-category"));
+  const alvoId =
+    dialog === null
+      ? null
+      : "channelId" in dialog
+        ? dialog.channelId
+        : dialog.kind === "edit-category" || dialog.kind === "delete-category"
+          ? dialog.categoryId
+          : null;
+  const nome = canal !== undefined ? rotuloDoCanal(canal) : categoria !== undefined ? `A categoria ${categoria.name}` : null;
+  const temAlvo = alvoId === null || nome !== null;
+  /** O que valia na última vez que o diálogo tinha tudo de pé; só a mudança é notícia. */
+  const antes = useRef<{ alvoId: string | null; pode: boolean; nome: string | null } | null>(null);
+
+  useEffect(() => {
+    if (dialog === null) {
+      antes.current = null;
+      return;
+    }
+    const anterior = antes.current;
+    if (temAlvo && (pode || anterior?.pode !== true)) {
+      antes.current = { alvoId, pode, nome };
+      return;
+    }
+    antes.current = null;
+    close();
+    if (!temAlvo) {
+      const novidade = anterior?.nome != null && alvoId !== null && !excluindoAqui.has(alvoId);
+      if (novidade && dialog.kind !== "delete-channel" && dialog.kind !== "delete-category")
+        showToast(`${anterior.nome} ${"channelId" in dialog ? "foi excluído" : "foi excluída"} enquanto você editava`, "info");
+      return;
+    }
+    showToast("Você não gerencia mais os canais desta comunidade", "info");
+  }, [dialog, temAlvo, pode, alvoId, nome, close, showToast]);
+}
+
+/**
+ * §10, 3.4 — os sete diálogos de gestão de canal e categoria. Ficam num
+ * componente só porque compartilham o mesmo slot de estado (`channelDialog`)
+ * e nunca aparecem dois ao mesmo tempo.
+ */
 export function ChannelDialogs({ community }: { community: Community }) {
   const dialog = useUiStore((state) => state.channelDialog);
   const channelId =
     dialog && "channelId" in dialog ? dialog.channelId : null;
   const channel = useChannel(channelId);
+  const categoria = useCategory(
+    dialog?.kind === "edit-category" || dialog?.kind === "delete-category" ? dialog.categoryId : null,
+  );
+  useFecharSemChao(community, channel, categoria);
 
   if (!dialog) return null;
 
@@ -996,7 +1302,7 @@ export function ChannelDialogs({ community }: { community: Community }) {
       );
     case "edit-channel":
       return channel ? (
-        <EditChannelModal community={community} channel={channel} />
+        <EditChannelModal key={channel.id} community={community} channel={channel} />
       ) : null;
     case "delete-channel":
       return channel ? (

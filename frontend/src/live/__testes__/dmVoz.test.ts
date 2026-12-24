@@ -6,7 +6,7 @@
  * e a evidência de duas pontas com mídia real é o smoke de §98.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   dmCallJoin: vi.fn<(id: string) => Promise<unknown>>(),
@@ -64,12 +64,16 @@ import {
   definirMudo,
   desligar,
   desligarCamera,
+  ESPERA_POR_RESPOSTA_MS,
   iniciarTela,
   ligarCamera,
 } from "../dmVoz";
 import { cameraLocal, cameraRecebida } from "../cameraStreams";
 import { telaDoApresentador, telaRecebida } from "../telaStreams";
+import { TEXTO_SEM_ENDERECO_NA_DIRETA } from "../../features/dm/dmRegras";
 import { useDmCallStore } from "../../store/dmCallStore";
+import { useDmStore } from "../../store/dmStore";
+import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
 type Porta = {
@@ -126,6 +130,11 @@ function ouvinte(topic: string): (d: unknown) => void {
 beforeEach(() => {
   vi.clearAllMocks();
   useDmCallStore.getState().encerrou();
+  useDmStore.setState({
+    conversas: [
+      { conversationId: CONVERSA, peer: { key: PAR, displayName: "Bia", handle: "@bia", avatarColor: 0 } } as never,
+    ],
+  });
   api.dmCallJoin.mockResolvedValue({
     sessionId: CONVERSA,
     peerKey: PAR,
@@ -248,11 +257,18 @@ describe("§31.15 — `dm.callState` é a notificação que substitui o roster",
     expect(s.peerKey).toBe(PAR);
   });
 
-  it("o par saindo encerra sem afirmar a causa — sair, cair e bloquear são indistinguíveis (L-28)", async () => {
+  it("o par saindo diz que acabou, sem afirmar a causa: sair, cair e bloquear são indistinguíveis (L-28)", async () => {
     await chamar(CONVERSA);
     ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: false });
     await vi.waitFor(() => expect(useDmCallStore.getState().estado).toBe("fora"));
-    expect(toast.showToast).not.toHaveBeenCalled();
+    expect(toast.showToast).toHaveBeenCalledWith("A chamada com Bia terminou.", "info");
+  });
+
+  it("quem desiste antes de eu atender deixa uma chamada perdida, com nome", async () => {
+    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: [] });
+    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: false });
+    await vi.waitFor(() => expect(useDmCallStore.getState().estado).toBe("fora"));
+    expect(toast.showToast).toHaveBeenCalledWith("Chamada perdida de Bia.", "info");
   });
 
   it("a lista de ICE renovada numa chamada de pé não renegocia: `setConfiguration`, como §17.3", async () => {
@@ -302,7 +318,7 @@ describe('§15.4 — "voz é uma só" vale numa DM', () => {
 
     expect(api.dmCallLeave).toHaveBeenCalledWith(CONVERSA);
     expect(toast.showToast).toHaveBeenCalledWith(
-      expect.stringContaining("já está em uma chamada de voz"),
+      "Bia ligou, mas você já está numa chamada de voz.",
       "info",
     );
     expect(useDmCallStore.getState().estado).toBe("fora");
@@ -310,23 +326,141 @@ describe('§15.4 — "voz é uma só" vale numa DM', () => {
   });
 });
 
-describe("§9 (2.3.1) / L-12 — o mudo é efetivo e não sai da máquina", () => {
-  it("mudar o mudo corta a trilha e NÃO manda nada ao par: não há host a quem contar", async () => {
+describe("§8 1.1 — mudo e ensurdecer são preferência da instalação, também aqui", () => {
+  beforeEach(() => {
+    assinarDmVoz();
+    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
+  });
+  afterEach(() => {
+    useVoiceStore.setState({ selfMuted: false, selfDeafened: false });
+    useSettingsStore.setState({ pttAtivo: false });
+  });
+  /** O último comando dado ao microfone, e se veio DEPOIS da captura, que o abre. */
+  const microfone = () => {
+    const ordem = malha.definirMudo.mock.invocationCallOrder.at(-1) ?? 0;
+    expect(ordem).toBeGreaterThan(malha.entrar.mock.invocationCallOrder.at(-1) ?? 0);
+    return malha.definirMudo.mock.calls.at(-1)?.[0] === true ? "cortado" : "aberto";
+  };
+
+  it("cortado na barra de usuário, a chamada nasce com ele cortado", async () => {
+    useVoiceStore.setState({ selfMuted: true });
     await chamar(CONVERSA);
-    definirMudo(true);
-    expect(malha.definirMudo).toHaveBeenCalledWith(true);
+    expect(microfone()).toBe("cortado");
     expect(useDmCallStore.getState().mudo).toBe(true);
+  });
+
+  it("com \"segurar para falar\", o microfone só abre enquanto a tecla está apertada", async () => {
+    // A preferência ficou aberta (o clique na barra, um desensurdecer): mesmo assim nasce cortado.
+    useSettingsStore.setState({ pttAtivo: true });
+    await chamar(CONVERSA);
+    expect(microfone()).toBe("cortado");
+    useVoiceStore.getState().aplicarPTT(true);
+    expect(microfone()).toBe("aberto");
+    useVoiceStore.getState().aplicarPTT(false);
+    expect(microfone()).toBe("cortado");
+  });
+
+  it("o botão da chamada e o da barra são o mesmo interruptor, e nada disso vai ao par", async () => {
+    await chamar(CONVERSA);
+    expect(microfone()).toBe("aberto");
+    definirMudo(true);
+    expect(microfone()).toBe("cortado");
+    expect(useVoiceStore.getState().selfMuted).toBe(true);
+    useVoiceStore.getState().toggleMute();
+    expect(microfone()).toBe("aberto");
+    expect(useDmCallStore.getState().mudo).toBe(false);
     // §31.15 remove o roster; não existe `voiceState` numa DM, e um `dm.signal` com estado
     // de microfone seria mecanismo sem destinatário.
     expect(api.dmSignal).not.toHaveBeenCalled();
   });
 
-  it("desligar devolve o microfone ao estado ligado: a próxima chamada não nasce muda por herança", async () => {
+  it("ensurdecer cala o par e corta o microfone; reativar devolve os dois", async () => {
+    const tocando = { muted: false, volume: 1, dataset: {}, play: async () => {}, pause() {}, remove() {} };
+    vi.stubGlobal("Audio", function Audio() { return tocando; });
     await chamar(CONVERSA);
-    definirMudo(true);
+    (construida.eventos as { aoChegarAudio: (p: string, s: unknown) => void }).aoChegarAudio(PAR, {});
+    useVoiceStore.getState().toggleDeafen();
+    expect(tocando.muted).toBe(true);
+    expect(microfone()).toBe("cortado");
+    useVoiceStore.getState().toggleDeafen();
+    expect(tocando.muted).toBe(false);
+    expect(microfone()).toBe("aberto");
+  });
+
+  it("desligar enquanto o microfone abre não deixa o app marcado como em chamada", async () => {
+    const setVoiceActive = vi.fn();
+    vi.stubGlobal("window", { electron: { setVoiceActive } });
+    let abrir!: (r: unknown) => void;
+    malha.entrar.mockReturnValueOnce(new Promise((ok) => { abrir = ok; }));
+    const ligando = chamar(CONVERSA);
+    await vi.waitFor(() => expect(malha.entrar).toHaveBeenCalled());
     await desligar();
-    expect(useDmCallStore.getState().mudo).toBe(false);
-    expect(malha.definirMudo).toHaveBeenLastCalledWith(false);
+    abrir({ sessionId: CONVERSA, microfoneAusente: null });
+    await ligando;
+    expect(setVoiceActive).not.toHaveBeenCalledWith(true);
+    expect(useDmCallStore.getState().estado).toBe("fora");
+  });
+});
+
+describe("chamar tem fim, e a falha tem saída", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("sem resposta em 60 s, a chamada termina sozinha: o outro lado toca em laço até alguém desistir", async () => {
+    vi.useFakeTimers();
+    await chamar(CONVERSA);
+    vi.advanceTimersByTime(ESPERA_POR_RESPOSTA_MS - 1);
+    expect(useDmCallStore.getState().estado).toBe("chamando");
+    vi.advanceTimersByTime(1);
+    expect(useDmCallStore.getState().estado).toBe("fora");
+    expect(toast.showToast).toHaveBeenCalledWith("Bia: a chamada não foi atendida.", "info");
+  });
+
+  it("atendida, a espera não derruba a chamada que está de pé", async () => {
+    assinarDmVoz();
+    vi.useFakeTimers();
+    await chamar(CONVERSA);
+    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: [] });
+    await vi.advanceTimersByTimeAsync(ESPERA_POR_RESPOSTA_MS * 2);
+    expect(useDmCallStore.getState().estado).toBe("na-chamada");
+  });
+
+  it("a espera de uma chamada desligada não derruba a seguinte", async () => {
+    vi.useFakeTimers();
+    await chamar(CONVERSA);
+    vi.advanceTimersByTime(40_000);
+    await desligar();
+    await chamar(CONVERSA);
+    vi.advanceTimersByTime(40_000);
+    expect(useDmCallStore.getState().estado).toBe("chamando");
+  });
+
+  it("entrar que falha não culpa o microfone", async () => {
+    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
+    malha.entrar.mockRejectedValue(new Error("sessão"));
+    await chamar(CONVERSA);
+    expect(useDmCallStore.getState().estado).toBe("fora");
+    expect(toast.showToast).toHaveBeenCalledWith(
+      "Não foi possível entrar na chamada com Bia. Tente de novo.",
+      "error",
+    );
+  });
+});
+
+describe("§99 — o diagnóstico de uma chamada que não fechou", () => {
+  const falhar = (motivo: string, codigo: string) =>
+    (construida.eventos as { aoFalhar: (m: string, c: string) => void }).aoFalhar(motivo, codigo);
+
+  it("não fala de quem hospeda a comunidade: numa conversa direta não há comunidade nem host", async () => {
+    await chamar(CONVERSA);
+    falhar("Sem endereço público: quem hospeda a comunidade não está alcançável.", "sem-endereco-publico");
+    expect(useDmCallStore.getState().falha).toBe(TEXTO_SEM_ENDERECO_NA_DIRETA);
+    expect(TEXTO_SEM_ENDERECO_NA_DIRETA).not.toMatch(/comunidade|host/i);
+  });
+
+  it("os outros motivos passam como a malha os escreveu", async () => {
+    await chamar(CONVERSA);
+    falhar("Os dois lados têm endereço público.", "furo-falhou");
+    expect(useDmCallStore.getState().falha).toBe("Os dois lados têm endereço público.");
   });
 });
 

@@ -18,19 +18,38 @@
  * destes 64 caracteres, obtidos por fora do produto.
  */
 export const TEXTO_CHAVE_PUBLICA =
-  "Este é o seu endereço. Entregue-o a quem você quiser que possa iniciar uma conversa " +
-  "direta com você — não existe busca de pessoas, e é assim que alguém chega até você.";
+  "Este é o seu endereço. Passe a quem quiser que converse com você: não existe busca de pessoas.";
+
+/** **U-28**, texto obrigatório — o que está em claro no disco, na seção "Privacidade" de 3.1. */
+export const TEXTO_EM_CLARO_NO_DISCO =
+  "As comunidades ficam salvas neste computador sem criptografia adicional. Quem tiver acesso a " +
+  "este usuário do sistema consegue ler o histórico. Sua chave de identidade, essa sim, fica " +
+  "protegida pelo cofre do sistema operacional.";
 
 /**
- * O que a chave **privada** é. É a frase que estava sob a pública, agora onde ela é verdade.
+ * O que a chave **privada** é, logo depois da frase de U-28 que a chama de chave de identidade.
  *
  * A UI **não** oferece exibir, exportar ou copiar a chave privada, e U-34 declara isso: §3.2
  * item 5 não dá superfície para material de chave, e `identity.export` (U-01) é backup
  * cifrado, não exibição.
  */
 export const TEXTO_CHAVE_PRIVADA =
-  "A chave privada correspondente existe só neste dispositivo e nunca sai dele. " +
-  "Ninguém, em lugar nenhum, tem uma cópia dela.";
+  "Essa é a sua chave privada, a que prova que você é você. Ela existe só neste computador e " +
+  "nunca sai dele, a não ser no backup que você fizer, cifrada pela frase secreta.";
+
+/** §3.2, L-2 — o nome do indicador permanente, na barra de título, que leva ao aviso abaixo. */
+export const SEM_COFRE = "Sua identidade está sem a proteção do cofre do sistema";
+
+/**
+ * §25.8 **L-2** — sem o cofre do sistema, a terceira frase de U-28 é falsa. Este par fica no
+ * lugar dela enquanto `core.status` disser `insecure-fallback`, e o núcleo muda sozinho para o
+ * cofre no boot em que ele existir.
+ */
+export const TITULO_SEM_COFRE = `${SEM_COFRE}.`;
+export const TEXTO_SEM_COFRE =
+  "As comunidades e a sua chave privada ficam legíveis neste computador: quem tiver acesso a este " +
+  "usuário do sistema consegue ler o histórico e se passar por você. Ative o GNOME Keyring ou o " +
+  "KWallet, e o Uniduni passa a guardar a chave nele na próxima vez que abrir.";
 
 /**
  * A chave pública para leitura na tela.

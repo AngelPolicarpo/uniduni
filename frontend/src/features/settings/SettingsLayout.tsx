@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronLeft, X, type LucideIcon } from "lucide-react";
+import { ChevronLeft, X } from "lucide-react";
 import { useIsMobile } from "../../lib/useMediaQuery";
 import { cn } from "../../lib/cn";
+import { useUiStore } from "../../store/uiStore";
 import { Modal } from "../../components/ui/Modal";
 import { Tabs, type TabItem } from "../../components/ui/Tabs";
 
@@ -12,12 +13,15 @@ export interface SettingsLayoutProps {
   activeId: string;
   onSelect: (id: string) => void;
   onClose: () => void;
+  /** Como a do `Modal`: `false` segura o fechamento, para perguntar pelo que não foi salvo. */
+  guardClose?: (() => boolean) | undefined;
   children: ReactNode;
 }
 
 /**
- * Chassi das telas de configuração (§10, 3.1 e 3.1b) — modal de ~720px com
- * tabs verticais de ~180px à esquerda e conteúdo à direita.
+ * Chassi das telas de configuração (§10, 3.1 e 3.1b) — modal de 960×680 com
+ * tabs verticais de 200px à esquerda e conteúdo à direita. O tamanho é o mesmo em toda
+ * aba: só "Cargos" precisava de mais largura, e a janela pulava ao entrar e sair dela.
  *
  * Em Mobile as tabs viram uma lista própria em tela cheia; escolher uma
  * navega para o conteúdo, também em tela cheia, com "voltar" para a lista
@@ -29,11 +33,15 @@ export function SettingsLayout({
   activeId,
   onSelect,
   onClose,
+  guardClose,
   children,
 }: SettingsLayoutProps) {
   const mobile = useIsMobile();
-  // Um atalho como “Escolher microfone” já informa a seção de destino.
-  const [mobileShowContent, setMobileShowContent] = useState(activeId !== items[0]?.id);
+  // Um atalho como “Escolher microfone” já informa a seção de destino, e “Convidar pessoas” abre
+  // um formulário dentro da primeira: com o conteúdo escondido, ele travava a tela sem aparecer.
+  const [mobileShowContent, setMobileShowContent] = useState(
+    () => activeId !== items[0]?.id || useUiStore.getState().conviteAoAbrir,
+  );
   const voltar = useRef<HTMLButtonElement>(null);
   const navegou = useRef(false);
   const idBase = useId();
@@ -50,8 +58,9 @@ export function SettingsLayout({
     <Modal
       open
       onClose={onClose}
+      {...(guardClose ? { guardClose } : {})}
       title={title}
-      size={activeId === "roles" ? "wide" : "xl"}
+      size="wide"
       hideHeader
       bodyClassName="flex min-h-0 flex-1 overflow-hidden"
     >
@@ -145,12 +154,13 @@ export function SettingsLayout({
           </button>
         </header>
 
+        {/* `relative`: sem ele, o aviso `sr-only` de uma aba estica a janela, e ela rola inteira. */}
         <div
           key={activeId}
           role="tabpanel"
           id={`${idBase}-painel`}
           aria-labelledby={`${idBase}-aba-${activeId}`}
-          className="settings-panel min-h-0 flex-1 overflow-y-auto p-6"
+          className="settings-panel relative min-h-0 flex-1 scroll-pt-6 overflow-y-auto p-6"
         >
           {/* Ao voltar à lista, parar a câmera e o microfone. As outras seções preservam rascunhos. */}
           {mobile && !mobileShowContent && activeId === "devices" ? null : children}
@@ -163,12 +173,10 @@ export function SettingsLayout({
 /** Seção de conteúdo com o espaçamento de 24px entre blocos (§5.6). */
 export function SettingsSection({
   title,
-  icon: Icon,
   description,
   children,
 }: {
   title: string;
-  icon?: LucideIcon;
   description?: string;
   children: ReactNode;
 }) {
@@ -181,10 +189,7 @@ export function SettingsSection({
         "NOME DA COMUNIDADE" saía mais claro que "IDENTIDADE DA COMUNIDADE", que é o
         título acima dele. A hierarquia estava invertida, não só rasa.
       */}
-      <h4 className="flex items-center gap-2 text-heading-3 text-text-primary">
-        {Icon && <Icon size={18} className="text-accent-readable" aria-hidden="true" />}
-        {title}
-      </h4>
+      <h4 className="text-heading-3 text-text-primary">{title}</h4>
       {description && (
         <p className="mt-1 text-meta text-text-tertiary">{description}</p>
       )}
@@ -204,6 +209,33 @@ export function DangerZone({
       <h4 className="text-heading-3 text-feedback-danger">Zona de perigo</h4>
       <div className="mt-4 flex flex-col gap-4">{children}</div>
     </section>
+  );
+}
+
+/** O estado de uma coisa e a ação sobre ele, na mesma linha: backup, conexão, atualização. */
+export function SettingsStatus({
+  icon,
+  title,
+  children,
+  action,
+}: {
+  /** 24 px, com a cor do estado; o título diz o mesmo em texto. */
+  icon: ReactNode;
+  title: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-md border border-border-default bg-surface-sidebar p-3">
+      <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1" role="status">
+        <p className="text-body-emphasis text-text-primary">{title}</p>
+        {children && <div className="mt-0.5 text-meta text-text-secondary">{children}</div>}
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
   );
 }
 

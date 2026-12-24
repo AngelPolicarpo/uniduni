@@ -12,7 +12,7 @@ export const TEXTO_UMA_CONTA_ABERTA =
   "Só uma conta fica aberta por vez. As outras ficam offline: as comunidades que elas hospedam ficam sem host, as mensagens diretas para elas não são entregues enquanto estiverem fechadas, e o prazo de sucessão das comunidades delas continua correndo.";
 
 export const TEXTO_MESMO_ENDERECO =
-  "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são da mesma máquina.";
+  "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são do mesmo computador.";
 
 /** U-35 — a remoção de uma conta que hospeda. */
 export function textoDaRemocaoQueHospeda(n: number): string {

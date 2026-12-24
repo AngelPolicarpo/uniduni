@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Settings, Shield, Users } from "lucide-react";
 import { SettingsLayout } from "./SettingsLayout";
 import { CommunityDangerZone } from "./CommunityDangerZone";
@@ -6,8 +6,17 @@ import { CommunityIdentitySection } from "./CommunityIdentitySection";
 import { CommunityInvitesSection } from "./CommunityInvitesSection";
 import { ModerationTab } from "./ModerationTab";
 import { RolesTab } from "./RolesTab";
-import { useHasPermission } from "../../store/communityStore";
-import { useUiStore } from "../../store/uiStore";
+import { useDescarte } from "../channels/useDescarte";
+import {
+  CARGO_EM_BRANCO,
+  cargoSujo,
+  ID_DO_CARGO_NOVO,
+  mudancasDaIdentidade,
+  type AcompanharEscrita,
+  type RascunhoDaIdentidade,
+  type RascunhosDeCargo,
+} from "./rascunhosDaComunidade";
+import { useHasPermission, useRoles } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import type { Community } from "../../domain/types";
 
@@ -39,10 +48,43 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
   const canModerationTab = canViewAudit || canBan || canTimeout;
 
   const [tab, setTab] = useState("general");
-  // Lido uma vez, na abertura: "Convidar pessoas" no rail abre já no formulário.
-  const [conviteAoAbrir] = useState(() => useUiStore.getState().conviteAoAbrir);
   const hostStatus = useHostStatus(community);
   const semHost = hostStatus !== "online";
+
+  // O que está por salvar mora aqui, e não nas abas: trocar de aba desmonta o formulário.
+  const roles = useRoles(community.id);
+  const [identidade, setIdentidade] = useState<RascunhoDaIdentidade | null>(null);
+  const [cargos, setCargos] = useState<RascunhosDeCargo>({});
+  const porSalvar = [
+    ...(canManageCommunity &&
+    identidade !== null &&
+    Object.keys(mudancasDaIdentidade(community, identidade)).length > 0
+      ? ["na identidade da comunidade"]
+      : []),
+    ...(canManageRoles
+      ? [
+          ...roles.filter((r) => cargoSujo(r, cargos[r.id])).map((r) => `no cargo ${r.name}`),
+          ...(cargoSujo(CARGO_EM_BRANCO, cargos[ID_DO_CARGO_NOVO]) ? ["no cargo novo"] : []),
+        ]
+      : []),
+  ];
+  // Contada aqui porque trocar de aba desmonta quem a começou, e a escrita continua.
+  const [escritas, setEscritas] = useState(0);
+  const acompanhar = useCallback<AcompanharEscrita>(async (escrever) => {
+    setEscritas((n) => n + 1);
+    try {
+      await escrever();
+    } finally {
+      setEscritas((n) => n - 1);
+    }
+  }, []);
+  const descarte = useDescarte({
+    sujo: porSalvar.length > 0,
+    ocupado: escritas > 0,
+    fechar: onClose,
+    titulo: "Descartar as alterações?",
+    texto: `O que você mudou ${new Intl.ListFormat("pt-BR").format(porSalvar)} ainda não foi salvo.`,
+  });
 
   const tabs = [
     { id: "general", label: "Geral", icon: <Settings size={16} strokeWidth={2} /> },
@@ -63,35 +105,43 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
   const activeTab = tabs.some((t) => t.id === tab) ? tab : "general";
 
   return (
-    <SettingsLayout
-      title={community.name}
-      items={tabs}
-      activeId={activeTab}
-      onSelect={setTab}
-      onClose={onClose}
-    >
-      {activeTab === "general" && (
-        <>
-          {canManageCommunity && (
-            <CommunityIdentitySection community={community} semHost={semHost} />
-          )}
-          {canInvite && (
-            <CommunityInvitesSection
+    <>
+      <SettingsLayout
+        title={community.name}
+        items={tabs}
+        activeId={activeTab}
+        onSelect={setTab}
+        onClose={descarte.cancelar}
+        guardClose={descarte.guardClose}
+      >
+        {activeTab === "general" && (
+          <>
+            {canManageCommunity && (
+              <CommunityIdentitySection
+                community={community}
+                semHost={semHost}
+                rascunho={identidade}
+                onRascunho={setIdentidade}
+                acompanhar={acompanhar}
+              />
+            )}
+            {canInvite && (
+              <CommunityInvitesSection community={community} />
+            )}
+            <CommunityDangerZone
               community={community}
               semHost={semHost}
-              criandoAoAbrir={conviteAoAbrir}
+              onClose={onClose}
             />
-          )}
-          <CommunityDangerZone
-            community={community}
-            semHost={semHost}
-            onClose={onClose}
-          />
-        </>
-      )}
+          </>
+        )}
 
-      {activeTab === "roles" && <RolesTab community={community} />}
-      {activeTab === "moderation" && <ModerationTab community={community} semHost={semHost} />}
-    </SettingsLayout>
+        {activeTab === "roles" && (
+          <RolesTab community={community} rascunhos={cargos} setRascunhos={setCargos} acompanhar={acompanhar} />
+        )}
+        {activeTab === "moderation" && <ModerationTab community={community} />}
+      </SettingsLayout>
+      {descarte.confirmacao}
+    </>
   );
 }

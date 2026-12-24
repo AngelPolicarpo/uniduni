@@ -70,7 +70,7 @@ export const INVITE_LINK_HOST = "p2p.app";
 /**
  * O link de convite que se copia — a forma que o sistema operacional **abre**.
  *
- * §15.4 aceita as duas gramáticas de `codeOrLink` (`comunidadep2p://join/<CODE16>` e
+ * §15.4 aceita as duas gramáticas de `codeOrLink` (`uniduni://join/<CODE16>` e
  * `<scheme>://<host>/invite/<CODE16>`, com o host ignorado e nunca contactado), mas §3.5
  * só tem rota de protocolo para a primeira: um deep link é `join/`, `m/` ou `u/`, e mais
  * nada. O que estava sendo copiado — `p2p.app/invite/<code>` — não é nenhuma das duas:
@@ -84,7 +84,7 @@ export const INVITE_LINK_HOST = "p2p.app";
  * separador.
  */
 export function linkDeConvite(code: string): string {
-  return `comunidadep2p://join/${normalizeInviteCode(code) ?? code}`;
+  return `uniduni://join/${normalizeInviteCode(code) ?? code}`;
 }
 
 /** §12.1 — Base32 Crockford, sem `I`, `L`, `O` e `U`. */
@@ -111,7 +111,7 @@ const INVITE_CODE_CHARS = 16;
  *
  * É a mesma normalização de `normalizeInviteCode` em `core/src/l2/invites`: tudo
  * depois da última `/` (que cobre `p2p.app/invite/…`, `https://…` e
- * `comunidadep2p://join/…`), `-` e espaço ignorados, caixa alta, aliases, e então
+ * `uniduni://join/…`), `-` e espaço ignorados, caixa alta, aliases, e então
  * o comprimento e o alfabeto conferidos. O núcleo continua sendo quem decide —
  * aqui a conta serve para a tela não guardar lixo achando que guardou convite.
  */

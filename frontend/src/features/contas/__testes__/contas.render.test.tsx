@@ -37,6 +37,9 @@ import { useToastStore } from "../../../store/toastStore";
 import { useVoiceStore } from "../../../store/voiceStore";
 import { lerHerancaDaContaNova } from "../../../store/persistenciaPorConta";
 import { ContasNesteComputador } from "../ContasNesteComputador";
+import { IpcCommandError } from "../../../ipc/frames";
+import { useSessao } from "../../../live/sessao";
+import { OnboardingScreen } from "../../onboarding/OnboardingScreen";
 import { VoltarParaOutraConta } from "../VoltarParaOutraConta";
 import { TEXTO_MESMO_ENDERECO, TEXTO_UMA_CONTA_ABERTA, useContasDoComputador } from "../contasDoComputador";
 import { AccountIdentityTab } from "../../settings/AccountIdentityTab";
@@ -207,6 +210,27 @@ describe("Voltar para <conta> na 0.1", () => {
     render(<VoltarParaOutraConta />);
     fireEvent.click(await screen.findByRole("button", { name: "Voltar para Ana" }));
     await waitFor(() => expect(p.descartarNova).toHaveBeenCalledWith("padrao"));
+  });
+
+  it("com o aceite do cofre em voo não dá para voltar: a conta sumiria no meio da criação", async () => {
+    ponte([{ ...ANA, ativa: false }, BIA, VAZIA]);
+    let aceitar = () => {};
+    const criarIdentidade = vi.fn(async () => {});
+    criarIdentidade.mockRejectedValueOnce(new IpcCommandError({ code: "E_KEYSTORE_INSECURE", message: "" }));
+    useSessao.setState({ criarIdentidade, aceitarCofreInseguro: () => new Promise<void>((ok) => (aceitar = ok)) } as never);
+    render(<OnboardingScreen />);
+    const voltar = () => screen.getByRole<HTMLButtonElement>("button", { name: "Voltar para Ana" });
+    await screen.findByRole("button", { name: "Voltar para Ana" });
+    fireEvent.change(screen.getByLabelText("Nome de exibição"), { target: { value: "Lia" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar identidade" }));
+    fireEvent.click(await screen.findByRole("checkbox"));
+    expect(voltar().disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar e continuar" }));
+    expect(voltar().disabled).toBe(true);
+    await act(async () => aceitar());
+    expect(criarIdentidade).toHaveBeenCalledTimes(2);
+    // Criada: a rota troca em seguida, e voltar descartaria a identidade que acabou de nascer.
+    expect(voltar().disabled).toBe(true);
   });
 
   it("numa conta com identidade não há porta de volta", async () => {

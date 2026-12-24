@@ -1,9 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "../../lib/cn";
+import { BARRA_DE_TITULO } from "./menuDeContexto";
 
 /** §6 — aparece após 500ms de hover. */
 const HOVER_DELAY_MS = 500;
+
+/** Quem já está lendo tooltips passa de um botão ao vizinho sem esperar de novo. */
+const INTERVALO_DE_LEITURA_MS = 300;
+let fechadoEm = Number.NEGATIVE_INFINITY;
 
 /** Distância entre o gatilho e o balão, e margem mínima da viewport. */
 const GAP = 8;
@@ -11,10 +16,22 @@ const EDGE = 8;
 
 export interface TooltipProps {
   label: string;
-  /** Lado em que a bolha aparece; o rail usa `right`. */
-  side?: "right" | "top";
+  /** Lado preferido; o rail usa `right`, os cabeçalhos `bottom`. Sem espaço, vai para o oposto. */
+  side?: "right" | "top" | "bottom";
+  /** O balão é o nome que o gatilho já mostra: só aparece quando ele não coube na linha. */
+  soSeCortado?: boolean;
   children: ReactNode;
   className?: string;
+}
+
+/**
+ * Algum texto com `truncate` dentro do gatilho perdeu o fim. Numa linha com mais de um (o nome e a
+ * prévia da mensagem), `data-nome` marca o que o balão repete, e só ele conta.
+ */
+function cortado(gatilho: HTMLElement | null): boolean {
+  const nomes = gatilho?.querySelectorAll("[data-nome]") ?? [];
+  const textos = nomes.length > 0 ? nomes : (gatilho?.querySelectorAll(".truncate") ?? []);
+  return [...textos].some((el) => el.scrollWidth > el.clientWidth);
 }
 
 /**
@@ -32,6 +49,7 @@ export interface TooltipProps {
 export function Tooltip({
   label,
   side = "right",
+  soSeCortado = false,
   children,
   className,
 }: TooltipProps) {
@@ -47,6 +65,7 @@ export function Tooltip({
 
   function show(delay: number) {
     window.clearTimeout(timer.current);
+    if (soSeCortado && !cortado(anchorRef.current)) return;
     timer.current = window.setTimeout(() => setVisible(true), delay);
   }
 
@@ -65,10 +84,20 @@ export function Tooltip({
     const a = anchor.getBoundingClientRect();
     const b = bubble.getBoundingClientRect();
 
-    const left =
-      side === "right" ? a.right + GAP : a.left + a.width / 2 - b.width / 2;
-    const top =
-      side === "right" ? a.top + a.height / 2 - b.height / 2 : a.top - GAP - b.height;
+    // Grampeado na borda, o balão cairia em cima do próprio gatilho: vira para o outro lado.
+    let left = a.left + a.width / 2 - b.width / 2;
+    let top = a.top + a.height / 2 - b.height / 2;
+    if (side === "right") {
+      left = a.right + GAP;
+      if (left + b.width + EDGE > window.innerWidth) left = a.left - GAP - b.width;
+    } else {
+      const acima = a.top - GAP - b.height;
+      const abaixo = a.bottom + GAP;
+      const cabeAcima = acima >= BARRA_DE_TITULO + EDGE;
+      const cabeAbaixo = abaixo + b.height + EDGE <= window.innerHeight;
+      if (side === "top") top = cabeAcima || !cabeAbaixo ? acima : abaixo;
+      else top = cabeAbaixo || !cabeAcima ? abaixo : acima;
+    }
 
     const clamp = (value: number, size: number, limit: number) =>
       Math.min(Math.max(EDGE, value), Math.max(EDGE, limit - size - EDGE));
@@ -86,6 +115,7 @@ export function Tooltip({
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
     return () => {
+      fechadoEm = performance.now();
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
     };
@@ -100,7 +130,9 @@ export function Tooltip({
     <span
       ref={anchorRef}
       className={cn("relative inline-flex", className)}
-      onPointerEnter={() => show(HOVER_DELAY_MS)}
+      onPointerEnter={() =>
+        show(performance.now() - fechadoEm < INTERVALO_DE_LEITURA_MS ? 0 : HOVER_DELAY_MS)
+      }
       onPointerLeave={hide}
       /*
         Clicar no gatilho quase sempre abre outra camada — menu de contexto,

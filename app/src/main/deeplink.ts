@@ -11,14 +11,21 @@
  * `shell.openExternal`, nada de navegação: o main encaminha a rota já reconhecida.
  */
 
-const RE_JOIN = /^comunidadep2p:\/\/join\/([0-9A-HJKMNP-TV-Z]{16})$/i;
-const RE_MSG = /^comunidadep2p:\/\/m\/([A-Za-z0-9_-]{86})$/;
-const RE_USER = /^comunidadep2p:\/\/u\/([0-9a-fA-F]{64})$/;
+// `comunidadep2p` é o esquema de até a 1.7.0: ninguém mais o gera, e os links já mandados abrem.
+const RE_ESQUEMA = /^(?:uniduni|comunidadep2p):\/\//;
+const RE_JOIN = /^(?:uniduni|comunidadep2p):\/\/join\/([0-9A-HJKMNP-TV-Z]{16})$/i;
+const RE_MSG = /^(?:uniduni|comunidadep2p):\/\/m\/([A-Za-z0-9_-]{86})$/;
+const RE_USER = /^(?:uniduni|comunidadep2p):\/\/u\/([0-9a-fA-F]{64})$/;
 
 export type DeepLink =
   | { route: 'join'; code: string }
   | { route: 'message'; ref: string }
   | { route: 'user'; key: string };
+
+/** O link entre os argumentos do processo, que é como o Windows e o Linux o entregam. */
+export function acharDeepLink(argv: readonly string[]): string | undefined {
+  return argv.find((a) => RE_ESQUEMA.test(a));
+}
 
 export function parseDeepLink(raw: string): DeepLink | null {
   const bruto = raw.trim();

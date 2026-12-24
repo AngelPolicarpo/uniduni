@@ -1,211 +1,239 @@
-import { useRef, useState } from "react";
-import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
+import { useRef } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { useArrastarParaOrdenar } from "../../components/ui/useArrastarParaOrdenar";
 import { corDoCargoComoFundo, corDoCargoComoTexto } from "../../lib/role";
+import { destinoNaFresta, frestaNoPonto, porQueNaoMove } from "./ordemDosCargos";
+import { ID_DO_CARGO_NOVO } from "./rascunhosDaComunidade";
 import type { Role } from "../../domain/types";
-
-/** Altura da linha da lista — usada para saber quando o arrasto troca de posição. */
-const ROW_HEIGHT = 36;
 
 export interface RoleListProps {
   roles: Role[];
   selectedId: string;
-  onSelect: (roleId: string) => void;
-  /** Commit da reordenação — UMA op de §15.4, disparada no drop. */
+  /** Como em `Tabs`: a seta só troca a seleção; o clique também leva ao editor em janela estreita. */
+  onSelect: (roleId: string, origem: "clique" | "teclado") => void;
+  /** Uma op de §15.4 por movimento, com o índice em que o cargo fica. */
   mover: (roleId: string, paraIndice: number) => void;
-  desabilitado: boolean;
-  motivoDesabilitado?: string;
+  /** Por que a ordem não muda agora (host fora do ar); `null` libera. */
+  motivoParado: string | null;
+  /** Cargo com a mudança de ordem no ar. */
+  movendoId: string | null;
   /**
    * `topRank(autor)` na ordinalização de `adaptadores.cargo` (§9.3). Cargo com posição maior
    * ou igual a esta não é movível pelo autor — `E_HIERARCHY` no núcleo (R-4).
    */
   minhaPosicao: number;
+  /** O cargo que está sendo criado, na posição em que vai nascer: logo acima do cargo base. */
+  novo: Role | null;
+  naoSalvos: ReadonlySet<string>;
 }
 
 /**
- * Lista de cargos ordenada por hierarquia, do topo para baixo. Reordenável
- * por arrasto (§10, 3.2) **e** pelos botões de mover: arrastar é preciso,
- * mas não é alcançável por teclado, e §19.4 exige caminho equivalente.
+ * Lista de cargos ordenada por hierarquia, do topo para baixo. Reordenável por arrasto (§10, 3.2)
+ * e pelos botões de mover, que são o caminho de teclado que §19.4 exige. Uma parada de Tab: as
+ * setas andam entre os cargos.
  */
 export function RoleList({
   roles,
   selectedId,
   onSelect,
   mover,
-  desabilitado,
-  motivoDesabilitado,
+  motivoParado,
+  movendoId,
   minhaPosicao,
+  novo,
+  naoSalvos,
 }: RoleListProps) {
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const dragState = useRef<{ id: string; lastY: number; indice: number } | null>(null);
-  /**
-   * Ordem só do gesto. `role.move` é op SÍNCRONA (A25/U-02): commitar a cada linha cruzada
-   * mandaria uma op por linha e queimaria o rate limit de §14.4, do mesmo jeito que o
-   * auto-save fazia nos formulários. O arrasto mostra o preview; o drop manda uma op.
-   */
-  const [preview, setPreview] = useState<Role[] | null>(null);
-  const exibidos = preview ?? roles;
+  const lista = useRef<HTMLUListElement>(null);
 
-  /**
-   * §20.3 (regra 8): a lista não oferece o movimento que o `fold` já recusa. Fundador é topo
-   * fixo (`E_FOUNDER_TOP`), o cargo base é o piso sentinela de §6.4.1 (`RANK_BOTTOM`), e
-   * cargo com `rank ≥` o topo do autor é `E_HIERARCHY` por R-4.
-   */
-  function motivoDeNaoMover(role: Role): string | null {
-    if (role.isFounder) return "Fundador é sempre o topo da hierarquia";
-    if (role.isDefault) return "O cargo base é sempre o último da hierarquia";
-    if (minhaPosicao <= role.position) return "Este cargo está acima do seu na hierarquia";
-    if (desabilitado) return motivoDesabilitado ?? null;
-    return null;
+  /** As frestas são as da lista gravada: a linha do cargo novo não conta, porque ele não tem ordem ainda. */
+  function linhas() {
+    return [...(lista.current?.querySelectorAll<HTMLElement>("[data-movel]") ?? [])].map((el) =>
+      el.getBoundingClientRect(),
+    );
   }
 
-  function handlePointerDown(
-    event: React.PointerEvent<HTMLButtonElement>,
-    role: Role,
-  ) {
-    if (motivoDeNaoMover(role) !== null) return;
+  const { arrasto, iniciar } = useArrastarParaOrdenar<number>({
+    ativo: motivoParado === null && movendoId === null,
+    rolagem: lista,
+    destinoEm: (_x, y, id) => destinoNaFresta(roles, id, frestaNoPonto(linhas(), y), minhaPosicao),
+    aoSoltar: mover,
+  });
+
+  const base = roles.findIndex((r) => r.isDefault);
+  const visiveis =
+    novo === null ? roles : roles.toSpliced(base < 0 ? roles.length : base, 0, novo);
+
+  function teclado(event: KeyboardEvent<HTMLUListElement>) {
+    const daLinha = event.target instanceof HTMLElement ? event.target.dataset["cargo"] : undefined;
+    if (daLinha === undefined) return;
+    const i = visiveis.findIndex((r) => r.id === daLinha);
+    const alvo =
+      event.key === "ArrowDown"
+        ? i + 1
+        : event.key === "ArrowUp"
+          ? i - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? visiveis.length - 1
+              : -1;
+    const proximo = visiveis[alvo];
+    if (proximo === undefined) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragState.current = {
-      id: role.id,
-      lastY: event.clientY,
-      indice: roles.findIndex((r) => r.id === role.id),
-    };
-    setDraggingId(role.id);
-  }
-
-  function handlePointerMove(event: React.PointerEvent<HTMLButtonElement>) {
-    const drag = dragState.current;
-    if (!drag) return;
-    const delta = event.clientY - drag.lastY;
-    if (Math.abs(delta) < ROW_HEIGHT) return;
-    const base = preview ?? roles;
-    const de = base.findIndex((r) => r.id === drag.id);
-    // O Fundador ocupa o índice 0 e não sai de lá; o cargo base ocupa o último e também não.
-    // E o teto do arrasto é o primeiro índice que o autor alcança: subir acima do próprio
-    // topo é `E_HIERARCHY`, e o preview não promete o que a op não entrega.
-    const teto = Math.max(base.findIndex((r) => minhaPosicao > r.position), 1);
-    const piso = base[base.length - 1]?.isDefault === true ? base.length - 2 : base.length - 1;
-    const para = Math.min(Math.max(de + (delta > 0 ? 1 : -1), teto), Math.max(piso, teto));
-    if (para !== de) {
-      const proxima = [...base];
-      const [movido] = proxima.splice(de, 1);
-      proxima.splice(para, 0, movido!);
-      setPreview(proxima);
-    }
-    drag.lastY = event.clientY;
-  }
-
-  function endDrag() {
-    const drag = dragState.current;
-    dragState.current = null;
-    setDraggingId(null);
-    if (drag === null) return;
-    const destino = (preview ?? roles).findIndex((r) => r.id === drag.id);
-    setPreview(null);
-    if (destino >= 0 && destino !== drag.indice) mover(drag.id, destino);
+    onSelect(proximo.id, "teclado");
+    lista.current?.querySelector<HTMLElement>(`[data-cargo="${CSS.escape(proximo.id)}"]`)?.focus();
   }
 
   return (
-    <ul className="flex flex-col gap-1">
-      {exibidos.map((role, index) => {
+    // A margem negativa devolve ao anel de foco o espaço que `overflow` cortaria.
+    <ul
+      ref={lista}
+      aria-label="Cargos, do mais alto para o mais baixo"
+      onKeyDown={teclado}
+      className="-m-1 flex min-h-0 flex-col gap-1 overflow-y-auto p-1"
+    >
+      {visiveis.map((role) => {
+        const index = roles.indexOf(role);
+        const criando = role.id === ID_DO_CARGO_NOVO;
         const active = role.id === selectedId;
-        const bloqueio = motivoDeNaoMover(role);
-        const acima = exibidos[index - 1];
-        const abaixo = exibidos[index + 1];
-        const canMoveUp =
-          bloqueio === null &&
-          acima !== undefined &&
-          !acima.isFounder &&
-          minhaPosicao > acima.position;
-        const canMoveDown =
-          bloqueio === null && abaixo !== undefined && !abaixo.isDefault;
+        const bloqueio = criando ? null : (porQueNaoMove(role, minhaPosicao) ?? motivoParado);
+        const nome = role.name || (criando ? "Novo cargo" : "Cargo sem nome");
+        const cor = corDoCargoComoFundo(role);
+        const texto = corDoCargoComoTexto(role);
+        const de = arrasto === null ? -1 : roles.findIndex((r) => r.id === arrasto.id);
+        const sobAMarca = arrasto?.destino === index && !criando;
+        const cima = destinoNaFresta(roles, role.id, index - 1, minhaPosicao);
+        const baixo = destinoNaFresta(roles, role.id, index + 2, minhaPosicao);
 
         return (
           <li
             key={role.id}
+            {...(criando ? {} : { "data-movel": "" })}
+            aria-busy={movendoId === role.id || undefined}
+            onPointerDown={bloqueio === null && !criando ? (e) => iniciar(e, role.id) : undefined}
             className={cn(
-              "group flex items-center gap-1 rounded-md pr-1",
-              // §17 — o item levanta levemente e os demais deslizam.
-              draggingId === role.id &&
-                "bg-surface-elevated shadow-elevated ring-1 ring-border-strong",
-              active && draggingId !== role.id && "bg-accent-muted-bg",
+              "relative flex shrink-0 items-center rounded-md select-none",
+              // No arrasto, a linha sob o ponteiro só mostra a marca de onde o cargo cai.
+              arrasto === null && "group",
+              arrasto?.id === role.id
+                ? "bg-surface-elevated shadow-elevated ring-1 ring-border-strong"
+                : active
+                  ? "bg-accent-muted-bg"
+                  : arrasto === null && "hover:bg-surface-elevated",
+              movendoId === role.id && "opacity-60",
             )}
           >
-            <Tooltip label={bloqueio ?? "Arraste para reordenar"} side="top">
+            {sobAMarca && (
+              <span
+                aria-hidden="true"
+                data-marca-de-destino=""
+                className={cn(
+                  "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-default",
+                  index < de ? "-top-[3px]" : "-bottom-[3px]",
+                )}
+              />
+            )}
+            <Tooltip label={nome} soSeCortado className="min-w-0 flex-1">
               <button
                 type="button"
-                aria-label={`Arrastar ${role.name || "cargo sem nome"}`}
-                onPointerDown={(event) => handlePointerDown(event, role)}
-                onPointerMove={handlePointerMove}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
+                data-cargo={role.id}
+                tabIndex={active ? 0 : -1}
+                onClick={() => onSelect(role.id, "clique")}
+                aria-current={active ? "true" : undefined}
                 className={cn(
-                  "grid size-6 shrink-0 place-items-center rounded-sm text-text-tertiary",
-                  bloqueio !== null
-                    ? "cursor-not-allowed opacity-40"
-                    : "cursor-grab hover:text-text-secondary",
+                  "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left",
+                  !criando &&
+                    "group-hover:pr-14 group-has-focus-visible:pr-14 [@media(hover:none)]:pr-14",
                 )}
               >
-                <GripVertical size={16} strokeWidth={2} aria-hidden="true" />
+                <span
+                  className={cn("size-2.5 shrink-0 rounded-full", cor.className)}
+                  style={cor.style}
+                  aria-hidden="true"
+                />
+                <span
+                  className={cn(
+                    "min-w-0 truncate text-body",
+                    role.name ? texto.className : "text-text-secondary italic",
+                  )}
+                  style={role.name ? texto.style : undefined}
+                >
+                  {nome}
+                </span>
+                {(naoSalvos.has(role.id) || criando) && (
+                  <span className="size-1.5 shrink-0 rounded-full bg-accent-readable">
+                    <span className="sr-only">
+                      {criando ? "Ainda não foi criado" : "Alterações não salvas"}
+                    </span>
+                  </span>
+                )}
               </button>
             </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => onSelect(role.id)}
-              aria-current={active ? "true" : undefined}
-              className={cn(
-                "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left",
-                "transition-colors duration-(--duration-fast) ease-out",
-                !active && "hover:bg-surface-primary",
-              )}
-            >
+            {!criando && (
               <span
-                className={cn(
-                  "size-2.5 shrink-0 rounded-full",
-                  corDoCargoComoFundo(role).className,
-                )}
-                style={corDoCargoComoFundo(role).style}
-                aria-hidden="true"
-              />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-body",
-                  role.name ? corDoCargoComoTexto(role).className : "text-text-tertiary",
-                )}
-                style={role.name ? corDoCargoComoTexto(role).style : undefined}
+                data-sem-arrasto
+                className="absolute right-1 flex opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
               >
-                {role.name || "Cargo sem nome"}
+                <Mover
+                  rotulo={`Mover ${nome} para cima`}
+                  foco={active}
+                  motivo={bloqueio}
+                  {...(cima !== null ? { onClick: () => mover(role.id, cima) } : {})}
+                >
+                  <ChevronUp size={16} strokeWidth={2} aria-hidden="true" />
+                </Mover>
+                <Mover
+                  rotulo={`Mover ${nome} para baixo`}
+                  foco={active}
+                  motivo={bloqueio}
+                  {...(baixo !== null ? { onClick: () => mover(role.id, baixo) } : {})}
+                >
+                  <ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
+                </Mover>
               </span>
-            </button>
-
-            <span className="flex shrink-0 opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-              <button
-                type="button"
-                disabled={!canMoveUp}
-                title={bloqueio ?? undefined}
-                onClick={() => mover(role.id, index - 1)}
-                aria-label={`Mover ${role.name || "cargo"} para cima`}
-                className="grid size-6 place-items-center rounded-sm text-text-tertiary hover:text-text-primary disabled:text-text-disabled"
-              >
-                <ChevronUp size={16} strokeWidth={2} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                disabled={!canMoveDown}
-                title={bloqueio ?? undefined}
-                onClick={() => mover(role.id, index + 1)}
-                aria-label={`Mover ${role.name || "cargo"} para baixo`}
-                className="grid size-6 place-items-center rounded-sm text-text-tertiary hover:text-text-primary disabled:text-text-disabled"
-              >
-                <ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
-              </button>
-            </span>
+            )}
           </li>
         );
       })}
     </ul>
+  );
+}
+
+function Mover({
+  rotulo,
+  foco,
+  motivo,
+  onClick,
+  children,
+}: {
+  rotulo: string;
+  foco: boolean;
+  motivo: string | null;
+  /** Ausente no limite da lista, onde o botão continua focável: `disabled` largava o foco de quem
+   * vinha subindo o cargo pelo teclado. */
+  onClick?: () => void;
+  children: ReactNode;
+}) {
+  const parado = motivo !== null || onClick === undefined;
+  return (
+    <button
+      type="button"
+      tabIndex={foco ? 0 : -1}
+      disabled={motivo !== null}
+      aria-disabled={parado || undefined}
+      title={motivo ?? undefined}
+      onClick={onClick}
+      aria-label={rotulo}
+      className={cn(
+        "grid size-6 place-items-center rounded-sm",
+        parado ? "cursor-not-allowed text-text-disabled" : "text-text-secondary hover:text-text-primary",
+      )}
+    >
+      {children}
+    </button>
   );
 }

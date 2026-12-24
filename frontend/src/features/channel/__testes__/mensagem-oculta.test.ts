@@ -81,7 +81,7 @@ describe("§18.2 — a raiz oculta que fica na página", () => {
 
 describe("§18.2 — a citação de uma oculta não leva o trecho", () => {
   it("citada na tela: oculta, sem texto, e não 'apagada'", () => {
-    expect(citacaoDe(linha(), mensagem(dto({ hiddenByBan: true }), null))).toEqual({
+    expect(citacaoDe(linha(), mensagem(dto({ hiddenByBan: true }), null))).toMatchObject({
       authorId: "k-rafael",
       texto: null,
       apagada: false,
@@ -94,8 +94,8 @@ describe("§18.2 — a citação de uma oculta não leva o trecho", () => {
       dto({ id: "m-2", replyTo: { messageId: "m-1", author: RAFAEL, excerpt: null, deleted: false, hiddenByBan: true } }),
       null,
     );
-    expect(m.replyTo).toEqual({ authorId: "k-rafael", excerpt: null, deleted: false, hiddenByBan: true });
-    expect(citacaoDe(m, undefined)).toEqual({ authorId: "k-rafael", texto: null, apagada: false, oculta: true });
+    expect(m.replyTo).toMatchObject({ authorId: "k-rafael", excerpt: null, deleted: false, hiddenByBan: true });
+    expect(citacaoDe(m, undefined)).toMatchObject({ authorId: "k-rafael", texto: null, apagada: false, oculta: true });
   });
 
   it("apagada prevalece: a oculta que também foi apagada é apagada", () => {

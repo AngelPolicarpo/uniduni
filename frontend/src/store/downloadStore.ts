@@ -18,7 +18,7 @@ interface DownloadState {
   progressById: Record<string, number>;
   peersById: Record<string, number>;
   hostById: Record<string, boolean>;
-  /** "1 peer desconectou, continuando com 2" (§11, B8, exceções) — de `blob.peerLost`. */
+  /** "1 pessoa desconectou, continuando com 2" (§11, B8, exceções) — de `blob.peerLost`. */
   noticeById: Record<string, string>;
   /** `blob.unavailable` — zero pares e host fora (§13.4). */
   indisponivelById: Record<string, true>;
@@ -28,6 +28,8 @@ interface DownloadState {
   caminhoById: Record<string, true>;
   /** Cancelado nesta sessão (§13.4 `blob.cancel`) — o card oferece baixar de novo. */
   canceladoById: Record<string, true>;
+  /** O núcleo recusou o `blob.download`: o card diz que não começou, em vez de só voltar atrás. */
+  falhaById: Record<string, true>;
 
   /** Dispara `blob.download` a pedido de quem baixa; não re-pede o que está em voo. */
   iniciar: (attachment: Attachment) => void;
@@ -70,6 +72,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
   corrompidoById: {},
   caminhoById: {},
   canceladoById: {},
+  falhaById: {},
 
   iniciar: (attachment) => {
     const origem = attachment.origem;
@@ -82,6 +85,8 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       canceladoById: omitir(state.canceladoById, attachment.id),
       indisponivelById: omitir(state.indisponivelById, attachment.id),
       corrompidoById: omitir(state.corrompidoById, attachment.id),
+      falhaById: omitir(state.falhaById, attachment.id),
+      noticeById: omitir(state.noticeById, attachment.id),
     }));
     void api
       .blobDownload({
@@ -89,11 +94,15 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
         blobsCoreKey: origem.blobsCoreKey,
         blobId: origem.blobId,
       })
-      .catch(() => {
-        // E_NO_PEERS etc.: o card já mostra o estado do fio; `blob.unavailable`
-        // chega por evento quando for o caso (§13.4). Sem pedido em voo, o card
-        // volta a oferecer "Baixar".
-        set((state) => ({ emCursoById: omitir(state.emCursoById, attachment.id) }));
+      .catch((e: unknown) => {
+        const codigo = (e as { code?: string }).code;
+        if (codigo === "E_NO_PEERS") return get().aplicarIndisponivel(attachment.id);
+        set((state) => ({
+          emCursoById: omitir(state.emCursoById, attachment.id),
+          // Quem cancelou já viu o desfecho que pediu (§13.4).
+          falhaById:
+            codigo === "E_CANCELLED" ? state.falhaById : { ...state.falhaById, [attachment.id]: true },
+        }));
       });
   },
 
@@ -120,6 +129,9 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     set((state) => ({
       progressById: { ...state.progressById, [blobIdHex]: progress },
       peersById: { ...state.peersById, [blobIdHex]: peers },
+      // O aviso da queda vale até a contagem mudar de novo.
+      noticeById:
+        peers === state.peersById[blobIdHex] ? state.noticeById : omitir(state.noticeById, blobIdHex),
       hostById: { ...state.hostById, [blobIdHex]: hostAvailable },
       indisponivelById: omitir(state.indisponivelById, blobIdHex),
     })),
@@ -127,10 +139,10 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
   aplicarPeerLost: (blobIdHex, remaining) =>
     set((state) => ({
       peersById: { ...state.peersById, [blobIdHex]: remaining },
-      noticeById: {
-        ...state.noticeById,
-        [blobIdHex]: `1 peer desconectou, continuando com ${remaining}`,
-      },
+      noticeById:
+        remaining > 0
+          ? { ...state.noticeById, [blobIdHex]: `1 pessoa desconectou, continuando com ${remaining}` }
+          : omitir(state.noticeById, blobIdHex),
     })),
 
   aplicarConcluido: (blobIdHex) =>
@@ -151,6 +163,9 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     set((state) => ({
       emCursoById: omitir(state.emCursoById, blobIdHex),
       corrompidoById: { ...state.corrompidoById, [blobIdHex]: causa },
+      // §13.4 passo 6 — o que chegou foi descartado. Com o 100% de pé, o card daria o arquivo
+      // por baixado e não ofereceria tentar de novo.
+      progressById: omitirValor(state.progressById, blobIdHex),
     })),
 
   interromperEmVoo: () => {
@@ -180,6 +195,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       corrompidoById: {},
       caminhoById: {},
       canceladoById: {},
+      falhaById: {},
     });
   },
 }));

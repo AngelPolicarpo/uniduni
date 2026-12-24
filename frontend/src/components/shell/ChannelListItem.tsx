@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { destinoCanal, useTemRascunho } from "../../store/rascunhos";
-import { BellOff, Hash, MoreHorizontal, PencilLine, Volume2 } from "lucide-react";
+import { BellOff, Hash, HeadphoneOff, MicOff, MonitorUp, MoreHorizontal, PencilLine, Video, Volume2, WifiOff } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { mencoesPendentes } from "../../lib/format";
 import { Avatar } from "../ui/Avatar";
@@ -9,6 +9,7 @@ import { Badge } from "../ui/Badge";
 import { ChannelContextMenu } from "./ChannelContextMenu";
 import { MemberContextMenu } from "../../features/members/MemberContextMenu";
 import { ProfilePopover } from "../../features/members/ProfilePopover";
+import { motivoDaSalaFechada } from "./estadoDaComunidade";
 import { useContextMenu } from "./useContextMenu";
 import { useGestoDeContexto } from "../ui/useGestoDeContexto";
 import type { PontoDeMenu } from "../ui/menuDeContexto";
@@ -16,11 +17,11 @@ import {
   useIsInVoiceChannel,
   useVoiceChannelCount,
   useVoiceChannelParticipantIds,
+  useVoiceStore,
 } from "../../store/voiceStore";
-import type { Channel, Member } from "../../domain/types";
+import type { Channel, Member, VoiceParticipant } from "../../domain/types";
 import { NomeDeMembro } from "../../features/members/NomeDeMembro";
 import { marcarCanalLido } from "../../live/sincronizacao";
-import { motivoSemVoz } from "../../live/recusas";
 import { selectCommunity, selectHasChannelPermission, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { Tooltip } from "../ui/Tooltip";
@@ -79,7 +80,8 @@ export interface ArrastoDaLinha {
  * Canal de voz é o ponto de entrada de 2.3: clicar entra na chamada e abre a
  * grade **por cima** do conteúdo — o canal de texto aberto continua onde
  * estava (§4). Por isso o item nunca fica "ativo": ele não é o que a área de
- * conteúdo está mostrando.
+ * conteúdo está mostrando. A sala em que se está tem destaque próprio, no verde de "ao vivo",
+ * e cada pessoa nela mostra se fala, se está muda e se transmite, sem abrir a grade.
  */
 export function ChannelListItem({
   channel,
@@ -134,11 +136,8 @@ export function ChannelListItem({
   const semVoz =
     !isVoice || inThisCall
       ? null
-      : hostStatus !== "online"
-        ? motivoSemVoz(hostStatus)
-        : !podeFalar
-          ? "Você não pode entrar nesta sala"
-          : null;
+      : (motivoDaSalaFechada(community, hostStatus) ??
+        (podeFalar ? null : "Você não pode entrar nesta sala"));
   // Silenciado perde o destaque de não-lido, nunca a menção (§6).
   const unread = channel.unreadCount > 0 && !channel.muted;
 
@@ -149,12 +148,16 @@ export function ChannelListItem({
       <ChannelIcon
         size={20}
         strokeWidth={2}
-        className={cn("shrink-0", active ? "text-accent-readable" : "text-text-tertiary")}
+        className={cn(
+          "shrink-0",
+          active ? "text-accent-readable" : inThisCall ? "text-presence-online" : "text-text-tertiary",
+        )}
         aria-hidden="true"
       />
 
       <span className="min-w-0 flex-1 truncate text-left">{channel.name}</span>
       {semVoz !== null && <span className="sr-only">, {semVoz}</span>}
+      {inThisCall && <span className="sr-only">, você está nesta chamada</span>}
 
       {unread && <span className="sr-only">Mensagens não lidas</span>}
 
@@ -170,8 +173,9 @@ export function ChannelListItem({
         className={cn(
           "flex shrink-0 items-center gap-1.5",
           "transition-opacity duration-(--duration-fast) ease-out",
-          "group-hover:opacity-0",
-          menu.open && "opacity-0",
+          // Com o "⋯" à vista, o nome comprido para antes dele, mesmo sem indicador nenhum.
+          "group-hover:min-w-7 group-hover:opacity-0 group-has-focus-visible:min-w-7 group-has-focus-visible:opacity-0",
+          menu.open && "min-w-7 opacity-0",
         )}
       >
         {!active && temRascunho && (
@@ -220,25 +224,31 @@ export function ChannelListItem({
     </>
   );
 
+  // Um estado por vez: com duas cores na lista vencia a ordem da folha de estilo, e a sala
+  // desligada parecia disponível.
   const rowClass = cn(
     "flex h-9 w-full items-center gap-2 rounded-md px-2.5",
     "transition-colors duration-(--duration-fast) ease-out",
     active
       ? "bg-accent-muted-bg text-body-emphasis text-text-primary inset-ring inset-ring-accent-default/25"
-      : unread || inThisCall
-        ? "text-text-primary"
-        : channel.muted
-          ? "text-text-tertiary"
-          : "text-text-secondary",
-    unread && !active && "text-body-emphasis",
-    semVoz !== null
-      ? "cursor-not-allowed text-text-disabled"
-      : !active && "hover:bg-surface-primary hover:text-text-primary",
+      : semVoz !== null
+        ? "cursor-not-allowed text-text-disabled"
+        : cn(
+            "hover:bg-surface-primary hover:text-text-primary",
+            inThisCall
+              ? "bg-presence-online/10 text-body-emphasis text-text-primary"
+              : unread
+                ? "text-body-emphasis text-text-primary"
+                : channel.muted
+                  ? "text-text-tertiary"
+                  : "text-text-secondary",
+          ),
   );
 
   const linha = (
     <button
       type="button"
+      data-linha-da-lista={channel.id}
       onClick={(event) => {
         // §8 1.1.1 — Shift+clique é "Marcar como lido", o caminho sem menu (§19.4). Ele
         // silenciava o canal, que já tem o sino no cabeçalho, e no canal de voz impedia
@@ -305,45 +315,52 @@ export function ChannelListItem({
         onPointerDown={arrasto?.iniciar}
       >
         {/* Dot de não-lido na borda da lista, fora do retângulo do item ativo
-            para os dois estados nunca se sobreporem (§6). */}
+            para os dois estados nunca se sobreporem (§6). Inteiro, na folga ao lado da linha:
+            colado na borda e arredondado só de um lado, parecia cortado. */}
         {unread && (
           <span
-            className="pointer-events-none absolute top-1/2 -left-2 h-2 w-1 -translate-y-1/2 rounded-r-full bg-text-primary"
+            className="pointer-events-none absolute top-1/2 -left-1.5 h-2 w-1 -translate-y-1/2 rounded-full bg-text-primary"
             aria-hidden="true"
           />
         )}
 
-        {semVoz !== null ? (
-          <Tooltip label={semVoz} side="right">
-            {linha}
-          </Tooltip>
-        ) : (
-          linha
-        )}
+        <Tooltip
+          label={semVoz ?? channel.name}
+          soSeCortado={semVoz === null}
+          side="right"
+          className="w-full"
+        >
+          {linha}
+        </Tooltip>
 
         {/*
           Caminho equivalente ao botão direito (§19.4): teclado e toque chegam
           ao mesmo menu pelo "⋯", que aparece no hover e no foco. Fica sobre a
           borda direita, cobrindo os badges — como no gênero.
         */}
-        <button
-          type="button"
-          onClick={menu.toggle}
-          data-sem-arrasto
-          aria-label={`Opções de ${channel.name}`}
-          aria-haspopup="menu"
-          aria-expanded={menu.open}
-          // Opacidade, não `hidden`: um botão com `display: none` não recebe Tab, e o
-          // caminho de teclado que este comentário promete não existia.
-          className={cn(
-            "absolute top-0.5 right-1 grid size-8 place-items-center rounded-md",
-            "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
-            "opacity-0 group-hover:opacity-100 focus-visible:bg-surface-elevated focus-visible:opacity-100",
-            menu.open && "opacity-100",
-          )}
-        >
-          <MoreHorizontal size={16} strokeWidth={2} aria-hidden="true" />
-        </button>
+        <span className="absolute top-0.5 right-1">
+          <Tooltip label="Opções do canal" side="top">
+            <button
+              type="button"
+              onClick={menu.toggle}
+              data-sem-arrasto
+              data-acao-da-linha
+              aria-label={`Opções de ${channel.name}`}
+              aria-haspopup="menu"
+              aria-expanded={menu.open}
+              // Opacidade, não `hidden`: um botão com `display: none` não recebe Tab. Aparece com
+              // o foco da linha, que é de onde o Tab chega aqui.
+              className={cn(
+                "grid size-8 place-items-center rounded-md",
+                "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
+                "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 focus-visible:bg-surface-elevated",
+                menu.open && "opacity-100",
+              )}
+            >
+              <MoreHorizontal size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </Tooltip>
+        </span>
 
         <ChannelContextMenu
           channel={channel}
@@ -365,6 +382,7 @@ export function ChannelListItem({
               <ParticipanteDaChamada
                 key={identityId}
                 member={member}
+                channelId={channel.id}
                 inCall={inThisCall}
                 menu={participantMenu?.identityId === identityId ? participantMenu : null}
                 onOpenProfile={(anchor) => setProfile({ identityId, anchor })}
@@ -399,8 +417,36 @@ export function ChannelListItem({
   );
 }
 
+/**
+ * O que a pessoa está fazendo na chamada, à direita do nome: as mesmas pistas do tile da grade
+ * (2.3). Ensurdecida já diz muda, então só um dos dois aparece.
+ */
+function EstadosNaChamada({ participante: p }: { participante: VoiceParticipant }) {
+  const estados = [
+    p.sharingScreen && { Icone: MonitorUp, texto: "Compartilhando a tela", cor: "text-accent-readable" },
+    p.cameraOn && { Icone: Video, texto: "Câmera ligada", cor: "text-text-secondary" },
+    p.deafened
+      ? { Icone: HeadphoneOff, texto: "Áudio desligado", cor: "text-text-tertiary" }
+      : p.muted && { Icone: MicOff, texto: "Microfone desligado", cor: "text-text-tertiary" },
+    p.connectionToMe === "failed" && { Icone: WifiOff, texto: "Sem conexão com você", cor: "text-conn-failed" },
+  ].filter((estado) => estado !== false);
+
+  return (
+    <>
+      {p.speaking && <span className="sr-only">, falando</span>}
+      {estados.map(({ Icone, texto, cor }) => (
+        <Tooltip key={texto} label={texto} side="top" className="shrink-0">
+          <Icone size={16} strokeWidth={2} className={cor} aria-hidden="true" />
+          <span className="sr-only">, {texto.toLowerCase()}</span>
+        </Tooltip>
+      ))}
+    </>
+  );
+}
+
 interface ParticipanteDaChamadaProps {
   member: Member;
+  channelId: string;
   inCall: boolean;
   menu: { anchor: DOMRect; ponto: PontoDeMenu } | null;
   onOpenProfile: (anchor: DOMRect) => void;
@@ -415,6 +461,7 @@ interface ParticipanteDaChamadaProps {
  */
 function ParticipanteDaChamada({
   member,
+  channelId,
   inCall,
   menu,
   onOpenProfile,
@@ -422,6 +469,12 @@ function ParticipanteDaChamada({
   onCloseMenu,
 }: ParticipanteDaChamadaProps) {
   const linha = useRef<HTMLButtonElement>(null);
+  // Só da chamada em que se está: das outras salas o núcleo diz quem está, não o que faz.
+  const participante = useVoiceStore((state) =>
+    state.channelId === channelId
+      ? state.participants.find((p) => p.identityId === member.identityId)
+      : undefined,
+  );
   const gesto = useGestoDeContexto((ponto) =>
     onOpenMenu(
       linha.current?.getBoundingClientRect() ?? new DOMRect(ponto.x, ponto.y, 0, 0),
@@ -430,31 +483,36 @@ function ParticipanteDaChamada({
   );
   return (
     <li className="relative">
-      <button
-        ref={linha}
-        type="button"
-        onClick={(event) => onOpenProfile(event.currentTarget.getBoundingClientRect())}
-        {...gesto}
-        className={cn(
-          "flex h-8 w-full items-center gap-2 rounded-md pr-2 pl-9 text-left",
-          "text-text-secondary",
-          "transition-colors duration-(--duration-fast) ease-out",
-          "hover:bg-surface-primary hover:text-text-primary",
-        )}
-      >
-        <Avatar
-          name={rotuloDoMembro(member)}
-          color={member.avatarColor}
-          rgb={member.avatarRgb}
-          imageId={member.avatarImageId}
-          size="sm"
-        />
-        <NomeDeMembro
-          communityId={member.communityId}
-          identityId={member.identityId}
-          className="flex-1 text-meta"
-        />
-      </button>
+      <Tooltip label={rotuloDoMembro(member)} soSeCortado side="right" className="w-full">
+        <button
+          ref={linha}
+          type="button"
+          data-linha-da-lista={member.identityId}
+          onClick={(event) => onOpenProfile(event.currentTarget.getBoundingClientRect())}
+          {...gesto}
+          className={cn(
+            "flex h-8 w-full items-center gap-2 rounded-md pr-2 pl-9 text-left",
+            "text-text-secondary",
+            "transition-colors duration-(--duration-fast) ease-out",
+            "hover:bg-surface-primary hover:text-text-primary",
+          )}
+        >
+          <Avatar
+            name={rotuloDoMembro(member)}
+            color={member.avatarColor}
+            rgb={member.avatarRgb}
+            imageId={member.avatarImageId}
+            size="sm"
+            speaking={participante?.speaking}
+          />
+          <NomeDeMembro
+            communityId={member.communityId}
+            identityId={member.identityId}
+            className="flex-1 text-meta"
+          />
+          {participante && <EstadosNaChamada participante={participante} />}
+        </button>
+      </Tooltip>
 
       <MemberContextMenu
         communityId={member.communityId}

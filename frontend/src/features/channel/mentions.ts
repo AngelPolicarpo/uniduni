@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
-  membrosDaComunidade,
+  rotuloDoMembro,
   selectCommunity,
   selectHasChannelPermission,
   selectRole,
@@ -74,27 +74,18 @@ const PRESENCE_ORDER: Record<PresenceStatus, number> = {
   offline: 3,
 };
 
+const NENHUM_MEMBRO: Member[] = [];
+
 /**
  * Lista completa de candidatos da comunidade, na ordem de exibição. O filtro
  * por texto vem depois, em `filterMentionCandidates` — a lista é local e
  * pequena, não há busca assíncrona aqui (§9, 2.1.1).
  *
  * A montagem fica num `useMemo` sobre entradas *estáveis* (os cargos vêm da
- * store por `useShallow`, os membros vêm do roster do espelho). Montar os objetos dentro
+ * store por `useShallow`, os membros são o roster do espelho). Montar os objetos dentro
  * do seletor derrubaria o app: `useShallow` compara elemento a elemento por
  * referência, e objeto novo a cada render nunca é igual ao anterior.
  */
-/** Apelido da sessão vence o do núcleo; string vazia é remoção (§8, 1.4). */
-function memberLabel(
-  member: Member,
-  nicknames: Record<string, string>,
-): string {
-  const override = nicknames[member.identityId];
-  if (override !== undefined)
-    return override === "" ? member.displayName : override;
-  return member.nickname ?? member.displayName;
-}
-
 export function useMentionCandidates(communityId: string, channelId?: string): MentionCandidate[] {
   const localIdentityId = useIdentityStore((state) => state.identity?.id);
 
@@ -111,17 +102,10 @@ export function useMentionCandidates(communityId: string, channelId?: string): M
     selectHasChannelPermission(state, communityId, channelId, "mention_everyone"),
   );
 
-  // Apelido vem do roster do núcleo (§15.6): `member.setNickname` é op de §15.4, não
-  // estado de sessão. Entra como mapa porque a lista de candidatos é montada num
-  // `useMemo`, fora do seletor da store.
-  const nicknames = useCommunityStore(
-    useShallow((state) =>
-      Object.fromEntries(
-        (state.remote.membersByCommunity[communityId] ?? [])
-          .filter((m) => m.nickname !== undefined)
-          .map((m) => [m.identityId, m.nickname!]),
-      ),
-    ),
+  // Assinado, e não lido na hora: quem entra ou fica online com a lista aberta aparece nela. O
+  // apelido vem junto, do mesmo roster (§15.6).
+  const membros = useCommunityStore(
+    (state) => state.remote.membersByCommunity[communityId] ?? NENHUM_MEMBRO,
   );
 
   return useMemo(() => {
@@ -151,7 +135,7 @@ export function useMentionCandidates(communityId: string, channelId?: string): M
     }
 
     const rolesById = new Map(roles.map((role) => [role.id, role]));
-    const members = [...membrosDaComunidade(communityId)]
+    const members = membros
       // Mencionar a si mesma não serve pra nada, então fica de fora.
       .filter((member) => member.identityId !== localIdentityId)
       .sort((a, b) => {
@@ -159,7 +143,7 @@ export function useMentionCandidates(communityId: string, channelId?: string): M
         if (presence !== 0) return presence;
         // O nome que a linha mostra, e o `handle` desempatando (a ordem de `query.members`).
         return (
-          memberLabel(a, nicknames).localeCompare(memberLabel(b, nicknames), "pt-BR") ||
+          rotuloDoMembro(a).localeCompare(rotuloDoMembro(b), "pt-BR") ||
           a.handle.localeCompare(b.handle)
         );
       });
@@ -173,7 +157,7 @@ export function useMentionCandidates(communityId: string, channelId?: string): M
       candidates.push({
         kind: "member",
         id: member.identityId,
-        label: memberLabel(member, nicknames),
+        label: rotuloDoMembro(member),
         // §6.1 L-5 — o cargo sozinho não separa duas "Ana" com o mesmo cargo; o `handle` sim
         // (emenda de 2026-12-10 em §9 2.1.1).
         secondary: `${highest?.name ?? "Membro"} · ${member.handle}`,
@@ -187,7 +171,7 @@ export function useMentionCandidates(communityId: string, channelId?: string): M
     }
 
     return candidates;
-  }, [communityId, roles, canMentionEveryone, localIdentityId, nicknames]);
+  }, [roles, canMentionEveryone, localIdentityId, membros]);
 }
 
 export function filterMentionCandidates(

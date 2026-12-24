@@ -1,6 +1,6 @@
 import { RascunhosDaConta } from "../components/shell/RascunhosDaConta";
 import { lazy, Suspense } from "react";
-import { Spinner } from "../components/ui/Spinner";
+import { LoaderCircle } from "lucide-react";
 import { OnboardingScreen } from "../features/onboarding/OnboardingScreen";
 import { useIdentityStore } from "../store/identityStore";
 
@@ -23,8 +23,13 @@ export function RootRoute() {
 
   return (
     <Suspense fallback={
-      <div className="grid h-full place-items-center">
-        <Spinner label="Abrindo a conta" className="text-accent-readable" />
+      // Só surge se demorar: o código do shell vem do disco, e o giro piscava em toda abertura.
+      <div className="grid h-full place-items-center animate-se-demorar">
+        {/* Com movimento reduzido o anel fica parado, e sozinho na janela parecia travado (§5.9). */}
+        <p role="status" className="flex items-center gap-3 text-body text-text-secondary">
+          <LoaderCircle className="shrink-0 text-accent-readable motion-safe:animate-spin" size={16} strokeWidth={2} aria-hidden="true" />
+          Abrindo a conta…
+        </p>
       </div>
     }>
       <RascunhosDaConta key={identity.id}>

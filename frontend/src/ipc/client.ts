@@ -42,6 +42,11 @@ import {
 /** §15.1 r. 6 — default 10 s; as ⏱ de §15.4 pedem 30 s explicitamente. */
 export const TIMEOUT_PADRAO_MS = 10_000;
 export const TIMEOUT_HOST_MS = 30_000;
+/**
+ * Sem prazo (é o teto do `setTimeout`): quem responde é a pessoa, numa caixa do sistema, ou o tamanho
+ * do arquivo. A queda do núcleo encerra a espera do mesmo jeito (§15.2 4a).
+ */
+export const SEM_PRAZO_MS = 2 ** 31 - 1;
 
 /** Por que o cliente pediu resync: o consumidor decide o quanto refazer. */
 export type MotivoDeResync =

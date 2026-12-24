@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { useVoiceStore } from "../../store/voiceStore";
 
 /**
@@ -70,17 +70,17 @@ export function RelayConsentModal() {
           onChange={setRemember}
           label="Lembrar minha escolha para esta comunidade"
         />
-
-        <div className="mt-2 flex justify-end gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => respondConsent(false, remember)}
-          >
-            Recusar
-          </Button>
-          <Button onClick={() => respondConsent(true, remember)}>Aceitar</Button>
-        </div>
       </div>
+
+      <AcoesDoModal className="mt-6">
+        <Button
+          variant="secondary"
+          onClick={() => respondConsent(false, remember)}
+        >
+          Recusar
+        </Button>
+        <Button onClick={() => respondConsent(true, remember)}>Aceitar</Button>
+      </AcoesDoModal>
     </Modal>
   );
 }

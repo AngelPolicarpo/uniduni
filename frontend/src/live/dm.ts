@@ -1,11 +1,13 @@
 import { api, cliente } from "../ipc/api";
 import { desligar } from "./dmVoz";
+import { motivoDaRecusa } from "./recusas";
+import { TEXTO_CONVERSA_DESATUALIZADA, compararMensagens } from "../features/dm/dmRegras";
 import { useDmCallStore } from "../store/dmCallStore";
 import { useDmStore } from "../store/dmStore";
 import { useSettingsStore } from "../store/settingsStore";
 import { useToastStore } from "../store/toastStore";
 import { notificarConversa } from "./sons";
-import type { StagedAttachmentDto } from "../ipc/dto";
+import type { DmMessageDto, DmMessagesPage, EvDmMessageUpdated, StagedAttachmentDto } from "../ipc/dto";
 import type { MotivoResync } from "./sessao";
 
 /**
@@ -32,7 +34,10 @@ const temporizadoresDeDigitacao = new Map<string, number>();
 
 export async function sincronizarConversas(): Promise<void> {
   const r = await api.dmConversations().catch(() => null);
-  if (r === null) return;
+  if (r === null) {
+    useDmStore.getState().listaFalhou();
+    return;
+  }
   useDmStore.getState().setConversas(r.conversations);
   void sincronizarEmComum();
 }
@@ -91,6 +96,7 @@ export async function sincronizarPrefsDm(): Promise<void> {
 export async function abrirConversa(conversationId: string): Promise<void> {
   const store = useDmStore.getState();
   store.setAtiva(conversationId);
+  store.setFalhouAoCarregar(conversationId, false);
   await api.dmActivate(conversationId).catch(() => null);
   const [, pagina] = await Promise.all([
     recarregarDetalhe(conversationId),
@@ -118,6 +124,14 @@ export async function fecharConversa(): Promise<void> {
   await api.dmActivate(null).catch(() => null);
 }
 
+/** Voltar às conversas volta à última aberta, como a comunidade volta ao último canal. */
+export async function reabrirUltimaConversa(): Promise<void> {
+  const { ativa, ultima, conversas } = useDmStore.getState();
+  if (ativa !== null || ultima === null) return;
+  if (!conversas.some((c) => c.conversationId === ultima && c.state !== "left")) return;
+  await abrirConversa(ultima);
+}
+
 export async function recarregarDetalhe(conversationId: string): Promise<void> {
   const d = await api.dmConversation(conversationId).catch(() => null);
   if (d === null) return;
@@ -125,12 +139,8 @@ export async function recarregarDetalhe(conversationId: string): Promise<void> {
   useDmStore.getState().setDetalhe(d);
 }
 
-/** `true` quando a página chegou. A recusa é engolida (a tela segue legível), mas ela é **fato**. */
-export async function carregarMensagens(
-  conversationId: string,
-  cursor?: string,
-): Promise<boolean> {
-  const pagina = await api
+function lerPagina(conversationId: string, cursor?: string): Promise<DmMessagesPage | null> {
+  return api
     .dmMessages({
       conversationId,
       limit: PAGINA,
@@ -138,8 +148,20 @@ export async function carregarMensagens(
       ...(cursor !== undefined ? { cursor } : {}),
     })
     .catch(() => null);
-  if (pagina === null) return false;
+}
+
+/** `true` quando a página chegou. A recusa é engolida (a tela segue legível), mas ela é **fato**. */
+export async function carregarMensagens(
+  conversationId: string,
+  cursor?: string,
+): Promise<boolean> {
+  const pagina = await lerPagina(conversationId, cursor);
+  if (pagina === null) {
+    if (cursor === undefined) useDmStore.getState().setFalhouAoCarregar(conversationId, true);
+    return false;
+  }
   useDmStore.getState().aplicarPagina(conversationId, pagina.messages, {
+    ...(cursor !== undefined ? { cursor } : {}),
     ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
     temMais: pagina.hasMore,
     // §31.16.3 (emenda de 2026-09-05) — o corte do divisor de "Novas mensagens" de U-33.
@@ -149,6 +171,38 @@ export async function carregarMensagens(
     corte: { ordSum: pagina.lastReadOrdSum, authorKey: pagina.lastReadAuthorKey },
   });
   return true;
+}
+
+/**
+ * Relê o que está carregado, da mais nova até `ate`, para quando não se sabe QUAL mensagem mudou:
+ * a entrega (§31.11) e os eventos perdidos (§15.2 4d). A página mais nova não alcança o que a
+ * pessoa carregou rolando para cima, e lá o estado velho ficava na tela.
+ */
+async function relerAte(conversationId: string, ate: DmMessageDto | undefined): Promise<void> {
+  if (ate === undefined) return;
+  let cursor: string | undefined;
+  do {
+    const pagina = await lerPagina(conversationId, cursor);
+    const primeira = pagina?.messages[0];
+    if (pagina === null || primeira === undefined) return;
+    useDmStore.getState().aplicarMensagens(conversationId, pagina.messages);
+    cursor = compararMensagens(primeira, ate) > 0 ? pagina.nextCursor : undefined;
+  } while (cursor !== undefined);
+}
+
+/** A página mais nova, com o que chegou, e tudo o que já estava carregado acima dela. */
+async function relerConversa(conversationId: string): Promise<void> {
+  const maisAntiga = useDmStore.getState().porConversa[conversationId]?.mensagens[0];
+  if (await carregarMensagens(conversationId)) await relerAte(conversationId, maisAntiga);
+}
+
+/** Relê UMA mensagem, esteja onde estiver no que já foi carregado. */
+async function relerMensagem(conversationId: string, messageId: string): Promise<void> {
+  const cheia = await api.dmMessage({ conversationId, messageId }).catch(() => null);
+  if (cheia === null) return;
+  const { reactions, replyTo, attachment: _anexo, ...mensagem } = cheia;
+  useDmStore.getState().aplicarMensagens(conversationId, [mensagem]);
+  useDmStore.getState().setComplemento(messageId, { reactions, ...(replyTo !== undefined ? { replyTo } : {}) });
 }
 
 /* ─── Os doze eventos de §31.16.2 ─────────────────────────────────────────── */
@@ -207,7 +261,20 @@ export function assinarDm(): void {
   });
 
   cliente.subscribe("dm.messageUpdated", (d) => {
-    if (daAtiva(d)) void carregarMensagens((d as { conversationId: string }).conversationId);
+    const { conversationId, messageId, fields } = d as EvDmMessageUpdated;
+    const { porConversa, complementos } = useDmStore.getState();
+    // Com a conversa fechada também conta: o que já se leu dela fica guardado e volta à tela.
+    const guardada =
+      complementos[messageId] !== undefined ||
+      porConversa[conversationId]?.mensagens.some((m) => m.id === messageId) === true;
+    if (guardada) void relerMensagem(conversationId, messageId);
+    else if (daAtiva(d)) void carregarMensagens(conversationId);
+    // A prévia da lista é a da última mensagem, e a edição dela não tem outro aviso. Reação não a muda.
+    if (!fields?.every((campo) => campo === "reactions")) void sincronizarConversas();
+    // A citação vem da consulta de quem respondeu, e não da mensagem citada.
+    for (const [resposta, { replyTo }] of Object.entries(complementos)) {
+      if (replyTo?.messageId === messageId) void carregarComplemento(conversationId, resposta);
+    }
   });
 
   /**
@@ -222,11 +289,11 @@ export function assinarDm(): void {
 
   // §31.11 — a entrega é derivada do `ack` do par, e muda o rótulo das MINHAS mensagens.
   cliente.subscribe("dm.delivered", (d) => {
-    if (daAtiva(d)) {
-      const id = (d as { conversationId: string }).conversationId;
-      void recarregarDetalhe(id);
-      void carregarMensagens(id);
-    }
+    const { conversationId } = d as { conversationId: string };
+    if (daAtiva(d)) void recarregarDetalhe(conversationId);
+    // Só há o que mudar da mais antiga ainda sem entrega para cá.
+    const carregadas = useDmStore.getState().porConversa[conversationId]?.mensagens;
+    void relerAte(conversationId, carregadas?.find((m) => m.delivery === "written"));
   });
 
   cliente.subscribe("dm.sync", (d) => {
@@ -274,7 +341,7 @@ export function assinarDm(): void {
  * escrita" ali era mentir na metade das vezes, e convidar a mandar a mesma mensagem duas vezes.
  */
 const DESFECHO_INCERTO: Readonly<Record<string, string>> = {
-  E_CORE_RESTARTED: "O núcleo reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
+  E_CORE_RESTARTED: "O Uniduni reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
   E_TIMEOUT: "A resposta demorou e não dá para saber se aconteceu. Confira na conversa antes de repetir.",
 };
 
@@ -286,6 +353,22 @@ const DESFECHO_INCERTO: Readonly<Record<string, string>> = {
  */
 export const TEXTO_TETO_DE_CONVERSAS =
   "Você chegou ao limite de conversas desta conta. Esqueça uma para começar ou aceitar outra.";
+
+/**
+ * As recusas cuja frase comum serve numa conversa de dois. As outras falam de cargo, de canal
+ * ou de comunidade, e aqui diriam uma coisa que não existe: nelas fica só o que falhou.
+ */
+const MOTIVO_VALE_NA_DIRETA: ReadonlySet<string> = new Set([
+  "E_ATTACHMENT_TOO_LARGE",
+  "E_BLOB_NOT_STAGED",
+  "E_FILE_UNREADABLE",
+  "E_MESSAGE_DELETED",
+  "E_NO_PORT",
+  "E_PAYLOAD_TOO_LARGE",
+  "E_RATE_LIMITED",
+  "E_REACTION_LIMIT",
+  "E_UNKNOWN_COMMAND",
+]);
 
 function avisar(erro: unknown, quando: string): void {
   const code = (erro as { code?: string })?.code;
@@ -301,10 +384,16 @@ function avisar(erro: unknown, quando: string): void {
   // B65 (emenda de 2026-12-01) — a conversa direta grava no core desta máquina (§31.10): o
   // disco cheio é o daqui, e a faixa do shell diz o resto.
   if (code === "E_STORAGE_FULL") {
-    useToastStore.getState().showToast(`${quando}: faltou espaço em disco nesta máquina.`, "error");
+    useToastStore.getState().showToast(`${quando}: faltou espaço em disco neste computador.`, "error");
     return;
   }
-  useToastStore.getState().showToast(quando, "error");
+  const motivo =
+    code === "E_VERSION_UNSUPPORTED"
+      ? TEXTO_CONVERSA_DESATUALIZADA
+      : code !== undefined && MOTIVO_VALE_NA_DIRETA.has(code)
+        ? motivoDaRecusa(code)
+        : null;
+  useToastStore.getState().showToast(motivo === null ? quando : `${quando}. ${motivo}`, "error");
 }
 
 /**
@@ -352,10 +441,11 @@ export async function aceitarConversa(conversationId: string): Promise<void> {
  * cabeçalho da conversa), deixando uma chamada órfã que ainda recusa a próxima com "Você já
  * está numa chamada" (§15.4).
  *
- * `desligar()` **antes** do comando, de propósito: ele manda `dm.callLeave`, e depois de
- * bloquear o canal `p2p-dm/1` não autoriza mais nada (§31.8(4)) — o par ficaria com a
- * chamada de pé contra quem acabou de bloqueá-lo. O núcleo repete a saída do seu lado
- * (`boot.ts`), porque o escopo do TURN é dele; aqui o que se desliga é o dispositivo.
+ * No bloqueio, `desligar()` vem **antes** do comando, de propósito: ele manda `dm.callLeave`, e
+ * depois de bloquear o canal `p2p-dm/1` não autoriza mais nada (§31.8(4)) — o par ficaria com a
+ * chamada de pé contra quem acabou de bloqueá-lo. Esquecer pede confirmação na caixa do sistema
+ * (§15.3), e quem desiste ali não pode perder a chamada: lá ele vem depois, e a saída que o par vê
+ * é a do núcleo, que a anuncia antes de esquecer. Aqui o que se desliga é o dispositivo.
  */
 async function encerrarChamadaDe(conversationId: string): Promise<void> {
   if (useDmCallStore.getState().conversationId !== conversationId) return;
@@ -381,10 +471,11 @@ export async function desbloquearConversa(conversationId: string): Promise<void>
   }
 }
 
-export async function esquecerConversa(conversationId: string): Promise<void> {
+/** `true` quando ela foi esquecida: o rascunho mora na tela, e só some então. */
+export async function esquecerConversa(conversationId: string): Promise<boolean> {
   try {
-    await encerrarChamadaDe(conversationId);
     await api.dmForget(conversationId);
+    await encerrarChamadaDe(conversationId);
     useDmStore.getState().limpar(conversationId);
     // B63(b) — o mudo morre com a conversa: sem isto o mapa cresceria com histórico.
     useSettingsStore.getState().setDmMuted(conversationId, false);
@@ -392,8 +483,11 @@ export async function esquecerConversa(conversationId: string): Promise<void> {
     // nome que sobrevivesse voltaria sozinho se a pessoa escrevesse de novo.
     useSettingsStore.getState().setDmNomeDoContato(conversationId, null);
     await sincronizarConversas();
+    return true;
   } catch (erro) {
-    avisar(erro, "Não foi possível esquecer a conversa");
+    // §15.3 — desistir na caixa do sistema é desfecho normal, não falha.
+    if ((erro as { code?: string }).code !== "E_CANCELLED") avisar(erro, "Não foi possível esquecer a conversa");
+    return false;
   }
 }
 
@@ -427,16 +521,22 @@ export async function enviarMensagem(
   }
 }
 
+/**
+ * `true` quando a edição foi escrita. Como em `enviarMensagem`, não há fila que guarde o texto
+ * recusado (§31.10): quem chamou só fecha o editor com `true`, senão ele se perde.
+ */
 export async function editarMensagem(
   conversationId: string,
   messageId: string,
   content: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await api.dmEdit({ conversationId, messageId, content });
-    await carregarMensagens(conversationId);
+    await relerMensagem(conversationId, messageId);
+    return true;
   } catch (erro) {
     avisar(erro, "Não foi possível editar");
+    return false;
   }
 }
 
@@ -446,7 +546,7 @@ export async function apagarMensagem(
 ): Promise<void> {
   try {
     await api.dmDelete({ conversationId, messageId });
-    await carregarMensagens(conversationId);
+    await relerMensagem(conversationId, messageId);
   } catch (erro) {
     avisar(erro, "Não foi possível apagar");
   }
@@ -460,7 +560,7 @@ export async function reagir(
 ): Promise<void> {
   try {
     await api.dmReact({ conversationId, messageId, emoji, present });
-    await carregarMensagens(conversationId);
+    await carregarComplemento(conversationId, messageId);
   } catch (erro) {
     avisar(erro, "Não foi possível reagir");
   }
@@ -500,27 +600,6 @@ export async function avisarDigitacao(conversationId: string, on: boolean): Prom
 
 /* ─── §31.14 — anexos, reusando §13 sem alteração ─────────────────────────── */
 
-/**
- * O clipe: o main abre o diálogo, o núcleo recebe o ticket e escreve o blob **antes** de
- * qualquer mensagem existir (§13.7: o blob primeiro, a mensagem depois).
- *
- * O `conversationId` viaja no slot que o `communityId` ocupa, e isso não é gambiarra: é o
- * que §31.14 quer dizer com "ticket de staging e fluxo de upload **reutilizados sem
- * alteração**" — o escopo de um blob é o escopo de replicação dele, e numa DM ele é a
- * conversa (§31.1). O caminho do arquivo nunca cruza o IPC-R (T-16), aqui como lá.
- */
-export async function anexarArquivo(conversationId: string): Promise<StagedAttachmentDto | null> {
-  try {
-    const ticket = await api.filePickForAttachment(conversationId);
-    return await api.blobStage(ticket.ticketId);
-  } catch (erro) {
-    // Cancelar o diálogo é desfecho normal, não falha: nada a dizer.
-    if ((erro as { code?: string }).code === "E_CANCELLED") return null;
-    avisar(erro, "Não foi possível anexar o arquivo");
-    return null;
-  }
-}
-
 /*
  * **Não há `baixarAnexo` aqui**, e a ausência é a correção de 2026-09-05.
  *
@@ -552,12 +631,33 @@ export async function carregarAnexo(
 }
 
 /**
+ * §31.16.3 — as reações e a citação, que a lista não traz. A linha pede as suas ao entrar na tela,
+ * como a do canal faz com `query.message` (§15.6.1). A falha fica calada: a mensagem segue
+ * legível, e o próximo evento dela pergunta de novo.
+ */
+export async function carregarComplemento(
+  conversationId: string,
+  messageId: string,
+): Promise<void> {
+  const cheia = await api.dmMessage({ conversationId, messageId }).catch(() => null);
+  if (cheia === null) return;
+  useDmStore.getState().setComplemento(messageId, {
+    reactions: cheia.reactions,
+    ...(cheia.replyTo !== undefined ? { replyTo: cheia.replyTo } : {}),
+  });
+}
+
+/**
  * §15.2 4d — reconexão pós-crash e stale em tópicos de DM.
  *
  * Restabelece a residência do projetor ativo no núcleo novo via `dm.activate`
  * e reconsulta lista de conversas, preferências, detalhe e mensagens.
  */
 export async function resyncDm(motivo: MotivoResync): Promise<void> {
+  // O evento perdido pode ter sido uma reação: as linhas na tela perguntam de novo.
+  if (motivo.tipo === "epoch" || (motivo.tipo === "stale" && motivo.topic === "dm.messageUpdated")) {
+    useDmStore.setState({ complementos: {} });
+  }
   if (motivo.tipo === "epoch") {
     void sincronizarConversas();
     void sincronizarPrefsDm();
@@ -565,7 +665,7 @@ export async function resyncDm(motivo: MotivoResync): Promise<void> {
     if (ativa !== null) {
       await api.dmActivate(ativa).catch(() => null);
       void recarregarDetalhe(ativa);
-      void carregarMensagens(ativa);
+      void relerConversa(ativa);
     }
     for (const timer of temporizadoresDeDigitacao.values()) {
       window.clearTimeout(timer);
@@ -582,7 +682,7 @@ export async function resyncDm(motivo: MotivoResync): Promise<void> {
     } else {
       const ativa = useDmStore.getState().ativa;
       if (ativa !== null) {
-        void carregarMensagens(ativa);
+        void relerConversa(ativa);
       }
     }
   }

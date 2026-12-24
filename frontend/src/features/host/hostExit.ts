@@ -39,6 +39,12 @@ interface ImpactoDoNucleo {
   porComunidade: Map<string, LinhaDeImpacto> | null;
   /** Quantos componentes estão observando; a sondagem só corre com pelo menos um. */
   observadores: number;
+  /**
+   * O pedido de saída chegou e a pergunta ainda não está na tela. O main lê outro pedido como
+   * insistência e fecha, então até lá o Fechar da barra espera. Se algo travar aqui, a janela
+   * fecha pelo prazo de 10 s do main, que só uma resposta desarma.
+   */
+  conferindoSaida: boolean;
   ler(): Promise<Map<string, LinhaDeImpacto> | null>;
   observar(): () => void;
 }
@@ -61,6 +67,7 @@ interface ImpactoDoNucleo {
 export const useImpactoDoNucleo = create<ImpactoDoNucleo>((set, get) => ({
   porComunidade: null,
   observadores: 0,
+  conferindoSaida: false,
 
   async ler() {
     try {

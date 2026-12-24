@@ -33,7 +33,7 @@ export function VoltarParaOutraConta({ desabilitado = false }: { desabilitado?: 
     // Com `ok`, o main recarrega o documento na outra conta.
     if (!r.ok) {
       setVoltando(false);
-      showToast(r.code === "E_BUSY" ? "A conta ainda está abrindo. Tente de novo em um instante." : "Não foi possível voltar agora.", "error");
+      showToast(r.code === "E_BUSY" ? "Esta conta ainda está abrindo. Tente de novo em instantes." : "Não foi possível voltar agora.", "error");
     }
   }
 
@@ -41,11 +41,12 @@ export function VoltarParaOutraConta({ desabilitado = false }: { desabilitado?: 
     <Button
       variant="ghost"
       size="sm"
-      className="mt-2 w-full"
-      disabled={desabilitado || voltando}
+      className="mt-1 w-full"
+      disabled={desabilitado}
+      loading={voltando}
+      leadingIcon={<ArrowLeft size={16} strokeWidth={2} />}
       onClick={() => void voltar()}
     >
-      <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
       Voltar para {nomeDaConta(destino)}
     </Button>
   );

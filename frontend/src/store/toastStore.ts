@@ -14,6 +14,8 @@ export interface Toast {
   id: string;
   message: string;
   variant: ToastVariant;
+  /** Quando ele sai sozinho (`Date.now()`). Fica aqui: abrir um modal redesenha a pilha, e o prazo recomeçava. */
+  venceEm: number;
 }
 
 const MAX_VISIBLE = 3;
@@ -27,6 +29,8 @@ interface ToastState {
    */
   showToast: (message: string, variant: ToastVariant) => string;
   dismissToast: (id: string) => void;
+  /** Quem parou no aviso para ler volta a ter o prazo inteiro. */
+  adiarToast: (id: string) => void;
 }
 
 /** Põe o novo na pilha; acima de `MAX_VISIBLE`, sai o mais antigo que não é erro. */
@@ -45,10 +49,15 @@ export const useToastStore = create<ToastState>()((set) => ({
 
   showToast: (message, variant) => {
     const id = crypto.randomUUID();
-    set((state) => ({ toasts: empilhar(state.toasts, { id, message, variant }) }));
+    set((state) => ({ toasts: empilhar(state.toasts, { id, message, variant, venceEm: Date.now() + TOAST_DURATION_MS }) }));
     return id;
   },
 
   dismissToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+  adiarToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.map((t) => (t.id === id ? { ...t, venceEm: Date.now() + TOAST_DURATION_MS } : t)),
+    })),
 }));

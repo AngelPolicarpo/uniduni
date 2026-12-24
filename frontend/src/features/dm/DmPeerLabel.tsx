@@ -1,6 +1,8 @@
+import type { ReactNode } from "react";
 import { Avatar } from "../../components/ui/Avatar";
+import { Tooltip } from "../../components/ui/Tooltip";
 import { cn } from "../../lib/cn";
-import { aparenciaDoPar, corDoPar, nomeDoContato, temNomeProprio } from "./dmRegras";
+import { aparenciaDoPar, corDoPar, nomeDoContato, origemDoNome } from "./dmRegras";
 import { useEmComum, useNomeLocalDoContato } from "./useNomeDoContato";
 import type { AvatarSize } from "../../components/ui/Avatar";
 import type { DmPeerRef } from "../../ipc/dto";
@@ -15,7 +17,7 @@ import type { DmPeerRef } from "../../ipc/dto";
  *
  * Com `conversationId`, o nome exibido é o **nome do contato** que eu dei (emenda de
  * 2026-09-13), quando houver. O `handle` não muda, e o nome que o par escolheu continua a
- * um passar de cursor: renomear é dar nome, não esconder quem a pessoa diz ser.
+ * um passar de cursor, na `DicaDoNome` que envolve a linha.
  *
  * Emenda de 2026-12-10 — sem nome escolhido na conversa (o pedido que eu mandei e ainda não
  * foi aceito), o nome vem da primeira comunidade em comum, e não dos 8 caracteres da chave.
@@ -25,10 +27,18 @@ export interface DmPeerLabelProps {
   /** A conversa do par — é por ela que o nome local é procurado. */
   conversationId?: string;
   size?: AvatarSize;
-  /** Uma linha só (lista) ou nome em cima e handle embaixo (cabeçalho). */
+  /**
+   * O handle na linha do nome (cabeçalho, onde há largura) ou embaixo dele (a coluna de 240px).
+   * Lado a lado na coluna os dois se cortavam: "Bia C…" com "@byxk-8…", e um handle pela metade
+   * não identifica ninguém.
+   */
   layout?: "inline" | "stacked";
-  /** Uma linha a mais, sob o nome — "Em comum: …" no cabeçalho e no pedido. */
-  subtitulo?: string | null;
+  /** O que divide a linha com o nome — a hora, na lista. */
+  aoLado?: ReactNode;
+  /** Uma linha a mais, embaixo: "Em comum: …" no cabeçalho, a prévia na lista. */
+  subtitulo?: ReactNode;
+  /** Conversa bloqueada (U-33): a foto apaga, e o texto continua legível. */
+  apagado?: boolean;
   className?: string;
 }
 
@@ -37,43 +47,72 @@ export function DmPeerLabel({
   conversationId,
   size = "md",
   layout = "inline",
+  aoLado,
   subtitulo,
+  apagado = false,
   className,
 }: DmPeerLabelProps) {
   const nomeLocal = useNomeLocalDoContato(conversationId);
   const emComum = useEmComum(peer.key);
   const nome = nomeDoContato(peer, nomeLocal, emComum);
-  const origem =
-    nome === peer.displayName
-      ? null
-      : temNomeProprio(peer)
-        ? `Nome que a pessoa usa: ${peer.displayName}`
-        : nomeLocal === undefined && emComum?.[0] !== undefined
-          ? `Nome que a pessoa usa em ${emComum[0].name}`
-          : null;
-  const linhaDoNome = (
-    <span className={cn("flex min-w-0", layout === "stacked" ? "flex-col" : "items-baseline gap-1.5")}>
-      <span
-        className="truncate text-body-emphasis text-text-primary"
-        {...(origem !== null ? { title: origem } : {})}
-      >
-        {nome}
+  const empilhado = layout === "stacked";
+  const handle = <span className="shrink-0 text-meta text-text-tertiary">{peer.handle}</span>;
+  return (
+    <span className={cn("flex min-w-0 gap-2", empilhado ? "items-start" : "items-center", className)}>
+      <Avatar
+        name={nome}
+        color={corDoPar(peer.avatarColor)}
+        {...aparenciaDoPar(peer)}
+        size={size}
+        className={cn(empilhado && "mt-0.5", apagado && "opacity-50 grayscale")}
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span
+            data-nome
+            className={cn("truncate text-body-emphasis", apagado ? "text-text-secondary" : "text-text-primary")}
+          >
+            {nome}
+          </span>
+          {" "}
+          {!empilhado && handle}
+          {aoLado}
+        </span>
+        {empilhado && handle}
+        {" "}
+        {subtitulo}
       </span>
-      {" "}
-      <span className="truncate text-meta text-text-tertiary">{peer.handle}</span>
     </span>
   );
+}
+
+export interface DicaDoNomeProps {
+  peer: DmPeerRef;
+  conversationId: string;
+  /** O estado por extenso, quando a linha só tem lugar para a forma curta. */
+  estado?: string | undefined;
+  side: "right" | "top" | "bottom";
+  className?: string;
+  children: ReactNode;
+}
+
+/**
+ * A dica do botão que leva o `DmPeerLabel`: o nome inteiro, quando ele não coube (§18), e o que a
+ * linha não mostra, isto é, de onde o nome veio e o estado por extenso. É um balão só para a linha
+ * toda, que também abre com o foco do teclado: um `title` num trecho dela abriria outro por cima.
+ */
+export function DicaDoNome({ peer, conversationId, estado, side, className, children }: DicaDoNomeProps) {
+  const nomeLocal = useNomeLocalDoContato(conversationId);
+  const emComum = useEmComum(peer.key);
+  const alem = [origemDoNome(peer, nomeLocal, emComum), estado].filter(Boolean);
   return (
-    <span className={cn("flex min-w-0 items-center gap-2", className)}>
-      <Avatar name={nome} color={corDoPar(peer.avatarColor)} {...aparenciaDoPar(peer)} size={size} />
-      {subtitulo ? (
-        <span className="flex min-w-0 flex-col">
-          {linhaDoNome}{" "}
-          <span className="truncate text-caption text-text-tertiary">{subtitulo}</span>
-        </span>
-      ) : (
-        linhaDoNome
-      )}
-    </span>
+    <Tooltip
+      label={[nomeDoContato(peer, nomeLocal, emComum), ...alem].join(" · ")}
+      soSeCortado={alem.length === 0}
+      side={side}
+      {...(className !== undefined ? { className } : {})}
+    >
+      {children}
+    </Tooltip>
   );
 }

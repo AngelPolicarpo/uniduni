@@ -148,7 +148,7 @@ describe("B18 — reação em voo quando o núcleo reinicia", () => {
       vivas: new Set(), desfeitas: [], canais: CANAIS, opIds: new Map(), aceitas: [], lidaEm: marcarLeituraDaFila(),
     });
     expect(tela()[0]!.reactions).toEqual([]);
-    expect(avisos()).toEqual(["Não foi possível reagir à mensagem (o núcleo reiniciou antes de registrar)"]);
+    expect(avisos()).toEqual(["Não foi possível reagir à mensagem (o Uniduni reiniciou antes de registrar)"]);
     expect(useMessageStore.getState().emAbertoPorRef[refDe(c.reagir)]).toBeUndefined();
   });
 
@@ -190,7 +190,7 @@ describe("B18 — envio em voo quando o núcleo reinicia", () => {
 
     // O núcleo novo já entregou: a fila está vazia, `accepted` tem o ref, a página tem a linha.
     useMessageStore.setState({ remoteMessages: { [CANAL]: [msg("m1"), msg("m-real", { authorId: EU, content: "olá", seq: 2 })] } });
-    useMessageStore.getState().aplicarFila([]);
+    useMessageStore.getState().aplicarFila([], CANAIS);
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(), desfeitas: [], canais: CANAIS, opIds: new Map(), aceitas: [{ clientRef: ref, messageId: "m-real" }], lidaEm: marcarLeituraDaFila(),
     });
@@ -223,7 +223,7 @@ describe("B18 — envio em voo quando o núcleo reinicia", () => {
       vivas: new Set(), desfeitas: [], canais: CANAIS, opIds: new Map(), aceitas: [], lidaEm: marcarLeituraDaFila(),
     });
     expect(tela().find((m) => m.id === ref)?.deliveryState).toBe("failed");
-    expect(useMessageStore.getState().errosPorRef[ref]).toBe("o núcleo reiniciou antes de registrar");
+    expect(useMessageStore.getState().errosPorRef[ref]).toBe("o Uniduni reiniciou antes de registrar");
 
     c.enviar.mockImplementation(async () => ({ opId: "op-2" }));
     useMessageStore.getState().retrySend(ref);
@@ -259,11 +259,11 @@ describe("B18 — o prazo estourado e os vizinhos", () => {
       vivas: new Set(), desfeitas: [{ ref, motivo: "descartada (expired)" }], canais: CANAIS,
     });
     expect(tela()[0]!.deleted).not.toBe(true);
-    expect(avisos()).toEqual(["Não foi possível apagar a mensagem (ficou tempo demais na fila sem chegar ao registro da comunidade)"]);
+    expect(avisos()).toEqual(["Não foi possível apagar a mensagem (esperou tempo demais para chegar a quem hospeda)"]);
   });
 
   it("as escritas de estrutura não mandam mais tentar de novo às cegas", () => {
-    expect(motivoDaRecusa("E_CORE_RESTARTED")).toBe("O núcleo reiniciou antes de responder. Confira se a mudança aconteceu antes de tentar de novo.");
+    expect(motivoDaRecusa("E_CORE_RESTARTED")).toBe("O Uniduni reiniciou antes de responder. Confira se a mudança aconteceu antes de tentar de novo.");
     expect(motivoDaRecusa("E_TIMEOUT")).toContain("Confira se a mudança aconteceu");
   });
 });

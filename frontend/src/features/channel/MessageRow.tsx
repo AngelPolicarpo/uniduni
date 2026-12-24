@@ -1,27 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   Clock,
-  CornerUpLeft,
   MessagesSquare,
   Pin,
 } from "lucide-react";
 import { destinoCanal, useTemRascunho } from "../../store/rascunhos";
 import { cn } from "../../lib/cn";
-import { Avatar } from "../../components/ui/Avatar";
 import { AttachmentCard } from "./AttachmentCard";
 import { MessageActions } from "./MessageActions";
 import { MessageContent } from "./MessageContent";
 import { MessageEditor } from "./MessageEditor";
 import { ReactionBar } from "./ReactionBar";
-import {
-  formatClock,
-  formatFullTimestamp,
-  formatMessageTimestamp,
-} from "../../lib/format";
 import { corDoCargoComoTexto } from "../../lib/role";
-import { selectCommunity, selectHighestRole, useCommunityStore, useFindMember, useHasPermission, useLocalMemberId } from "../../store/communityStore";
+import { rotuloDoMembro, selectCommunity, selectHighestRole, useCommunityStore, useFindMember, useHasChannelPermission, useLocalMemberId } from "../../store/communityStore";
 import { useIdentityStore } from "../../store/identityStore";
+import { textoDoTimeout, useMeuTimeout } from "../../store/meuTimeout";
 import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
@@ -31,7 +25,8 @@ import { useVoiceStore } from "../../store/voiceStore";
 import { Tooltip } from "../../components/ui/Tooltip";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
-import type { Message } from "../../domain/types";
+import { textoSemMarcacao } from "../../live/markdown";
+import type { Message, PessoaDoFio } from "../../domain/types";
 import {
   citacaoDe,
   DETALHE_MENSAGEM_OCULTA,
@@ -41,10 +36,15 @@ import {
 } from "./citacao";
 import { explicarFalha } from "../../live/recusas";
 import { marcaDeHorario } from "./horario";
+import { LinhaDaMensagem } from "../mensagens/LinhaDaMensagem";
+import { LinhaDeResposta } from "../mensagens/LinhaDeResposta";
+import { useEdicaoNoLugar } from "../mensagens/useEdicaoNoLugar";
 
-
-/** Nome de autor colorido pelo cargo mais alto do membro (§5.4, §9 2.1.1). */
-function useAuthorLabel(communityId: string, identityId: string) {
+/**
+ * Nome de autor colorido pelo cargo mais alto do membro (§5.4, §9 2.1.1). Quem saiu não está na
+ * lista de membros, e o nome é o que veio com a mensagem.
+ */
+function useAuthorLabel(communityId: string, identityId: string, doFio: PessoaDoFio | undefined) {
   const findMember = useFindMember();
   const identity = useIdentityStore((state) => state.identity);
   const member = findMember(communityId, identityId);
@@ -52,25 +52,25 @@ function useAuthorLabel(communityId: string, identityId: string) {
     member ? selectHighestRole(state, member.roleIds) : undefined,
   );
 
-  const isLocal = !member && identity?.id === identityId;
+  const pessoa = member ?? (identity?.id === identityId ? identity : doFio);
 
   return {
-    name:
-      member?.nickname ??
-      member?.displayName ??
-      (isLocal ? identity.displayName : "Membro desconhecido"),
+    name: pessoa === undefined ? "Membro desconhecido" : rotuloDoMembro(pessoa),
     // §6.1 L-5 (b) — o nome repetido leva o `handle` à vista, junto do nome.
     nomeRepetido: member?.collision === true ? member.handle : null,
-    avatarColor:
-      member?.avatarColor ?? (isLocal ? identity.avatarColor : "role-neutral"),
-    avatarRgb: member ? member.avatarRgb : isLocal ? identity.avatarRgb : undefined,
-    avatarImageId: member ? member.avatarImageId : isLocal ? identity.avatarImageId : undefined,
+    avatarColor: pessoa?.avatarColor ?? "role-neutral",
+    avatarRgb: pessoa?.avatarRgb,
+    avatarImageId: pessoa?.avatarImageId,
     nameClass: highestRole
       ? corDoCargoComoTexto(highestRole).className
       : "text-text-primary",
     nameStyle: highestRole ? corDoCargoComoTexto(highestRole).style : undefined,
   };
 }
+
+/** O texto quebra como texto; as ações vão ao lado ou, sem espaço, juntas para baixo. */
+const LINHA_DE_ENTREGA = "mt-0.5 flex flex-wrap gap-x-2 text-meta";
+const ICONE_DA_ENTREGA = "mr-1 inline align-[-1px]";
 
 /**
  * §6 — estados de entrega da linha de mensagem. "Enviando" é só opacidade
@@ -80,9 +80,11 @@ function useAuthorLabel(communityId: string, identityId: string) {
 function DeliveryStatus({
   message,
   communityId,
+  parado,
 }: {
   message: Message;
   communityId: string;
+  parado: string | undefined;
 }) {
   const retrySend = useMessageStore((state) => state.retrySend);
   const descartarEnvio = useMessageStore((state) => state.descartarEnvio);
@@ -91,10 +93,15 @@ function DeliveryStatus({
     <button
       type="button"
       onClick={() => descartarEnvio(message.id)}
-      className="ml-1 text-text-tertiary underline underline-offset-2 hover:text-text-primary"
+      className="text-text-tertiary underline underline-offset-2 hover:text-text-primary"
     >
       Descartar
     </button>
+  );
+  // Recuperada da fila e descartada pelo núcleo: dela só o texto voltou (§15.6 `preview`), e
+  // mandá-lo de novo perderia calado a resposta, o anexo e as menções. "Copiar texto" está no menu.
+  const daParaReenviar = useMessageStore(
+    (state) => state.opIdPorRef[message.id] !== undefined || state.envioPorRef[message.id] !== undefined,
   );
   // O motivo nomeado de §11.3/§20 — recusa do fold ou descarte, não "erro".
   const erro = useMessageStore((state) => state.errosPorRef[message.id]);
@@ -111,11 +118,13 @@ function DeliveryStatus({
   // o motivo não. Quando o host é esta máquina, a faixa do shell já diz o resto.
   if (semEspaco && (message.deliveryState === "queued" || message.deliveryState === "sending")) {
     return (
-      <p className="mt-0.5 flex items-center gap-1 text-meta text-text-tertiary">
-        <Clock size={12} strokeWidth={2} aria-hidden="true" />
-        {hospedadaAqui
-          ? "Pendente — o disco desta máquina está cheio"
-          : `Pendente — ${communityName} está sem espaço em disco; será enviada quando houver espaço`}
+      <p className={`${LINHA_DE_ENTREGA} text-text-tertiary`}>
+        <span>
+          <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
+          {hospedadaAqui
+            ? "Pendente — o disco deste computador está cheio"
+            : `Pendente — ${communityName} está sem espaço em disco; será enviada quando houver espaço`}
+        </span>
         {message.deliveryState === "queued" && descartar}
       </p>
     );
@@ -123,9 +132,11 @@ function DeliveryStatus({
 
   if (message.deliveryState === "queued") {
     return (
-      <p className="mt-0.5 flex items-center gap-1 text-meta text-text-tertiary">
-        <Clock size={12} strokeWidth={2} aria-hidden="true" />
-        Pendente — será enviada quando {communityName} voltar
+      <p className={`${LINHA_DE_ENTREGA} text-text-tertiary`}>
+        <span>
+          <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
+          Pendente — será enviada quando {communityName} voltar
+        </span>
         {descartar}
       </p>
     );
@@ -133,19 +144,26 @@ function DeliveryStatus({
 
   if (message.deliveryState === "failed") {
     return (
-      <p className="mt-0.5 flex items-center gap-1 text-meta text-feedback-danger">
-        <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" />
-        Não foi possível enviar
-        {erro !== undefined && (
-          <span className="text-text-tertiary">({explicarFalha(erro)})</span>
+      <p className={`${LINHA_DE_ENTREGA} text-feedback-danger`}>
+        <span>
+          <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
+          Não foi possível enviar
+          {erro !== undefined && <span className="text-text-tertiary"> ({explicarFalha(erro)})</span>}
+        </span>
+        {daParaReenviar && (
+          <button
+            type="button"
+            onClick={() => retrySend(message.id)}
+            disabled={parado !== undefined}
+            title={parado}
+            className={cn(
+              "underline underline-offset-2",
+              parado === undefined ? "hover:text-text-primary" : "cursor-not-allowed text-text-disabled",
+            )}
+          >
+            Tentar novamente
+          </button>
         )}
-        <button
-          type="button"
-          onClick={() => retrySend(message.id)}
-          className="ml-1 underline underline-offset-2 hover:text-text-primary"
-        >
-          Tentar novamente
-        </button>
         {descartar}
       </p>
     );
@@ -157,32 +175,32 @@ function DeliveryStatus({
 function ReplyPreview({
   communityId,
   citacao,
+  aoIr,
+  indo,
 }: {
   communityId: string;
   citacao: Citacao;
+  aoIr: (() => void) | undefined;
+  indo: boolean;
 }) {
-  const author = useAuthorLabel(communityId, citacao.authorId);
+  const author = useAuthorLabel(communityId, citacao.authorId, citacao.autor);
 
   return (
-    <p className="mb-0.5 flex min-w-0 items-center gap-1 text-meta text-text-secondary">
-      <CornerUpLeft
-        size={12}
-        strokeWidth={2}
-        aria-hidden="true"
-        className="shrink-0 text-text-tertiary"
-      />
-      <span className="shrink-0">respondendo a</span>
-      <span className={cn("shrink-0 font-semibold", author.nameClass)} style={author.nameStyle}>
-        {author.name}
-      </span>
-      {citacao.apagada ? (
-        <span className="truncate text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</span>
-      ) : citacao.oculta ? (
-        <span className="truncate text-text-tertiary italic">{TEXTO_MENSAGEM_OCULTA}</span>
-      ) : (
-        <span className="truncate text-text-tertiary">{citacao.texto}</span>
-      )}
-    </p>
+    <LinhaDeResposta
+      autor={author.name}
+      classeDoAutor={author.nameClass}
+      estiloDoAutor={author.nameStyle}
+      texto={
+        citacao.apagada
+          ? TEXTO_MENSAGEM_APAGADA
+          : citacao.oculta
+            ? TEXTO_MENSAGEM_OCULTA
+            : textoSemMarcacao(citacao.texto ?? "").slice(0, 200)
+      }
+      nota={citacao.apagada || citacao.oculta}
+      aoIr={citacao.apagada || citacao.oculta ? undefined : aoIr}
+      indo={indo}
+    />
   );
 }
 
@@ -213,6 +231,13 @@ export interface MessageRowProps {
    * thread de dentro da própria thread.
    */
   naThread?: boolean;
+  /**
+   * Leva à mensagem citada. A ida é da lista, e não da linha: trazer as páginas até ela pode tirar
+   * da tela a linha em que se clicou, e a ida acabava junto.
+   */
+  aoIrAteCitada?: (messageId: string) => void;
+  /** A mensagem a caminho da tela, enquanto as páginas até ela chegam. */
+  indoPara?: string | null;
 }
 
 /**
@@ -234,11 +259,12 @@ export function MessageRow({
   threadReplies,
   threadUnread,
   naThread = false,
+  aoIrAteCitada,
+  indoPara,
 }: MessageRowProps) {
-  const author = useAuthorLabel(communityId, message.authorId);
+  const author = useAuthorLabel(communityId, message.authorId, message.autor);
   const localMemberId = useLocalMemberId(communityId);
   const anexoRemoto = useAnexoRemoto(message.id);
-  const timestamp = new Date(message.timestamp);
   const rascunhoNaThread = useTemRascunho(
     message.threadId && threadReplies !== undefined
       ? destinoCanal({ communityId, id: message.channelId }, message.threadId)
@@ -256,26 +282,6 @@ export function MessageRow({
     null,
   );
   const artigo = useRef<HTMLElement>(null);
-  const [editing, setEditing] = useState(false);
-  const origemEdicao = useRef<HTMLElement | null>(null);
-
-  function terminarEdicao() {
-    setEditing(false);
-    const origem = origemEdicao.current;
-    origemEdicao.current = null;
-    if (origem?.isConnected) origem.focus();
-    else artigo.current?.focus({ preventScroll: true });
-  }
-  // ↑ no composer vazio pede a edição desta linha (§9 2.1, emenda de 2026-12-10).
-  const edicaoPedida = useUiStore((state) => state.edicaoPedida === message.id);
-  useEffect(() => {
-    if (!edicaoPedida) return;
-    useUiStore.getState().pedirEdicao(null);
-    if (message.deleted === true || message.hiddenByBan === true) return;
-    if (document.activeElement instanceof HTMLTextAreaElement) origemEdicao.current = document.activeElement;
-    setEditing(true);
-    artigo.current?.scrollIntoView?.({ block: "nearest" });
-  }, [edicaoPedida, message.deleted, message.hiddenByBan]);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   // §8 1.4 — o perfil do autor oferece volume, silenciar e fixar quando os dois estão na mesma
   // chamada, como o da grade e o do painel de membros já ofereciam.
@@ -299,7 +305,10 @@ export function MessageRow({
 
   const toggleReaction = useMessageStore((state) => state.toggleReaction);
   const editMessage = useMessageStore((state) => state.editMessage);
-  const canReact = useHasPermission(communityId, "add_reactions") && !readOnly;
+  // Do canal, como na barra de ações: pela comunidade, o "+" aparecia onde a reação seria recusada.
+  const canReact = useHasChannelPermission(communityId, message.channelId, "add_reactions") && !readOnly;
+  const timeout = useMeuTimeout(communityId);
+  const parado = timeout === null ? undefined : textoDoTimeout(timeout);
   // §9 2.1, emenda de 2026-11-30 (B75) — a linha apagada fica, marcada, e sem ação nenhuma:
   // o `fold` recusa toda escrita sobre ela (`E_MESSAGE_DELETED`, R-8).
   const apagada = message.deleted === true;
@@ -307,14 +316,17 @@ export function MessageRow({
   // thread com resposta à mostra. Fica como a apagada: marcada, sem conteúdo nem ação.
   const oculta = !apagada && message.hiddenByBan === true;
   const semAcao = apagada || oculta;
+  const linhaId = `${naThread ? "thread" : "msg"}-${message.id}`;
+  const { editando, editar, terminar: terminarEdicao } = useEdicaoNoLugar(linhaId, !semAcao, artigo);
   const citacao = citacaoDe(message, repliedTo);
+  const citadaId = message.replyToId;
   const marcaHorario = marcaDeHorario(message);
 
   // Sem barra de ações não há menu para abrir: a linha apagada (R-8) e a em edição — o
   // menu só montaria ao sair dela, e abria do nada.
   const gesto = useGestoDeContexto(
     (ponto) => setMenu({ ponto, selecao: selecaoDentro(artigo.current) }),
-    !semAcao && !editing,
+    !semAcao && !editando,
   );
   // A oculta por ban (§18.2) não mostra o autor: não há pessoa a apontar.
   const gestoDoAutor = useGestoDeContexto((ponto) => {
@@ -323,186 +335,151 @@ export function MessageRow({
   }, !oculta);
 
   return (
-    <article
-      id={`${naThread ? "thread" : "msg"}-${message.id}`}
-      tabIndex={-1}
+    <LinhaDaMensagem
+      id={linhaId}
+      mensagemId={message.id}
+      autor={{
+        nome: author.name,
+        avatar: { color: author.avatarColor, rgb: author.avatarRgb, imageId: author.avatarImageId },
+        classe: author.nameClass,
+        estilo: author.nameStyle,
+        aoAbrir: setProfileAnchor,
+        rotuloDoAvatar: `Ver perfil de ${author.name}`,
+        gesto: gestoDoAutor,
+        marca: author.nomeRepetido !== null && <MarcaDeNomeRepetido handle={author.nomeRepetido} />,
+      }}
+      enviadaEm={new Date(message.timestamp)}
+      inicioDeGrupo={groupStart}
+      destacada={highlighted}
+      fundo={message.pinned ? "bg-surface-elevated/40" : undefined}
+      // Enviando: opacidade reduzida até a confirmação (§6, §11 C9).
+      className={message.deliveryState === "sending" && "opacity-60"}
       ref={artigo}
-      {...gesto}
-      className={cn(
-        "group relative flex gap-3 px-4 py-0.5",
-        "transition-colors duration-(--duration-fast) ease-out",
-        groupStart && "mt-4 first:mt-0",
-        highlighted
-          ? "bg-accent-muted-bg"
-          : message.pinned
-            ? "bg-surface-elevated/40"
-            : "hover:bg-surface-elevated/30",
-        // Enviando: opacidade reduzida até a confirmação (§6, §11 C9).
-        message.deliveryState === "sending" && "opacity-60",
-      )}
-    >
-      {!editing && !semAcao && (
-        <MessageActions
-          message={message}
-          communityId={communityId}
-          localMemberId={localMemberId}
-          readOnly={readOnly}
-          naThread={naThread}
-          menuOpen={menu !== null}
-          menuPonto={menu?.ponto ?? null}
-          selecao={menu?.selecao ?? ""}
-          onMenuOpenChange={(open) => setMenu(open ? { ponto: null, selecao: "" } : null)}
-          onReply={() => onReply(message)}
-          onStartEdit={() => setEditing(true)}
-        />
-      )}
-
-      <div className="w-8 shrink-0">
-        {groupStart ? (
-          <button
-            type="button"
-            onClick={(event) =>
-              setProfileAnchor(event.currentTarget.getBoundingClientRect())
-            }
-            {...gestoDoAutor}
-            className="mt-0.5 rounded-full"
-          >
-            <Avatar
-              name={author.name}
-              color={author.avatarColor}
-              rgb={author.avatarRgb}
-              imageId={author.avatarImageId}
-              size="md"
+      gesto={gesto}
+      acima={
+        <>
+          {message.pinned && (
+            <p className="flex items-center gap-1 text-caption text-text-tertiary">
+              <Pin size={12} strokeWidth={2} aria-hidden="true" />
+              Fixado
+            </p>
+          )}
+          {citacao && citadaId !== undefined && (
+            <ReplyPreview
+              communityId={communityId}
+              citacao={citacao}
+              // Na thread não há para onde ir: a citada está no canal ao lado, que o painel pode cobrir.
+              aoIr={aoIrAteCitada && (() => aoIrAteCitada(citadaId))}
+              indo={indoPara === citadaId}
             />
-            <span className="sr-only">Ver perfil de {author.name}</span>
-          </button>
-        ) : (
-          <span
-            className="hidden text-caption tabular-nums text-text-tertiary group-hover:block"
-            title={formatFullTimestamp(timestamp)}
-          >
-            {formatClock(timestamp)}
-          </span>
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        {message.pinned && (
-          <p className="flex items-center gap-1 text-caption text-text-tertiary">
-            <Pin size={12} strokeWidth={2} aria-hidden="true" />
-            Fixado
-          </p>
-        )}
-
-        {citacao && <ReplyPreview communityId={communityId} citacao={citacao} />}
-
-        {groupStart && (
-          <p className="flex items-baseline gap-2">
-            <button
-              type="button"
-              onClick={(event) =>
-                setProfileAnchor(event.currentTarget.getBoundingClientRect())
-              }
-              {...gestoDoAutor}
-              className={cn(
-                "min-w-0 truncate text-body-emphasis hover:underline",
-                author.nameClass,
-              )}
-              style={author.nameStyle}
-            >
-              {author.name}
-            </button>
-            {author.nomeRepetido !== null && <MarcaDeNomeRepetido handle={author.nomeRepetido} />}
-            <span
-              className="shrink-0 text-meta tabular-nums text-text-tertiary"
-              title={formatFullTimestamp(timestamp)}
-            >
-              {formatMessageTimestamp(timestamp)}
-            </span>
-          </p>
-        )}
-
-        {apagada ? (
-          <p className="text-body text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</p>
-        ) : oculta ? (
-          <p className="text-body text-text-tertiary italic" title={DETALHE_MENSAGEM_OCULTA}>
-            {TEXTO_MENSAGEM_OCULTA}
-          </p>
-        ) : editing ? (
-          <MessageEditor
-            message={message}
-            onCancel={terminarEdicao}
-            onSave={(content) => {
-              editMessage(message, content);
-              terminarEdicao();
-            }}
-          />
-        ) : (
-          <MessageContent message={message} communityId={communityId} />
-        )}
-
-        {anexosDaMensagem(message, anexoRemoto).map((attachment) => (
-          <AttachmentCard
-            key={attachment.id}
-            attachment={attachment}
-            uploading={message.deliveryState === "sending"}
-          />
-        ))}
-
-        {/* §6.7 — marcado, nunca corrigido e nunca escondido (a gramática da conversa direta). */}
-        {marcaHorario !== null && !semAcao && (
-          <p className="mt-0.5 flex">
-            <Tooltip label={marcaHorario.detalhe}>
-              <span className="rounded-sm bg-conn-degraded/15 px-1 py-px text-caption text-text-secondary">
-                {marcaHorario.rotulo}
-              </span>
-            </Tooltip>
-          </p>
-        )}
-
-        {!semAcao && (
-          <ReactionBar
+          )}
+        </>
+      }
+      acoes={
+        !editando &&
+        !semAcao && (
+          <MessageActions
             message={message}
             communityId={communityId}
             localMemberId={localMemberId}
-            canReact={canReact}
-            onToggle={(emoji) => toggleReaction(message, emoji, localMemberId)}
+            readOnly={readOnly}
+            parado={parado}
+            naThread={naThread}
+            menuOpen={menu !== null}
+            menuPonto={menu?.ponto ?? null}
+            selecao={menu?.selecao ?? ""}
+            onMenuOpenChange={(open) => setMenu(open ? { ponto: null, selecao: "" } : null)}
+            onReply={() => onReply(message)}
+            onStartEdit={editar}
           />
-        )}
+        )
+      }
+    >
+      {apagada ? (
+        <p className="text-body text-text-tertiary italic">{TEXTO_MENSAGEM_APAGADA}</p>
+      ) : oculta ? (
+        <p className="text-body text-text-tertiary italic" title={DETALHE_MENSAGEM_OCULTA}>
+          {TEXTO_MENSAGEM_OCULTA}
+        </p>
+      ) : editando ? (
+        <MessageEditor
+          message={message}
+          parado={parado}
+          onCancel={terminarEdicao}
+          onSave={(content) => {
+            editMessage(message, content);
+            terminarEdicao();
+          }}
+        />
+      ) : (
+        <MessageContent message={message} communityId={communityId} />
+      )}
 
-        {/* Indicador de thread sob a raiz, no canal principal (§9, 2.2). */}
-        {!naThread && threadReplies !== undefined && (threadReplies > 0 || rascunhoNaThread) && (
-          <button
-            type="button"
-            onClick={() => openThreadPanel(message.id, message.channelId, communityId)}
-            className={cn(
-              "mt-1 flex items-center gap-1.5 rounded-md px-1.5 py-0.5",
-              "text-meta font-medium text-accent-readable",
-              "transition-colors duration-(--duration-fast) ease-out",
-              "hover:bg-accent-muted-bg",
-            )}
-          >
-            <MessagesSquare size={14} strokeWidth={2} aria-hidden="true" />
-            {threadReplies > 0 && `${threadReplies} ${threadReplies === 1 ? "resposta" : "respostas"}`}
-            {rascunhoNaThread && <span>Continuar resposta</span>}
-            {threadUnread !== undefined && (
-              <span
-                className={cn(
-                  "ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1",
-                  // `text-caption` em vez de `text-[10px] font-medium`: é o mesmo
-                  // degrau que o `Badge` usa, e 500 já vem com o token.
-                  "bg-feedback-danger text-caption tabular-nums text-surface-app",
-                )}
-              >
-                {threadUnread}
-                <span className="sr-only">não lidas nesta thread</span>
+      {anexosDaMensagem(message, anexoRemoto).map((attachment) => (
+        <AttachmentCard
+          key={attachment.id}
+          attachment={attachment}
+          uploading={message.deliveryState === "sending"}
+          own={message.authorId === localMemberId}
+        />
+      ))}
+
+      {/* §6.7 — marcado, nunca corrigido e nunca escondido (a gramática da conversa direta). */}
+      {marcaHorario !== null && !semAcao && (
+        <p className="mt-0.5 flex">
+          <Tooltip label={marcaHorario.detalhe}>
+            <span className="rounded-sm bg-conn-degraded/15 px-1 py-px text-caption text-text-secondary">
+              {marcaHorario.rotulo}
+            </span>
+          </Tooltip>
+        </p>
+      )}
+
+      {!semAcao && (
+        <ReactionBar
+          message={message}
+          communityId={communityId}
+          localMemberId={localMemberId}
+          canReact={canReact}
+          parado={parado}
+          onToggle={(emoji) => toggleReaction(message, emoji, localMemberId)}
+        />
+      )}
+
+      {/* Indicador de thread sob a raiz, no canal principal (§9, 2.2). */}
+      {!naThread && threadReplies !== undefined && (threadReplies > 0 || rascunhoNaThread) && (
+        <button
+          type="button"
+          onClick={() => openThreadPanel(message.id, message.channelId, communityId)}
+          className={cn(
+            "mt-1 flex min-h-6 items-center gap-1.5 rounded-md px-1.5",
+            "text-meta font-medium text-accent-readable",
+            "transition-colors duration-(--duration-fast) ease-out",
+            "hover:bg-accent-muted-bg",
+          )}
+        >
+          <MessagesSquare size={14} strokeWidth={2} aria-hidden="true" />
+          {threadReplies > 0 && `${threadReplies} ${threadReplies === 1 ? "resposta" : "respostas"}`}
+          {rascunhoNaThread && <span>Continuar resposta</span>}
+          {threadUnread !== undefined && (
+            <span
+              className={cn(
+                "ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1",
+                // `text-caption` em vez de `text-[10px] font-medium`: é o mesmo
+                // degrau que o `Badge` usa, e 500 já vem com o token.
+                "bg-feedback-danger text-caption tabular-nums text-surface-app",
+              )}
+            >
+              {threadUnread}
+              <span className="sr-only">
+                {threadUnread === 1 ? " não lida nesta thread" : " não lidas nesta thread"}
               </span>
-            )}
-          </button>
-        )}
+            </span>
+          )}
+        </button>
+      )}
 
-        <DeliveryStatus message={message} communityId={communityId} />
-      </div>
+      <DeliveryStatus message={message} communityId={communityId} parado={parado} />
 
       {autorMontado && (
         <MemberContextMenu
@@ -528,7 +505,7 @@ export function MessageRow({
           inCall={naMesmaChamada}
         />
       )}
-    </article>
+    </LinhaDaMensagem>
   );
 }
 

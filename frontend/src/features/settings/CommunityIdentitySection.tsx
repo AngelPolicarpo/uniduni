@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { TextArea } from "../../components/ui/TextArea";
@@ -10,9 +11,10 @@ import { sincronizarComunidade } from "../../live/sincronizacao";
 import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
-import { codePoints } from "../../lib/texto";
-import { numeroDaCor } from "../../ipc/cores";
-import type { AvatarColor, Community } from "../../domain/types";
+import { codePointsNormalizados } from "../../lib/texto";
+import { Recusa } from "../channels/Recusa";
+import { mudancasDaIdentidade, semOEnviado, type AcompanharEscrita, type RascunhoDaIdentidade } from "./rascunhosDaComunidade";
+import type { Community } from "../../domain/types";
 
 /**
  * Nome, ícone e descrição da comunidade (§10, 3.1b — "mesmos campos de 0.4, agora em modo
@@ -28,48 +30,45 @@ import type { AvatarColor, Community } from "../../domain/types";
 export function CommunityIdentitySection({
   community,
   semHost,
+  rascunho,
+  onRascunho,
+  acompanhar,
 }: {
   community: Community;
-  /** Host offline: a op não sai daqui, e o botão diz por quê. */
+  /** Host offline: a op não sai daqui, e a tela diz por quê. */
   semHost: boolean;
+  /** Só os campos mexidos. Mora em `CommunitySettings`, que pergunta antes de fechar. */
+  rascunho: RascunhoDaIdentidade | null;
+  onRascunho: Dispatch<SetStateAction<RascunhoDaIdentidade | null>>;
+  acompanhar: AcompanharEscrita;
 }) {
   const dicaHost = dicaSemHost(useHostStatus(community));
   const showToast = useToastStore((state) => state.showToast);
 
-  const [rascunho, setRascunho] = useState<{ name: string; description: string; iconColor: AvatarColor } | null>(null);
-  const draft = rascunho ?? {
+  const draft = {
     name: community.name,
     description: community.description ?? "",
     iconColor: community.iconColor,
+    ...rascunho,
   };
-  const sujo =
-    draft.name !== community.name ||
-    draft.description !== (community.description ?? "") ||
-    draft.iconColor !== community.iconColor;
+  const mudancas = mudancasDaIdentidade(community, draft);
+  const sujo = Object.keys(mudancas).length > 0;
+  const nomeCurto = codePointsNormalizados(draft.name) < 2;
+  const mudar = (campo: RascunhoDaIdentidade) => onRascunho({ ...rascunho, ...campo });
   const [salvando, setSalvando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
 
   async function salvarIdentidade() {
     if (salvando || !sujo) return;
-    // Cor é u8 na escrita (§6.4.2) — constante de protocolo, não tema.
-    const cor = draft.iconColor !== community.iconColor ? numeroDaCor(draft.iconColor) : null;
-    if (draft.iconColor !== community.iconColor && cor === null) {
-      setRecusa("Cor fora do catálogo do protocolo.");
-      return;
-    }
     setSalvando(true);
     setRecusa(null);
+    const enviado = rascunho ?? {};
     try {
-      await api.communityUpdate({
-        communityId: community.id,
-        ...(draft.name !== community.name ? { name: draft.name.trim() } : {}),
-        ...(cor !== null ? { iconColor: cor } : {}),
-        ...(draft.description !== (community.description ?? "")
-          ? { description: draft.description.trim() }
-          : {}),
+      await acompanhar(async () => {
+        await api.communityUpdate({ communityId: community.id, ...mudancas });
+        await sincronizarComunidade(community.id);
       });
-      await sincronizarComunidade(community.id);
-      setRascunho(null);
+      onRascunho((atual) => (atual === null ? null : semOEnviado(atual, enviado)));
       showToast("Alterações salvas", "success");
     } catch (e) {
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
@@ -83,51 +82,46 @@ export function CommunityIdentitySection({
       <TextField
         label="Nome da comunidade"
         value={draft.name}
-        onChange={(name) => setRascunho({ ...draft, name })}
+        onChange={(name) => mudar({ name })}
         limiteCp={40}
         showCounter
         counterWarningAt={36}
-        error={
-          codePoints(draft.name.trim()) < 2
-            ? "O nome precisa de pelo menos 2 caracteres"
-            : undefined
-        }
+        error={nomeCurto ? "O nome precisa de pelo menos 2 caracteres" : undefined}
       />
       <AvatarPicker
         name={draft.name}
         emoji={community.iconEmoji}
         color={draft.iconColor}
-        onChange={(iconColor) => setRascunho({ ...draft, iconColor })}
+        onChange={(iconColor) => mudar({ iconColor })}
         disabled={salvando}
         community
       />
       <TextArea
         label="Descrição"
         value={draft.description}
-        onChange={(description) => setRascunho({ ...draft, description })}
+        onChange={(description) => mudar({ description })}
         limiteCp={120}
         showCounter
         rows={3}
       />
 
-      {recusa !== null && (
-        <p role="alert" className="rounded-md border border-feedback-danger/40 bg-surface-primary p-3 text-meta text-feedback-danger">
-          {recusa}
-        </p>
-      )}
+      {recusa !== null ? (
+        <Recusa texto={recusa} />
+      ) : semHost ? (
+        <p className="text-meta text-text-secondary">A identidade da comunidade {dicaHost}.</p>
+      ) : null}
 
       <div className="flex gap-2">
         <Button
           size="sm"
           onClick={() => void salvarIdentidade()}
           loading={salvando}
-          disabled={!sujo || semHost || codePoints(draft.name.trim()) < 2}
-          title={semHost ? dicaHost : undefined}
+          disabled={!sujo || semHost || nomeCurto}
         >
           Salvar alterações
         </Button>
         {sujo && (
-          <Button variant="ghost" size="sm" onClick={() => setRascunho(null)} disabled={salvando}>
+          <Button variant="ghost" size="sm" onClick={() => onRascunho(null)} disabled={salvando}>
             Descartar
           </Button>
         )}

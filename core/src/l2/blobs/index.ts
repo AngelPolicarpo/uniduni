@@ -850,6 +850,12 @@ export class BlobManager {
   readonly #cancelados = new Set<string>();
   /** §13.2 — `ticketId` com um `stage` em voo. Uso único vale contra a concorrência também. */
   readonly #stagingEmVoo = new Set<string>();
+  /**
+   * §13.2 — a escrita em curso em cada core de blobs. O `blobId` é uma faixa **contígua**
+   * (§7.2.1): dois arquivos guardados juntos liam o mesmo comprimento do core, ou intercalavam os
+   * lotes, e quem baixava recebia blocos do outro, com o hash errado.
+   */
+  readonly #escritas = new Map<string, Promise<void>>();
   /** Core de blobs local por comunidade (§13.1) — quem anuncia o tópico e escreve. */
   readonly #locais = new Map<string, BlobsWriterPort>();
   /**
@@ -1178,6 +1184,22 @@ export class BlobManager {
     }
   }
 
+  /** Cada arquivo espera o anterior do mesmo escopo **terminar**, mesmo que ele falhe. */
+  async #umPorVez<T>(escopo: string, corpo: () => Promise<T>): Promise<T> {
+    const minha = (this.#escritas.get(escopo) ?? Promise.resolve()).then(corpo);
+    // A cadeia guarda a versão neutralizada: a rejeição é de quem pediu este arquivo.
+    const elo = minha.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#escritas.set(escopo, elo);
+    try {
+      return await minha;
+    } finally {
+      if (this.#escritas.get(escopo) === elo) this.#escritas.delete(escopo);
+    }
+  }
+
   async #stage(
     ticketId: string,
     stagingRow: StagingRow,
@@ -1212,6 +1234,15 @@ export class BlobManager {
       };
     }
 
+    // O ticket vale no pedido, e não na vez: esperar a cópia anterior não o vence (§13.3).
+    return await this.#umPorVez(ticket.communityId, () => this.#gravar(ticketId, ticket, opts));
+  }
+
+  async #gravar(
+    ticketId: string,
+    ticket: StagingTicket,
+    opts: { blobsCoreKey?: Buffer; identitySeed?: Buffer; communityId?: string },
+  ): Promise<StageResult> {
     const filePath = ticket.path;
     const communityId = ticket.communityId;
     // Verifica arquivo existe e tamanho

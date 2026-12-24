@@ -185,6 +185,18 @@ describe('§15.4 `diag.run` — `stunReachable` medido na socket real (B11)', ()
     t.close();
   });
 
+  it('servidor dado por nome, como o padrão, é resolvido antes: a socket do UDX só aceita IP', async () => {
+    const stun = await stunFalso();
+    const t = await tapFalsoReal();
+    const destinos: string[] = [];
+    const tap = { tap: t.tap.tap.bind(t.tap), send: (d: Uint8Array, a: MediaAddr) => (destinos.push(a.host), t.tap.send(d, a)) };
+    assert.equal(await sondarStun(tap, [`stun:localhost:${stun.addr.port}`]), true);
+    assert.deepEqual(destinos, ['127.0.0.1']);
+    assert.equal(await sondarStun(tap, ['stun:nao-existe.invalid:3478'], 3_000), false);
+    assert.equal(destinos.length, 1);
+    t.close();
+  });
+
   it('sem terceiro configurado é `false` sem mandar nada — `P2P_STUN_SERVERS=""` é opt-out', async () => {
     const t = await tapFalsoReal();
     assert.equal(await sondarStun(t.tap, []), false);

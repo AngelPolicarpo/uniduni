@@ -16,7 +16,7 @@
 import { api, cliente } from "../ipc/api";
 import { assinarCicloDoNucleo, registrarResync, useSessao, type MotivoResync } from "./sessao";
 import { canal as adaptarCanal, categoria, comunidade, identidade, cargo, membroDeEntrada, bolhaDaFila, reacoes, anexo, entradaDeAuditoria, banido, timeout as adaptarTimeout } from "./adaptadores";
-import { codigoDoErro } from "../ipc/frames";
+import { codigoDoErro, IpcCommandError } from "../ipc/frames";
 import { numeroDaCor, numeroMaisProximo } from "../ipc/cores";
 import { numeroDaCorLivre } from "../lib/cor";
 import { useAvatarStore } from "../store/avatarStore";
@@ -29,6 +29,8 @@ import type {
   EvPresenceChanged,
   AuditItem,
   BanItem,
+  CommunityListItem,
+  OutboxItem,
   Pagina,
   PreferencesDto,
   TimeoutItem,
@@ -40,7 +42,7 @@ import { MalhaDeVoz, motivoDoErroDeMicrofone } from "./voz";
 import { acharMonitorDeSistema } from "./dispositivos";
 import { EstrelaDeTela } from "./tela";
 import { opcoesDeCaptura } from "./opcoesDeCaptura";
-import { capturarTela } from "./recusaDeCaptura";
+import { capturarTela, CapturaRecusada, motivoDaFalhaDeCaptura } from "./recusaDeCaptura";
 import { CameraDaChamada, motivoDoErroDeCamera } from "./camera";
 import {
   esquecerTelaRecebida,
@@ -55,9 +57,12 @@ import {
   guardarCameraLocal,
   guardarCameraRecebida,
 } from "./cameraStreams";
-import { marcarLeituraDaFila, useMessageStore } from "../store/messageStore";
+import { marcarLeituraDaFila, useMessageStore, type PaginaDoCanal } from "../store/messageStore";
+import { useToastStore } from "../store/toastStore";
+import { paginaEncosta } from "../store/paginaEncosta";
 import { useDownloadStore } from "../store/downloadStore";
-import { useModerationStore } from "../store/moderationStore";
+import { definirMeuTimeout } from "../store/meuTimeout";
+import { juntarAoLido, useModerationStore } from "../store/moderationStore";
 import { reenviarPreferencias, useSettingsStore } from "../store/settingsStore";
 import {
   esquecerHerancaDaContaNova,
@@ -68,7 +73,7 @@ import {
 import { assinarDm, resyncDm, sincronizarConversas, sincronizarPrefsDm } from "./dm";
 import { assinarDmVoz, desligar as desligarDmVoz } from "./dmVoz";
 import { mensagem as adaptarMensagem, threadsDaPagina } from "./adaptadores";
-import type { Category, Channel, Community, Member, Message, Role, Thread } from "../domain/types";
+import type { Category, Channel, Community, Member, MeshStatus, Message, Role, Thread } from "../domain/types";
 
 /** Evita consultas concorrentes para a mesma comunidade quando vários eventos chegam juntos. */
 const emVoo = new Set<string>();
@@ -103,7 +108,14 @@ async function comExclusao<T>(chave: string, fn: () => Promise<T>): Promise<T | 
 
 /** `query.identity` → o `Identity` que o mock consome. */
 export async function sincronizarIdentidade(): Promise<void> {
-  const d = await api.identity().catch(() => null);
+  let d: Awaited<ReturnType<typeof api.identity>> | null = null;
+  try {
+    d = await api.identity();
+  } catch (e) {
+    // Só o núcleo dizendo que não há identidade a tira da tela. Um prazo vencido levava quem já a
+    // tem ao “Crie sua identidade”.
+    if (codigoDoErro(e) !== "E_NO_IDENTITY") return;
+  }
   if (d === null) {
     useIdentityStore.getState().aplicarRemoto(null);
     useCommunityStore.getState().aplicarRemoto({ euId: "" });
@@ -245,6 +257,26 @@ export async function sincronizarComunidades(): Promise<void> {
     activeChannelByCommunity: somenteDe(s.activeChannelByCommunity, vivas),
     collapsedCategoryIds: somenteDe(s.collapsedCategoryIds, vivas),
   }));
+  for (const c of lista) if (naoLidasDefasadas(c)) void sincronizarComunidade(c.id);
+}
+
+/**
+ * O traço e o badge do rail contam canal a canal (§8, 1.1: o silenciado fica fora do traço e
+ * dentro do badge), e a estrutura só era lida na comunidade aberta. A comunidade que não se
+ * tinha visitado nesta sessão, ou da qual se tinha saído, não acusava mensagem nem menção.
+ * A lista traz o total de cada uma: quando ele não bate com o espelho, a estrutura é relida.
+ */
+function naoLidasDefasadas(c: CommunityListItem): boolean {
+  // Uma leitura já a caminho responde por si; pedir outra só dobraria a consulta.
+  if (emVoo.has(`com:${c.id}`)) return false;
+  let count = 0;
+  let mentions = 0;
+  for (const ch of Object.values(useCommunityStore.getState().remote.channels)) {
+    if (ch.communityId !== c.id) continue;
+    count += ch.unreadCount;
+    mentions += ch.pendingMentions;
+  }
+  return count !== c.unread.count || mentions !== c.unread.mentions;
 }
 
 /** As entradas cuja chave é uma comunidade que ainda existe. */
@@ -326,10 +358,15 @@ export async function sincronizarComunidade(communityId: string): Promise<void> 
     }
     store.aplicarRemoto({ categories, channels, roles, communities });
 
-    // Se o canal ativo desta comunidade foi excluído, atualiza o activeChannelByCommunity
+    // Sem canal ativo que exista, vale o primeiro de texto: o que estava aberto foi excluído,
+    // ou esta é a primeira visita. No segundo caso a tela já desenhava esse canal por conta
+    // própria (`useActiveChannel`), mas quem lê as mensagens espera o canal registrado — e o
+    // esqueleto ficava no lugar delas até alguém clicar num canal.
     if (estrutura !== null) {
-      const canalAtivo = store.activeChannelByCommunity[communityId];
-      if (canalAtivo !== undefined && !channels[canalAtivo]) {
+      const agora = useCommunityStore.getState();
+      const canalAtivo = agora.activeChannelByCommunity[communityId];
+      const primeiraVisita = canalAtivo === undefined && agora.activeCommunityId === communityId;
+      if (primeiraVisita || (canalAtivo !== undefined && !channels[canalAtivo])) {
         let primeiroTexto: string | undefined;
         for (const cat of estrutura.categories) {
           const ch = cat.channels.find((c) => channels[c.id]?.type === "text");
@@ -413,6 +450,22 @@ export async function sincronizarConvites(communityId: string): Promise<void> {
   });
 }
 
+/**
+ * Banidos e timeouts são lidos ATÉ O FIM, como o roster: o núcleo devolve 25 por página, e do 26º
+ * banimento em diante a pessoa não aparecia na lista nem havia como revogar.
+ */
+async function lerAteOFim<T>(ler: (cursor?: string) => Promise<Pagina<T>>): Promise<Pagina<T>> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  for (let pagina = 0; pagina < MAX_PAGINAS_MEMBROS; pagina++) {
+    const resposta = await ler(cursor);
+    items.push(...resposta.items);
+    cursor = resposta.nextCursor;
+    if (cursor === undefined) break;
+  }
+  return { items, hasMore: false };
+}
+
 /** Lote do log de auditoria — §14 pede 25 por vez, e "Carregar mais" busca o seguinte. */
 const LOTE_AUDITORIA = 25;
 
@@ -432,8 +485,8 @@ export async function sincronizarModeracao(communityId: string): Promise<void> {
   await comExclusao(`mod:${communityId}`, async () => {
     const [log, bans, timeouts] = await Promise.all([
       api.auditLog({ communityId, limit: LOTE_AUDITORIA }).catch((e) => e as Pagina<AuditItem> | Error),
-      api.bans({ communityId }).catch((e) => e as Pagina<BanItem> | Error),
-      api.timeouts({ communityId }).catch((e) => e as Pagina<TimeoutItem> | Error),
+      lerAteOFim((cursor) => api.bans({ communityId, ...(cursor !== undefined ? { cursor } : {}) })).catch((e) => e as Pagina<BanItem> | Error),
+      lerAteOFim((cursor) => api.timeouts({ communityId, ...(cursor !== undefined ? { cursor } : {}) })).catch((e) => e as Pagina<TimeoutItem> | Error),
     ]);
     const negada = (r: unknown): boolean =>
       r instanceof Error && codigoDoErro(r) === "E_PERMISSION_DENIED";
@@ -454,15 +507,23 @@ export async function sincronizarModeracao(communityId: string): Promise<void> {
       if (r instanceof Error) return anterior;
       return adaptar(r);
     }
+    // O espelho é um só para todas as comunidades: o que é de outra não se junta ao desta.
+    const daqui = store.auditLog.filter((e) => e.communityId === communityId);
+    const lido = { itens: daqui, cursor: daqui.length > 0 ? store.auditCursor : null };
+    const trecho =
+      log instanceof Error
+        ? lido
+        : juntarAoLido(
+            { itens: log.items.map((item) => entradaDeAuditoria(item, communityId)), cursor: log.nextCursor ?? null },
+            lido,
+          );
     store.aplicarRemoto({
       negadas,
       // O flag antigo continua significando o que sempre significou: NENHUMA das três
       // respondeu, e a tela inteira é "sem permissão".
       semPermissao: negadas.auditLog && negadas.bans && negadas.timeouts,
-      auditLog: resolver(log, negadas.auditLog, store.auditLog, (p) =>
-        p.items.map((item) => entradaDeAuditoria(item, communityId)),
-      ),
-      auditCursor: log instanceof Error ? null : (log.nextCursor ?? null),
+      auditLog: negadas.auditLog ? [] : trecho.itens,
+      auditCursor: negadas.auditLog ? null : trecho.cursor,
       bans: resolver(bans, negadas.bans, store.bans, (p) =>
         p.items.map((item) => banido(item, communityId)),
       ),
@@ -485,6 +546,8 @@ export async function carregarMaisAuditoria(communityId: string): Promise<boolea
     .auditLog({ communityId, cursor, limit: LOTE_AUDITORIA })
     .catch(() => null);
   if (pagina === null) return false;
+  // A lista recomeçou, ou passou a ser a de outra comunidade: esta página não a continua.
+  if (useModerationStore.getState().auditCursor !== cursor) return true;
   useModerationStore
     .getState()
     .anexarAuditoria(
@@ -582,6 +645,10 @@ const PAGINA_DO_CANAL = 50;
  * scroll") ficam: a releitura troca só o trecho que a página nova cobre. `soAPaginaNova`
  * as descarta — o ban oculta mensagens antigas sem `message.updated` (§18.2), e o trecho
  * velho guardado as mostraria.
+ *
+ * Quando chega mais que uma página de uma vez, a nova não encosta no trecho guardado. Os dois
+ * ficam na store, mas a tela mostra um só (`trechoDaTela`): no canal aberto, o novo espera em
+ * `adiante` até a pessoa estar no fim, para não tirar o trecho de quem lê mais acima.
  */
 export async function sincronizarMensagens(
   communityId: string,
@@ -605,28 +672,38 @@ export async function sincronizarMensagens(
       if (s.remoteMessages[channelId] === undefined) s.marcarPagina(channelId, { estado: "erro" });
       return;
     }
-    const eu = useCommunityStore.getState().remote.euId;
+    const { remote, activeCommunityId, activeChannelByCommunity } = useCommunityStore.getState();
     const store = useMessageStore.getState();
-    const nova: Message[] = pagina.messages.map((m) => adaptarMensagem(m, eu));
+    const nova: Message[] = pagina.messages.map((m) => adaptarMensagem(m, remote.euId));
     const menorSeq = nova.reduce((min, m) => Math.min(min, m.seq ?? Infinity), Infinity);
-    const anteriores =
-      opcoes.soAPaginaNova === true || nova.length === 0
-        ? []
-        : (store.remoteMessages[channelId] ?? []).filter((m) => m.seq !== undefined && m.seq < menorSeq);
+    const guardadas =
+      opcoes.soAPaginaNova === true || nova.length === 0 ? [] : (store.remoteMessages[channelId] ?? []);
+    const anteriores = guardadas.filter((m) => m.seq !== undefined && m.seq < menorSeq);
     const mensagens = [...anteriores, ...nova];
-    // O cursor é o do trecho mais antigo na tela: com páginas anteriores carregadas, ele é o
-    // delas, não o desta.
     const atual = store.paginaPorCanal[channelId];
     const inicio = Number.isFinite(menorSeq) ? { inicioDaPaginaNova: menorSeq } : {};
+    const daNova: PaginaDoCanal = {
+      estado: "ok",
+      temMais: pagina.hasMore,
+      ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
+      ...inicio,
+    };
     if (anteriores.length === 0 || atual?.estado !== "ok") {
-      store.marcarPagina(channelId, {
-        estado: "ok",
-        temMais: pagina.hasMore,
-        ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
-        ...inicio,
-      });
+      store.marcarPagina(channelId, daNova);
     } else {
-      store.marcarPagina(channelId, { ...atual, ...inicio });
+      // O cursor é o do trecho mais antigo na tela: com páginas anteriores carregadas, ele é o
+      // delas, não o desta.
+      const aberto = activeCommunityId === communityId && activeChannelByCommunity[communityId] === channelId;
+      if (paginaEncosta(guardadas, nova, pagina.hasMore)) {
+        store.marcarPagina(channelId, { ...atual, ...inicio });
+      } else if (aberto) {
+        const adiante = { ...daNova, desde: menorSeq };
+        store.marcarPagina(channelId, { ...atual, ...inicio, ate: atual.ate ?? menorSeq, adiante });
+        // As respostas que ficaram no meio também faltam no painel da thread aberta.
+        relerThreads(communityId, (canal) => canal === channelId);
+      } else {
+        store.marcarPagina(channelId, { ...daNova, desde: menorSeq });
+      }
     }
     // Threads de OUTRAS instalações que a página revelou (§61.4): sem isto o chip
     // "N respostas" não renderiza e o painel não abre para quem não criou a thread.
@@ -670,7 +747,8 @@ export async function carregarMensagensAnteriores(communityId: string, channelId
       .catch(() => null);
     const store = useMessageStore.getState();
     const agora = store.paginaPorCanal[channelId];
-    if (agora?.estado !== "ok") return;
+    // A tela passou a outro trecho enquanto esta página vinha: ela é a continuação do que saiu.
+    if (agora?.estado !== "ok" || agora.cursorAnterior !== antes.cursorAnterior) return;
     if (pagina === null) {
       store.marcarPagina(channelId, { ...agora, anteriores: "falhou" });
       return;
@@ -678,13 +756,18 @@ export async function carregarMensagensAnteriores(communityId: string, channelId
     const eu = useCommunityStore.getState().remote.euId;
     const atuais = store.remoteMessages[channelId] ?? [];
     const presentes = new Set(atuais.map((m) => m.id));
-    const antigas = pagina.messages.map((m) => adaptarMensagem(m, eu)).filter((m) => !presentes.has(m.id));
-    store.aplicarRemoto({ remoteMessages: { ...store.remoteMessages, [channelId]: [...antigas, ...atuais] } });
+    const antigas = pagina.messages.map((m) => adaptarMensagem(m, eu));
+    // Em ordem de `seq`: a página pode cair entre dois trechos que a store guarda.
+    const juntas = [...antigas.filter((m) => !presentes.has(m.id)), ...atuais].sort(
+      (a, b) => (a.seq ?? 0) - (b.seq ?? 0),
+    );
+    store.aplicarRemoto({ remoteMessages: { ...store.remoteMessages, [channelId]: juntas } });
     store.marcarPagina(channelId, {
-      estado: "ok",
+      ...agora,
+      anteriores: undefined,
       temMais: pagina.hasMore,
-      ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
-      ...(agora.inicioDaPaginaNova !== undefined ? { inicioDaPaginaNova: agora.inicioDaPaginaNova } : {}),
+      cursorAnterior: pagina.nextCursor,
+      desde: agora.desde === undefined ? undefined : (antigas[0]?.seq ?? agora.desde),
     });
     const conhecidas = new Set([...Object.keys(store.remoteThreads), ...Object.keys(store.createdThreads)]);
     const novas = threadsDaPagina(pagina.messages, conhecidas);
@@ -733,6 +816,14 @@ function lerThread(communityId: string, threadId: string): void {
     .catch(() => {});
 }
 
+/** Relê as threads que já se abriram nos canais que `vale` aceita. */
+function relerThreads(communityId: string, vale: (channelId: string) => boolean): void {
+  for (const [threadId, leitura] of Object.entries(useMessageStore.getState().threadLeituras)) {
+    const channelId = leitura.root?.channelId;
+    if (channelId !== undefined && vale(channelId)) lerThread(communityId, threadId);
+  }
+}
+
 /**
  * §18.2 (emenda de 2026-12-02, B15) — o ban oculta e a revogação reexibe as mensagens da pessoa
  * sem `message.updated` nenhum: o `fold` emite `members.changed` (são N mensagens, e o
@@ -743,12 +834,7 @@ export function relerMensagensDaComunidade(communityId: string): void {
   const comunidades = useCommunityStore.getState();
   const canal = comunidades.activeChannelByCommunity[communityId];
   if (canal !== undefined) void sincronizarMensagens(communityId, canal, { soAPaginaNova: true });
-  for (const [threadId, leitura] of Object.entries(useMessageStore.getState().threadLeituras)) {
-    const channelId = leitura.root?.channelId;
-    if (channelId === undefined) continue;
-    if (comunidades.remote.channels[channelId]?.communityId !== communityId) continue;
-    lerThread(communityId, threadId);
-  }
+  relerThreads(communityId, (id) => comunidades.remote.channels[id]?.communityId === communityId);
 }
 
 /**
@@ -764,11 +850,12 @@ export async function sincronizarFila(communityId: string): Promise<void> {
     const dto = await api.outbox(communityId).catch(() => null);
     if (dto === null) return;
     const store = useMessageStore.getState();
-    store.aplicarFila(
-      dto.items
-        .map(bolhaDaFila)
-        .filter((b) => b !== null),
+    const canais = new Set(
+      Object.values(useCommunityStore.getState().remote.channels)
+        .filter((c) => c.communityId === communityId)
+        .map((c) => c.id),
     );
+    store.aplicarFila(dto.items.map(bolhaDaFila).filter((b) => b !== null), canais);
     // §11.6 (emenda de 2026-09-06) — a fila também é o desfecho de quem perdeu o evento.
     // Ver `reconciliarPelaFila`: presença na resposta é "ainda pendente", `dropped` é o
     // descarte com motivo, e AUSÊNCIA é aceite, porque §11.6 só tira item da fila por
@@ -782,14 +869,43 @@ export async function sincronizarFila(communityId: string): Promise<void> {
       if (item.state === "dropped") desfeitas.push({ ref: item.clientRef, motivo: `descartada (${item.droppedReason ?? "sem motivo"})` });
       else vivas.add(item.clientRef);
     }
-    const canais = new Set(
-      Object.values(useCommunityStore.getState().remote.channels)
-        .filter((c) => c.communityId === communityId)
-        .map((c) => c.id),
-    );
     // §15.2 passo 5 (emenda de 2026-12-01, B18) — `opIds` e `accepted` respondem pela escrita
     // cuja resposta se perdeu: entrou, já foi aceita, ou nunca entrou.
     store.reconciliarPelaFila({ vivas, desfeitas, canais, opIds, aceitas: dto.accepted, lidaEm });
+    avisarDoCanalExcluido(communityId, dto.items);
+  });
+}
+
+/**
+ * §18 — o canal foi excluído com mensagens minhas na fila: não resta linha que diga por que elas
+ * não saíram, e quem diz é um aviso, uma vez. Ele nomeia a comunidade porque pode não ser a aberta.
+ */
+function avisarDoCanalExcluido(communityId: string, itens: readonly OutboxItem[]): void {
+  const nome = useCommunityStore.getState().remote.communities[communityId]?.name;
+  const porCanal = new Map<string, number>();
+  for (const item of itens) {
+    const bolha = item.droppedReason === "channel-deleted" ? bolhaDaFila(item) : null;
+    if (bolha === null) continue;
+    const { errosPorRef, opIdPorRef, tirarBolha } = useMessageStore.getState();
+    // A linha descartada nunca sai da fila (§11.2): só conta a que esta sessão viu esperar ou cair.
+    if (errosPorRef[bolha.ref] === undefined && opIdPorRef[bolha.ref] === undefined) continue;
+    tirarBolha(bolha.ref);
+    const canal = item.channelName === undefined ? "um canal" : `#${item.channelName}`;
+    porCanal.set(canal, (porCanal.get(canal) ?? 0) + 1);
+  }
+  for (const [canal, n] of porCanal) {
+    const quantas = n === 1 ? "1 mensagem não foi enviada" : `${n} mensagens não foram enviadas`;
+    const onde = nome === undefined ? canal : `${canal} de ${nome}`;
+    useToastStore.getState().showToast(`${quantas}: ${onde} não existe mais`, "error");
+  }
+}
+
+/** `query.selfModeration` → o meu timeout: a escrita fecha com o prazo, em vez de cada envio voltar recusado. */
+async function sincronizarMeuTimeout(communityId: string): Promise<void> {
+  await comExclusao(`eu:${communityId}`, async () => {
+    const eu = await api.selfModeration(communityId).catch(() => null);
+    if (eu === null) return;
+    definirMeuTimeout(communityId, eu.timeoutUntil === undefined ? null : { ate: eu.timeoutUntil, motivo: eu.reason });
   });
 }
 
@@ -797,6 +913,7 @@ export async function sincronizarFila(communityId: string): Promise<void> {
 export async function abrirComunidade(communityId: string): Promise<void> {
   await Promise.all([
     sincronizarComunidade(communityId),
+    sincronizarMeuTimeout(communityId),
     sincronizarMembros(communityId),
     sincronizarConvites(communityId),
     sincronizarFila(communityId),
@@ -810,13 +927,33 @@ export async function abrirComunidade(communityId: string): Promise<void> {
  */
 function comunidadeDoCanal(channelId: string): string {
   const canal = useCommunityStore.getState().remote.channels[channelId];
-  if (canal === undefined) throw new Error("O canal não pertence a uma comunidade conhecida");
+  // Excluído entre o desenho e o gesto: a mesma recusa que o núcleo daria.
+  if (canal === undefined) throw new IpcCommandError({ code: "E_CHANNEL_NOT_FOUND", message: "channel is gone" });
   return canal.communityId;
 }
 
 /** Erro de consulta vira falha nomeada; cancelamento nativo não é falha. */
 function erroDeEscrita(e: unknown): Error {
   return e instanceof Error ? e : new Error(String(e));
+}
+
+/** Quanto se espera pelas respostas vizinhas antes de escrever: dois quadros. */
+const LOTE_MS = 32;
+let lote: Array<() => void> = [];
+
+/**
+ * Cada linha do canal pergunta pelas próprias reações, e cada escrita na store redesenha a
+ * lista inteira: com N mensagens eram N redesenhos de N linhas, e um canal com 1000 mensagens
+ * carregadas congelava a janela. As respostas que chegam juntas entram juntas, num redesenho só.
+ */
+function escreverEmLote(escrever: () => void): void {
+  lote.push(escrever);
+  if (lote.length > 1) return;
+  setTimeout(() => {
+    const pendentes = lote;
+    lote = [];
+    for (const pendente of pendentes) pendente();
+  }, LOTE_MS);
 }
 
 /**
@@ -898,13 +1035,15 @@ function configurarEscritaDeMensagem(): void {
         .message({ communityId, messageId })
         .then((cheia) => {
           if (cheia === null) return;
-          const eu = useCommunityStore.getState().remote.euId;
-          const store = useMessageStore.getState();
-          store.aplicarReacoesRemotas(messageId, reacoes(cheia.reactions, eu));
-          // §13 — o anexo vem na MESMA leitura; o card de download/reveal é dele.
-          if (cheia.attachment !== undefined) {
-            store.aplicarAnexoRemoto(messageId, anexo(cheia.attachment, communityId));
-          }
+          escreverEmLote(() => {
+            const eu = useCommunityStore.getState().remote.euId;
+            const store = useMessageStore.getState();
+            store.aplicarReacoesRemotas(messageId, reacoes(cheia.reactions, eu));
+            // §13 — o anexo vem na MESMA leitura; o card de download/reveal é dele.
+            if (cheia.attachment !== undefined) {
+              store.aplicarAnexoRemoto(messageId, anexo(cheia.attachment, communityId));
+            }
+          });
         })
         .catch(() => {});
     },
@@ -963,10 +1102,10 @@ export function reentrarVozSePreciso(motivo: MotivoResync): void {
   }
   if (motivo.tipo !== "epoch") return;
   if (voz.channelId === null || voz.communityId === null || voz.localId === null) return;
-  // Chamada encerrada PELO HOST não volta sozinha. Os três ids continuam preenchidos ali de
-  // propósito — é deles que o banner de §9, 2.3 tira o "por quê" —, e olhar só para eles
+  // Chamada que o HOST recusou ou encerrou não volta sozinha. Os três ids continuam preenchidos
+  // ali de propósito — é deles que o banner de §9, 2.3 tira o "por quê" —, e olhar só para eles
   // fazia um `epoch` posterior apagar o banner e tentar `voice.join` num canal morto.
-  if (voz.terminadaPeloHost) return;
+  if (voz.semChamada !== null && voz.semChamada.por !== "falha") return;
   voz.retryJoin();
 }
 
@@ -1043,8 +1182,10 @@ export function assinarSincronizacao(): void {
         pendingMentions: ev.pendingMentions ?? 0,
       });
     }
+    // A contagem mora em `query.structure`, da comunidade do evento e não da ativa: mensagem
+    // que chega noutra comunidade é justamente a que o rail precisa mostrar.
+    if (typeof ev.communityId === "string") void sincronizarComunidade(ev.communityId);
     void sincronizarComunidades();
-    recarregarAtiva();
   });
   cliente.subscribe("structure.changed", (d) => {
     if (daAtiva(d)) void sincronizarComunidade(ativa()!);
@@ -1056,6 +1197,11 @@ export function assinarSincronizacao(): void {
     if (!daAtiva(d)) return;
     const cid = ativa()!;
     void sincronizarMembros(cid);
+    void sincronizarMeuTimeout(cid);
+    // O meu cargo mudou: o que posso em cada canal (`myPermissions`, §15.6) vem da estrutura.
+    const euId = useCommunityStore.getState().remote.euId;
+    const { identityKeys } = d as { identityKeys?: string[] };
+    if (identityKeys?.some((k) => k.toLowerCase() === euId?.toLowerCase())) void sincronizarComunidade(cid);
     // §18.2 — ban e revogação chegam por aqui; o nome de quem escreveu também.
     relerMensagensDaComunidade(cid);
   });
@@ -1348,13 +1494,31 @@ async function podarEstadoDeContasRemovidas(): Promise<void> {
 function configurarVoz(): void {
   const malha = new MalhaDeVoz(
     {
-      join: (a) =>
-        api.voiceJoin(a).then((r) => ({
+      join: async (a) => {
+        // A chamada anterior já acabou, e o microfone desta ainda não abriu: ele nasce como a pessoa
+        // o deixou (§8, 1.1).
+        malha.definirMudo(useVoiceStore.getState().selfMuted);
+        const r = await api.voiceJoin(a);
+        // §16.4 — quem não fala agora (fora da vez no karaokê, canal de quem administra) já chega
+        // calado pelo host. Lido antes de eu contar o meu mudo: depois, o `muted` do roster pode ser
+        // só o eco dele, e a tecla abria o microfone fora da vez.
+        const { channelId, localId } = useVoiceStore.getState();
+        const mudoNoHost = r.roster.some((p) => p.muted && p.keyHex.toLowerCase() === localId?.toLowerCase());
+        // Na fala livre o host não cala ninguém: o `muted` é o meu, de antes de tentar de novo, que
+        // ele guardou porque a reentrada não passa pela saída.
+        const falaLivre = selectChannel(useCommunityStore.getState(), a.channelId)?.speechMode === "free";
+        if (channelId === a.channelId && mudoNoHost && !falaLivre) useVoiceStore.getState().caladoPeloHost();
+        // §8, 1.1 — quem entra calado conta aqui, e não depois de o microfone abrir:
+        // `voice.join` não leva o mudo, e até o host saber os outros o veem de microfone aberto.
+        const { selfMuted: muted, selfDeafened: deafened } = useVoiceStore.getState();
+        if (muted || deafened || (mudoNoHost && falaLivre)) void api.voiceSetSelf({ muted, deafened }).catch(() => undefined);
+        return {
           sessionId: r.sessionId,
           roster: r.roster,
           iceServers: r.iceServers,
           tickets: r.tickets,
-        })),
+        };
+      },
       leave: () => api.voiceLeave(),
       signal: (a) => api.voiceSignal(a),
     },
@@ -1382,16 +1546,17 @@ function configurarVoz(): void {
     },
     {
       aoMudarPar: (peerHex, estado) => {
-        const mapa: Record<string, "ok" | "degraded" | "failed"> = {
+        const mapa: Record<string, MeshStatus | null> = {
           connected: "ok",
           completed: "ok",
-          connecting: "degraded",
-          new: "degraded",
+          connecting: "connecting",
+          new: "connecting",
           disconnected: "degraded",
           failed: "failed",
-          closed: "failed",
+          // Fechada por este lado: a pessoa saiu, ou a chamada acabou. Não é falha.
+          closed: null,
         };
-        useVoiceStore.getState().aplicarEstadoDoPar(peerHex, mapa[estado] ?? "degraded");
+        useVoiceStore.getState().aplicarEstadoDoPar(peerHex, mapa[estado] ?? null);
       },
       aoChegarAudio: (peerHex, stream) => tocar(peerHex, stream),
       /**
@@ -1511,12 +1676,18 @@ function configurarVoz(): void {
     } catch {
       return { erro: "indisponivel" };
     }
+    vigiarMusica(monitor);
     const misturou = await malha.ativarMusica(monitor).catch(() => false);
     if (!misturou) {
       for (const t of monitor.getTracks()) t.stop();
       return { erro: "indisponivel" };
     }
     return { erro: null };
+  }
+
+  /** O sistema pode encerrar a captura do som, e a música acaba com ela. `stop()` daqui não avisa. */
+  function vigiarMusica(som: MediaStream): void {
+    for (const t of som.getAudioTracks()) t.onended = () => useVoiceStore.getState().musicaCaiu();
   }
 
   // ─── Épico 4 — VAD real (o `speaking` de §17.6 que nunca era setado) ────────────────
@@ -1584,10 +1755,26 @@ function configurarVoz(): void {
     return malha.sair();
   };
 
+  /** `voice.setSelf`. Se o host recusa abrir o microfone, ele fica fechado também aqui (§17.4). */
+  const contarAoHost = async (patch: Parameters<typeof api.voiceSetSelf>[0]): Promise<void> => {
+    const sessao = malha.sessionId;
+    try {
+      await api.voiceSetSelf(patch);
+    } catch (e) {
+      if (patch.muted !== false || codigoDoErro(e) !== "E_PERMISSION_DENIED" || malha.sessionId !== sessao) return;
+      useVoiceStore.getState().caladoPeloHost();
+      // A recusa é do pedido inteiro, e quem voltou a ouvir continuaria ensurdecido para os outros.
+      const { muted: _recusado, ...resto } = patch;
+      if (Object.keys(resto).length > 0) await api.voiceSetSelf(resto).catch(() => undefined);
+    }
+  };
+
   useVoiceStore.getState().configurarVoz({
     entrar: async (a) => {
       // §15.4 "voz é uma só": entrar em voz comunitária encerra qualquer chamada de DM ativa.
       await desligarDmVoz().catch(() => undefined);
+      // Quem desistiu nessa espera não entra: a malha abriria o microfone sem chamada na tela.
+      if (useVoiceStore.getState().channelId !== a.channelId) return;
       const eu = useIdentityStore.getState().identity?.id ?? a.localId;
       const microfoneId = useSettingsStore.getState().microphoneId;
       const r = await malha.entrar({
@@ -1598,7 +1785,11 @@ function configurarVoz(): void {
         // §10, 3.1 (B47) — o volume de entrada nasce aplicado, e reage ao slider ao vivo.
         volumeEntrada: useSettingsStore.getState().inputVolume,
       });
+      // Quem saiu ou trocou de canal enquanto o host respondia já não está nesta chamada. Ligar o
+      // que é dela deixava o computador sem suspender e o relógio de fala rodando para ninguém.
+      if (malha.sessionId !== r.sessionId) return;
       void window.electron?.setVoiceActive?.(true);
+      ligarVad();
       // Somente-escuta: sem mic a chamada está de pé do mesmo jeito — o aviso é o
       // que pede a troca de dispositivo, nunca a expulsão.
       if (r.microfoneAusente !== null) useVoiceStore.getState().microfoneCaiu(r.microfoneAusente);
@@ -1607,10 +1798,9 @@ function configurarVoz(): void {
       // reconsulta que revelou o primeiro clique do usuário funcionando NO HOST com a
       // tela muda — o evento morria por forma e só ela contava a verdade.
       await reconsultarFila(a);
-      ligarVad();
     },
     sair: () => encerrarMalha(),
-    mudarSelf: (patch) => void api.voiceSetSelf(patch).catch(() => undefined),
+    mudarSelf: (patch) => void contarAoHost(patch),
     responderConsentimento: async (a) => {
       await api.relayRespondConsent(a).catch(() => undefined);
     },
@@ -1644,7 +1834,8 @@ function configurarVoz(): void {
         autorizado = await api.musicStart({ communityId: useVoiceStore.getState().communityId ?? "" });
       } catch (e) {
         const codigo = codigoDoErro(e);
-        return { erro: codigo === "E_PERMISSION_DENIED" || codigo === "E_SESSION_GONE" ? "negado" : "negado" };
+        if (codigo === "E_PERMISSION_DENIED") return { erro: "negado" };
+        return { erro: codigo === "E_SESSION_GONE" || codigo === "E_NOT_IN_CALL" ? "sem-chamada" : "recusada" };
       }
       console.log("[musica] núcleo autorizou · sessão", autorizado.sessionId.slice(0, 8));
       await window.electron?.declareCaptureSession?.({
@@ -1660,9 +1851,11 @@ function configurarVoz(): void {
       // tela.
       const ponte = window.electron;
       let semLoopback = false;
+      let caixaDoSistema = false;
       try {
         const suporte = (await ponte?.captureSupport?.()) ?? null;
         semLoopback = ponte !== undefined && suporte !== null && suporte.screen === false;
+        caixaDoSistema = suporte?.systemPicker === true;
         console.log("[musica] plataforma", suporte?.platform ?? "?", "· loopback", semLoopback ? "NÃO" : "sim");
       } catch {
         semLoopback = false;
@@ -1670,7 +1863,7 @@ function configurarVoz(): void {
       if (semLoopback) return ligarMusicaDoMonitor();
       let stream: MediaStream;
       try {
-        stream = await navigator.mediaDevices.getDisplayMedia(opcoesDeCaptura("screen", true));
+        stream = await capturarTela(opcoesDeCaptura("screen", true));
       } catch (e) {
         // **Emenda de 2026-09-03.** Este ramo devolvia `indisponivel`, e a tela dizia
         // "indisponível nesta plataforma" — num Windows, onde a plataforma é justamente a
@@ -1678,7 +1871,11 @@ function configurarVoz(): void {
         // negou o som, sem tela) e a razão está no log dele; o que se pode dizer aqui é
         // que foi recusada, e dizer QUAL erro veio.
         console.log("[musica] getDisplayMedia recusou ·", e instanceof Error ? `${e.name}: ${e.message}` : String(e));
-        return { erro: "recusada" };
+        // Fechar a caixa do sistema é desistência, e desistência não mostra erro. No ramo de música o
+        // main ainda não a separa da que quebrou (as duas são `falha-no-caminho`); onde a caixa é do
+        // sistema, fica o caso comum, como ele já faz na tela.
+        const fechouACaixa = caixaDoSistema && e instanceof CapturaRecusada && e.desfecho === "falha-no-caminho";
+        return { erro: fechouACaixa || motivoDaFalhaDeCaptura(e) === null ? "cancelada" : "recusada" };
       }
       // O vídeo é o veículo do loopback, não o produto: parado no ato, como a emenda manda.
       for (const t of stream.getVideoTracks()) t.stop();
@@ -1687,6 +1884,7 @@ function configurarVoz(): void {
         for (const t of stream.getTracks()) t.stop();
         return { erro: "sem-som" };
       }
+      vigiarMusica(stream);
       // `ativarMusica` diz se misturou de verdade: sucesso falso acenderia o ícone
       // sobre uma transmissão que não existe. **A exceção é NOMEADA no log** — o
       // `.catch(() => false)` mudo colapsava "sem microfone na chamada" e "o grafo de
@@ -1726,6 +1924,17 @@ function configurarVoz(): void {
     },
   });
 
+  /**
+   * §16.4 — no modo fila só quem tem a vez transmite. Quem já tinha contado ao host que estava mudo
+   * não recebe roster nenhum quando a vez passa (nada mudou lá), e a tecla de falar abria o
+   * microfone até a recusa voltar (emenda de 2026-12-24).
+   */
+  function fecharForaDaVez(channelId: string): void {
+    const voz = useVoiceStore.getState();
+    if (voz.channelId !== channelId || voz.fila?.turn?.keyHex === voz.localId) return;
+    if (selectChannel(useCommunityStore.getState(), channelId)?.speechMode === "queue") voz.caladoPeloHost();
+  }
+
   // §16.4 (emenda de 2026-08-28) — a porta da fila de karaokê: comandos de §15.4 que
   // viram os métodos de §16.2 no membro e mutação direta no host. Recusas sobem nomeadas
   // e o store as traduz (§20.1).
@@ -1743,6 +1952,7 @@ function configurarVoz(): void {
         items: (fila?.items ?? []).map((i) => ({ keyHex: i.keyHex, queuedAt: i.queuedAt })),
         turn: fila?.turn ? { keyHex: fila.turn.keyHex, endsAt: fila.turn.endsAt } : null,
       });
+      if (fila?.items !== undefined) fecharForaDaVez(a.channelId);
     } catch {
       // Sem resposta, o próximo `voice.queueChanged` (ou a reentrada na chamada) corrige.
     }
@@ -1782,9 +1992,11 @@ function configurarVoz(): void {
   };
 
   cliente.subscribe("voice.roster", (d) => {
-    const dado = d as { participants?: Array<{ keyHex: string }> };
+    const dado = d as { channelId?: string; participants?: Array<{ keyHex: string }> };
     console.log("[voz] roster do host", dado.participants?.map((p) => p.keyHex.slice(0, 8)));
     if (!Array.isArray(dado.participants)) return;
+    // O de outra sala, ou o último da que acabei de deixar, não é o desta chamada.
+    if (dado.channelId !== undefined && dado.channelId !== useVoiceStore.getState().channelId) return;
     // Quem saiu da chamada leva a câmera junto. **Só quem saiu**: câmera desligada não entra
     // aqui, porque o roster que a anuncia pode chegar antes da trilha e apagar a imagem que
     // acabou de entrar — o que a esconde é `cameraOn`, que o tile já lê.
@@ -1844,7 +2056,8 @@ function configurarVoz(): void {
         .getState()
         .participants.filter((p) => p.identityId.toLowerCase() !== alvo)
         .map((p) => ({ keyHex: p.identityId }));
-      useVoiceStore.getState().aplicarRoster(restantes);
+      // Só a malha: fechar com quem saiu não espera. A tela muda com o roster completo, que vem
+      // logo atrás; daqui, sem os mudos, ela esquecia quem o host cala (emenda de 2026-12-24).
       malha.aplicarRoster(restantes);
       return;
     }
@@ -1878,7 +2091,8 @@ function configurarVoz(): void {
     }
     console.log("[voz] chamada encerrada pelo host:", razao ?? "sem motivo");
     encerrarMalha();
-    useVoiceStore.getState().encerradaPeloHost(motivoDaChamada(razao));
+    const acabou = razao === "channel-deleted" || razao === "community-ended";
+    useVoiceStore.getState().encerradaPeloHost(motivoDaChamada(razao), !acabou);
   });
 
   // §17.4 (emenda de 2026-12-01, B48) — o host voltou: é a vez da chamada que espera por ele.
@@ -1921,6 +2135,7 @@ function configurarVoz(): void {
       items: dado.items,
       turn: dado.turn ?? null,
     });
+    fecharForaDaVez(dado.channelId);
   });
 
   // §10, 3.1 (B47) — as escolhas de DISPOSITIVO e volume passam a ter efeito em chamada.
@@ -2179,7 +2394,7 @@ function configurarTela(malha: MalhaDeVoz): void {
       // chamada e nunca pediu para assistir — audiência é quem pediu, não quem está lá.
       return {
         sessionId: r.sessionId,
-        sourceLabel: estrela.rotuloDaFonte === "" ? "Tela" : estrela.rotuloDaFonte,
+        sourceLabel: estrela.rotuloDaFonte,
         // O que a captura ENTREGOU, não o que foi pedido: sem esta distinção o tile
         // anunciaria som numa transmissão muda.
         comAudio: estrela.comAudio,
@@ -2366,11 +2581,11 @@ function aplicarSaidaDeAudio(peerHex: string, el: HTMLAudioElement): void {
       .catch((e) => console.log("[voz] saída de áudio não aplicada:", (e as Error).message));
   }
   const chamada = useVoiceStore.getState();
-  const eu = chamada.participants.find((p) => p.identityId === chamada.localId);
-  const surdo = eu?.deafened ?? false;
   // Volume do par × volume GERAL de saída: o slider de §9 (2.3) continua mandando por par.
   const volume = (chamada.volumeById[peerHex] ?? 100) * (ajustes.outputVolume / 100);
-  el.muted = surdo;
+  // A preferência, e não a minha linha no roster: essa é o eco do que contei ao host, chega
+  // depois do áudio, e quem entrava ensurdecido ouvia a chamada inteira.
+  el.muted = chamada.selfDeafened;
   el.volume = Math.max(0, Math.min(100, volume)) / 100;
 }
 

@@ -49,6 +49,14 @@ describe("0.1 — restaurar a partir de um backup (U-01)", () => {
     expect(avisoDeRestauracao(3)).toContain("3 comunidades voltam");
   });
 
+  it("trocar de porta leva o cursor para o campo da outra", () => {
+    render(<OnboardingScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar a partir de um backup" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Frase secreta do backup"));
+    fireEvent.click(screen.getByRole("button", { name: "Criar uma identidade nova" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Nome de exibição"));
+  });
+
   it("sucesso: a frase vai ao import e o aviso sai pelo toast", async () => {
     importar.mockResolvedValue({ communities: 2 });
     render(<OnboardingScreen />);
@@ -71,16 +79,34 @@ describe("0.1 — restaurar a partir de um backup (U-01)", () => {
     render(<OnboardingScreen />);
     abrirRestaurar("errada");
     expect(await screen.findByText(/não abre este backup/)).toBeTruthy();
+    // A frase é o que se corrige: o campo fica marcado, e o cursor volta para ele.
+    const campo = screen.getByLabelText("Frase secreta do backup");
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    await vi.waitFor(() => expect(document.activeElement).toBe(campo));
 
     importar.mockRejectedValueOnce(recusa("E_MALFORMED"));
     fireEvent.click(await screen.findByRole("button", { name: /Escolher o arquivo e restaurar/ }));
     expect(await screen.findByText(/não é um backup de identidade/)).toBeTruthy();
+    // O problema é o arquivo: acusar a frase mandava a pessoa trocar o que estava certo.
+    expect(campo.getAttribute("aria-invalid")).toBeNull();
 
     importar.mockRejectedValueOnce(recusa("E_CANCELLED"));
     fireEvent.change(screen.getByLabelText("Frase secreta do backup"), { target: { value: "outra" } });
     fireEvent.click(await screen.findByRole("button", { name: /Escolher o arquivo e restaurar/ }));
     await vi.waitFor(() => expect(importar).toHaveBeenCalledTimes(3));
     expect(screen.queryByText(/não abre este backup|não é um backup/)).toBeNull();
+  });
+
+  it("L-2: se o aceite não for registrado, o motivo aparece no próprio portão", async () => {
+    importar.mockRejectedValueOnce(recusa("E_KEYSTORE_INSECURE"));
+    aceitar.mockRejectedValue(recusa("E_STORAGE_FULL"));
+    render(<OnboardingScreen />);
+    abrirRestaurar("frase do cofre");
+    fireEvent.click(await screen.findByLabelText(/quero restaurar a identidade/));
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar e continuar" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("espaço em disco");
+    expect(screen.getByRole("button", { name: "Aceitar e continuar" })).toBeTruthy();
+    expect(importar).toHaveBeenCalledTimes(1);
   });
 
   it("L-2: o portão aparece no import, e o aceite refaz o IMPORT com a mesma frase", async () => {

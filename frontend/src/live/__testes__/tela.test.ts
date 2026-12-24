@@ -12,7 +12,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { EstrelaDeTela } from "../tela";
+import { EstrelaDeTela, nomeDaFonte } from "../tela";
 import type { FabricaDeCaptura, PortaDaMalha, PortaDeTela } from "../tela";
 import type { EnvioDeTrilha } from "../voz";
 
@@ -605,4 +605,14 @@ describe("§17.3 — quem apresenta fica sabendo de quem não recebe a tela", ()
     await estrela.atualizarEspectadores([ESPECTADOR]);
     expect(eventos.aoMudarSemCaminho).not.toHaveBeenCalled();
   });
+});
+
+describe("o nome da fonte (§17.5)", () => {
+  it.each([
+    ["Planilha de mesas", "Planilha de mesas"],
+    ["screen:-3:0", ""],
+    ["web-contents-media-stream://3:1", ""],
+    ["window:104857604:0", "Janela"],
+    ["", ""],
+  ])("%j aparece como %j", (rotulo, nome) => expect(nomeDaFonte(rotulo)).toBe(nome));
 });

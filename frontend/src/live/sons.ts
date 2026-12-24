@@ -283,8 +283,10 @@ function observarVoz(): () => void {
       // Sessão nova (ou nenhuma): o roster desta não é o da anterior.
       rosterConhecido = null;
       if (!ensurdecido(estado)) {
+        const sem = anterior.semChamada;
         if (estado.channelId !== null) tocarSom("entrar-no-canal");
-        else tocarSom("sair-do-canal");
+        // Fechar a explicação de quem não chegou a entrar não é sair do canal (§11 B7).
+        else if (sem === null || sem.por === "encerramento") tocarSom("sair-do-canal");
       }
       // A lista SEMEADA por `join` (que é `voiceParticipantIds` de `query.structure`,
       // possivelmente velha) não vira linha de base: quem a define é o primeiro roster
@@ -341,6 +343,9 @@ function observarChamadaDeConversa(): () => void {
     if (estado.estado === anterior.estado) return;
     if (estado.estado === "recebendo") tocarSom("chamada-recebida");
     else pararSom("chamada-recebida");
+    // Ensurdecer vale aqui como no canal de voz (§10 3.1a, regra 4). A chamada recebida fica de
+    // fora: quem se ensurdeceu ainda precisa saber que alguém está ligando.
+    if (ensurdecido(useVoiceStore.getState())) return;
     // Numa dupla, "o par entrou" é a chamada fechar, e "o par saiu" é ela acabar depois
     // de ter fechado. Uma chamada que nunca conectou não perdeu ninguém: ela falhou, e
     // quem diz isso é a faixa de §99.

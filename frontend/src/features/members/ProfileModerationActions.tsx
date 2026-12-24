@@ -1,15 +1,14 @@
 import { useState } from "react";
-import { Ban, Check, ChevronDown, Timer, UserMinus, UserRoundCog } from "lucide-react";
+import { Ban, Check, ChevronDown, Timer, TimerOff, UserMinus, UserRoundCog } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { Spinner } from "../../components/ui/Spinner";
 import { cn } from "../../lib/cn";
 import { corDoCargoComoFundo } from "../../lib/role";
 import { api } from "../../ipc/api";
 import {
-  selectCanModerate,
   selectLocalTopPosition,
   selectMemberRoleIds,
   useCommunityStore,
-  useHasPermission,
   useLocalMemberId,
   useRoles,
 } from "../../store/communityStore";
@@ -17,13 +16,18 @@ import {
   ModerationDialog,
   type ModerationKind,
 } from "../moderation/ModerationDialog";
+import { removerTimeout } from "../moderation/removerTimeout";
+import { useTimeoutDe } from "../../store/moderationStore";
+import { useEscritaNaComunidade, useModeracaoDe } from "./useModeracaoDe";
 
 export interface ProfileModerationActionsProps {
   communityId: string;
   identityId: string;
   targetLabel: string;
+  /** Quem já saiu e ainda posso banir. */
+  banivelDeFora?: boolean;
   /** Envia a op e trata a recusa — vem do popover, que mostra o aviso. */
-  escrever: (acao: () => Promise<void>) => void;
+  escrever: (acao: () => Promise<void>) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -38,21 +42,13 @@ export function ProfileModerationActions({
   communityId,
   identityId,
   targetLabel,
+  banivelDeFora,
   escrever,
   onClose,
 }: ProfileModerationActionsProps) {
-  /**
-   * Regra de hierarquia de §10: só dá para moderar quem está abaixo de você,
-   * e o Fundador nunca é alvo. Sem isso, cada ação teria de repetir a
-   * checagem — e uma delas acabaria esquecendo.
-   */
-  const canModerate = useCommunityStore((state) =>
-    selectCanModerate(state, communityId, identityId),
-  );
-  const canManageRoles = useHasPermission(communityId, "manage_roles");
-  const canKick = useHasPermission(communityId, "kick_members");
-  const canBan = useHasPermission(communityId, "ban_members");
-  const canTimeout = useHasPermission(communityId, "timeout_members");
+  const posso = useModeracaoDe(communityId, identityId, banivelDeFora);
+  const emTimeout = useTimeoutDe(communityId, identityId) !== undefined;
+  const { motivo: semHost } = useEscritaNaComunidade(communityId);
 
   const communityRoles = useRoles(communityId);
   const assignedRoleIds = useCommunityStore((state) =>
@@ -66,24 +62,47 @@ export function ProfileModerationActions({
   );
 
   const [assigning, setAssigning] = useState(false);
+  /** O cargo cuja mudança ainda não voltou. */
+  const [mudando, setMudando] = useState<string | null>(null);
   const [moderation, setModeration] = useState<ModerationKind | null>(null);
+  const [removendo, setRemovendo] = useState(false);
 
   const assigned = assignedRoleIds === "" ? [] : assignedRoleIds.split("|");
   // Conjunto: a lista de cargos atribuídos é consultada uma vez por cargo da comunidade.
   const atribuidos = new Set(assigned);
 
-  if (!canModerate || !(canManageRoles || canKick || canBan || canTimeout))
-    return null;
+  // O comando leva a lista inteira de cargos: uma segunda mudança antes da resposta sairia sem a
+  // primeira, e a desfazia.
+  async function alternarCargo(roleId: string) {
+    if (mudando !== null) return;
+    setMudando(roleId);
+    const roleIds = atribuidos.has(roleId) ? assigned.filter((id) => id !== roleId) : [...assigned, roleId];
+    await escrever(async () => {
+      await api.memberSetRoles({ communityId, targetKey: identityId, roleIds });
+    });
+    setMudando(null);
+  }
+
+  async function tirarTimeout() {
+    setRemovendo(true);
+    await removerTimeout(communityId, identityId, targetLabel);
+    setRemovendo(false);
+  }
+
+  if (!(posso.cargos || posso.timeout || posso.expulsar || posso.banir)) return null;
 
   return (
     <>
-      <div className="flex flex-col gap-2 border-t border-border-subtle pt-4">
-        {canManageRoles && (
+      <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
+        {semHost !== null && <p className="text-meta text-text-tertiary">A moderação {semHost}.</p>}
+
+        {posso.cargos && (
           <>
             <Button
               variant="secondary"
               size="sm"
               fullWidth
+              disabled={semHost !== null}
               leadingIcon={<UserRoundCog size={15} aria-hidden="true" />}
               trailingIcon={<ChevronDown aria-hidden="true" size={15} className={cn("transition-transform", assigning && "rotate-180")} />}
               aria-expanded={assigning}
@@ -92,7 +111,7 @@ export function ProfileModerationActions({
               Atribuir cargo
             </Button>
 
-            {assigning && (
+            {assigning && semHost === null && (
               <ul aria-label="Cargos disponíveis" className="flex flex-col gap-1 rounded-lg bg-surface-sidebar p-1">
                 {communityRoles
                   .filter(
@@ -109,19 +128,13 @@ export function ProfileModerationActions({
                         <button
                           type="button"
                           aria-pressed={has}
-                          onClick={() =>
-                            escrever(async () => {
-                              await api.memberSetRoles({
-                                communityId,
-                                targetKey: identityId,
-                                roleIds: has
-                                  ? assigned.filter((id) => id !== role.id)
-                                  : [...assigned, role.id],
-                              });
-                            })
-                          }
+                          // `aria-disabled`, e não `disabled`, que tiraria o foco de quem usa teclado.
+                          aria-disabled={mudando !== null}
+                          aria-busy={mudando === role.id}
+                          onClick={() => void alternarCargo(role.id)}
                           className={cn(
                             "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body",
+                            "aria-disabled:cursor-default",
                             "transition-colors duration-(--duration-fast) ease-out",
                             has
                               ? "bg-accent-muted-bg text-text-primary"
@@ -139,7 +152,11 @@ export function ProfileModerationActions({
                           <span className="min-w-0 flex-1 truncate">
                             {role.name || "Cargo sem nome"}
                           </span>
-                          {has && <Check size={16} strokeWidth={2} aria-hidden="true" />}
+                          {mudando === role.id ? (
+                            <Spinner label="Gravando" />
+                          ) : (
+                            has && <Check size={16} strokeWidth={2} aria-hidden="true" />
+                          )}
                         </button>
                       </li>
                     );
@@ -149,35 +166,39 @@ export function ProfileModerationActions({
           </>
         )}
 
-        {canTimeout && (
+        {posso.timeout && (
           <Button
             variant="secondary"
             size="sm"
             fullWidth
-            leadingIcon={<Timer size={15} aria-hidden="true" />}
-            onClick={() => setModeration("timeout")}
+            disabled={semHost !== null}
+            loading={removendo}
+            leadingIcon={emTimeout ? <TimerOff size={15} aria-hidden="true" /> : <Timer size={15} aria-hidden="true" />}
+            onClick={() => (emTimeout ? void tirarTimeout() : setModeration("timeout"))}
           >
-            Aplicar timeout
+            {emTimeout ? "Remover timeout" : "Aplicar timeout"}
           </Button>
         )}
-        {(canKick || canBan) && (
+        {(posso.expulsar || posso.banir) && (
           <div className="flex gap-2">
-            {canKick && (
+            {posso.expulsar && (
               <Button
                 variant="ghost"
-                className="flex-1 text-feedback-danger! hover:bg-feedback-danger/10!"
+                className="flex-1 enabled:text-feedback-danger! enabled:hover:bg-feedback-danger/10!"
                 size="sm"
+                disabled={semHost !== null}
                 leadingIcon={<UserMinus size={15} aria-hidden="true" />}
                 onClick={() => setModeration("kick")}
               >
                 Expulsar
               </Button>
             )}
-            {canBan && (
+            {posso.banir && (
               <Button
                 variant="ghost"
-                className="flex-1 text-feedback-danger! hover:bg-feedback-danger/10!"
+                className="flex-1 enabled:text-feedback-danger! enabled:hover:bg-feedback-danger/10!"
                 size="sm"
+                disabled={semHost !== null}
                 leadingIcon={<Ban size={15} aria-hidden="true" />}
                 onClick={() => setModeration("ban")}
               >

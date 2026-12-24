@@ -1,15 +1,9 @@
-import { useState } from "react";
-import { SmilePlus } from "lucide-react";
-import { cn } from "../../lib/cn";
-import { Tooltip } from "../../components/ui/Tooltip";
-import { EmojiPicker } from "./EmojiPicker";
+import { useShallow } from "zustand/react/shallow";
 import { useCommunityStore, selectMemberLabel } from "../../store/communityStore";
 import { useMessageStore, useReatores } from "../../store/messageStore";
-import { useShallow } from "zustand/react/shallow";
+import { BarraDeReacoes, ChipDeReacao } from "../mensagens/Reacoes";
+import { quemReagiu } from "../mensagens/quemReagiu";
 import type { Message, Reaction } from "../../domain/types";
-
-/** Quantos nomes o tooltip lista antes de agregar o resto (§9, 2.1). */
-const NAMES_SHOWN = 6;
 
 interface ReactionChipProps {
   reaction: Reaction;
@@ -18,6 +12,7 @@ interface ReactionChipProps {
   communityId: string;
   mine: boolean;
   canReact: boolean;
+  parado?: string | undefined;
   onToggle: () => void;
 }
 
@@ -37,6 +32,7 @@ function ReactionChip({
   communityId,
   mine,
   canReact,
+  parado,
   onToggle,
 }: ReactionChipProps) {
   const hidratarReatores = useMessageStore((state) => state.hidratarReatores);
@@ -47,41 +43,18 @@ function ReactionChip({
     ),
   );
 
-  const shown = names.slice(0, NAMES_SHOWN).join(", ");
-  const restantes = (reatores?.total ?? 0) - Math.min(names.length, NAMES_SHOWN);
-  const who = restantes > 0 ? `${shown} e mais ${restantes}` : shown;
-  // Enquanto a consulta não voltou, o tooltip diz o que se sabe: a contagem.
-  const rotulo =
-    reatores === undefined || names.length === 0
-      ? `${reaction.count} ${reaction.count === 1 ? "pessoa reagiu" : "pessoas reagiram"} com ${reaction.emoji}`
-      : `${who} reagiu com ${reaction.emoji}`;
+  const quem = quemReagiu(reaction.emoji, names.length > 0 ? (reatores?.total ?? 0) : reaction.count, names);
 
   return (
-    <Tooltip label={rotulo} side="top">
-      <button
-        type="button"
-        disabled={!canReact}
-        onPointerEnter={() => hidratarReatores(channelId, messageId, reaction.emoji)}
-        onFocus={() => hidratarReatores(channelId, messageId, reaction.emoji)}
-        onClick={onToggle}
-        aria-pressed={mine}
-        className={cn(
-          "flex h-6 items-center gap-1 rounded-full border px-2",
-          "text-meta tabular-nums",
-          "transition-colors duration-(--duration-fast) ease-out",
-          mine
-            ? "border-accent-default bg-accent-muted-bg text-accent-readable"
-            : "border-border-default bg-surface-elevated text-text-secondary",
-          canReact && !mine && "hover:border-border-strong",
-        )}
-      >
-        <span key={reaction.count} className="animate-reaction-pop">
-          {reaction.emoji}
-        </span>
-        {reaction.count}
-        <span className="sr-only">{`— ${rotulo}`}</span>
-      </button>
-    </Tooltip>
+    <ChipDeReacao
+      emoji={reaction.emoji}
+      contagem={reaction.count}
+      minha={mine}
+      rotulo={canReact && parado !== undefined ? `${quem}. ${parado}` : quem}
+      podeReagir={canReact && parado === undefined}
+      aoAlternar={onToggle}
+      aoApontar={() => hidratarReatores(channelId, messageId, reaction.emoji)}
+    />
   );
 }
 
@@ -92,27 +65,27 @@ export interface ReactionBarProps {
   /** Id da identidade local dentro desta comunidade. */
   localMemberId: string;
   canReact: boolean;
+  /** Por que não dá para reagir agora, sendo que a permissão deixa. */
+  parado?: string | undefined;
   onToggle: (emoji: string) => void;
 }
 
 /**
  * Reações da mensagem (§6, §9 2.1) — chip com emoji e contagem, destacado
- * quando a identidade local reagiu. Clicar alterna. O emoji "salta" ao ser
- * adicionado (§17); chip que zera some junto com a última reação (§18).
+ * quando a identidade local reagiu. Clicar alterna.
  */
 export function ReactionBar({
   message,
   communityId,
   localMemberId,
   canReact,
+  parado,
   onToggle,
 }: ReactionBarProps) {
-  const [pickerOpen, setPickerOpen] = useState(false);
-
-  if (message.reactions.length === 0 && !pickerOpen) return null;
+  if (message.reactions.length === 0) return null;
 
   return (
-    <div className="relative mt-1 flex flex-wrap items-center gap-1">
+    <BarraDeReacoes podeReagir={canReact} parado={parado} aoReagir={onToggle}>
       {message.reactions.map((reaction) => (
         <ReactionChip
           key={reaction.emoji}
@@ -122,35 +95,10 @@ export function ReactionBar({
           communityId={communityId}
           mine={reaction.userIds.includes(localMemberId)}
           canReact={canReact}
+          parado={parado}
           onToggle={() => onToggle(reaction.emoji)}
         />
       ))}
-
-      {canReact && (
-        <>
-          <button
-            type="button"
-            onClick={() => setPickerOpen((open) => !open)}
-            className={cn(
-              "grid size-6 place-items-center rounded-full border border-border-default",
-              "bg-surface-elevated text-text-secondary",
-              "transition-colors duration-(--duration-fast) ease-out",
-              "hover:border-border-strong hover:text-text-primary",
-            )}
-          >
-            <SmilePlus size={14} strokeWidth={2} aria-hidden="true" />
-            <span className="sr-only">Adicionar reação</span>
-          </button>
-
-          {pickerOpen && (
-            <EmojiPicker
-              align="start"
-              onPick={onToggle}
-              onClose={() => setPickerOpen(false)}
-            />
-          )}
-        </>
-      )}
-    </div>
+    </BarraDeReacoes>
   );
 }

@@ -1,14 +1,21 @@
+import type { StatusBannerTone } from "../../components/ui/StatusBanner";
+import type { Community, HostStatus, Member, SearchMemberHit, SearchPartialReason } from "../../domain/types";
+import { handleDaChave } from "../../lib/handle";
 import { normalize } from "../../lib/normalize";
+import { textoSemMarcacao } from "../../live/markdown";
+import { rotuloDoMembro } from "../../store/communityStore";
+
 /**
  * Tipos da busca real de §23.1 (`query.search` sobre o FTS do núcleo).
  *
  * O motor client-side foi embora: a fonte é o índice do `view.db`, que enxerga
  * TODO o log interpretado — não só a janela de 50 mensagens carregada na tela.
- * Aqui ficam os filtros do painel e o destaque do casamento; os tipos de
- * resultado moram em `domain/types.ts`.
+ * Aqui ficam as regras do painel que não precisam de tela: filtros, trecho e destaque do
+ * casamento, quem casa com o texto e o aviso de lista incompleta. Os tipos de resultado moram
+ * em `domain/types.ts`.
  */
 
-/** §14 — top ~20 por grupo, com "ver todos" expandindo in-line. */
+/** §14 — top ~20 por grupo, com "ver todos" expandindo as mensagens in-line. */
 export const RESULTS_PER_GROUP = 20;
 
 /**
@@ -27,17 +34,18 @@ export interface SearchFilters {
   kind?: KindFilter;
 }
 
-export type {
-  BuscaResults,
-  SearchMessageHit,
-  SearchChannelHit,
-  SearchPartialReason,
-} from "../../domain/types";
-
-export { normalize };
-
 export function hasFilters(filters: SearchFilters): boolean {
   return Object.values(filters).some((value) => value !== undefined);
+}
+
+const PALAVRAS = /[\p{L}\p{N}]+/gu;
+
+/**
+ * As palavras que o núcleo procura (§23.1): sem acento, sem pontuação e sem as de uma letra só.
+ * Vazia com algo digitado, a busca ainda não tem o que procurar.
+ */
+export function palavrasDaBusca(query: string): string[] {
+  return (normalize(query).match(PALAVRAS) ?? []).filter((palavra) => palavra.length > 1);
 }
 
 /** Um pedaço do trecho do resultado: casou com a busca, ou não. */
@@ -66,52 +74,172 @@ function normalizadoComMapa(text: string): { plano: string; posicoes: number[] }
   return { plano, posicoes };
 }
 
+type Marca = [inicio: number, fim: number];
+
 /**
- * Divide o texto nos trechos que casaram, para destacá-los no resultado.
- *
- * Cada TERMO da busca é procurado por si: o FTS de §23.1 casa os termos em
- * conjunção, não a frase literal, então procurar "reuniao quinta" inteiro não
- * achava nada e o resultado vinha sem destaque nenhum.
+ * Onde a mensagem casou, em posições do texto normalizado. A regra é a do `MATCH` de §23.1:
+ * cada palavra inteira, e a última pelo começo. Destacar qualquer pedaço acendia o "es" no
+ * meio de "cartazes" numa busca que tinha achado "essa".
  */
-export function destacarCasamentos(text: string, query: string): TrechoDestacado[] {
-  const termos = [...new Set(query.trim().split(/\s+/).map(normalize).filter((t) => t !== ""))];
-  if (termos.length === 0) return [{ text, match: false }];
-
-  const { plano, posicoes } = normalizadoComMapa(text);
-  // Intervalos no espaço NORMALIZADO, depois unidos: dois termos podem se tocar.
-  const marcas: Array<[number, number]> = [];
-  for (const termo of termos) {
-    let i = plano.indexOf(termo);
-    while (i !== -1) {
-      marcas.push([i, i + termo.length]);
-      i = plano.indexOf(termo, i + termo.length);
-    }
+function marcasDasPalavras(plano: string, query: string): Marca[] {
+  const palavras = palavrasDaBusca(query);
+  const ultima = palavras.at(-1);
+  if (ultima === undefined) return [];
+  const marcas: Marca[] = [];
+  for (const achada of plano.matchAll(PALAVRAS)) {
+    if (palavras.includes(achada[0])) marcas.push([achada.index, achada.index + achada[0].length]);
+    else if (achada[0].startsWith(ultima)) marcas.push([achada.index, achada.index + ultima.length]);
   }
-  if (marcas.length === 0) return [{ text, match: false }];
-  marcas.sort((a, b) => a[0] - b[0]);
+  return marcas;
+}
 
+function fatiar(text: string, marcar: (plano: string) => Marca[]): TrechoDestacado[] {
+  const { plano, posicoes } = normalizadoComMapa(text);
   const trechos: TrechoDestacado[] = [];
   let cursor = 0;
-  let [inicio, fim] = marcas[0]!;
-  for (const [i, f] of marcas.slice(1)) {
-    if (i <= fim) {
-      fim = Math.max(fim, f);
-      continue;
-    }
-    empurrar(inicio, fim);
-    [inicio, fim] = [i, f];
+  for (const [de, ate] of marcar(plano)) {
+    const inicio = posicoes[de] ?? text.length;
+    const fim = posicoes[ate] ?? text.length;
+    if (inicio > cursor) trechos.push({ text: text.slice(cursor, inicio), match: false });
+    trechos.push({ text: text.slice(inicio, fim), match: true });
+    cursor = fim;
   }
-  empurrar(inicio, fim);
   if (cursor < text.length) trechos.push({ text: text.slice(cursor), match: false });
   return trechos;
+}
 
-  function empurrar(de: number, ate: number) {
-    const a = posicoes[de] ?? text.length;
-    const b = posicoes[ate] ?? text.length;
-    if (a > cursor) trechos.push({ text: text.slice(cursor, a), match: false });
-    trechos.push({ text: text.slice(a, b), match: true });
-    cursor = b;
+/** Divide o texto de uma mensagem nos trechos que casaram, para destacá-los no resultado. */
+export function destacarCasamentos(text: string, query: string): TrechoDestacado[] {
+  return fatiar(text, (plano) => marcasDasPalavras(plano, query));
+}
+
+/** Idem para nome de canal, nome de pessoa e identificador, que casam por qualquer pedaço. */
+export function destacarNome(text: string, query: string): TrechoDestacado[] {
+  const agulha = normalize(query.trim());
+  return fatiar(text, (plano) => {
+    const inicio = agulha === "" ? -1 : plano.indexOf(agulha);
+    return inicio === -1 ? [] : [[inicio, inicio + agulha.length]];
+  });
+}
+
+/** Quanto do texto vem antes da palavra achada, e o máximo que a linha recebe. */
+const CONTEXTO_ANTES = 40;
+const TRECHO_MAXIMO = 240;
+
+/**
+ * O pedaço da mensagem que o resultado mostra: sem a marcação e com a palavra achada à vista.
+ *
+ * O `snippet` do núcleo não serve: vem vazio na busca só por filtros, traz crases e asteriscos,
+ * e pode recortar em volta de outra palavra.
+ */
+export function trechoDaMensagem(content: string, query: string): string {
+  const texto = textoSemMarcacao(content);
+  const { plano, posicoes } = normalizadoComMapa(texto);
+  const achada = posicoes[marcasDasPalavras(plano, query)[0]?.[0] ?? 0] ?? 0;
+  if (achada <= CONTEXTO_ANTES) return texto.slice(0, TRECHO_MAXIMO);
+  const espaco = texto.indexOf(" ", achada - CONTEXTO_ANTES);
+  const inicio = espaco === -1 || espaco >= achada ? achada : espaco + 1;
+  return `…${texto.slice(inicio, inicio + TRECHO_MAXIMO)}`;
+}
+
+/** Quem o resultado mostra. Sem `membro`, a lista de membros ainda não conhece a pessoa. */
+export interface PessoaAchada {
+  identityId: string;
+  nome: string;
+  handle: string;
+  membro?: Member;
+}
+
+/** Uma pessoa se acha pelo apelido, pelo nome ou pelo identificador. `agulha` já normalizada. */
+export function pessoaCasa(
+  membro: Pick<Member, "nickname" | "displayName" | "handle">,
+  agulha: string,
+): boolean {
+  return [membro.nickname, membro.displayName, membro.handle].some(
+    (texto) => texto !== undefined && normalize(texto).includes(agulha),
+  );
+}
+
+/**
+ * As pessoas que casam com o texto: as que o núcleo achou, mais as que a lista de membros sabe
+ * achar. `query.search` procura só no apelido, ou no nome de quem não tem apelido: quem buscava
+ * por `@k3f9`, ou pelo nome de alguém que usa apelido, não achava ninguém.
+ */
+export function pessoasDaBusca(
+  achadas: readonly SearchMemberHit[],
+  membros: readonly Member[],
+  query: string,
+): PessoaAchada[] {
+  if (palavrasDaBusca(query).length === 0) return [];
+  const agulha = normalize(query.trim());
+  const doNucleo = new Map(achadas.map((achada) => [achada.identityId, achada]));
+
+  const pessoas: PessoaAchada[] = [];
+  for (const membro of membros) {
+    if (!doNucleo.delete(membro.identityId) && !pessoaCasa(membro, agulha)) continue;
+    pessoas.push({ identityId: membro.identityId, nome: rotuloDoMembro(membro), handle: membro.handle, membro });
   }
+  for (const achada of doNucleo.values())
+    pessoas.push({
+      identityId: achada.identityId,
+      nome: rotuloDoMembro(achada),
+      handle: handleDaChave(achada.identityId) ?? "",
+    });
+
+  // Quem começa pelo que foi digitado vem antes; o resto, em ordem alfabética.
+  const comeca = (pessoa: PessoaAchada) => (normalize(pessoa.nome).startsWith(agulha) ? 0 : 1);
+  return pessoas.sort(
+    (a, b) => comeca(a) - comeca(b) || a.nome.localeCompare(b.nome, "pt-BR") || a.handle.localeCompare(b.handle),
+  );
+}
+
+const SO_O_QUE_ESTA_AQUI = "Buscando só no histórico salvo neste computador";
+
+/**
+ * Por que a lista pode estar incompleta (§14.5, §23.1), dito a quem procura.
+ *
+ * O núcleo dá uma causa só, e a de um host que caiu depois de ter respondido chega como
+ * `stalled`: quem diz o que aconteceu é o estado da ligação. Com o host em outra versão ele está
+ * conectado (B15), e com as cópias divergentes o que falta é uma escolha (B70).
+ */
+export function avisoDaBusca(
+  motivo: SearchPartialReason,
+  hostStatus: HostStatus,
+  community: Pick<Community, "name" | "endedAt" | "removedReason">,
+): { tone: StatusBannerTone; texto: string } {
+  if (motivo === "partial-interpretation")
+    return {
+      tone: "degraded",
+      texto:
+        "Parte do histórico foi escrita por uma versão mais nova do Uniduni e fica fora da busca até você atualizar.",
+    };
+  if (community.endedAt !== undefined)
+    return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI}. Esta comunidade foi encerrada.` };
+  if (community.removedReason !== undefined)
+    return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI}. Você não participa mais desta comunidade.` };
+  if (hostStatus === "forked")
+    return {
+      tone: "degraded",
+      texto: `${SO_O_QUE_ESTA_AQUI}. As cópias desta comunidade divergiram e esperam uma escolha.`,
+    };
+  if (hostStatus === "incompatible")
+    return {
+      tone: "degraded",
+      texto: `${SO_O_QUE_ESTA_AQUI}. Você e quem hospeda usam versões diferentes do Uniduni.`,
+    };
+  if (motivo === "catching-up")
+    return {
+      tone: "reconnecting",
+      texto: "O histórico desta comunidade ainda está chegando. Podem aparecer mais resultados daqui a pouco.",
+    };
+  if (hostStatus === "connecting" || hostStatus === "reconnecting")
+    return { tone: "reconnecting", texto: `${SO_O_QUE_ESTA_AQUI}. Conectando a ${community.name}…` };
+  if (hostStatus === "offline")
+    return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI} — ${community.name} está offline` };
+  return {
+    tone: "degraded",
+    texto: "Parte do histórico ainda não chegou a este computador. Pode haver mais resultados.",
+  };
 }
 
 /**

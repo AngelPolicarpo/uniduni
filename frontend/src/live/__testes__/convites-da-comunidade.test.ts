@@ -7,7 +7,7 @@
  * de 64 hex ia para o campo do código, a tela a mostrava em fonte monoespaçada como se
  * fosse um, e oferecia "copiar link" de uma coisa que não resgata nada.
  *
- * E o link em si: §3.5 tem rota de protocolo só para `comunidadep2p://join/<CODE16>`. O que
+ * E o link em si: §3.5 tem rota de protocolo só para `uniduni://join/<CODE16>`. O que
  * era copiado — `p2p.app/invite/<code>` — não tem esquema, não casa nem a segunda gramática
  * de `codeOrLink` (§15.4), e é inerte em qualquer lugar onde seja colado.
  */
@@ -34,7 +34,7 @@ const CHAVE_ALHEIA = "b".repeat(64);
 const CODIGO = "X7K2-QM9F-RT4B-N8ZP";
 
 /** A gramática de `join/` de §3.5, copiada de `app/src/main/deeplink.ts`. */
-const RE_JOIN = /^comunidadep2p:\/\/join\/([0-9A-HJKMNP-TV-Z]{16})$/;
+const RE_JOIN = /^uniduni:\/\/join\/([0-9A-HJKMNP-TV-Z]{16})$/;
 
 function item(over: Partial<InviteItem>): InviteItem {
   return {
@@ -109,7 +109,7 @@ describe("sincronizarConvites — U-04", () => {
 
 describe("linkDeConvite", () => {
   it("produz a forma que o sistema operacional abre (§3.5)", () => {
-    expect(linkDeConvite(CODIGO)).toBe("comunidadep2p://join/X7K2QM9FRT4BN8ZP");
+    expect(linkDeConvite(CODIGO)).toBe("uniduni://join/X7K2QM9FRT4BN8ZP");
   });
 
   it("o resultado casa a gramática fechada de §3.5 — hífens de exibição não entram", () => {
@@ -119,6 +119,6 @@ describe("linkDeConvite", () => {
   });
 
   it("aceita o código já sem hífens e em caixa baixa", () => {
-    expect(linkDeConvite("x7k2qm9frt4bn8zp")).toBe("comunidadep2p://join/X7K2QM9FRT4BN8ZP");
+    expect(linkDeConvite("x7k2qm9frt4bn8zp")).toBe("uniduni://join/X7K2QM9FRT4BN8ZP");
   });
 });

@@ -23,17 +23,20 @@ export function Toggle({
   description,
   disabled = false,
 }: ToggleProps) {
-  const hintId = useId();
+  const id = useId();
+  const hintId = `${id}-dica`;
   return (
     <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p className="text-body text-text-primary">{label}</p>
+      {/* O texto também liga e desliga: é o maior alvo da linha. */}
+      <label htmlFor={id} className={cn("min-w-0 flex-1", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
+        <span className={cn("block text-body", disabled ? "text-text-disabled" : "text-text-primary")}>{label}</span>
         {description && (
-          <p id={hintId} className="text-meta text-text-tertiary">{description}</p>
+          <span id={hintId} className="block text-meta text-text-tertiary">{description}</span>
         )}
-      </div>
+      </label>
 
       <button
+        id={id}
         type="button"
         role="switch"
         aria-checked={checked}

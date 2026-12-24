@@ -23,7 +23,7 @@ describe("normalizeInviteCode", () => {
   });
 
   it("aceita o deep link nativo — era o caso que virava lixo de 33 caracteres", () => {
-    expect(normalizeInviteCode(`comunidadep2p://join/${CANONICO}`)).toBe(CANONICO);
+    expect(normalizeInviteCode(`uniduni://join/${CANONICO}`)).toBe(CANONICO);
   });
 
   it("aceita o link de compartilhamento, com e sem esquema", () => {
@@ -44,7 +44,7 @@ describe("normalizeInviteCode", () => {
 
   it("o que não é código volta `null` — e `null` não é o mesmo que string vazia", () => {
     expect(normalizeInviteCode("")).toBeNull();
-    expect(normalizeInviteCode("comunidadep2p://join/X7K2")).toBeNull();
+    expect(normalizeInviteCode("uniduni://join/X7K2")).toBeNull();
     expect(normalizeInviteCode("X7K2QM9FRT4BN8ZPX")).toBeNull();
     // `U` está fora do alfabeto Crockford, de propósito.
     expect(normalizeInviteCode("X7K2QM9FRT4BN8ZU")).toBeNull();

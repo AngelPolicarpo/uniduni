@@ -110,21 +110,21 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
     cmd: 'community.end',
     escopo: 'communityId',
     titulo: 'Encerrar a comunidade?',
-    detalhe: 'Quem está conectado cai, e a comunidade deixa de existir para todos os membros.',
+    detalhe: 'Ninguém mais escreve nem entra. O que cada pessoa já recebeu continua no computador dela.',
     botao: 'Encerrar',
   },
   {
     cmd: 'community.forget',
     escopo: 'communityId',
-    titulo: 'Esquecer esta comunidade?',
-    detalhe: 'A réplica local é apagada desta máquina. A comunidade continua existindo para os outros.',
-    botao: 'Esquecer',
+    titulo: 'Excluir a cópia desta comunidade?',
+    detalhe: 'A cópia guardada neste computador é apagada. Nada muda para os outros membros.',
+    botao: 'Excluir',
   },
   {
     cmd: 'community.assumeHost',
     escopo: 'communityId',
     titulo: 'Assumir a hospedagem?',
-    detalhe: 'Cria a continuação da comunidade sob esta máquina; os membros precisam reentrar.',
+    detalhe: 'Cria neste computador a continuação da comunidade. Os membros precisam entrar de novo.',
     botao: 'Assumir',
   },
   {
@@ -144,9 +144,9 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
   {
     cmd: 'dm.forget',
     escopo: 'conversationId',
-    titulo: 'Esquecer esta conversa?',
-    detalhe: 'As mensagens locais desta conversa são apagadas desta máquina.',
-    botao: 'Esquecer',
+    titulo: 'Apagar as mensagens desta conversa?',
+    detalhe: 'Elas são apagadas deste computador e não há como recuperá-las.',
+    botao: 'Apagar',
   },
 ];
 

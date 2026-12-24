@@ -15,6 +15,8 @@
  * renderização só escolhe a tag.
  */
 
+import { normalizeInviteCode } from "../mocks/dataset";
+
 /** §15.6.1 e §26 — os três esquemas que podem virar âncora. */
 const ESQUEMAS_PERMITIDOS = ["http:", "https:", "mailto:"] as const;
 
@@ -25,6 +27,8 @@ export type No =
   | { readonly t: "codigo"; readonly texto: string }
   | { readonly t: "bloco"; readonly texto: string }
   | { readonly t: "link"; readonly href: string; readonly rotulo: string }
+  /** O convite de §3.5: texto, nunca âncora. Quem o oferece é o cartão embaixo da mensagem. */
+  | { readonly t: "convite"; readonly codigo: string; readonly rotulo: string }
   | { readonly t: "mencao"; readonly texto: string };
 
 /**
@@ -40,7 +44,11 @@ export function esquemaPermitido(href: string): boolean {
   }
 }
 
-const BLOCO = /```(?:[a-zA-Z0-9-]*)\n?([\s\S]*?)```/g;
+/** Um convite no começo da URL. `comunidadep2p` é o esquema de até a 1.7.0, que segue em mensagens antigas. */
+const CONVITE = /^(?:uniduni|comunidadep2p):\/\/join\/([0-9a-z]{4}(?:-?[0-9a-z]{4}){3})(?![0-9a-z-])/i;
+
+/** A quebra depois da cerca pertence ao bloco: solta no texto, virava uma linha vazia embaixo dele. */
+const BLOCO = /```(?:[a-zA-Z0-9-]*)\n?([\s\S]*?)```\n?/g;
 
 /**
  * O destino de um link, sem a pontuação que fecha a FRASE.
@@ -103,6 +111,8 @@ function padraoInline(mencoes: readonly string[]): RegExp {
  * seria pior: a pessoa que escreveu acharia que mandou algo que ninguém vê.
  */
 function link(href: string, rotulo: string): No {
+  const codigo = normalizeInviteCode(CONVITE.exec(href)?.[1] ?? "");
+  if (codigo !== null) return { t: "convite", codigo, rotulo };
   return esquemaPermitido(href) ? { t: "link", href, rotulo } : { t: "texto", texto: rotulo };
 }
 
@@ -129,7 +139,8 @@ function inline(texto: string, mencoes: readonly string[]): No[] {
       nos.push(link(mdLink.slice(corte + 2, -1), mdLink.slice(1, corte)));
     } else if (urlSolta !== undefined) {
       // O casamento pega a pontuação que fecha a frase; o link fica com o resto.
-      const href = urlSemPontuacaoFinal(urlSolta);
+      // O convite tem tamanho certo: aspas ou barra depois dele também são da frase.
+      const href = CONVITE.exec(urlSolta)?.[0] ?? urlSemPontuacaoFinal(urlSolta);
       nos.push(link(href, href));
       const sobra = urlSolta.slice(href.length);
       if (sobra !== "") nos.push({ t: "texto", texto: sobra });
@@ -163,4 +174,27 @@ export function analisarMarkdown(conteudo: string, mencoes: readonly string[] = 
 
   if (ultimo < conteudo.length) nos.push(...inline(conteudo.slice(ultimo), mencoes));
   return nos;
+}
+
+/** Os códigos dos convites, na ordem, sem repetir. */
+export function convitesDosNos(nos: readonly No[]): string[] {
+  const codigos = nos.flatMap((no) =>
+    no.t === "convite" ? [no.codigo] : no.t === "negrito" || no.t === "italico" ? convitesDosNos(no.filhos) : [],
+  );
+  return [...new Set(codigos)];
+}
+
+function textoDosNos(nos: readonly No[]): string {
+  return nos
+    .map((no) => {
+      if (no.t === "negrito" || no.t === "italico") return textoDosNos(no.filhos);
+      if (no.t === "link" || no.t === "convite") return no.rotulo;
+      return no.t === "bloco" ? ` ${no.texto} ` : no.texto;
+    })
+    .join("");
+}
+
+/** A mensagem numa linha só, sem asteriscos nem crases: o que cabe num resultado ou numa citação. */
+export function textoSemMarcacao(content: string): string {
+  return textoDosNos(analisarMarkdown(content)).replace(/\s+/g, " ").trim();
 }

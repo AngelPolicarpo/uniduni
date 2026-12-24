@@ -2,6 +2,7 @@ import { useState } from "react";
 import { HardDrive, RefreshCw } from "lucide-react";
 import { useSessao } from "../../live/sessao";
 import { cn } from "../../lib/cn";
+import { Button } from "../ui/Button";
 
 /**
  * B65 (emenda de 2026-12-01; `frontend.md` §9) — o disco desta máquina encheu.
@@ -43,35 +44,36 @@ export function DiscoCheioBanner() {
       aria-label="Aviso de disco cheio"
       role="status"
       className={cn(
-        "flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 text-meta",
+        "flex shrink-0 items-center gap-3 border-b px-4 py-1.5 text-meta text-text-primary",
         recuperando
-          ? "border-conn-reconnecting/40 bg-conn-reconnecting/15 text-text-primary"
-          : "border-feedback-danger/40 bg-feedback-danger/15 text-text-primary",
+          ? "border-conn-reconnecting/40 bg-conn-reconnecting/15"
+          : "border-feedback-danger/40 bg-feedback-danger/15",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <HardDrive
-          size={16}
-          className={cn("shrink-0", recuperando ? "text-conn-reconnecting" : "text-feedback-danger")}
-        />
-        <span className="truncate">
-          {recuperando
-            ? "Espaço liberado. O Uniduni está reabrindo o armazenamento."
-            : "O disco desta máquina está cheio e o Uniduni parou de gravar. Libere espaço: ele volta sozinho."}
-        </span>
-        {aindaCheio && !recuperando && <span className="shrink-0 text-text-tertiary">Ainda sem espaço.</span>}
-      </div>
+      <HardDrive
+        size={16}
+        strokeWidth={2}
+        aria-hidden="true"
+        className={cn("shrink-0", recuperando ? "text-conn-reconnecting" : "text-feedback-danger")}
+      />
+      <p className="min-w-0 flex-1">
+        {recuperando
+          ? "Espaço liberado. O Uniduni está reabrindo o armazenamento."
+          : "O disco deste computador está cheio e o Uniduni parou de gravar. Libere espaço: ele volta sozinho."}
+        {aindaCheio && !recuperando && <strong className="font-semibold"> Ainda sem espaço.</strong>}
+      </p>
 
       {!recuperando && (
-        <button
-          type="button"
-          onClick={() => void tentarAgora()}
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          leadingIcon={<RefreshCw size={16} strokeWidth={2} className={cn(conferindo && "animate-spin")} />}
           disabled={conferindo}
-          className="flex shrink-0 items-center gap-1.5 rounded-sm bg-feedback-danger/20 px-2.5 py-1 text-body-emphasis text-text-primary hover:bg-feedback-danger/30 disabled:cursor-not-allowed disabled:text-text-disabled"
+          onClick={() => void tentarAgora()}
         >
-          <RefreshCw size={12} className={cn(conferindo && "animate-spin")} />
-          {conferindo ? "Conferindo..." : "Tentar agora"}
-        </button>
+          {conferindo ? "Conferindo…" : "Tentar agora"}
+        </Button>
       )}
     </aside>
   );

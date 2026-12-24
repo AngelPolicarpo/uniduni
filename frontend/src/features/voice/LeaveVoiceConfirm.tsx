@@ -1,5 +1,5 @@
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import type { LeaveVoiceGuard } from "./leaveGuard";
 
 /**
@@ -26,15 +26,15 @@ export function LeaveVoiceConfirm({ guard }: { guard: LeaveVoiceGuard }) {
             {frase}
           </p>
         ))}
-        <div className="mt-2 flex justify-end gap-2">
-          <Button variant="secondary" onClick={guard.cancel}>
-            Cancelar
-          </Button>
-          <Button variant="danger" onClick={guard.confirm}>
-            {perde.compartilhamento ? "Sair e encerrar" : "Sair e descartar"}
-          </Button>
-        </div>
       </div>
+      <AcoesDoModal className="mt-6">
+        <Button variant="secondary" onClick={guard.cancel}>
+          Cancelar
+        </Button>
+        <Button variant="danger" onClick={guard.confirm}>
+          {perde.compartilhamento ? "Sair e encerrar" : "Sair e descartar"}
+        </Button>
+      </AcoesDoModal>
     </Modal>
   );
 }

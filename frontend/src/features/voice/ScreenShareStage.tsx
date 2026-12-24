@@ -22,6 +22,8 @@ export interface ScreenShareStageProps {
   communityId: string;
   share: ActiveShare;
   isPresenter: boolean;
+  /** Divide o palco com outra tela ou com alguém fixado: diz de quem é, sempre. */
+  acompanhada?: boolean;
 }
 
 /**
@@ -44,6 +46,7 @@ export function ScreenShareStage({
   communityId,
   share,
   isPresenter,
+  acompanhada = false,
 }: ScreenShareStageProps) {
   const findMember = useFindMember();
   const retryShare = useVoiceStore((state) => state.retryShare);
@@ -119,7 +122,7 @@ export function ScreenShareStage({
    */
   const camada = cn(
     "transition-opacity duration-(--duration-base) ease-out",
-    controles ? "opacity-100" : "pointer-events-none opacity-0",
+    controles ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
   );
 
   return (
@@ -237,6 +240,8 @@ export function ScreenShareStage({
         )}
 
         <ShareStatusChips
+          titulo={isPresenter ? "Sua tela" : `Tela de ${presenterName}`}
+          tituloFixo={acompanhada}
           communityId={communityId}
           share={share}
           isPresenter={isPresenter}

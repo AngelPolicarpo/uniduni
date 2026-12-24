@@ -15,7 +15,7 @@ function arg(nome) {
 const { permissaoConcedida } = require(path.join(__dirname, '../dist/main/permissoes.js'));
 const CENARIO = arg('cenario') ?? 'produto';
 const SENTINELA = 'SENTINELA-ANTERIOR';
-const ALVO = 'comunidadep2p://join/0123456789ABCDEF';
+const ALVO = 'uniduni://join/0123456789ABCDEF';
 
 app.whenReady().then(async () => {
   if (CENARIO === 'produto') {

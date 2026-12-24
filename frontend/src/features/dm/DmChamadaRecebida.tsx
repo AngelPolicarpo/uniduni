@@ -3,6 +3,7 @@ import { Phone, PhoneOff } from "lucide-react";
 
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
+import { empilharModal } from "../../components/ui/camadaModal";
 import { acoesDeChamada, aparenciaDoPar, corDoPar, nomeDoContato } from "./dmRegras";
 import { useEmComum, useNomeLocalDoContato } from "./useNomeDoContato";
 import { abrirConversa } from "../../live/dm";
@@ -55,6 +56,9 @@ function Cartao({ conversationId }: { conversationId: string }) {
   useEffect(() => {
     const dialog = ref.current;
     if (dialog === null) return;
+    // Por cima de outro modal, só o cartão recebe clique: enquanto durar, os avisos e a barra de
+    // título são desenhados nele.
+    let cederOTopo: (() => void) | undefined;
 
     function acomodar(): void {
       if (dialog === null) return;
@@ -65,6 +69,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
         if (dialog.matches(":modal")) return;
         if (dialog.open) dialog.close();
         dialog.showModal();
+        cederOTopo = empilharModal(dialog);
         // O foco inicial de `showModal()` é o primeiro botão (medido: o Recusar, mesmo com
         // `autofocus` no diálogo). Ele vai para o próprio cartão, que tem `tabIndex=-1`: o
         // Enter que vinha do formulário de baixo não pode recusar a chamada.
@@ -74,6 +79,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
       if (dialog.matches(":modal")) {
         // O modal de baixo fechou: o cartão volta a não bloquear nada.
         dialog.close();
+        cederOTopo?.();
       }
       if (!dialog.open) {
         // `show()` também roda os "dialog focusing steps" e leva o foco ao primeiro botão
@@ -100,6 +106,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
     });
     return () => {
       observador.disconnect();
+      cederOTopo?.();
       if (dialog.open) dialog.close();
     };
   }, []);
@@ -119,7 +126,9 @@ function Cartao({ conversationId }: { conversationId: string }) {
     ui.abrirDm();
     ui.setMobilePane("content");
     void abrirConversa(conversationId);
-    void chamar(conversationId);
+    // Atender que falha deixa a chamada tocando: sem soltar os botões, o cartão ficava preso
+    // no "Atender" girando, e nem recusar dava.
+    void chamar(conversationId).finally(() => setOcupado(null));
   }
 
   function recusar(): void {
@@ -136,14 +145,20 @@ function Cartao({ conversationId }: { conversationId: string }) {
       // `Esc` não recusa: recusar é um ato, e ele tem botão. Sem isto o navegador fecharia
       // o cartão com a chamada ainda tocando — e o observador o traria de volta.
       onCancel={(e) => e.preventDefault()}
+      // Quem entra animado é o miolo: um `transform` aqui faria o aviso desenhado no cartão medir
+      // por ele, e não pela janela, e pular para cima dos botões durante a entrada.
       className={
         "app-no-drag fixed inset-x-4 top-12 bottom-auto z-[70] m-0 mx-auto h-auto w-auto " +
-        "max-h-none max-w-[calc(100vw-32px)] tablet:w-[340px] " +
-        "rounded-lg border border-border-default bg-surface-elevated p-0 text-text-primary " +
-        "shadow-elevated animate-call-in backdrop:bg-transparent focus:outline-none"
+        "max-h-none max-w-[calc(100vw-32px)] tablet:w-[340px] overflow-visible border-0 " +
+        "bg-transparent p-0 text-text-primary backdrop:bg-transparent focus:outline-none"
       }
     >
-      <div className="flex flex-col items-center px-4 pt-6 pb-4 text-center">
+      <div
+        className={
+          "flex animate-call-in flex-col items-center rounded-lg border border-border-default " +
+          "bg-surface-elevated px-4 pt-6 pb-4 text-center shadow-elevated"
+        }
+      >
         <span className="relative grid place-items-center" aria-hidden="true">
           {/* Halo em expansão (decorativo) e anel estático (a forma que fica). */}
           <span className="absolute -inset-1.5 animate-call-ring rounded-full border-2 border-accent-default" />

@@ -9,7 +9,9 @@ export function EmptyHub() {
 
   return (
     <main className="welcome flex h-full min-w-0 flex-1 overflow-y-auto p-4">
-      <div className="m-auto w-full max-w-[544px] overflow-hidden rounded-2xl border border-border-default bg-surface-primary text-center shadow-elevated">
+      {/* Entra com um atraso curto: numa conta recém-restaurada a lista de comunidades chega
+          um instante depois do shell, e "Sua primeira comunidade" piscava para quem já tem várias. */}
+      <div className="m-auto w-full max-w-[544px] overflow-hidden rounded-2xl border border-border-default bg-surface-primary text-center shadow-elevated animate-se-demorar">
         <div className="welcome-panorama" aria-hidden="true" />
         <div className="p-5 tablet:p-8">
           <h1 className="text-[26px] leading-8 font-bold tracking-tight">

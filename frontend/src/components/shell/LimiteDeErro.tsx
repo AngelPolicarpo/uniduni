@@ -100,7 +100,7 @@ function ChamadaQueContinua() {
   return (
     <div className="mt-4 flex flex-col gap-3 text-left">
       <StatusBanner tone="degraded" inset>
-        Você continua na chamada — {oQueContinua(chamada).join(", ")}. Os controles dela estavam
+        Você continua na chamada: {oQueContinua(chamada).join(", ")}. Os controles dela estavam
         nesta tela.
       </StatusBanner>
       <div className="flex justify-center gap-3">

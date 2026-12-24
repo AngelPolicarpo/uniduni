@@ -32,7 +32,11 @@ export interface AccountSettingsProps {
  */
 export function AccountSettings({ onClose }: AccountSettingsProps) {
   // A aba pedida por quem abriu (`openAccountSettings(aba)`); depois, a pessoa navega.
-  const [tab, setTab] = useState<string>(() => useUiStore.getState().abaDaConta);
+  const [destino] = useState(() => useUiStore.getState().abaDaConta);
+  const numaSecao = destino === "contas" || destino === "privacidade";
+  const [tab, setTab] = useState<string>(numaSecao ? "account" : destino);
+  // Vale para a abertura: voltar a Minha conta depois começa pelo topo.
+  const [irPara, setIrPara] = useState(numaSecao ? destino : null);
   const identity = useIdentityStore((state) => state.identity);
 
   if (!identity) return null;
@@ -42,10 +46,13 @@ export function AccountSettings({ onClose }: AccountSettingsProps) {
       title="Configurações"
       items={TABS}
       activeId={tab}
-      onSelect={setTab}
+      onSelect={(id) => {
+        setIrPara(null);
+        setTab(id);
+      }}
       onClose={onClose}
     >
-      {tab === "account" && <AccountIdentityTab identity={identity} />}
+      {tab === "account" && <AccountIdentityTab identity={identity} irPara={irPara} />}
       {tab === "devices" && <AccountDevicesTab />}
 
       {tab === "appearance" && <AccountAppearanceTab />}

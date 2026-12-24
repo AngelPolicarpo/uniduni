@@ -308,6 +308,36 @@ describe('§50 leitura de §15.6 — estrutura, mensagens e derivados', { timeou
     }
   });
 
+  it('`query.links`: a virada da página no meio de uma mensagem não pula os links que faltavam', async () => {
+    const r = await rig('links-pagina');
+    try {
+      const { communityId, defaultChannelId: channelId } = (await r.request('community.create', { name: 'Raiz', iconColor: 1 })).data as {
+        communityId: string;
+        defaultChannelId: string;
+      };
+      for (const content of ['https://a.org/1 https://a.org/2', 'https://b.org/1 https://b.org/2 https://b.org/3']) {
+        await r.enviar(communityId, 'message.send', { channelId, content, mentions: [] });
+      }
+
+      const vistos: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const pagina = (await r.request('query.links', { communityId, channelId, limit: 2, ...(cursor === undefined ? {} : { cursor }) })).data as {
+          items: Array<{ url: string }>;
+          nextCursor?: string;
+        };
+        vistos.push(...pagina.items.map((l) => l.url));
+        cursor = pagina.nextCursor;
+      } while (cursor !== undefined);
+      assert.deepEqual(vistos, ['https://b.org/1', 'https://b.org/2', 'https://b.org/3', 'https://a.org/1', 'https://a.org/2']);
+
+      const deOutraConsulta = await r.request('query.links', { communityId, channelId, cursor: encodeCursor({ seq: 9, id: 'abc' }) });
+      assert.equal(deOutraConsulta.code, 'E_BAD_CURSOR');
+    } finally {
+      await r.close();
+    }
+  });
+
   it('`query.pinned`, `query.links` e `query.thread` respondem sobre o mesmo canal', async () => {
     const r = await rig('listas-50');
     try {

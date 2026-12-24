@@ -9,6 +9,7 @@ import {
   abrirConversa,
   abrirConversaCom,
   fecharConversa,
+  reabrirUltimaConversa,
   sincronizarConversas,
   sincronizarPrefsDm,
 } from "../../live/dm";
@@ -59,19 +60,26 @@ export function DmDestino({ className }: { className?: string }) {
   }, []);
 
   // Sair do destino solta a residência do projetor (§31.16.1 `dm.activate`): sem isto, a
-  // conversa que ficou aberta continuaria consumindo lote com ninguém olhando.
-  useEffect(() => () => void fecharConversa(), []);
+  // conversa que ficou aberta continuaria consumindo lote com ninguém olhando. Voltar reabre
+  // a que estava na tela.
+  useEffect(() => {
+    void reabrirUltimaConversa();
+    return () => void fecharConversa();
+  }, []);
 
   const ativa = conversas.find((c) => c.conversationId === ativaId);
   const conteudoEmFoco = mobilePane === "content";
   // "Não há o que escolher" e "há, e nenhuma está aberta" são estados diferentes, e o
   // painel dizia a frase do segundo nos dois. Pedir para escolher numa tela sem nenhuma
   // conversa é apontar para uma lista vazia; o que falta ali é o primeiro passo.
+  const lista = useDmStore((s) => s.lista);
   const semNenhuma =
-    selecionarConversas(conversas).length === 0 && selecionarPedidos(conversas).length === 0;
+    lista === "pronta" &&
+    selecionarConversas(conversas).length === 0 &&
+    selecionarPedidos(conversas).length === 0;
 
   return (
-    <div className={cn("flex min-h-0 flex-1", className)}>
+    <div className={cn("flex min-h-0 min-w-0 flex-1", className)}>
       <DmNovaConversaModal
         key={contato?.peerKey ?? "manual"}
         open={nova}
@@ -118,7 +126,7 @@ export function DmDestino({ className }: { className?: string }) {
             </h2>
             <p className="mt-2 max-w-xs text-body text-pretty text-text-secondary">
               {semNenhuma
-                ? "Use a chave de identidade de um contato para enviar seu primeiro pedido de conversa."
+                ? "Use a chave pública de um contato para enviar seu primeiro pedido de conversa."
                 : "Escolha uma conversa na lista ou comece uma nova com a chave de um contato."}
             </p>
             <Button

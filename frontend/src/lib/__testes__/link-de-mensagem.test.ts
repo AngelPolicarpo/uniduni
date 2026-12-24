@@ -11,7 +11,7 @@ import { alvoDoLinkDoCanal, linkDeMensagem } from "../messageLink";
 import type { Message } from "../../domain/types";
 
 // A gramática fechada do main (`app/src/main/deeplink.ts`, §3.5): 64 bytes em base64url.
-const RE_MSG = /^comunidadep2p:\/\/m\/([A-Za-z0-9_-]{86})$/;
+const RE_MSG = /^uniduni:\/\/m\/([A-Za-z0-9_-]{86})$/;
 // 64 bytes de 0x07 em base64url (86 caracteres): o formato, não o conteúdo, é o que importa.
 const REF = "BwcH".repeat(21) + "Bw";
 

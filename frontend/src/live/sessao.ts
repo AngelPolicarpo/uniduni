@@ -14,8 +14,10 @@
 import { create } from "zustand";
 import { api, cliente } from "../ipc/api";
 import { conectar, pontePresente } from "../ipc/bridge";
-import { codigoDoErro, IpcCommandError } from "../ipc/frames";
+import { codigoDoErro } from "../ipc/frames";
+import { useCommunityStore } from "../store/communityStore";
 import { useIdentityStore } from "../store/identityStore";
+import { identidade as adaptarIdentidade } from "./adaptadores";
 import type { MotivoDeResync } from "../ipc/client";
 import type { CoreStatus, EstadoDoEspaco, IdentityDto, Presence } from "../ipc/dto";
 
@@ -82,6 +84,32 @@ function dispararResync(motivo: MotivoResync): void {
   for (const fn of resyncs) fn(motivo);
 }
 
+/** Passado isto, segue sem ela: a comunidade existe, e o rail a mostra quando a releitura vier. */
+const PRAZO_DO_RAIL_MS = 5_000;
+
+/**
+ * Espera a comunidade recém-criada, ou em que se acabou de entrar, chegar ao rail. O
+ * `recarregar()` só dispara a releitura da lista. Quem abria a comunidade logo depois dele
+ * abria uma que ainda não estava no espelho, e o shell voltava para a primeira do rail: criar
+ * ou entrar terminava na comunidade em que já se estava.
+ */
+function chegarAoRail(communityId: string): Promise<void> {
+  const chegou = () => useCommunityStore.getState().joinedCommunityIds.includes(communityId);
+  // Sem ninguém registrado para reler a lista, não há o que esperar.
+  if (resyncs.size === 0 || chegou()) return Promise.resolve();
+  return new Promise((seguir) => {
+    const fim = () => {
+      clearTimeout(prazo);
+      parar();
+      seguir();
+    };
+    const prazo = setTimeout(fim, PRAZO_DO_RAIL_MS);
+    const parar = useCommunityStore.subscribe(() => {
+      if (chegou()) fim();
+    });
+  });
+}
+
 let ligado = false;
 
 /**
@@ -99,7 +127,7 @@ function armarPrazoDeReconexao(): void {
     if (useSessao.getState().estado !== "reconectando") return;
     useSessao.setState({
       estado: "falhou",
-      motivo: "O núcleo reiniciou e não voltou a responder.",
+      motivo: "A parte do Uniduni que guarda os dados reiniciou e não voltou a responder.",
     });
   }, PRAZO_DE_RECONEXAO_MS);
 }
@@ -173,6 +201,10 @@ export const useSessao = create<Sessao>((set, get) => ({
         if (codigoDoErro(e) === "E_NO_IDENTITY") return null;
         throw e;
       });
+      // O espelho entra ANTES do "pronto": é por ele que a rota `/` escolhe entre o primeiro
+      // uso e o shell. Vindo só com a consulta do resync, um instante depois, quem já tinha
+      // conta via "Crie sua identidade" piscar em toda abertura.
+      useIdentityStore.getState().aplicarRemoto(identidade === null ? null : adaptarIdentidade(identidade));
       set({
         estado: identidade === null ? "sem-identidade" : "pronto",
         status,
@@ -180,9 +212,6 @@ export const useSessao = create<Sessao>((set, get) => ({
         epoch: status.epoch,
         motivo: null,
       });
-      if (identidade === null) {
-        useIdentityStore.getState().aplicarRemoto(null);
-      }
       dispararResync(origem);
     } catch (e) {
       // Sem porta o núcleo novo ainda não chegou (§15.2 passo 2): isso é a reconexão em
@@ -251,6 +280,7 @@ export const useSessao = create<Sessao>((set, get) => ({
   async criarComunidade(arg) {
     const r = await api.communityCreate(arg);
     await get().recarregar();
+    await chegarAoRail(r.communityId);
     return r;
   },
 
@@ -262,6 +292,7 @@ export const useSessao = create<Sessao>((set, get) => ({
   async entrarComunidade(arg) {
     const { communityId, defaultChannelId } = await api.inviteRedeem(arg);
     await get().recarregar();
+    await chegarAoRail(communityId);
     return { communityId, defaultChannelId };
   },
 }));
@@ -289,9 +320,4 @@ function aplicarEspaco(storage: EstadoDoEspaco): void {
   const atual = useSessao.getState().status;
   if (atual === null || atual.storage === storage) return;
   useSessao.setState({ status: { ...atual, storage } });
-}
-
-export function mensagemDeErro(e: unknown): string {
-  if (e instanceof IpcCommandError) return `${e.code}${e.message ? ` — ${e.message}` : ""}`;
-  return e instanceof Error ? e.message : String(e);
 }

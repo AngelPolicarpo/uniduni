@@ -14,7 +14,9 @@ export function Spinner({ className, label = "Carregando" }: SpinnerProps) {
   return (
     <span
       className={cn(
-        "inline-block size-4 animate-spin rounded-full border-2 border-current border-t-transparent",
+        "inline-block animate-spin rounded-full border-2 border-current border-t-transparent",
+        // Sem peso: o tamanho de `className` vale, também o menor. `cn` não resolve conflito.
+        "[:where(&)]:size-4",
         className,
       )}
       role="status"

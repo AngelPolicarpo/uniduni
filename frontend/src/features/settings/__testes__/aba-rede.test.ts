@@ -16,6 +16,7 @@ import {
   ROTULO_DA_CHAVE_DE_REDE,
   TEXTO_PRESENCA_INVISIVEL,
   avisoDoStunDeTerceiro,
+  leituraDoDiagnostico,
   nomesDosServidores,
   textoAssinaturasInvalidas,
   textoDaConfigInvalida,
@@ -25,7 +26,7 @@ import {
 const GOOGLE = "stun:stun.l.google.com:19302";
 
 function porta(
-  diag: () => Promise<{ natType: string; peerCount: number }> = async () => ({ natType: "moderate", peerCount: 3 }),
+  diag: () => Promise<{ natType: string; peerCount: number; stunReachable?: boolean }> = async () => ({ natType: "moderate", peerCount: 3 }),
   rede: () => Promise<RedeDoNucleo> = async () => ({
     thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
     nonDefault: [],
@@ -51,7 +52,9 @@ beforeEach(() => {
   useSettingsStore.setState({
     natType: null,
     connectedPeers: null,
+    stunReachable: null,
     diagnosticRunning: false,
+    diagnosticFailed: false,
     stunDeTerceiro: null,
     redeForaDoPadrao: [],
     integridade: [],
@@ -98,6 +101,8 @@ describe("a chave do STUN de terceiro espelha o núcleo", () => {
     expect(guardado).not.toHaveProperty("integridade");
     expect(guardado).not.toHaveProperty("natType");
     expect(guardado).not.toHaveProperty("connectedPeers");
+    expect(guardado).not.toHaveProperty("stunReachable");
+    expect(guardado).not.toHaveProperty("diagnosticFailed");
   });
 });
 
@@ -136,7 +141,58 @@ describe("o diagnóstico mostra o que diag.run mediu", () => {
   it("sem resposta do núcleo não há medida, e o estado de execução termina", async () => {
     useSettingsStore.getState().configurarEscrita(porta(async () => Promise.reject(new Error("caiu"))));
     await useSettingsStore.getState().runDiagnostic();
-    expect(useSettingsStore.getState()).toMatchObject({ natType: null, connectedPeers: null, diagnosticRunning: false });
+    expect(useSettingsStore.getState()).toMatchObject({
+      natType: null,
+      connectedPeers: null,
+      diagnosticRunning: false,
+      diagnosticFailed: true,
+    });
+  });
+
+  it("a medida que falha não apaga a anterior, e a seguinte limpa a falha", async () => {
+    const respostas = [
+      async () => ({ natType: "open", peerCount: 4 }),
+      async () => Promise.reject(new Error("caiu")),
+      async () => ({ natType: "moderate", peerCount: 2, stunReachable: true }),
+    ];
+    useSettingsStore.getState().configurarEscrita(porta(() => respostas.shift()!()));
+    await useSettingsStore.getState().runDiagnostic();
+    await useSettingsStore.getState().runDiagnostic();
+    expect(useSettingsStore.getState()).toMatchObject({ natType: "open", connectedPeers: 4, diagnosticFailed: true });
+    await useSettingsStore.getState().runDiagnostic();
+    expect(useSettingsStore.getState()).toMatchObject({ natType: "moderate", stunReachable: true, diagnosticFailed: false });
+  });
+});
+
+describe("a leitura do diagnóstico fala das chamadas, com o termo técnico à parte", () => {
+  const ler = (natType: "open" | "moderate" | "cgnat", connectedPeers: number, stunReachable: boolean | null = true) =>
+    leituraDoDiagnostico({ natType, connectedPeers, stunReachable });
+
+  it("conta pessoas, com o número concordando", () => {
+    expect(ler("moderate", 0).detalhe).toBe("Ninguém conectado agora · NAT moderado");
+    expect(ler("moderate", 1).detalhe).toBe("1 pessoa conectada agora · NAT moderado");
+    expect(ler("open", 14).detalhe).toBe("14 pessoas conectadas agora · sem NAT restritivo");
+  });
+
+  it("o termo técnico não vai no título nem no efeito", () => {
+    for (const nat of ["open", "moderate", "cgnat"] as const) {
+      const { titulo, efeito } = ler(nat, 3);
+      expect(`${titulo} ${efeito}`).not.toMatch(/NAT|peer|pares|STUN/i);
+    }
+  });
+
+  it("no pior caso, diz o que segue funcionando e o que pode falhar", () => {
+    const l = ler("cgnat", 2);
+    expect(l.bom).toBe(false);
+    expect(l.efeito).toContain("Voz e câmera seguem");
+    expect(l.efeito).toContain("compartilhar a tela pode falhar");
+  });
+
+  it("sem ninguém e sem servidor alcançado é falta de resposta, e não culpa do provedor", () => {
+    expect(ler("cgnat", 0, false).titulo).toBe("Sem resposta da rede");
+    // Com alguém conectado, ou com o servidor respondendo, a rede existe: é o NAT mesmo.
+    expect(ler("cgnat", 1, false).titulo).toBe("Conexão direta difícil nesta rede");
+    expect(ler("cgnat", 0, true).titulo).toBe("Conexão direta difícil nesta rede");
   });
 });
 
@@ -148,13 +204,14 @@ describe("os textos dizem o que a chave faz e o que não faz", () => {
     expect(t).toContain("vê o seu IP");
     expect(t).toContain("próxima chamada");
     expect(t).toContain("podem não conectar");
+    expect(t).toContain("nem no diagnóstico");
   });
 
   it("vindo do ambiente, o aviso explica a trava; vazio, diz que o ambiente desligou", () => {
     expect(avisoDoStunDeTerceiro({ enabled: true, servers: ["stun:meu.example:3478"], source: "env" })).toContain(
       "travada",
     );
-    expect(avisoDoStunDeTerceiro({ enabled: false, servers: [], source: "env" })).toContain("Desligado pelo ambiente");
+    expect(avisoDoStunDeTerceiro({ enabled: false, servers: [], source: "env" })).toContain("Desligado pela variável P2P_STUN_SERVERS");
   });
 
   it("o indicador nomeia as três chaves de §25.5 pelo que elas são e por como se desfazem", () => {

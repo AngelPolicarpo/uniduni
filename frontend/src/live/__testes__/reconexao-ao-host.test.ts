@@ -53,7 +53,7 @@ function naChamada(extra: Partial<ReturnType<typeof useVoiceStore.getState>> = {
     localId: EU,
     stage: "connected",
     motivoDaFalha: null,
-    terminadaPeloHost: false,
+    semChamada: null,
     participants: [
       { identityId: EU, speaking: true, muted: false, deafened: false, cameraOn: false, sharingScreen: false, connectionToMe: "ok" },
       { identityId: OUTRA, speaking: false, muted: true, deafened: false, cameraOn: false, sharingScreen: false, connectionToMe: "ok" },
@@ -180,7 +180,11 @@ describe("B48 — a chamada espera o host e volta sozinha", () => {
     porta(async () => undefined);
     expect(useVoiceStore.getState().perdeuOHost()).toBe(false);
 
-    naChamada({ stage: "failed", motivoDaFalha: "O canal desta chamada foi excluído.", terminadaPeloHost: true });
+    naChamada({
+      stage: "failed",
+      motivoDaFalha: "O canal desta chamada foi excluído.",
+      semChamada: { por: "encerramento", adiantaTentar: false },
+    });
     expect(useVoiceStore.getState().perdeuOHost()).toBe(false);
     expect(useVoiceStore.getState().motivoDaFalha).toBe("O canal desta chamada foi excluído.");
   });

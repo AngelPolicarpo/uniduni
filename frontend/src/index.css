@@ -97,11 +97,12 @@
   }
 
   /* §5.9: todo motion desta spec é decorativo — respeitar a preferência
-     do SO não custa nenhuma informação. */
+     do SO não custa nenhuma informação. O véu do `<dialog>` vai à parte: `*` não o casa. */
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
-    *::after {
+    *::after,
+    *::backdrop {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
@@ -124,17 +125,18 @@
       var(--color-surface-app);
   }
 
+  /* A paisagem é recortada, nunca esticada: cada quadro escolhe a altura do horizonte. */
   .welcome-art {
-    background: var(--color-surface-sidebar) url("./assets/serra.svg") center / 100% 100% no-repeat;
+    background: var(--color-surface-sidebar) url("./assets/serra.svg") center / cover no-repeat;
   }
 
   .welcome-panorama {
     height: clamp(150px, 31vh, 246px);
-    background: url("./assets/serra.svg") center 59% / 100% 224% no-repeat;
+    background: url("./assets/serra.svg") center 55% / cover no-repeat;
   }
 }
 
-/* As duas caixas de mensagem usam o mesmo sinal para rascunho pronto. */
+/* O botão de enviar acende quando há o que enviar (`CaixaDeMensagem`). */
 button.send-message {
   background: var(--color-accent-default);
   color: var(--color-text-on-accent);
@@ -155,8 +157,15 @@ button.send-message:disabled {
     field-sizing: content;
     min-height: 36px;
     max-height: 40dvh;
-    overflow-wrap: anywhere;
     caret-color: var(--color-accent-readable);
+  }
+
+  /* A barra de rolagem estreita o texto do campo. O espelho das menções reserva o mesmo
+     espaço, ou a linha quebra em outro lugar e o realce cai na palavra errada. */
+  .composer-input,
+  .composer-mirror {
+    overflow-wrap: anywhere;
+    scrollbar-gutter: stable;
   }
 
   .composer-input:placeholder-shown {
@@ -200,7 +209,7 @@ button.send-message:disabled {
 
   .about-cover {
     background:
-      linear-gradient(95deg, var(--color-surface-sidebar) 12%, transparent 95%),
+      linear-gradient(95deg, var(--color-surface-sidebar) 24%, transparent 76%),
       url("./assets/serra.svg") center 53% / cover;
   }
 

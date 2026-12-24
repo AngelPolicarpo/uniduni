@@ -5,7 +5,7 @@
  * passa por todos: o aviso existe, a tela sabe mostrá-lo, e ninguém liga um ao outro. Aqui só a
  * malha e o núcleo são falsos.
  */
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const EU = "aa".repeat(32);
 const BIA = "bb".repeat(32);
@@ -50,6 +50,7 @@ vi.mock("../voz", async (original) => ({
           nome === "viaRelay" ? malha.viaRelay
           : nome === "enviarTrilha" ? malha.enviarTrilha
           : nome === "definirVolumeMusica" ? malha.definirVolumeMusica
+          : nome === "ativarMusica" ? async () => true
           : nome === "pares" ? () => ["bb".repeat(32)]
           : nome === "then" ? undefined
           : vi.fn(async () => undefined),
@@ -58,6 +59,7 @@ vi.mock("../voz", async (original) => ({
   },
 }));
 
+import { IpcCommandError } from "../../ipc/frames";
 import { useIdentityStore } from "../../store/identityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { reconectarSincronizacao } from "../sincronizacao";
@@ -153,4 +155,59 @@ it("o volume da música chega à malha de 0 a 1, e o salvo vale ao ligar", async
   await voz().toggleMusica();
   expect(malha.definirVolumeMusica).toHaveBeenLastCalledWith(0.4);
   voz().definirMusicaVolume(100);
+});
+
+describe("o Modo Música que não começa, ou para, diz o motivo certo (§17.5)", () => {
+  const eletron = () => window.electron as unknown as Record<string, unknown>;
+  const musica = { kind: "audio", label: "Som do sistema", stop: vi.fn(), onended: null as null | (() => void) };
+  const comSom = () =>
+    ({ getVideoTracks: () => [], getAudioTracks: () => [musica], getTracks: () => [musica] }) as unknown as MediaStream;
+  /** O Chromium diz `AbortError` para tudo; o desfecho do main é quem separa. */
+  const recusar = (desfecho: string | null, caixaDoSistema = false) => {
+    getDisplayMedia.mockRejectedValue(Object.assign(new Error("Error starting capture"), { name: "AbortError" }));
+    eletron().captureOutcome = async () => desfecho;
+    eletron().captureSupport = async () => ({ screen: true, window: true, platform: "linux", systemPicker: caixaDoSistema });
+  };
+  afterEach(() => {
+    delete eletron().captureOutcome;
+    delete eletron().captureSupport;
+    useVoiceStore.setState({ selfMuted: false });
+  });
+
+  it.each([
+    ["E_PERMISSION_DENIED", /seu cargo não tem permissão/i],
+    ["E_SESSION_GONE", /ainda não está pronta/i],
+    ["E_NOT_IN_CALL", /ainda não está pronta/i],
+    // O núcleo que não respondeu não acusa o cargo de ninguém.
+    ["E_TIMEOUT", /não foi possível capturar o som/i],
+  ])("o núcleo recusou com %s", async (code, frase) => {
+    api.musicStart.mockRejectedValueOnce(new IpcCommandError({ code, message: "" } as never));
+    await voz().toggleMusica();
+    expect(voz().musicaErro).toMatch(frase);
+  });
+
+  it.each([
+    ["seletor-cancelado", false],
+    // O ramo de música do main não separa a caixa fechada da que quebrou: `getSources` rejeita.
+    ["falha-no-caminho", true],
+  ])("fechar a caixa do sistema é desistência, e não mostra erro (%s)", async (desfecho, caixaDoSistema) => {
+    recusar(desfecho, caixaDoSistema);
+    await voz().toggleMusica();
+    expect(voz()).toMatchObject({ musicaAtiva: false, musicaPendente: false, musicaErro: null });
+  });
+
+  it.each(["falha-no-caminho", "nucleo-negou", "musica-sem-tela", null])("a recusa (%s) aparece", async (desfecho) => {
+    recusar(desfecho);
+    await voz().toggleMusica();
+    expect(voz().musicaErro).toMatch(/não foi possível capturar o som/i);
+  });
+
+  it("a captura que o sistema encerra desliga a música", async () => {
+    getDisplayMedia.mockResolvedValue(comSom());
+    await voz().toggleMusica();
+    expect(voz().musicaAtiva).toBe(true);
+    musica.onended?.();
+    expect(voz().musicaAtiva).toBe(false);
+    expect(voz().musicaErro).toMatch(/o sistema encerrou a captura do som/);
+  });
 });

@@ -143,10 +143,11 @@ interface CommunityState {
 
 
   /**
-   * Preferência de leitura sobre o canal que veio do log (§8, 1.1.1). Estrutura NÃO passa
-   * mais por aqui: `channel.*`/`category.*` são ops de §15.4 e o espelho é `remote`.
+   * O silenciado de cada canal, sobre o que veio do núcleo (§8, 1.1.1): a escolha é de quem
+   * lê, e o LS é a primeira fonte dela. A não-lida **não** mora aqui — quem a conta é o
+   * núcleo (§6.15), e um zero guardado deste lado escondia toda mensagem que chegasse depois.
    */
-  channelOverrides: Record<string, Partial<Channel>>;
+  channelOverrides: Record<string, PreferenciaDeCanal>;
 
   joinCommunity: (communityId: string) => void;
   setActiveCommunity: (communityId: string) => void;
@@ -189,23 +190,8 @@ interface CommunityState {
   resetCommunities: () => void;
 }
 
-/**
- * Preferência de leitura (silenciado, lido) sobre o canal que veio do log — §8, 1.1.1. Não é
- * estrutura: estrutura é op de §15.4 e mora no núcleo. Este overlay existe porque a
- * preferência é de quem lê, e o espelho remoto é de todo mundo.
- */
-function channelPatch(
-  state: CommunityState,
-  channelId: string,
-  patch: Partial<Channel>,
-): Partial<CommunityState> {
-  return {
-    channelOverrides: {
-      ...state.channelOverrides,
-      [channelId]: { ...(state.channelOverrides[channelId] ?? {}), ...patch },
-    },
-  };
-}
+/** O que quem lê decide sobre um canal, sem passar pelo log (§8, 1.1.1). */
+export type PreferenciaDeCanal = Partial<Pick<Channel, "muted">>;
 
 const EMPTY_STATE = {
   joinedCommunityIds: [] as string[],
@@ -215,7 +201,7 @@ const EMPTY_STATE = {
   collapsedCategoryIds: {} as Record<string, string[]>,
   recentChannelIds: {} as Record<string, string[]>,
   localRoleOverrides: {} as Record<string, string[]>,
-  channelOverrides: {} as Record<string, Partial<Channel>>,
+  channelOverrides: {} as Record<string, PreferenciaDeCanal>,
 };
 
 /**
@@ -373,17 +359,29 @@ export const useCommunityStore = create<CommunityState>()(
           const channel = selectChannel(state, channelId);
           if (!channel) return {};
           void portaPreferencias?.setMuted(channelId, !channel.muted).catch(() => {});
-          return channelPatch(state, channelId, { muted: !channel.muted });
+          return {
+            channelOverrides: { ...state.channelOverrides, [channelId]: { muted: !channel.muted } },
+          };
         }),
 
+      // Escreve no espelho, e não numa preferência: o zero vale até a próxima
+      // `query.structure`, que traz a contagem do núcleo — inclusive a mensagem que chegar
+      // um segundo depois.
       markChannelRead: (channelId) =>
-        set((state) =>
-          channelPatch(state, channelId, {
-            unreadCount: 0,
-            pendingMentions: 0,
-            firstUnreadSeq: undefined,
-          }),
-        ),
+        set((state) => {
+          const canal = state.remote.channels[channelId];
+          if (canal === undefined) return {};
+          const { firstUnreadSeq: _, ...resto } = canal;
+          return {
+            remote: {
+              ...state.remote,
+              channels: {
+                ...state.remote.channels,
+                [channelId]: { ...resto, unreadCount: 0, pendingMentions: 0 },
+              },
+            },
+          };
+        }),
 
       seedReferenceDataset: () =>
         set((state) => ({
@@ -409,27 +407,22 @@ export const useCommunityStore = create<CommunityState>()(
 type State = CommunityState;
 
 /**
- * Cache de mesclagem espelho+override, chaveado pelo próprio objeto de
- * override.
+ * Canal do espelho com o silenciado de quem lê, chaveado pelo canal do espelho.
  *
- * Sem isto, `selectCommunity` devolveria um objeto novo a cada chamada assim
- * que a comunidade fosse editada — e `useShallow`, que compara elemento a
- * elemento por referência, não salva disso (a armadilha da Parte 4). O
- * override é substituído de forma imutável a cada edição, então a entrada
- * velha do cache morre junto com ele.
+ * O cache existe para a referência ser estável: `useShallow` compara elemento a elemento, e
+ * um objeto novo a cada chamada poria o `useSyncExternalStore` em laço. A chave é o canal do
+ * espelho porque é ele que o núcleo substitui a cada resposta — chaveado pela preferência,
+ * que não muda, o canal silenciado ficava com o nome, o tópico e a não-lida do dia em que
+ * foi silenciado.
  */
-const mergedChannels = new WeakMap<object, Channel>();
+const silenciados = new WeakMap<Channel, Channel>();
 
-function merged<T extends object>(
-  cache: WeakMap<object, T>,
-  base: T,
-  override: Partial<T>,
-): T {
-  const cached = cache.get(override);
-  if (cached) return cached;
-  const value = { ...base, ...override };
-  cache.set(override, value);
-  return value;
+function comSilenciado(doLog: Channel, muted: boolean): Channel {
+  const guardado = silenciados.get(doLog);
+  if (guardado?.muted === muted) return guardado;
+  const canal = { ...doLog, muted };
+  silenciados.set(doLog, canal);
+  return canal;
 }
 
 export function selectCommunity(
@@ -515,20 +508,22 @@ export function selectChannel(
 ): Channel | undefined {
   const doLog = state.remote.channels[channelId];
   if (doLog === undefined) return undefined;
-  // §8, 1.1.1 — silenciado/lido são de quem lê, não do log.
-  const pref = state.channelOverrides[channelId];
-  return pref ? merged(mergedChannels, doLog, pref) : doLog;
+  // §8, 1.1.1 — silenciar é de quem lê, não do log. Só este campo: o LS de instalações
+  // antigas ainda guarda aqui a não-lida zerada, que não vale mais nada.
+  const muted = state.channelOverrides[channelId]?.muted;
+  return muted === undefined || muted === doLog.muted ? doLog : comSilenciado(doLog, muted);
 }
 
 /**
- * Quantos canais a comunidade ainda tem. Sustenta a regra do último canal
- * (§10, 3.4): a comunidade nunca fica sem nenhum (§7, 0.4).
+ * Quantos canais de **texto** a comunidade ainda tem. Sustenta a regra do último canal
+ * (§10, 3.4): é a conta que o núcleo faz (`backend-v2.md` §8.3, R-7), e sala de voz não entra
+ * nela. Contando as duas, a tela oferecia excluir um canal que seria recusado.
  */
-export function selectChannelCount(state: State, communityId: string): number {
+export function selectTextChannelCount(state: State, communityId: string): number {
   return selectCategories(state, communityId).reduce(
     (total, category) =>
       total +
-      category.channelIds.filter((id) => selectChannel(state, id)).length,
+      category.channelIds.filter((id) => selectChannel(state, id)?.type === "text").length,
     0,
   );
 }
@@ -566,9 +561,9 @@ export function useCommunityUnread(communityId: string): {
   );
 }
 
-export function useChannelCount(communityId: string | null): number {
+export function useTextChannelCount(communityId: string | null): number {
   return useCommunityStore((state) =>
-    communityId ? selectChannelCount(state, communityId) : 0,
+    communityId ? selectTextChannelCount(state, communityId) : 0,
   );
 }
 

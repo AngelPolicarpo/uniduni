@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { GitFork } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
+import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { api } from "../../ipc/api";
 import { motivoDaRecusa } from "../../live/recusas";
 import { sincronizarComunidades } from "../../live/sincronizacao";
@@ -94,33 +94,29 @@ export function CopiaDivergente({ community }: { community: Community }) {
 
       {confirmando === "manter" && (
         <Modal open onClose={() => setConfirmando(null)} title={textos.confirmarManter.titulo}>
-          <div className="flex flex-col gap-4">
-            <p className="text-body text-text-secondary">{textos.confirmarManter.corpo}</p>
-            <div className="mt-2 flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setConfirmando(null)}>
-                Cancelar
-              </Button>
-              <Button loading={ocupado} onClick={() => void manter()}>
-                {textos.botaoManter}
-              </Button>
-            </div>
-          </div>
+          <p className="text-body text-text-secondary">{textos.confirmarManter.corpo}</p>
+          <AcoesDoModal className="mt-6">
+            <Button variant="secondary" onClick={() => setConfirmando(null)}>
+              Cancelar
+            </Button>
+            <Button loading={ocupado} onClick={() => void manter()}>
+              {textos.botaoManter}
+            </Button>
+          </AcoesDoModal>
         </Modal>
       )}
 
       {confirmando === "excluir" && (
         <Modal open onClose={() => setConfirmando(null)} title={`Excluir esta cópia de ${community.name}?`}>
-          <div className="flex flex-col gap-4">
-            <p className="text-body text-text-secondary">{textos.confirmarExcluir}</p>
-            <div className="mt-2 flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setConfirmando(null)}>
-                Cancelar
-              </Button>
-              <Button variant="danger" loading={ocupado} onClick={() => void excluir()}>
-                Excluir
-              </Button>
-            </div>
-          </div>
+          <p className="text-body text-text-secondary">{textos.confirmarExcluir}</p>
+          <AcoesDoModal className="mt-6">
+            <Button variant="secondary" onClick={() => setConfirmando(null)}>
+              Cancelar
+            </Button>
+            <Button variant="danger" loading={ocupado} onClick={() => void excluir()}>
+              Excluir
+            </Button>
+          </AcoesDoModal>
         </Modal>
       )}
     </>

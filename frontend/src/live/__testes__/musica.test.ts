@@ -301,6 +301,22 @@ describe("Modo Música na malha — mixagem, replaceTrack e o mudo em dois níve
     expect(trilhaMic.enabled).toBe(true);
   });
 
+  it("desligar a música não solta o microfone de quem o host cala, nem por um instante", async () => {
+    const trilhaMic = trilhaFalsa("mic-original");
+    const { malha, audioSender } = montar(trilhaMic, () => mixadorFalso(trilhaFalsa("mistura")));
+    await malha.entrar({ communityId: "c1", channelId: "ch", euHex: EU, microfoneId: "default", agora: 1_000 });
+    await malha.ativarMusica({ getAudioTracks: () => [trilhaFalsa("loopback")] } as unknown as MediaStream);
+    malha.definirMudoImpositivo(true);
+    const abertaAoSair: boolean[] = [];
+    audioSender.replaceTrack.mockImplementation(async (t: MediaStreamTrack | null) => {
+      if (t !== null) abertaAoSair.push(t.enabled);
+    });
+    await malha.desativarMusica();
+    expect(abertaAoSair).toEqual([false]);
+    malha.definirMudoImpositivo(false);
+    expect(trilhaMic.enabled).toBe(true);
+  });
+
   it("sem música, mudo próprio e impositivo convergem na mesma trilha (comportamento de hoje)", async () => {
     const trilhaMic = trilhaFalsa("mic-original");
     const { malha } = montar(trilhaMic, () => mixadorFalso(trilhaFalsa("mistura")));

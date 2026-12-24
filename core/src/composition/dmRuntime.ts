@@ -48,7 +48,7 @@ import {
   type DmKindName,
   type DmPayloadOf,
 } from '../l1/dmCodec/index.ts';
-import { emptyDmState, ordSumOf, type DmOrigin, type DmState } from '../l1/dmFold/index.ts';
+import { checkDmMessageContent, emptyDmState, ordSumOf, type DmOrigin, type DmState } from '../l1/dmFold/index.ts';
 import {
   DmProjector,
   corteDoEstado,
@@ -774,6 +774,11 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     // trava; aqui a recusa é só a que não vale a pena enfileirar.
     if (dm.coreDe(conversationId) === null) recusar('E_DM_NOT_AUTHORIZED');
     const conversationKey = Buffer.from(conversationId, 'hex');
+
+    // §31.7.5 — fora do limite, o `dmFold` recusa o registro dos dois lados, e quem escreveu já
+    // teria ouvido `written`. O anexo sem texto cai aqui: o conteúdo é de 1 a 4000 também com ele.
+    const { content } = payload as { content?: string };
+    if (content !== undefined && !checkDmMessageContent(content).ok) recusar('E_VALIDATION', { field: 'content' });
 
     // RD-11, a metade que **este** nó controla: o `blobsCoreKey` de um anexo tem de ser o
     // core de blobs de DM do autor daquela mensagem — e o autor, aqui, sou eu.

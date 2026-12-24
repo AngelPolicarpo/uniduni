@@ -40,7 +40,9 @@ const CARGO: Role = {
   memberCount: 5,
 } as unknown as Role;
 
-const comunidade = { id: C, name: "Clã", roleIds: [CARGO.id] } as unknown as Community;
+const comunidade = {
+  id: C, name: "Clã", roleIds: [CARGO.id], connectionHealth: { hostStatus: "online" },
+} as unknown as Community;
 
 function membro(identityId: string, displayName: string, extra: Partial<Member> = {}): Member {
   return {

@@ -74,7 +74,12 @@ describe("o adaptador diz que a linha foi apagada, em vez de escrever a nota com
   it("a citação projetada atravessa — é ela que cita fora do trecho carregado", () => {
     const m = mensagem(dto({ replyTo: { messageId: "m-0", author: RAFAEL, excerpt: "a pergunta", deleted: false, hiddenByBan: false } }), null);
     expect(m.replyToId).toBe("m-0");
-    expect(m.replyTo).toEqual({ authorId: "k-rafael", excerpt: "a pergunta", deleted: false });
+    expect(m.replyTo).toEqual({
+      authorId: "k-rafael",
+      autor: expect.objectContaining({ displayName: RAFAEL.displayName }),
+      excerpt: "a pergunta",
+      deleted: false,
+    });
   });
 
   it("citada que não está projetada aqui (sem `author`) não vira citação", () => {

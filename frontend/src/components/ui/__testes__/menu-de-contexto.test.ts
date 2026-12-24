@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  BARRA_DE_TITULO,
   EDGE,
   GAP,
   pontoDoEvento,
@@ -39,6 +40,15 @@ describe("posicaoNoPonto — o menu abre onde foi o clique", () => {
     const { top } = posicaoNoPonto({ x: 100, y: 400 }, alto, VIEWPORT);
     expect(top).toBeGreaterThanOrEqual(EDGE);
     expect(top + alto.height).toBeLessThanOrEqual(VIEWPORT.height - EDGE);
+  });
+
+  // Medido a 800×600: o menu da mensagem parava a 8px do topo, com a primeira ação sob a barra.
+  it("virado para cima, para abaixo da barra de título, que arrasta a janela e não passa o clique", () => {
+    const janela = { width: 800, height: 600 };
+    const menu = { width: 240, height: 343 };
+    const ancora = { left: 300, top: 320, right: 332, bottom: 352 };
+    expect(posicaoNoPonto({ x: 300, y: 330 }, menu, janela).top).toBe(BARRA_DE_TITULO + EDGE);
+    expect(posicaoNaAncora("bottom", ancora, menu, janela).top).toBe(BARRA_DE_TITULO + EDGE);
   });
 });
 

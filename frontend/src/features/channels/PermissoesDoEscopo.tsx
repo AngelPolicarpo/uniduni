@@ -1,14 +1,16 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { Check, Plus, Slash, X } from "lucide-react";
+import { Check, Lock, Plus, Slash, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { Modal } from "../../components/ui/Modal";
+import { Tooltip } from "../../components/ui/Tooltip";
 import { cn } from "../../lib/cn";
+import { corDoCargoComoFundo } from "../../lib/role";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { CARGO_SUMIU, dicaSemHost, motivoDaRecusa } from "../../live/recusas";
 import { PERMISSION_GROUPS } from "../../mocks/dataset";
 import { PROIBIDAS_NO_BASE, permissoesNoCanal } from "../../domain/permissoes";
 import {
@@ -21,16 +23,19 @@ import {
 import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { useShallow } from "zustand/react/shallow";
-import { Recusa } from "./Recusa";
+import { rotuloDoCanal } from "./channelFormModel";
+import { AcoesComMotivo } from "./Recusa";
 import {
   cargosMudados,
-  comEstado,
+  comToques,
   entradaDe,
   estadoDe,
   listaDe,
   permissoesDoEscopo,
   rascunhoDe,
   type EstadoDaPermissao,
+  type EstadoDoRascunho,
+  type Toques,
 } from "./sobrescritas";
 import type { Category, Channel, Community, Permission, Role, Sobrescrita } from "../../domain/types";
 
@@ -47,6 +52,8 @@ export type EscopoDePermissao =
 export interface PermissoesDoEscopoProps {
   community: Community;
   escopo: EscopoDePermissao;
+  /** O que há por salvar aqui, para quem abriu o modal não o fechar por cima. */
+  onRascunho?: (estado: EstadoDoRascunho) => void;
   /** Salvou ou sincronizou: quem abriu o modal o fecha. */
   onConcluido: () => void;
   onCancelar: () => void;
@@ -58,7 +65,7 @@ export interface PermissoesDoEscopoProps {
  * cargo mexido vira uma `overwrite.set` com a entrada inteira dele. Nada muda na tela antes de
  * o núcleo aceitar (A25): o que aparece depois vem da reconsulta.
  */
-export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar }: PermissoesDoEscopoProps) {
+export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido, onCancelar }: PermissoesDoEscopoProps) {
   const roles = useRoles(community.id);
   const hostStatus = useHostStatus(community);
   const showToast = useToastStore((state) => state.showToast);
@@ -66,6 +73,7 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
   const meusCargos = useCommunityStore(useShallow((state) => selectLocalMemberRoleIds(state, community.id)));
   const meuTopo = useCommunityStore((state) => selectLocalTopPosition(state, community.id));
   const semHost = hostStatus !== "online";
+  const motivoSemHost = semHost ? `A estrutura de canais ${dicaSemHost(hostStatus)}.` : null;
 
   const canal = escopo.tipo === "canal" ? escopo.channel : null;
   const sincronizado = canal !== null && canal.permissionsSynced !== false;
@@ -78,7 +86,8 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
         : (canal.overwrites ?? VAZIA);
 
   const original = useMemo(() => rascunhoDe(lista), [lista]);
-  const [rascunho, setRascunho] = useState(original);
+  const [toques, setToques] = useState<Toques>({});
+  const rascunho = useMemo(() => comToques(original, toques), [original, toques]);
   const [adicionados, setAdicionados] = useState<string[]>([]);
   const base = roles.find((r) => r.isDefault);
   const [selecionadoId, setSelecionadoId] = useState<string | undefined>(base?.id);
@@ -103,7 +112,10 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
   const selecionado = visiveis.find((r) => r.id === selecionadoId) ?? visiveis[0];
 
   const permissoes = permissoesDoEscopo(canal === null ? "categoria" : canal.type);
-  const mudados = cargosMudados(original, rascunho);
+  // Sem o cargo que outra pessoa excluiu: a recusa dele impediria salvar os outros, sempre.
+  const mudados = cargosMudados(original, rascunho).filter((id) => cargoDe(id) !== undefined);
+  const estadoDoRascunho: EstadoDoRascunho = salvando ? "salvando" : mudados.length > 0 ? "sujo" : "limpo";
+  useEffect(() => onRascunho?.(estadoDoRascunho), [estadoDoRascunho, onRascunho]);
   const nomeDoEscopo = canal === null ? (escopo.tipo === "categoria" ? escopo.category.name : "") : rotuloDoCanal(canal);
   const nomeDaCategoria = categoria?.name ?? "a categoria";
   const acimaDoMeu = selecionado !== undefined && meuTopo <= selecionado.position;
@@ -132,10 +144,12 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
         });
       }
       await sincronizarComunidade(community.id);
+      setToques({});
       showToast("Permissões salvas", "success");
       onConcluido();
     } catch (e) {
-      setRecusa(motivoDaRecusa(codigoDoErro(e)));
+      const code = codigoDoErro(e);
+      setRecusa(code === "E_NOT_FOUND" ? CARGO_SUMIU : motivoDaRecusa(code));
       // Parte pode ter entrado: a reconsulta traz o que o log tem, e o rascunho fica.
       await sincronizarComunidade(community.id).catch(() => undefined);
     } finally {
@@ -155,7 +169,6 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
       showToast(`${nomeDoEscopo} agora segue as permissões de ${nomeDaCategoria}`, "success");
       onConcluido();
     } catch (e) {
-      setConfirmandoSync(false);
       setRecusa(motivoDaRecusa(codigoDoErro(e)));
     } finally {
       ocupado.current = false;
@@ -169,7 +182,7 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4">
       {canal !== null &&
         (sincronizado ? (
           <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
@@ -181,47 +194,66 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setConfirmandoSync(true)}
+              onClick={() => {
+                setRecusa(null);
+                setConfirmandoSync(true);
+              }}
               disabled={semHost || salvando}
-              title={semHost ? dicaSemHost(hostStatus) : undefined}
             >
               Sincronizar com {nomeDaCategoria}
             </Button>
           </div>
         ))}
 
-      {semHost && <p className="text-meta text-text-tertiary">{dicaSemHost(hostStatus)}</p>}
-
-      <div className="flex flex-col gap-4 tablet:flex-row">
+      <div className="flex flex-col gap-4 tablet:flex-row tablet:gap-6">
         <div className="flex shrink-0 flex-col gap-1 tablet:w-48">
-          <p id="permissoes-cargos" className="text-meta text-text-tertiary">
+          <p id="permissoes-cargos" className="pb-1 text-meta font-semibold text-text-secondary">
             Cargos
           </p>
           <ul aria-labelledby="permissoes-cargos" className="flex flex-col gap-0.5">
             {visiveis.map((r) => (
               <li key={r.id}>
-                <button
-                  type="button"
-                  aria-pressed={r.id === selecionado?.id}
-                  onClick={() => setSelecionadoId(r.id)}
-                  className={cn(
-                    "flex h-8 w-full items-center rounded-md px-2 text-left text-body",
-                    "transition-colors duration-(--duration-fast) ease-out",
-                    r.id === selecionado?.id
-                      ? "bg-accent-muted-bg text-text-primary"
-                      : "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
-                  )}
-                >
-                  <span className="truncate">{r.isDefault ? "Todos (cargo base)" : r.name}</span>
-                  {mudados.includes(r.id) && <span className="sr-only"> (não salvo)</span>}
-                </button>
+                {/* A linha do cargo base não mostra o nome dele: ali a dica aparece sempre. */}
+                <Tooltip label={r.name} soSeCortado={r.isDefault !== true} className="w-full">
+                  <button
+                    type="button"
+                    aria-pressed={r.id === selecionado?.id}
+                    onClick={() => setSelecionadoId(r.id)}
+                    className={cn(
+                      "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-body",
+                      "transition-colors duration-(--duration-fast) ease-out",
+                      r.id === selecionado?.id
+                        ? "bg-accent-muted-bg text-text-primary"
+                        : "text-text-secondary hover:bg-surface-elevated hover:text-text-primary",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn("size-2.5 shrink-0 rounded-full", corDoCargoComoFundo(r).className)}
+                      style={corDoCargoComoFundo(r).style}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{r.isDefault ? "Todos (cargo base)" : r.name}</span>
+                    {mudados.includes(r.id) && (
+                      <>
+                        <span aria-hidden="true" title="Não salvo" className="size-1.5 shrink-0 rounded-full bg-accent-readable" />
+                        <span className="sr-only"> (não salvo)</span>
+                      </>
+                    )}
+                  </button>
+                </Tooltip>
               </li>
             ))}
           </ul>
           {disponiveis.length > 0 && !semHost && (
             <div className="relative">
-              <Button variant="ghost" size="sm" onClick={() => setMenuAberto(true)}>
-                <Plus size={16} strokeWidth={2} aria-hidden="true" />
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon={<Plus size={16} strokeWidth={2} aria-hidden="true" />}
+                aria-haspopup="menu"
+                aria-expanded={menuAberto}
+                onClick={() => setMenuAberto((aberto) => !aberto)}
+              >
                 Adicionar cargo
               </Button>
               <Menu
@@ -229,6 +261,9 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
                 onClose={() => setMenuAberto(false)}
                 label="Adicionar cargo"
                 side="bottom"
+                // Com muitos cargos ele cobria o próprio botão, e o segundo clique escolhia um. A
+                // altura corta uma linha ao meio: é a pista de que a lista continua.
+                className="max-h-58!"
                 items={disponiveis.map((r) => ({
                   id: r.id,
                   label: r.name,
@@ -244,9 +279,26 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
 
         {selecionado !== undefined && (
           <div className="flex min-w-0 flex-1 flex-col">
-            {acimaDoMeu && (
-              <p className="mb-2 text-meta text-text-tertiary">Este cargo está acima do seu na hierarquia</p>
+            {acimaDoMeu ? (
+              <p className="mb-2 flex items-start gap-2 text-meta text-text-secondary">
+                <Lock size={16} strokeWidth={2} aria-hidden="true" className="shrink-0 text-text-tertiary" />
+                Este cargo está acima do seu na hierarquia
+              </p>
+            ) : (
+              <p className="mb-2 text-meta text-text-secondary">
+                {canal === null
+                  ? "Vale nos canais que seguem esta categoria. Em Herdar, fica o que o cargo já pode na comunidade."
+                  : "Vale só neste canal. Em Herdar, fica o que o cargo já pode na comunidade."}
+              </p>
             )}
+            {/* Os ícones das linhas ganham nome aqui, uma vez, em vez de repetido em cada uma. */}
+            <div aria-hidden="true" className="sticky -top-6 z-10 flex justify-end border-b border-border-subtle bg-surface-primary py-2">
+              <div className={COLUNAS}>
+                {OPCOES.map(({ estado, rotulo }) => (
+                  <span key={estado} className="text-center text-caption text-text-secondary">{rotulo}</span>
+                ))}
+              </div>
+            </div>
             {permissoes.map((p) => {
               const motivo = motivoDaLinha(p);
               const baseProibida = selecionado.isDefault === true && PROIBIDAS_NO_BASE.has(p);
@@ -267,7 +319,7 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
                     somenteLeitura ? "Somente-leitura também vale aqui" : null,
                   ]}
                   onChange={(estado) => {
-                    setRascunho((r) => comEstado(r, selecionado.id, p, estado));
+                    setToques((t) => ({ ...t, [selecionado.id]: { ...t[selecionado.id], [p]: estado } }));
                     if (recusa !== null) setRecusa(null);
                   }}
                 />
@@ -277,36 +329,39 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
         )}
       </div>
 
-      <Recusa texto={recusa} />
-
-      <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
+      <AcoesComMotivo recusa={recusa} motivo={motivoSemHost} className="mt-auto">
         <Button variant="secondary" onClick={onCancelar} disabled={salvando}>
           Cancelar
         </Button>
         <Button
           onClick={() => void salvar()}
-          loading={salvando}
+          loading={salvando && !confirmandoSync}
           disabled={mudados.length === 0 || semHost}
-          title={semHost ? dicaSemHost(hostStatus) : undefined}
         >
           Salvar permissões
         </Button>
-      </div>
+      </AcoesComMotivo>
 
       {confirmandoSync && canal !== null && (
-        <Modal open onClose={() => setConfirmandoSync(false)} title={`Sincronizar ${nomeDoEscopo} com ${nomeDaCategoria}?`} size="sm">
+        <Modal
+          open
+          onClose={() => setConfirmandoSync(false)}
+          title={`Sincronizar ${nomeDoEscopo} com ${nomeDaCategoria}?`}
+          size="sm"
+          guardClose={() => !salvando}
+        >
           <div className="flex flex-col gap-4">
             <p className="text-body text-text-secondary">
               As permissões próprias de {nomeDoEscopo} são descartadas e o canal passa a seguir as de {nomeDaCategoria}.
             </p>
-            <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
-              <Button variant="secondary" onClick={() => setConfirmandoSync(false)} disabled={salvando}>
+            <AcoesComMotivo recusa={recusa} className="mt-2">
+              <Button variant="secondary" onClick={() => setConfirmandoSync(false)} disabled={salvando} autoFocus>
                 Cancelar
               </Button>
               <Button onClick={() => void sincronizar()} loading={salvando}>
                 Sincronizar
               </Button>
-            </div>
+            </AcoesComMotivo>
           </div>
         </Modal>
       )}
@@ -314,13 +369,12 @@ export function PermissoesDoEscopo({ community, escopo, onConcluido, onCancelar 
   );
 }
 
-function rotuloDoCanal(channel: Channel): string {
-  return channel.type === "text" ? `#${channel.name}` : channel.name;
-}
+/** As três colunas de estado: o cabeçalho e cada linha usam a mesma medida, e por isso se alinham. */
+const COLUNAS = "grid w-48 shrink-0 grid-cols-3 gap-1";
 
 const OPCOES: { estado: EstadoDaPermissao; rotulo: string; Icone: typeof X; marcado: string }[] = [
   { estado: "negar", rotulo: "Negar", Icone: X, marcado: "bg-feedback-danger/15 text-feedback-danger ring-1 ring-feedback-danger/40" },
-  { estado: "herdar", rotulo: "Herdar", Icone: Slash, marcado: "bg-surface-primary text-text-primary ring-1 ring-border-strong" },
+  { estado: "herdar", rotulo: "Herdar", Icone: Slash, marcado: "bg-surface-elevated text-text-primary ring-1 ring-border-strong" },
   { estado: "permitir", rotulo: "Permitir", Icone: Check, marcado: "bg-feedback-success/15 text-feedback-success ring-1 ring-feedback-success/40" },
 ];
 
@@ -375,12 +429,12 @@ function LinhaDePermissao({
         {notas
           .filter((n): n is string => n !== null)
           .map((n) => (
-            <p key={n} className="text-meta text-text-tertiary">
+            <p key={n} className="text-meta text-text-secondary">
               {n}
             </p>
           ))}
       </div>
-      <div role="radiogroup" aria-labelledby={idRotulo} onKeyDown={teclado} className="flex shrink-0 gap-1">
+      <div role="radiogroup" aria-labelledby={idRotulo} onKeyDown={teclado} className={COLUNAS}>
         {OPCOES.map(({ estado: e, rotulo: r, Icone, marcado }) => {
           const off = desligada || (e === "permitir" && permitirDesligado);
           const ativa = e === estado;
@@ -397,10 +451,11 @@ function LinhaDePermissao({
               disabled={off}
               onClick={() => onChange(e)}
               className={cn(
-                "grid size-8 place-items-center rounded-md",
+                "grid h-8 place-items-center rounded-md",
                 "transition-colors duration-(--duration-fast) ease-out",
-                ativa ? marcado : "text-text-tertiary hover:bg-surface-primary",
-                off && "cursor-not-allowed opacity-50 hover:bg-transparent",
+                ativa ? marcado : cn("text-text-tertiary", !off && "hover:bg-surface-elevated hover:text-text-primary"),
+                // Bloqueado apaga o que não vale; o estado em uso continua se lendo.
+                off && (ativa ? "cursor-not-allowed" : "cursor-not-allowed opacity-30"),
               )}
             >
               <Icone size={16} strokeWidth={2} aria-hidden="true" />

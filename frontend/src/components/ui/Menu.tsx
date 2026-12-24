@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -35,6 +36,11 @@ export interface MenuItem {
   marcado?: boolean;
   /** Divisor antes deste item, para separar um grupo de escolha das ações. */
   divisorAntes?: boolean;
+  /**
+   * Por que o item está desligado agora (um timeout, o host fora do ar): ele fica à vista, sem
+   * agir, e o menu diz o motivo uma vez, no topo. Falta de permissão não é isto: aí o item não vem.
+   */
+  parado?: string | undefined;
   onSelect: () => void;
 }
 
@@ -58,7 +64,7 @@ export interface MenuProps {
 
 /**
  * Menu (§6) — de contexto ou de botão. Item que a permissão não autoriza não é passado:
- * nunca aparece desabilitado (§15).
+ * nunca aparece desabilitado (§15). O que só o momento impede fica, desligado (`parado`).
  *
  * **Teclado** (§19.4): abre com o foco no primeiro item; ↑/↓ circulam, Home/End vão às
  * pontas; Tab e Esc fecham e devolvem o foco a quem o tinha antes de abrir. Escolher um item
@@ -82,6 +88,8 @@ export function Menu({
   className,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const idDoMotivo = useId();
+  const motivo = items.find((item) => item.parado !== undefined)?.parado;
   const [position, setPosition] = useState<{ left: number; top: number } | null>(
     null,
   );
@@ -188,7 +196,7 @@ export function Menu({
     const anchor = el.parentElement;
     if (!anchor) return;
     setPosition(posicaoNaAncora(side, anchor.getBoundingClientRect(), menu, viewport));
-  }, [open, side, items.length, px, py, rolagem]);
+  }, [open, side, items.length, motivo, px, py, rolagem]);
 
   const visivel = open && position !== null;
 
@@ -253,7 +261,7 @@ export function Menu({
       className={cn(
         // Largura pelo conteúdo, entre 224 e 320px: "Copiar link da mensagem" quebrava em
         // duas linhas nos 224px fixos.
-        "fixed z-40 w-max max-h-[calc(100dvh-16px)] max-w-[min(20rem,100vw-16px)] min-w-[min(14rem,100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-border-default",
+        "fixed z-40 w-max max-h-[calc(100dvh-48px)] max-w-[min(20rem,100vw-16px)] min-w-[min(14rem,100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-border-default",
         "bg-surface-elevated p-1.5 shadow-elevated",
         "animate-modal-in",
         "left-(--menu-x) top-(--menu-y)",
@@ -262,6 +270,12 @@ export function Menu({
         className,
       )}
     >
+      {motivo !== undefined && (
+        // Fora da árvore de acessibilidade, onde um menu só tem itens: cada desligado aponta para cá.
+        <p id={idDoMotivo} aria-hidden="true" className="px-3 pt-1.5 pb-2 text-meta text-text-secondary">
+          {motivo}
+        </p>
+      )}
       {items.map((item, index) => (
         <div key={item.id} role="none">
           {/* Divisor antes do primeiro item destrutivo (§15). */}
@@ -272,8 +286,11 @@ export function Menu({
             type="button"
             role={item.marcado === undefined ? "menuitem" : "menuitemradio"}
             aria-checked={item.marcado}
+            aria-disabled={item.parado !== undefined || undefined}
+            aria-describedby={item.parado !== undefined ? idDoMotivo : undefined}
             tabIndex={-1}
             onClick={() => {
+              if (item.parado !== undefined) return;
               devolverFoco();
               onClose();
               item.onSelect();
@@ -282,16 +299,22 @@ export function Menu({
               "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left wrap-anywhere",
               "transition-colors duration-(--duration-fast) ease-out",
               "focus-visible:outline-none",
-              item.danger
-                ? "hover:bg-feedback-danger/10 focus-visible:bg-feedback-danger/10"
-                : "hover:bg-accent-muted-bg focus-visible:bg-accent-muted-bg",
+              item.parado !== undefined
+                ? "cursor-not-allowed focus-visible:bg-accent-muted-bg"
+                : item.danger
+                  ? "hover:bg-feedback-danger/10 focus-visible:bg-feedback-danger/10"
+                  : "hover:bg-accent-muted-bg focus-visible:bg-accent-muted-bg",
             )}
           >
             {item.icon && (
               <span
                 className={cn(
                   "mt-px shrink-0",
-                  item.danger ? "text-feedback-danger" : "text-text-secondary",
+                  item.parado !== undefined
+                    ? "text-text-disabled"
+                    : item.danger
+                      ? "text-feedback-danger"
+                      : "text-text-secondary",
                 )}
               >
                 {item.icon}
@@ -301,7 +324,11 @@ export function Menu({
               <span
                 className={cn(
                   "block text-body-emphasis",
-                  item.danger ? "text-feedback-danger" : "text-text-primary",
+                  item.parado !== undefined
+                    ? "text-text-disabled"
+                    : item.danger
+                      ? "text-feedback-danger"
+                      : "text-text-primary",
                 )}
               >
                 {item.label}

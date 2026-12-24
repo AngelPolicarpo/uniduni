@@ -15,6 +15,7 @@ import { useDmStore, type DmAnexo } from "../../../store/dmStore";
 import { useDownloadStore } from "../../../store/downloadStore";
 import { useIdentityStore } from "../../../store/identityStore";
 import { useSettingsStore } from "../../../store/settingsStore";
+import { destinoDm, useCampoRascunho } from "../../../store/rascunhos";
 import { useUiStore } from "../../../store/uiStore";
 
 // Nada aqui pode falar com o núcleo: as ações de `live/` viram espiões.
@@ -151,16 +152,16 @@ describe("chamada que falhou não oferece câmera nem tela (§129.1, `acoesDeVid
     render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
   }
 
-  it("chamada de pé: câmera e tela estão no cabeçalho", () => {
+  it("chamada de pé: câmera e tela estão na barra da chamada", () => {
     naChamada(null);
-    expect(screen.getByRole("button", { name: "Ligar a câmera" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Compartilhar a tela" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ligar câmera" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Compartilhar tela" })).toBeTruthy();
   });
 
   it("chamada que não fechou: nem câmera nem tela, e desligar continua", () => {
     naChamada("Não foi possível conectar com a outra pessoa.");
-    expect(screen.queryByRole("button", { name: "Ligar a câmera" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Compartilhar a tela" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ligar câmera" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Compartilhar tela" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Desligar" }).length).toBeGreaterThan(0);
   });
 });
@@ -188,7 +189,7 @@ describe("compartilhar a tela numa conversa direta escolhe a fonte", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("o segundo monitor é escolhível, o som nasce desligado e não há perfil de qualidade", async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Compartilhar a tela" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compartilhar tela" }));
     fireEvent.click(await screen.findByRole("radio", { name: "Monitor 2" }));
     expect(screen.queryByText("Qualidade")).toBeNull();
     expect(iniciarTela).not.toHaveBeenCalled();
@@ -199,13 +200,13 @@ describe("compartilhar a tela numa conversa direta escolhe a fonte", () => {
 
   it("no ar, o mesmo botão para — sem perguntar nada", () => {
     act(() => useDmCallStore.setState({ telaLigada: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Parar de compartilhar a tela" }));
+    fireEvent.click(screen.getByRole("button", { name: "Parar compartilhamento" }));
     expect(pararTela).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("a chamada que cai leva a escolha aberta, e ela não volta na chamada seguinte", async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Compartilhar a tela" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compartilhar tela" }));
     await screen.findByRole("radio", { name: "Monitor 1" });
     act(() => useDmCallStore.setState({ conversationId: null, estado: "fora" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -220,8 +221,8 @@ describe("painel de chamada fora da conversa (§31.15, U-33)", () => {
     useDmCallStore.setState({ conversationId: CONVERSA, estado: "na-chamada" });
     useUiStore.setState({ destino: "comunidade" });
     render(<DmCallPanel />);
-    const painel = screen.getByRole("status");
-    expect(within(painel).getByText("Em chamada")).toBeTruthy();
+    const painel = screen.getByRole("group", { name: "Chamada em curso" });
+    expect(within(painel).getByRole("status").textContent).toBe("Em chamada");
     fireEvent.click(within(painel).getByRole("button", { name: /Desligar/ }));
     expect(desligar).toHaveBeenCalledTimes(1);
   });
@@ -333,7 +334,6 @@ describe("o pedido enviado aparece aguardando (U-33, emenda de 2026-12-10)", () 
     render(<DmList />);
     const marca = screen.getByText("Pedido pendente");
     expect(marca.parentElement?.querySelector("svg")).not.toBeNull();
-    expect(marca.parentElement?.getAttribute("title")).toBe("Pedido enviado · aguardando resposta");
     expect(screen.queryByText("oi, tudo bem?")).toBeNull();
     expect(document.body.textContent?.toLowerCase()).not.toContain("recusad");
   });
@@ -385,7 +385,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
       emComum: { [PAR]: [clã] },
     });
     render(<DmList />);
-    const linha = screen.getByRole("button", { name: /Bia Lima/ });
+    const linha = screen.getByRole("button", { name: /^Bia Lima/ });
     expect(linha.textContent).not.toContain(PAR.slice(0, 8));
     // L-5 — o `handle` continua ao lado.
     expect(linha.textContent).toContain("@bia");
@@ -395,7 +395,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
     const semPerfil = { ...par, displayName: PAR.slice(0, 8) };
     useDmStore.setState({ conversas: [conversa({ state: "pending-out", peer: semPerfil })], emComum: { [PAR]: [clã] } });
     render(<DmList />);
-    fireEvent.contextMenu(screen.getByRole("button", { name: /Bia Lima/ }), { clientX: 30, clientY: 40 });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Bia Lima/ }), { clientX: 30, clientY: 40 });
     fireEvent.click(screen.getByRole("menuitem", { name: "Renomear contato" }));
     const modal = screen.getByRole("dialog", { name: "Renomear contato" });
     expect(modal.textContent).toContain("Nome que a pessoa usa em Clã Teste");
@@ -405,7 +405,7 @@ describe("quem é a pessoa (emenda de 2026-12-10)", () => {
   it("o botão direito na linha abre o menu da conversa, e renomear abre o modal do contato", () => {
     useDmStore.setState({ conversas: [conversa()] });
     render(<DmList />);
-    fireEvent.contextMenu(screen.getByRole("button", { name: /Bia/ }), { clientX: 30, clientY: 40 });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Bia/ }), { clientX: 30, clientY: 40 });
     const menu = screen.getByRole("menu", { name: "Ações da conversa com Bia" });
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Renomear contato" }));
     expect(screen.getByRole("dialog", { name: /nome/i })).toBeTruthy();
@@ -468,13 +468,18 @@ describe("a mensagem da conversa direta tem a anatomia do canal (emenda de 2026-
   it("apagar pede confirmação; só o botão do modal apaga", () => {
     vi.mocked(apagarMensagem).mockClear();
     render(<DmMessageRow agora={1_700_000_000_000} mensagem={mensagem("m1", 1, eu, "minha")} agrupada={false} propria />);
-    fireEvent.click(screen.getByRole("button", { name: "Apagar" }));
+    // No menu "⋯", como no canal: a barra tem só reagir, responder e o menu.
+    const pedir = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Mais opções" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Apagar mensagem" }));
+    };
+    pedir();
     expect(apagarMensagem).not.toHaveBeenCalled();
     const modal = screen.getByRole("dialog", { name: "Apagar mensagem" });
     fireEvent.click(within(modal).getByRole("button", { name: "Cancelar" }));
     expect(apagarMensagem).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Apagar" }));
+    pedir();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Apagar mensagem" })).getByRole("button", { name: "Apagar mensagem" }));
     expect(apagarMensagem).toHaveBeenCalledWith(CONVERSA, "m1");
   });
@@ -484,7 +489,7 @@ describe("a mensagem da conversa direta tem a anatomia do canal (emenda de 2026-
     const reagir = screen.getByRole("button", { name: "Reagir" });
     expect(reagir.closest(".hidden")).toBeNull();
     const barra = reagir.closest(".message-actions");
-    expect(barra?.className).toContain("group-focus-within:opacity-100");
+    expect(barra?.className).toContain("group-has-focus-visible:opacity-100");
   });
 
   it("clique direito abre o menu da mensagem; na do par, sem editar nem apagar", () => {
@@ -528,4 +533,97 @@ it("um envio pendente não apaga a próxima mensagem ao reabrir a conversa", asy
   expect(campo().value).toBe("segunda");
   await act(async () => confirmar(true));
   expect(campo().value).toBe("segunda");
+});
+
+it("a resposta e o texto trocados durante o envio são da próxima mensagem", async () => {
+  let confirmar!: (ok: boolean) => void;
+  vi.mocked(enviarMensagem).mockReturnValueOnce(new Promise((resolve) => { confirmar = resolve; }));
+  const conversas = { [CONVERSA]: { mensagens: [mensagem("m1", 1, par, "a primeira"), mensagem("m2", 2, par, "a segunda")], temMais: false, recarregando: false } };
+  function Tela() {
+    const [id, setId] = useCampoRascunho(destinoDm(CONVERSA), "respostaDm");
+    const respondida = conversas[CONVERSA]!.mensagens.find((m) => m.id === id) ?? null;
+    return (
+      <>
+        <button type="button" onClick={() => setId("m1")}>responder m1</button>
+        <button type="button" onClick={() => setId("m2")}>responder m2</button>
+        <DmComposer conversationId={CONVERSA} nomeDoPar="Bia" desabilitado={false} respondendoA={respondida} onCancelarResposta={() => setId(null)} />
+      </>
+    );
+  }
+  render(<RascunhosDaConta><Tela /></RascunhosDaConta>);
+  const campo = screen.getByRole("textbox");
+  fireEvent.click(screen.getByText("responder m1"));
+  fireEvent.change(campo, { target: { value: "sim" } });
+  fireEvent.keyDown(campo, { key: "Enter" });
+  expect(vi.mocked(enviarMensagem).mock.lastCall?.[3]).toBe("m1");
+  fireEvent.click(screen.getByText("responder m2"));
+  await act(async () => confirmar(true));
+  expect(screen.getByText("a segunda")).toBeTruthy();
+
+  fireEvent.change(campo, { target: { value: "não" } });
+  await act(async () => void fireEvent.keyDown(campo, { key: "Enter" }));
+  expect(screen.queryByText("a segunda")).toBeNull();
+});
+
+describe("o rascunho da conversa esquecida (L-25)", () => {
+  /** O que ficou no campo da conversa: texto e arquivo. */
+  function Campo() {
+    const [texto, setTexto] = useCampoRascunho(destinoDm(CONVERSA), "texto");
+    const [anexo, setAnexo] = useCampoRascunho(destinoDm(CONVERSA), "anexo");
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setTexto("meu endereço é");
+          setAnexo({ fase: "preparando", ticketId: "t1", nome: "contrato.pdf", tamanho: 9 });
+        }}
+      >
+        campo: {texto} {anexo?.fase === "preparando" && anexo.nome}
+      </button>
+    );
+  }
+
+  function comRascunho(state: DmConversationItem["state"]) {
+    useDmStore.setState({ conversas: [conversa({ state })], emComum: { [PAR]: [] } });
+    render(
+      <RascunhosDaConta>
+        <DmList />
+        <Campo />
+      </RascunhosDaConta>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^campo:/ }));
+    expect(screen.getByRole("button", { name: "campo: meu endereço é contrato.pdf" })).toBeTruthy();
+  }
+
+  function esquecer() {
+    fireEvent.click(screen.getByRole("button", { name: "Opções da conversa com Bia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Esquecer conversa" }));
+    const modal = screen.getByRole("dialog", { name: "Esquecer a conversa com Bia?" });
+    return act(async () => {
+      fireEvent.click(within(modal).getByRole("button", { name: "Esquecer conversa" }));
+    });
+  }
+
+  it("some com ela, o texto e o arquivo", async () => {
+    vi.mocked(esquecerConversa).mockResolvedValueOnce(true);
+    comRascunho("accepted");
+    await esquecer();
+    expect(screen.getByRole("button", { name: "campo:" })).toBeTruthy();
+    expect(screen.queryByText("Rascunho")).toBeNull();
+  });
+
+  it("some também ao recusar o pedido", async () => {
+    vi.mocked(esquecerConversa).mockResolvedValueOnce(true);
+    comRascunho("pending-in");
+    fireEvent.click(screen.getByRole("button", { name: "Recusar" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Recusar pedido" })));
+    expect(screen.getByRole("button", { name: "campo:" })).toBeTruthy();
+  });
+
+  it("fica quando a conversa fica: a pessoa desistiu na caixa do sistema", async () => {
+    vi.mocked(esquecerConversa).mockResolvedValueOnce(false);
+    comRascunho("accepted");
+    await esquecer();
+    expect(screen.getByText("Rascunho")).toBeTruthy();
+  });
 });

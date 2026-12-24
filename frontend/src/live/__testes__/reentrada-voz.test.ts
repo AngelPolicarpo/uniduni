@@ -33,7 +33,7 @@ function semChamada(): void {
     stage: "connecting",
     motivoDaFalha: null,
     participants: [],
-    terminadaPeloHost: false,
+    semChamada: null,
   });
 }
 

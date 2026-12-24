@@ -1,7 +1,53 @@
-import type { ConfigInvalida, StunDeTerceiro } from "../../store/settingsStore";
+import type { ConfigInvalida, NatType, StunDeTerceiro } from "../../store/settingsStore";
 
 // Os textos da aba Rede (§10, 3.1) e do seletor de presença que falam de rede. Puros, para
 // que o teste prove o que a tela diz sem montar a tela.
+
+/**
+ * O que a medida de `diag.run` quer dizer para as chamadas de quem lê (§24.3), com o nome
+ * técnico à parte. Nenhuma promete que a chamada fecha: a sonda mede o mapeamento do NAT, não
+ * o filtro. Num caminho relayado, voz e câmera seguem; a tela é que exige conexão direta (§17.3).
+ */
+const LEITURA_DO_NAT: Record<NatType, { titulo: string; efeito: string; termo: string }> = {
+  open: {
+    titulo: "Conexão direta liberada",
+    efeito: "As outras pessoas alcançam este computador sem intermediário.",
+    termo: "sem NAT restritivo",
+  },
+  moderate: {
+    titulo: "Conexão direta na maioria dos casos",
+    efeito: "Voz, vídeo e tela costumam conectar sem dificuldade.",
+    termo: "NAT moderado",
+  },
+  cgnat: {
+    titulo: "Conexão direta difícil nesta rede",
+    efeito:
+      "Voz e câmera seguem por um caminho mais longo, e compartilhar a tela pode falhar. É comum em rede móvel e em alguns provedores.",
+    termo: "CGNAT ou NAT simétrico",
+  },
+};
+
+export function leituraDoDiagnostico(medida: {
+  natType: NatType;
+  connectedPeers: number;
+  stunReachable: boolean | null;
+}): { titulo: string; efeito: string; detalhe: string | null; bom: boolean } {
+  // `cgnat` é também o pior caso que o núcleo assume quando nenhuma sonda volta (§15.4). Sem
+  // ninguém conectado e sem servidor alcançado, culpar o provedor seria chute.
+  if (medida.natType === "cgnat" && medida.connectedPeers === 0 && medida.stunReachable === false) {
+    return {
+      titulo: "Sem resposta da rede",
+      efeito: "Confira se este computador está na internet e meça de novo.",
+      detalhe: null,
+      bom: false,
+    };
+  }
+  const { titulo, efeito, termo } = LEITURA_DO_NAT[medida.natType];
+  const n = medida.connectedPeers;
+  const pessoas =
+    n === 0 ? "Ninguém conectado agora" : n === 1 ? "1 pessoa conectada agora" : `${n} pessoas conectadas agora`;
+  return { titulo, efeito, detalhe: `${pessoas} · ${termo}`, bom: medida.natType !== "cgnat" };
+}
 
 /**
  * U-21 (`deltas-ux-v2.md`; `backend-v2.md` §25.5) — como cada chave de rede sensível
@@ -27,16 +73,16 @@ export function nomesDosServidores(servers: readonly string[]): string {
  */
 export function avisoDoStunDeTerceiro(stun: StunDeTerceiro): string {
   if (stun.source === "env" && stun.servers.length === 0) {
-    return "Desligado pelo ambiente (P2P_STUN_SERVERS vazio) com que o app foi aberto. Nenhum servidor público é consultado, e chamadas entre redes diferentes podem não conectar.";
+    return "Desligado pela variável P2P_STUN_SERVERS, que estava vazia quando o Uniduni abriu. Nenhum servidor público é consultado, e chamadas entre redes diferentes podem não conectar.";
   }
   const servidor = nomesDosServidores(stun.servers);
   const base =
-    `Numa chamada, o app primeiro pergunta seu endereço público a quem hospeda a comunidade — ou, numa conversa direta, à outra pessoa. ` +
-    `Se não houver resposta em alguns segundos, pergunta a ${servidor}, e esse servidor vê o seu IP. ` +
-    `Desligado, o app não contata ${servidor} (nem no diagnóstico abaixo), mas chamadas entre redes diferentes podem não conectar. ` +
+    `Numa chamada, o Uniduni pergunta seu endereço na internet a quem hospeda a comunidade ou, numa conversa direta, à outra pessoa. ` +
+    `Sem resposta em alguns segundos, pergunta a ${servidor}, que vê o seu IP. ` +
+    `Desligado, ele não é consultado nem no diagnóstico, e chamadas entre redes diferentes podem não conectar. ` +
     `A mudança vale a partir da próxima chamada.`;
   return stun.source === "env"
-    ? `${base} Agora a escolha é do ambiente (P2P_STUN_SERVERS) com que o app foi aberto, e a chave fica travada enquanto ele estiver definido.`
+    ? `${base} Agora quem decide é a variável P2P_STUN_SERVERS, definida quando o Uniduni abriu, e a chave fica travada enquanto ela existir.`
     : base;
 }
 
@@ -53,7 +99,7 @@ export const AVISO_INVISIVEL_NA_REDE =
  * aba Rede é onde isso fica declarado.
  */
 export const AVISO_SEM_DESCOBERTA_LOCAL =
-  "Este app encontra as outras pessoas pela internet, por uma rede de distribuição (DHT). Dois computadores na mesma rede local, sem acesso à internet, não se encontram.";
+  "O Uniduni encontra as outras pessoas pela internet. Dois computadores na mesma rede local, sem acesso à internet, não se encontram.";
 
 /** O texto do seletor quando "Invisível" está escolhido: o que continua (§8 1.4) e o que não esconde (U-27). */
 export const TEXTO_PRESENCA_INVISIVEL = `Você aparece como offline, mas continua recebendo tudo normalmente. ${AVISO_INVISIVEL_NA_REDE}`;

@@ -36,11 +36,11 @@ import type {
  * que ela tem. Prometer "apaga tudo" seria mentira verificável no disco.
  */
 export const TEXTO_ESQUECER_CONVERSA =
-  "Isto apaga as mensagens desta conversa desta máquina e não pode ser desfeito. " +
-  "Uma marca mínima da conversa permanece no disco — sem ela, escrever de novo para " +
-  "esta pessoa corromperia a cópia que ela tem. Apagar tudo só é possível apagando a " +
-  "identidade. Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta " +
-  "como pedido, sem as mensagens apagadas.";
+  "Isto apaga as mensagens desta conversa deste computador e não pode ser desfeito.\n\n" +
+  "Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta como pedido, " +
+  "sem as mensagens apagadas.\n\n" +
+  "Uma marca mínima da conversa permanece no disco: sem ela, escrever de novo para esta " +
+  "pessoa corromperia a cópia que ela tem. Apagar tudo só é possível apagando a identidade.";
 
 /**
  * Recusar um pedido é `dm.forget` sobre `pending-in` (U-33: as três ações do pedido são
@@ -49,10 +49,12 @@ export const TEXTO_ESQUECER_CONVERSA =
  * pensa em "apagar uma conversa" que nunca começou (emenda de 2026-12-10).
  */
 export const TEXTO_RECUSAR_PEDIDO =
-  "O pedido sai da sua lista e as mensagens que chegaram com ele são apagadas desta " +
-  "máquina. A pessoa não é avisada. Uma marca mínima do pedido permanece no disco — sem " +
-  "ela, uma conversa futura com esta pessoa corromperia a cópia que ela tem. Recusar não " +
-  "é bloquear: se esta pessoa escrever de novo, o pedido volta, sem as mensagens apagadas.";
+  "O pedido sai da sua lista e as mensagens que chegaram com ele são apagadas deste " +
+  "computador. A pessoa não é avisada.\n\n" +
+  "Recusar não é bloquear: se esta pessoa escrever de novo, o pedido volta, sem as " +
+  "mensagens apagadas.\n\n" +
+  "Uma marca mínima do pedido permanece no disco: sem ela, uma conversa futura com esta " +
+  "pessoa corromperia a cópia que ela tem.";
 
 /**
  * **L-28**, superfície obrigatória. O bloqueio é silencioso por decisão de segurança
@@ -169,7 +171,7 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
         texto:
           "Este computador pode ter perdido parte do que você escreveu nesta conversa. " +
           "Escrever fica suspenso até o próximo contato com a outra pessoa, que devolve o " +
-          "que faltar — escrever antes disso corromperia a cópia que ela tem.",
+          "que faltar.",
         podeEscrever: false,
       };
     case "forked":
@@ -189,24 +191,66 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
 }
 
 /**
+ * Há core meu a escrever neste estado? Antes do aceite ele não existe (§31.9 regra 1), e
+ * bloqueada a conversa é só leitura: `dm.send` e `dm.setProfile` são recusados nos dois.
+ */
+export function podeEscreverNaConversa(state: DmConvState): boolean {
+  return state === "accepted" || state === "pending-out";
+}
+
+/**
  * O composer existe? **Some** em `blocked` e `left` — ali a conversa é histórico, e o
  * campo seria decorativo (§15). **Fica visível e desabilitado** em `desynced` e `forked`,
  * que é a única exceção declarada em U-33 à regra de esconder-nunca-desabilitar: `desynced`
  * é temporário e espera o par (§31.13), e `forked` diz onde a conversa continua — sumir com
- * o campo faria a conversa parecer somente-leitura por natureza.
+ * o campo faria a conversa parecer somente-leitura por natureza. O mesmo vale para os dois
+ * fatos do detalhe que param a escrita: registro de uma versão mais nova, que o núcleo responde
+ * com recusa (§31.4), e o meu lado `invalid`, em que ele escreve e ninguém nunca lê (§31.7.4).
  */
 export function composerDaConversa(
   state: DmConvState,
   sync: DmSync,
+  detalhe?: { readonly partialInterpretation?: boolean; readonly selfInvalid?: boolean } | null,
 ): { readonly visivel: boolean; readonly habilitado: boolean; readonly motivo?: string } {
-  if (state === "blocked" || state === "left" || state === "pending-in") {
-    return { visivel: false, habilitado: false };
-  }
-  const faixa = faixaDeSincronizacao(sync);
-  if (faixa !== null && !faixa.podeEscrever) {
-    return { visivel: true, habilitado: false, motivo: faixa.texto };
-  }
+  if (!podeEscreverNaConversa(state)) return { visivel: false, habilitado: false };
+  // O motivo é curto: a explicação inteira está na faixa do topo, e repeti-la aqui punha o
+  // mesmo parágrafo duas vezes na tela.
+  const parado = (motivo: string) => ({ visivel: true, habilitado: false, motivo });
+  // Antes dos outros: os motivos deles dizem quando a escrita volta, e aqui ela não volta.
+  if (detalhe?.selfInvalid === true) return parado("Não dá mais para escrever nesta conversa.");
+  if (sync === "desynced") return parado("Escrever está suspenso até o próximo contato com a outra pessoa.");
+  if (sync === "forked") return parado("Neste computador, esta conversa é só para leitura.");
+  if (detalhe?.partialInterpretation === true)
+    return parado("Atualize o Uniduni para voltar a escrever nesta conversa.");
   return { visivel: true, habilitado: true };
+}
+
+/** A faixa de quando a conversa tem registro que esta versão não sabe ler (§31.4). */
+export const TEXTO_CONVERSA_DESATUALIZADA =
+  "Parte desta conversa foi escrita numa versão mais nova do Uniduni e não aparece aqui. " +
+  "Atualize o Uniduni para ver tudo e voltar a escrever.";
+
+/**
+ * §31.7.4 — "um lado `invalid`: o outro segue. A conversa é legível pela metade e a UI diz qual
+ * metade quebrou". A marca não sai mais (é absorvente): nada do que aquele lado escrever daqui em
+ * diante aparece, em computador nenhum, e o outro não é afetado (RD-1). A causa não é dita porque
+ * o núcleo não a informa: gênese fora de forma e log reescrito deixam a mesma marca.
+ */
+export function textoDoLadoInvalido(
+  detalhe: { readonly selfInvalid?: boolean; readonly peerInvalid?: boolean } | null,
+  nome: string,
+): string | null {
+  const meu = detalhe?.selfInvalid === true;
+  const doPar = detalhe?.peerInvalid === true;
+  if (meu && doPar) return "Mensagens novas não aparecem mais nesta conversa: os dois lados estão com defeito.";
+  if (meu)
+    return `Esta conversa não aceita mais mensagens suas: o seu lado está com defeito. As de ${nome} não são afetadas.`;
+  if (doPar)
+    return (
+      `As mensagens novas de ${nome} não aparecem mais aqui: o lado dessa pessoa nesta conversa está com defeito. ` +
+      "As suas não são afetadas."
+    );
+  return null;
 }
 
 /* ─── Marcas na mensagem (L-27 e o relógio) ───────────────────────────────── */
@@ -237,7 +281,7 @@ export function marcasDaMensagem(
       rotulo: "ordem provisória",
       detalhe:
         "Quem escreveu diz ter visto mensagens que ainda não chegaram aqui. A posição é " +
-        "provisória até elas chegarem — ou fica assim, se elas não existirem.",
+        "provisória até elas chegarem. Se elas não existirem, fica assim.",
     });
   }
   if (mensagem.clockSkewed) {
@@ -401,6 +445,21 @@ export function temNomeProprio(peer: { key?: string; displayName: string; handle
 }
 
 /**
+ * De onde veio o nome mostrado, quando não é o que a pessoa escolheu nesta conversa (U-33, L-5):
+ * renomear é dar nome, não esconder quem a pessoa diz ser.
+ */
+export function origemDoNome(
+  peer: { key?: string; displayName: string; handle?: string },
+  nomeLocal: string | null | undefined,
+  emComum?: readonly SharedCommunity[],
+): string | null {
+  if (nomeDoContato(peer, nomeLocal, emComum) === peer.displayName) return null;
+  if (temNomeProprio(peer)) return `Nome que a pessoa usa: ${peer.displayName}`;
+  const primeira = emComum?.[0];
+  return nomeLocal == null && primeira !== undefined ? `Nome que a pessoa usa em ${primeira.name}` : null;
+}
+
+/**
  * A linha "Em comum" (emenda de 2026-12-10) — no cabeçalho, no cartão do pedido. `null`
  * quando ainda não se perguntou: "nenhuma" é fato, e não se afirma antes da resposta.
  */
@@ -419,6 +478,11 @@ export function textoEmComum(
 export function mensagensEsperando(n: number): string {
   if (n === 0) return "Nenhuma mensagem ainda";
   return n === 1 ? "1 mensagem esperando" : `${n} mensagens esperando`;
+}
+
+/** O selo da linha dito em voz. */
+export function naoLidasPorExtenso(n: number): string {
+  return n === 1 ? "1 mensagem não lida" : `${n} mensagens não lidas`;
 }
 
 /**
@@ -525,10 +589,18 @@ export type FaixaDeChamada = {
 };
 
 /**
+ * O `sem-endereco-publico` de §17.3 numa chamada direta. O texto da comunidade aponta para
+ * "quem hospeda a comunidade", e aqui não há comunidade nem host: o que se sabe é que nenhum
+ * servidor disse a este computador o endereço dele.
+ */
+export const TEXTO_SEM_ENDERECO_NA_DIRETA =
+  "Sem endereço público: este computador não descobriu o próprio endereço na internet, e a conexão direta não fechou.";
+
+/**
  * A faixa da chamada, incluindo o desfecho `conn-failed`.
  *
  * `falha` é o diagnóstico de rede de §99, tal como a malha o produziu — o mesmo texto que
- * a comunidade mostra, e só ele. Até 2026-12-06 vinha seguido da frase de **L-29** ("numa
+ * a comunidade mostra (salvo o que fala de quem a hospeda, acima), e só ele. Até 2026-12-06 vinha seguido da frase de **L-29** ("numa
  * conversa direta não há terceiro para encaminhar"); a L-29 foi retirada (`backend-v2.md`
  * §25.8): cada lado serve o relay ao outro pela conexão `p2p-dm/1` que a conversa já tem
  * (§17.3, §31.15), e a frase passou a ser falsa. A faixa continua sem oferecer relay — o do
@@ -572,16 +644,24 @@ export function faixaDeChamada(
  * As frases não afirmam nada sobre o outro lado, pela mesma disciplina de `faixaDeChamada`:
  * "Chamando…" é fato local, não "está tocando lá".
  */
-export function rotuloDoPainelDeChamada(chamada: DmCallState): string | null {
+export function rotuloDoPainelDeChamada(
+  chamada: DmCallState,
+  par: "connecting" | "connected" | "failed" | null = null,
+  falha: string | null = null,
+): string | null {
   switch (chamada) {
     case "fora":
       return null;
-    case "chamando":
-      return "Chamando…";
     case "recebendo":
       return "Chamada recebida";
+    case "chamando":
+      if (falha !== null) return "Sem conexão";
+      // O par só tem estado depois de atender: daí em diante é conexão.
+      return par === null ? "Chamando…" : "Conectando…";
     case "na-chamada":
-      return "Em chamada";
+      if (falha !== null) return "Sem conexão";
+      // `failed` sem veredito é uma tentativa que caiu, e a malha já está na seguinte (§17.4).
+      return par === "connecting" || par === "failed" ? "Conectando…" : "Em chamada";
   }
 }
 
@@ -594,13 +674,16 @@ export function rotuloDoPainelDeChamada(chamada: DmCallState): string | null {
  *
  * `frontend.md` não descreve uma tela de busca de pessoas porque ela não pode existir —
  * §31.8 recusou o rendezvous por segredo compartilhado e nada substitui o "quem é
- * fulano?". Colar a chave é o caminho, e o link `comunidadep2p://u/<KEY64>` (B64, §3.5)
+ * fulano?". Colar a chave é o caminho, e o link `uniduni://u/<KEY64>` (B64, §3.5)
  * é o atalho clicável para a mesma chave — o campo segue como reserva onde o handler
  * não alcança.
  */
 export const TEXTO_NOVA_CONVERSA =
-  "A chave pública de identidade é o endereço da pessoa: não há busca nem diretório. " +
-  "Peça a ela os 64 caracteres e cole aqui.";
+  "A chave pública é o endereço da pessoa: não há busca nem diretório. Peça a chave a ela, " +
+  "que a encontra em Configurações, na aba Minha conta.";
+
+/** A opção `shared-community` de §31.9 regra 5, como aparece em Configurações → Minha conta. */
+export const OPCAO_COMUNIDADE_EM_COMUM = "Só quem tem comunidade em comum";
 
 /**
  * **§31.9 regra 5**, e o custo que a UI é obrigada a mostrar. Com a política em
@@ -610,9 +693,10 @@ export const TEXTO_NOVA_CONVERSA =
  *
  * Isto é sobre a política **do destinatário**, que este nó não conhece; o aviso fala da
  * própria, que é a única verdade disponível, e não afirma nada sobre a dele.
+ * Cita a opção pelo nome que ela tem em Configurações, para dar para achá-la.
  */
 export const TEXTO_POLITICA_RESTRITA =
-  "Sua política de contato está em “só quem compartilha comunidade”. " +
+  `Sua política de contato está em “${OPCAO_COMUNIDADE_EM_COMUM}”. ` +
   "Isso não impede você de abrir a conversa, mas impede que pessoas de fora abram uma com você.";
 
 /**
@@ -625,8 +709,8 @@ export const TEXTO_POLITICA_RESTRITA =
  * (§31.11, **L-26**) sem que ninguém tenha bloqueado ninguém.
  */
 export const TEXTO_ENTREGA_QUANDO_ONLINE =
-  "As mensagens vão da sua máquina para a dela, sem host no meio: elas chegam quando as " +
-  "duas estiverem online ao mesmo tempo.";
+  "As mensagens vão direto do seu computador para o da outra pessoa, sem host no meio: elas " +
+  "chegam quando vocês estiverem online ao mesmo tempo.";
 
 export type ChaveColada =
   | { readonly ok: true; readonly peerKey: string; readonly jaExiste: string | null }
@@ -639,7 +723,7 @@ export type ChaveColada =
  * caracteres copiados de um chat ou de um e-mail chegam quebrados o tempo todo, e recusar
  * por isso seria transformar formatação em erro do usuário. O que **não** é tolerado é
  * qualquer coisa que mude o valor: nada de prefixo `0x`, nada de Base32. O link
- * `comunidadep2p://u/<KEY64>` (B64, §3.5) é aceito colado aqui e a chave é extraída —
+ * `uniduni://u/<KEY64>` (B64, §3.5) é aceito colado aqui e a chave é extraída —
  * é a mesma chave, noutra embalagem.
  */
 export function lerChaveDeIdentidade(
@@ -658,13 +742,13 @@ export function lerChaveDeIdentidade(
   const recortado = bruto.trim();
   // B64 — o link colado no campo: só a forma exata `u/<64 hex>`, sem conteúdo extra.
   // Qualquer coisa fora disso cai na validação de 64 hex abaixo, com o mesmo erro.
-  const deLink = /^comunidadep2p:\/\/u\/([0-9a-fA-F]{64})$/.exec(recortado)?.[1];
+  const deLink = /^(?:uniduni|comunidadep2p):\/\/u\/([0-9a-fA-F]{64})$/.exec(recortado)?.[1];
   const chave = (deLink ?? bruto).replace(/\s+/g, "").toLowerCase();
-  if (chave.length === 0) return { ok: false, erro: "Cole a chave de identidade da pessoa." };
+  if (chave.length === 0) return { ok: false, erro: "Cole a chave pública da pessoa." };
   if (!/^[0-9a-f]{64}$/.test(chave)) {
     return {
       ok: false,
-      erro: "A chave tem 64 caracteres de 0 a 9 e a a f. Confira o que foi colado.",
+      erro: "A chave tem 64 caracteres, só com números e letras de “a” a “f”. Confira o que foi colado.",
     };
   }
   // §31.2 regra 5. O núcleo recusa com `E_VALIDATION.peerKey` (§31.17 não deu código
@@ -690,26 +774,32 @@ function euHexIgual(chave: string, euHex: string | null): boolean {
   return euHex !== null && euHex.toLowerCase() === chave;
 }
 
-/* ─── B63(b) — o selo conta só o que pode interromper ─────────────────────── */
+/* ─── B63(b) — o botão do rail mostra só o que pode interromper ───────────── */
 
 /**
- * O número do botão de conversas no rail: pedidos mais não lidas das conversas com
- * som. Conversa muda não soma — como canal mudo não soma no traço do rail (§8, 1.1).
- * Pedido (`pending-in`) soma sempre: é exatamente a coisa que não pode ficar invisível
- * (§31.9 regra 4), e pedido ainda não é conversa para ter mudo. Sem nada mudo, é a
- * conta de antes (pedidos + não lidas de todas).
+ * O que o botão de conversas do rail mostra e diz: as não lidas das conversas com som e os pedidos.
+ *
+ * - Conversa muda não soma, como canal mudo não soma no traço do rail (§8, 1.1).
+ * - Pedido (`pending-in`) conta como um, tenha quantas mensagens tiver, e não há mudo que o cale:
+ *   ainda não é conversa.
+ * - O interruptor geral governa selo e som (§15.4, emenda de 2026-09-09). Com ele desligado, só o
+ *   pedido deixa o traço, sem número: ele não pode ficar invisível (§31.9 regra 4).
  */
-export function contarPendentesDm(
+export function avisoNoRail(
   conversas: readonly DmConversationItem[],
   mudasPorConversa: Readonly<Record<string, boolean | undefined>>,
-): number {
-  let total = 0;
+  notificacoesLigadas: boolean,
+): { readonly numero: number; readonly traco: boolean; readonly partes: readonly string[] } {
+  let naoLidas = 0;
+  let pedidos = 0;
   for (const c of conversas) {
-    if (c.state === "pending-in") total += 1;
-    if (mudasPorConversa[c.conversationId] === true) continue;
-    total += c.unread.count;
+    if (c.state === "pending-in") pedidos += 1;
+    else if (notificacoesLigadas && mudasPorConversa[c.conversationId] !== true) naoLidas += c.unread.count;
   }
-  return total;
+  const partes = ["Conversas diretas"];
+  if (naoLidas > 0) partes.push(naoLidasPorExtenso(naoLidas));
+  if (pedidos > 0) partes.push(pedidos === 1 ? "1 pedido" : `${pedidos} pedidos`);
+  return { numero: notificacoesLigadas ? naoLidas + pedidos : 0, traco: naoLidas + pedidos > 0, partes };
 }
 
 /* ─── §17.2 numa DM: câmera sim, tela não (B68) ───────────────────────────── */

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Ban, Info, Timer, UserMinus } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
@@ -11,40 +12,48 @@ import {
   sincronizarMembros,
   sincronizarModeracao,
 } from "../../live/sincronizacao";
-import { dicaSemHost } from "../../live/recusas";
-import { useCommunityStore, selectCommunity } from "../../store/communityStore";
+import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { membrosDaComunidade, useCommunityStore, selectCommunity } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
+import { AcoesComMotivo } from "../channels/Recusa";
 import { NomeDeMembro } from "../members/NomeDeMembro";
+import { handleDaChave } from "../../lib/handle";
 import { useToastStore } from "../../store/toastStore";
 
 export type ModerationKind = "kick" | "ban" | "timeout";
 
-const TITLE: Record<ModerationKind, string> = {
-  kick: "Expulsar",
-  ban: "Banir",
-  timeout: "Aplicar timeout",
+const ACAO: Record<
+  ModerationKind,
+  { titulo: string; botao: string; icone: LucideIcon; feito: (nome: string) => string }
+> = {
+  kick: {
+    titulo: "Expulsar",
+    botao: "Expulsar da comunidade",
+    icone: UserMinus,
+    feito: (nome) => `Você expulsou ${nome}`,
+  },
+  ban: {
+    titulo: "Banir",
+    botao: "Banir da comunidade",
+    icone: Ban,
+    feito: (nome) => `Você baniu ${nome}`,
+  },
+  timeout: {
+    titulo: "Aplicar timeout em",
+    botao: "Aplicar timeout",
+    icone: Timer,
+    feito: (nome) => `Timeout aplicado em ${nome}`,
+  },
 };
 
-/** Uma frase por recusa de §8.7 — a hierarquia é do fold, o texto é da tela. */
-function motivoDaRecusa(code: string, targetLabel: string): string {
-  switch (code) {
-    case "E_HIERARCHY":
-      return `${targetLabel} tem cargo igual ou acima do seu.`;
-    case "E_FOUNDER_IMMUNE":
-      return "O Fundador não pode ser alvo de moderação.";
-    case "E_HOST_IMMUNE":
-      return "Quem hospeda a comunidade não pode ser alvo de moderação.";
-    case "E_SELF_TARGET":
-      return "Esta ação não se aplica a você mesmo.";
-    case "E_PERMISSION_DENIED":
-      return "Seu cargo não tem permissão para esta ação.";
-    case "E_NOT_FOUND":
-      return `${targetLabel} não está mais na comunidade.`;
-    case "E_HOST_UNAVAILABLE":
-      return "Sem conexão com o host agora. Tente novamente.";
-    default:
-      return `Não foi possível aplicar (${code}).`;
-  }
+/** As recusas que falam de uma pessoa; as outras são as de toda escrita (`live/recusas.ts`). */
+function motivoNaPessoa(code: string, nome: string, kind: ModerationKind): string {
+  // §8.6 — o fim do timeout sai do relógio daqui, e quem o confere é o de quem hospeda.
+  if (kind === "timeout" && code === "E_VALIDATION")
+    return "O relógio deste computador e o de quem hospeda não batem. Confira a hora nos dois e tente de novo.";
+  if (code === "E_HIERARCHY") return `${nome} tem cargo igual ou acima do seu.`;
+  if (code === "E_NOT_FOUND") return `${nome} não está mais na comunidade.`;
+  return motivoDaRecusa(code);
 }
 
 export interface ModerationDialogProps {
@@ -65,10 +74,10 @@ export interface ModerationDialogProps {
  * de perguntar "tem certeza?". No ban são DUAS notas obrigatórias, não uma: a
  * de honestidade de §10 (3.3) — banir não impede tecnicamente que a pessoa
  * volte com identidade nova — e a de `L-7` (§6.12 do `backend-v2.md`), que a
- * spec do núcleo obriga a UI a dizer **neste** modal: o ban corta a replicação
- * futura, mas não retira do alvo o que ele já replicou para a máquina dele.
- * Sem a segunda, o moderador aplica o ban achando que apagou o histórico da
- * pessoa, o que o produto nunca fez.
+ * spec do núcleo obriga a UI a dizer **neste** modal: o banimento corta o que
+ * viria depois, mas não retira do computador do alvo o que já chegou lá.
+ * Sem a segunda, quem modera acha que apagou o histórico da pessoa, o que o
+ * produto nunca fez.
  *
  * A escrita é op ⏱ de §15.4 (`mod.*`) e a decisão de hierarquia é DO FOLD —
  * a tela nunca decide quem pode em quem, só traduz a recusa nomeada.
@@ -84,26 +93,30 @@ export function ModerationDialog({
 }: ModerationDialogProps) {
   void byId;
   const community = useCommunityStore((state) => selectCommunity(state, communityId));
+  // De quando o diálogo abriu: aplicado o banimento, a pessoa sai da lista antes de ele fechar.
+  const [jaSaiu] = useState(() => !membrosDaComunidade(communityId).some((m) => m.identityId === targetId));
   const hostStatus = useHostStatus(community);
   const semHost = hostStatus !== "online";
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState(TIMEOUT_OPTIONS[0].value);
   const [recusa, setRecusa] = useState<string | null>(null);
   const [aplicando, setAplicando] = useState(false);
+  // O estado só vale no render seguinte: dois cliques no mesmo quadro aplicavam duas vezes.
+  const ocupado = useRef(false);
+  const { titulo, botao, icone: Icone, feito } = ACAO[kind];
   const showToast = useToastStore((state) => state.showToast);
 
   async function apply(): Promise<void> {
-    if (aplicando) return;
+    if (ocupado.current) return;
+    ocupado.current = true;
     setAplicando(true);
     setRecusa(null);
     const motivo = reason.trim() || undefined;
     try {
       if (kind === "ban") {
         await api.modBan({ communityId, targetKey: targetId, ...(motivo !== undefined ? { reason: motivo } : {}) });
-        showToast(`${targetLabel} foi banido`, "success");
       } else if (kind === "kick") {
         await api.modKick({ communityId, targetKey: targetId, ...(motivo !== undefined ? { reason: motivo } : {}) });
-        showToast(`${targetLabel} foi expulso`, "success");
       } else {
         await api.modTimeout({
           communityId,
@@ -111,8 +124,8 @@ export function ModerationDialog({
           until: Date.now() + Number(duration) * 60_000,
           ...(motivo !== undefined ? { reason: motivo } : {}),
         });
-        showToast(`Timeout aplicado em ${targetLabel}`, "success");
       }
+      showToast(feito(targetLabel), "success");
       // A auditoria, os bans e o roster vêm do núcleo por evento; a reconsulta
       // aqui só antecipa o espelho para a tela que disparou a ação.
       void sincronizarModeracao(communityId);
@@ -120,39 +133,48 @@ export function ModerationDialog({
       onApplied?.();
       onClose();
     } catch (e) {
-      setRecusa(motivoDaRecusa(codigoDoErro(e), targetLabel));
+      setRecusa(motivoNaPessoa(codigoDoErro(e), targetLabel, kind));
     } finally {
+      ocupado.current = false;
       setAplicando(false);
     }
   }
 
-  const Icon = kind === "ban" ? Ban : kind === "kick" ? UserMinus : Timer;
   return (
     <Modal
       open
       onClose={onClose}
-      title={`${TITLE[kind]} ${targetLabel}?`}
+      title={`${titulo} ${targetLabel}?`}
       size="md"
+      guardClose={() => !aplicando}
     >
       <div className="flex flex-col gap-4">
         {/* §6.1 L-5 — quem vai sofrer a ação, com o `handle`: duas pessoas podem ter o mesmo
             nome, e banir a errada não se desfaz em silêncio. */}
         <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-sidebar p-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-feedback-danger/10 text-feedback-danger">
-            <Icon size={18} aria-hidden="true" />
+            <Icone size={18} aria-hidden="true" />
           </span>
-          <NomeDeMembro
-            communityId={communityId}
-            identityId={targetId}
-            mostrarHandle
-            className="min-w-0 wrap-anywhere text-body-emphasis text-text-primary"
-          />
+          {jaSaiu ? (
+            <span className="min-w-0 wrap-anywhere text-body-emphasis text-text-primary">
+              {targetLabel} <span className="text-meta text-text-tertiary">{handleDaChave(targetId)}</span>
+            </span>
+          ) : (
+            <NomeDeMembro
+              communityId={communityId}
+              identityId={targetId}
+              mostrarHandle
+              className="min-w-0 wrap-anywhere text-body-emphasis text-text-primary"
+            />
+          )}
         </div>
         <p className="text-body text-text-secondary">
           {kind === "ban" &&
-            `${targetLabel} não consegue mais entrar nesta comunidade com esta identidade, e as mensagens dele saem do canal. Revogar o banimento reexibe as mensagens.`}
+            (jaSaiu
+              ? `${targetLabel} não entra mais com esta identidade. As mensagens que enviou somem, mas voltam se você revogar o banimento.`
+              : `${targetLabel} sai da comunidade e não entra mais com esta identidade. As mensagens que enviou somem, mas voltam se você revogar o banimento. Convites que tiver criado param de valer.`)}
           {kind === "kick" &&
-            `${targetLabel} sai da comunidade agora, mas pode voltar com um convite válido.`}
+            `${targetLabel} sai da comunidade agora, mas pode voltar com um convite válido. Convites que tiver criado param de valer.`}
           {kind === "timeout" &&
             `${targetLabel} fica sem enviar mensagens nem falar em voz durante o período escolhido.`}
         </p>
@@ -173,53 +195,47 @@ export function ModerationDialog({
           limiteCp={200}
           showCounter
           rows={2}
-          hint="O motivo ficará registrado no log de auditoria."
+          hint={
+            kind === "timeout"
+              ? "Fica registrado no log de auditoria."
+              : "Fica registrado no log de auditoria, e a pessoa também vê."
+          }
         />
 
-        {recusa !== null && (
-          <p role="alert" className="rounded-md border border-feedback-danger/40 bg-surface-primary p-3 text-meta text-feedback-danger">
-            {recusa}
-          </p>
-        )}
-
         {kind === "ban" && (
-          <div className="flex flex-col gap-2 rounded-xl border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            <p className="flex items-center gap-2 font-semibold text-text-primary">
-              <Info size={15} className="text-accent-readable" aria-hidden="true" /> Limites do banimento
-            </p>
-            <p>A pessoa ainda pode voltar com outra identidade e um novo convite.</p>
-            {/* L-7 (§6.12) — declaração obrigatória, e obrigatoriamente aqui. */}
-            <p className="wrap-anywhere">
-              O ban também não apaga nada da máquina de {targetLabel}: ele corta a
-              replicação daqui para a frente, mas o que já foi replicado continua no
-              dispositivo dele.
-            </p>
+          // Sem título e em duas frases: em 800×600 a segunda nota ficava atrás das ações.
+          <div className="flex gap-2 rounded-xl border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
+            <Info size={16} className="shrink-0 text-accent-readable" aria-hidden="true" />
+            <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+              <p>A pessoa ainda pode voltar com outra identidade e um novo convite.</p>
+              {/* L-7 (§6.12) — declaração obrigatória, e obrigatoriamente aqui. */}
+              <p>
+                O que já chegou ao computador de {targetLabel} continua lá: banir só impede que
+                chegue mais.
+              </p>
+            </div>
           </div>
         )}
-
-        {/* U-23 — o botão desligado diz o porquê também fora do `title`, que o teclado e o
-            toque não mostram (emenda de 2026-12-11). */}
-        {semHost && (
-          <p role="status" className="text-meta text-text-tertiary">
-            A moderação {dicaSemHost(hostStatus)}.
-          </p>
-        )}
-
-        <div className="mt-2 flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            variant="danger"
-            onClick={() => void apply()}
-            loading={aplicando}
-            disabled={semHost}
-            title={semHost ? dicaSemHost(hostStatus) : undefined}
-          >
-            {TITLE[kind]}
-          </Button>
-        </div>
       </div>
+      {/* U-23 — o botão desligado diz o porquê na tela, e não no `title`, que o teclado e o
+          toque não mostram (emenda de 2026-12-11). */}
+      <AcoesComMotivo
+        className="mt-6"
+        recusa={recusa}
+        motivo={semHost ? `A moderação ${dicaSemHost(hostStatus)}.` : null}
+      >
+        <Button variant="secondary" onClick={onClose} disabled={aplicando}>
+          Cancelar
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => void apply()}
+          loading={aplicando}
+          disabled={semHost}
+        >
+          {botao}
+        </Button>
+      </AcoesComMotivo>
     </Modal>
   );
 }

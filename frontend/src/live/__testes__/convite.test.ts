@@ -69,7 +69,7 @@ describe("entrarComunidade — §12.4 pelo canal do renderer", () => {
       seq: 7,
     });
 
-    await useSessao.getState().entrarComunidade({ codeOrLink: "comunidadep2p://join/X7K2QM9FRT4BN8ZP" });
+    await useSessao.getState().entrarComunidade({ codeOrLink: "uniduni://join/X7K2QM9FRT4BN8ZP" });
 
     expect(api.inviteRedeem).toHaveBeenCalledBefore(api.coreStatus);
   });

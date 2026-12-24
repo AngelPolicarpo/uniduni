@@ -7,16 +7,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
-const anexoFalso = vi.hoisted(() => ({
-  estado: { anexo: null as null | { ticketId: string; nome: string; tamanho: number; kind: number; hash: string }, anexando: false },
-}));
+const anexoFalso = vi.hoisted(() => ({ atual: null as unknown }));
 vi.mock("../composerAttachment", () => ({
-  useAttachmentStaging: () => ({
-    anexo: anexoFalso.estado.anexo,
-    anexando: anexoFalso.estado.anexando,
-    anexar: vi.fn(),
-    limpar: vi.fn(),
-  }),
+  useAttachmentStaging: () => ({ anexo: anexoFalso.atual, anexar: vi.fn(), limpar: vi.fn() }),
 }));
 vi.mock("../../../live/sincronizacao", async (original) => ({
   ...(await original<typeof import("../../../live/sincronizacao")>()),
@@ -92,7 +85,7 @@ beforeEach(() => {
   useMessageStore.setState(inicial.mensagens, true);
   useIdentityStore.setState(inicial.identidade, true);
   useUiStore.setState(inicial.ui, true);
-  anexoFalso.estado = { anexo: null, anexando: false };
+  anexoFalso.atual = null;
   useCommunityStore.setState({
     remote: {
       ...ESPELHO_VAZIO,
@@ -179,6 +172,27 @@ describe("a mensagem que ainda não saiu", () => {
     expect(document.body.textContent).not.toContain("E_CHANNEL_READ_ONLY");
     fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
     expect(descartarEnvio).toHaveBeenCalledWith("bolha-1");
+  });
+
+  it("só oferece tentar de novo quando há o que reenviar: da recuperada e descartada só o texto voltou", () => {
+    const linha = (
+      <MessageRow
+        message={mensagem(undefined, EU, "x", { deliveryState: "failed" })}
+        communityId={C}
+        groupStart
+        readOnly={false}
+        onReply={() => {}}
+      />
+    );
+    useMessageStore.setState({ errosPorRef: { "bolha-1": "descartada (expired)" } });
+    render(linha);
+    expect(document.body.textContent).toContain("Não foi possível enviar");
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Descartar" })).toBeTruthy();
+    cleanup();
+    useMessageStore.setState({ opIdPorRef: { "bolha-1": "op-1" } });
+    render(linha);
+    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
   });
 });
 
@@ -279,29 +293,24 @@ describe("§9 2.1 — o teclado e o anexo no composer", () => {
 
   it("Esc desfaz o \"respondendo a\"; Responder leva o foco ao campo", () => {
     const cancelar = vi.fn();
-    render(<Composer channel={canal} replyTo={mensagem(3, BIA, "dela")} onCancelReply={cancelar} />);
+    const { rerender } = render(<Composer channel={canal} onCancelReply={cancelar} />);
     const campo = screen.getByRole("textbox", { name: "Conversar em #geral" });
+    expect(document.activeElement).not.toBe(campo);
+    rerender(<Composer channel={canal} replyTo={mensagem(3, BIA, "dela")} onCancelReply={cancelar} />);
     expect(document.activeElement).toBe(campo);
     fireEvent.keyDown(campo, { key: "Escape" });
     expect(cancelar).toHaveBeenCalled();
   });
 
-  it("anexo a caminho: Enter não envia; anexo pronto sem texto: diz que falta texto", () => {
-    const send = vi.fn(async () => undefined);
-    useMessageStore.setState({ send });
-    anexoFalso.estado = { anexo: null, anexando: true };
-    const { rerender } = render(<Composer channel={canal} />);
+  it("o anexo pronto diz que falta texto, ou que está pronto", () => {
+    anexoFalso.atual = { fase: "pronto", ticketId: "t", nome: "a.png", tamanho: 1, guardado: { kind: 1, hash: "h" } };
+    render(<Composer channel={canal} />);
     const campo = screen.getByRole("textbox", { name: "Conversar em #geral" });
+    expect(document.body.textContent).toContain("escreva algo para enviar");
+    expect(document.body.textContent).not.toContain("pronto para enviar");
     fireEvent.change(campo, { target: { value: "olha" } });
-    fireEvent.keyDown(campo, { key: "Enter" });
-    expect(send).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("Preparando o anexo…");
-
-    anexoFalso.estado = { anexo: { ticketId: "t", nome: "a.png", tamanho: 1, kind: 1, hash: "h" }, anexando: false };
-    fireEvent.change(campo, { target: { value: "" } });
-    rerender(<Composer channel={canal} />);
-    expect(document.body.textContent).toContain("Escreva uma mensagem para enviar o anexo.");
     expect(document.body.textContent).toContain("pronto para enviar");
+    expect(document.body.textContent).not.toContain("escreva algo");
     expect(document.body.textContent).not.toContain("§13.2");
   });
 });

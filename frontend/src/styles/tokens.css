@@ -59,7 +59,7 @@
   --color-role-gold: #e8b84b;
   --color-role-blue: #4fa3d1;
   --color-role-green: #4cc38a;
-  --color-role-red: #e5636b;
+  --color-role-red: #e6676f;
   --color-role-purple: #a98cf0;
   --color-role-pink: #e572b0;
   --color-role-neutral: #9aa0ac;
@@ -136,11 +136,14 @@
      `duration-base`; o toast entra com slide-up + fade e sai só com
      fade (§17). */
   --animate-scrim-in: fade-in 180ms ease-out;
-  --animate-scrim-out: fade-out 180ms ease-in;
+  /* As saídas seguram o último quadro: quem remove o elemento é um temporizador à parte. */
+  --animate-scrim-out: fade-out 180ms ease-in forwards;
+  /* Espera e estado de passagem: só surge se demorar, para não piscar em toda abertura rápida. */
+  --animate-se-demorar: fade-in 180ms ease-out 300ms backwards;
   --animate-modal-in: modal-in 180ms ease-out;
-  --animate-modal-out: modal-out 180ms ease-in;
+  --animate-modal-out: modal-out 180ms ease-in forwards;
   --animate-toast-in: toast-in 180ms ease-out;
-  --animate-toast-out: fade-out 180ms ease-in;
+  --animate-toast-out: fade-out 180ms ease-in forwards;
 
   /* §17 — o emoji "salta" ao ser adicionado a uma mensagem. */
   --animate-reaction-pop: reaction-pop 180ms ease-out;

@@ -9,6 +9,9 @@
 // já mantém (`tunelDeMidia.ts`), e a porta relayada passou a ser interna ao `MediaHost`: o
 // repasse entre duas alocações não sai pela rede. Sobra aqui a sonda de `diag.run`.
 
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+
 import {
   BINDING_SUCCESS,
   decode,
@@ -28,6 +31,11 @@ export function enderecoDoStun(url: string): MediaAddr | null {
 
 // ─── §15.4 `diag.run` — a sonda STUN sobre a socket real (B11) ──────────────────────────
 
+/** O UDX só manda para IP. IPv4, como a socket (§17.3, `B51`). */
+async function ipDe(host: string): Promise<string> {
+  return isIP(host) !== 0 ? host : (await lookup(host, { family: 4 })).address;
+}
+
 /**
  * Manda um Binding RFC 5389 pela socket de §17.3 — **a mesma** que o UDX usa e que o par do
  * outro lado alcança — e resolve `true` se a resposta voltar no prazo.
@@ -39,6 +47,10 @@ export function enderecoDoStun(url: string): MediaAddr | null {
  * Vale para quem hospeda e para quem não hospeda: a sonda instala o próprio classificador
  * por cima do que estiver na socket e o retira ao terminar. Nunca rejeita — §15.4 não
  * cataloga erro para `diag.run`, e o desfecho de falha é o pior caso (`false`).
+ *
+ * O servidor padrão é um nome, e ia assim para a socket: a sonda falhava em toda instalação, e o
+ * diagnóstico tomava por "sem internet" quem estava atrás de CGNAT (emenda de 2026-12-24). A
+ * resolução corre dentro do mesmo prazo.
  */
 export async function sondarStun(
   tap: {
@@ -71,10 +83,10 @@ export async function sondarStun(
       terminar(dec.xorMapped !== undefined);
       return true;
     });
-    try {
-      tap.send(encodeBindingRequest(txId), servidor);
-    } catch {
-      terminar(false);
-    }
+    ipDe(servidor.host)
+      .then((host) => {
+        if (!pronto) tap.send(encodeBindingRequest(txId), { host, port: servidor.port });
+      })
+      .catch(() => terminar(false));
   });
 }

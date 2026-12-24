@@ -1,41 +1,36 @@
 import { Bold, Code, Italic } from "lucide-react";
-import { cn } from "../../lib/cn";
+import { BotaoDaCaixa } from "./BotaoDaCaixa";
+import type { Marca } from "./edicaoDoCampo";
 
-const MARKS = [
-  { id: "bold", label: "Negrito", icon: Bold, wrap: "**" },
-  { id: "italic", label: "Itálico", icon: Italic, wrap: "*" },
-  { id: "code", label: "Código", icon: Code, wrap: "`" },
+const MARCAS = [
+  { rotulo: "Negrito", icone: Bold, marca: "**", tecla: "B" },
+  { rotulo: "Itálico", icone: Italic, marca: "*", tecla: "I" },
+  { rotulo: "Código", icone: Code, marca: "`", tecla: "E" },
 ] as const;
 
-/**
- * Formatação (§6): atalho para o markdown que C9 descreve digitado.
- * Fica fora do Mobile para não espremer a barra — o caminho equivalente
- * (digitar `**`) continua disponível lá (§19.4).
- */
+/** Formatação (§6): atalho para o markdown que C9 descreve digitado. */
 export function ComposerFormatting({
-  compact,
-  onWrap,
+  desabilitado,
+  onMarca,
 }: {
-  /** Coluna estreita (painel de thread): esconde a barra em qualquer largura. */
-  compact: boolean;
-  onWrap: (wrap: string) => void;
+  desabilitado: boolean;
+  onMarca: (marca: Marca) => void;
 }) {
   return (
-    <div className={cn("hidden items-center gap-0.5", !compact && "@min-[480px]:flex")}>
-      {MARKS.map(({ id, label, icon: Icon, wrap }) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => onWrap(wrap)}
-          className={cn(
-            "grid size-9 shrink-0 place-items-center rounded-md",
-            "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
-            "transition-colors duration-(--duration-fast) ease-out",
-          )}
+    <div className="flex items-center gap-1">
+      {MARCAS.map(({ rotulo, icone: Icone, marca, tecla }) => (
+        <BotaoDaCaixa
+          key={marca}
+          rotulo={rotulo}
+          dica={`${rotulo} (Ctrl+${tecla})`}
+          aria-keyshortcuts={`Control+${tecla}`}
+          disabled={desabilitado}
+          // O foco e a seleção ficam no campo.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onMarca(marca)}
         >
-          <Icon size={18} strokeWidth={2} aria-hidden="true" />
-          <span className="sr-only">{label}</span>
-        </button>
+          <Icone size={20} strokeWidth={2} aria-hidden="true" />
+        </BotaoDaCaixa>
       ))}
     </div>
   );

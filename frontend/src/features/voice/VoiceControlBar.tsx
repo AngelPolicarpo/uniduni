@@ -194,9 +194,10 @@ export function VoiceControlBar({
     §17.5 (emenda de 2026-08-28) — Modo Música: um clique, captura do áudio do
     sistema. Disponível em qualquer modo de fala — quem transmite é sempre o gate
     de §17.4, e cortar a música junto com a voz é exatamente o que a imposição deve
-    fazer.
+    fazer. A permissão que `music.start` cobra é a da tela, e sem ela o botão não aparece (§15).
   */}
-  <Control
+  {/* Quem perde a permissão com a música tocando ainda precisa poder desligá-la. */}
+  {(canShareScreen || musicaAtiva || musicaPendente) && <Control
     label={
       musicaPendente
         ? "Ligando Modo Música…"
@@ -215,8 +216,8 @@ export function VoiceControlBar({
         <Music size={24} strokeWidth={2} aria-hidden="true" />
       )
     }
-  />
-  {canShareScreen && (
+  />}
+  {(canShareScreen || sharing) && (
     <Control
       label={sharing ? "Parar compartilhamento" : "Compartilhar tela"}
       pressed={sharing}
@@ -232,7 +233,7 @@ export function VoiceControlBar({
   )}
   {/* Era `inert` e não fazia nada; a aba de Dispositivos (3.1) é onde se troca microfone e câmera. */}
   <Control
-    label="Configurações de dispositivo"
+    label="Dispositivos"
     onClick={() => openAccountSettings("devices")}
     icon={<Settings size={24} strokeWidth={2} aria-hidden="true" />}
   />
@@ -242,7 +243,6 @@ export function VoiceControlBar({
       pressed={gravando}
       tone={gravando ? "warning" : "default"}
       onClick={() => {
-        const store = useVoiceStore.getState();
         if (gravando) {
           void pararGravacao().then((blob) => {
             setGravando(false);
@@ -264,8 +264,7 @@ export function VoiceControlBar({
           });
           return;
         }
-        const fluxos = store.consultarFluxos();
-        const comecou = fluxos !== null && iniciarGravacao(fluxos);
+        const comecou = iniciarGravacao(() => useVoiceStore.getState().consultarFluxos() ?? []);
         setGravando(comecou);
         showToast(
           comecou

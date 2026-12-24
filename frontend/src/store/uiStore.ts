@@ -24,15 +24,28 @@ export type OverlayKind =
    */
   | null;
 
-/** De onde 0.3 foi aberta — muda se o passo 1 (colar código) aparece. */
-export type JoinSource = "manual" | "link";
+/**
+ * De onde 0.3 foi aberta. Só `manual` passa pelo passo 1 (colar código); `mensagem` é o cartão
+ * de convite numa conversa, que continua atrás do diálogo mesmo sem comunidade nenhuma.
+ */
+export type JoinSource = "manual" | "link" | "mensagem";
 
 /**
  * Aba de 3.1 em que as configurações de conta abrem. Quem chega de um aviso específico — o
  * microfone que sumiu, a atualização disponível — cai na aba que resolve o aviso, não em
  * "Minha conta" para procurar.
  */
-export type AbaDaConta = "account" | "devices" | "appearance" | "notifications" | "network" | "about";
+export type AbaDaConta =
+  | "account"
+  | SecaoDaConta
+  | "devices"
+  | "appearance"
+  | "notifications"
+  | "network"
+  | "about";
+
+/** Minha conta já numa seção: o destino de "Trocar de conta" (U-35) e o do cofre que falta (L-2). */
+export type SecaoDaConta = "contas" | "privacidade";
 
 /**
  * O que a área principal está mostrando: a comunidade ativa ou a conversa direta (U-33).
@@ -117,9 +130,12 @@ interface UiState {
   rightPanel: RightPanel;
   searchScope: SearchScope | null;
   highlightedMessageId: string | null;
-  /** ↑ com o composer vazio (§9 2.1): a mensagem que a linha dela deve abrir em edição. */
+  /**
+   * ↑ com o campo vazio (§9 2.1): o `id` da linha que deve abrir em edição. A linha, e não a
+   * mensagem: a mesma mensagem está no canal e na thread aberta ao lado.
+   */
   edicaoPedida: string | null;
-  pedirEdicao: (messageId: string | null) => void;
+  pedirEdicao: (linhaId: string | null) => void;
   channelDialog: ChannelDialog;
   abrirDm: () => void;
   abrirNovaConversa: () => void;
@@ -135,6 +151,15 @@ interface UiState {
   openCommunitySettings: (destino?: "convite") => void;
   conviteAoAbrir: boolean;
   closeOverlay: () => void;
+  /** Quantos diálogos abertos têm algo por salvar, ou uma escrita no ar. */
+  rascunhosAbertos: number;
+  /** Um link de fora (§3.5) quer a tela, e há rascunho aberto: espera a pessoa decidir. */
+  telaPedida: (() => void) | null;
+  /** Fecha o que está aberto e segue. Com rascunho, quem o tem pergunta antes (`useDescarte`). */
+  pedirATela: (seguir: () => void) => void;
+  ficarNaTela: () => void;
+  /** Devolve quem solta: ao salvar, descartar ou fechar, o link que esperava segue. */
+  guardarRascunho: () => () => void;
   setMobilePane: (pane: MobilePane) => void;
   toggleMembersPanel: () => void;
   toggleChannelInfoPanel: () => void;
@@ -148,7 +173,7 @@ interface UiState {
   closeChannelDialog: () => void;
 }
 
-export const useUiStore = create<UiState>()((set) => ({
+export const useUiStore = create<UiState>()((set, get) => ({
   destino: "comunidade",
   dmNovaConversa: false,
   pedidoDeConversa: null,
@@ -162,7 +187,7 @@ export const useUiStore = create<UiState>()((set) => ({
   searchScope: null,
   highlightedMessageId: null,
   edicaoPedida: null,
-  pedirEdicao: (messageId) => set({ edicaoPedida: messageId }),
+  pedirEdicao: (linhaId) => set({ edicaoPedida: linhaId }),
   channelDialog: null,
 
   // Trocar de destino volta o Mobile para a coluna da lista: a navegação sequencial de
@@ -191,6 +216,26 @@ export const useUiStore = create<UiState>()((set) => ({
     set({ overlay: "community-settings", conviteAoAbrir: destino === "convite" }),
 
   closeOverlay: () => set({ overlay: null }),
+
+  rascunhosAbertos: 0,
+  telaPedida: null,
+  pedirATela: (seguir) => {
+    if (get().rascunhosAbertos > 0) {
+      set({ telaPedida: seguir });
+      return;
+    }
+    set({ telaPedida: null, overlay: null, channelDialog: null });
+    seguir();
+  },
+  ficarNaTela: () => set({ telaPedida: null }),
+  guardarRascunho: () => {
+    set((state) => ({ rascunhosAbertos: state.rascunhosAbertos + 1 }));
+    return () => {
+      set((state) => ({ rascunhosAbertos: state.rascunhosAbertos - 1 }));
+      const { telaPedida, pedirATela } = get();
+      if (telaPedida !== null) pedirATela(telaPedida);
+    };
+  },
 
   setMobilePane: (pane) => set({ mobilePane: pane }),
 

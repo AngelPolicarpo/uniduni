@@ -7,6 +7,7 @@ import { usePendingInviteStore } from "../../store/inviteStore";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
+import { escreveNoCampo } from "../../features/settings/nomeDaTecla";
 import { chaveDoAlvo, deveRecolherAGrade } from "./recolhimentoDaVoz";
 
 /**
@@ -61,6 +62,11 @@ export function useActiveCommunityFallback() {
     if (activeCommunityId && joinedCommunityIds.includes(activeCommunityId))
       return;
 
+    // O que estava aberto era da comunidade que saiu, e não vale para a próxima.
+    const ui = useUiStore.getState();
+    if (ui.overlay === "community-settings") ui.closeOverlay();
+    ui.closeChannelDialog();
+
     const fallbackId = joinedCommunityIds[0];
     setActiveCommunity(fallbackId);
     const state = useCommunityStore.getState();
@@ -76,40 +82,71 @@ export function useActiveCommunityFallback() {
   ]);
 }
 
+/** Com o foco num campo, o tempo de saber se Ctrl é fala ou o começo de um Ctrl+C. */
+const ESPERA_DE_ATALHO_MS = 200;
+const MODIFICADORA = /^(Control|Alt|Meta|Shift|AltGraph)$/;
+
+function ehCampo(alvo: EventTarget | null): alvo is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
+  return alvo instanceof HTMLInputElement || alvo instanceof HTMLTextAreaElement || alvo instanceof HTMLSelectElement;
+}
+
+/** O campo em foco usa a tecla. O volume e a caixa de marcar também são `input`, mas não escrevem. */
+function doCampo(alvo: EventTarget | null, tecla: string): boolean {
+  if (!ehCampo(alvo) || !escreveNoCampo(tecla)) return false;
+  return !(/^(range|checkbox|radio)$/.test(alvo.type) && /^\S$/u.test(tecla));
+}
+
 /**
- * Épico 4 — push-to-talk: com a preferência ligada e estando em chamada, segurar a
- * tecla abre o microfone e soltar fecha. A tecla é relida a cada evento (mudou nas
- * configurações, vale na hora) e campos de texto são ignorados — digitar "F2" num
- * input não abre o microfone de ninguém.
+ * Épico 4 — push-to-talk: com a preferência ligada, segurar a tecla abre o microfone e soltar
+ * fecha. A tecla é relida a cada evento (mudou nas configurações, vale na hora). Num campo de
+ * texto, a que escreve é do campo; a que não escreve (F2, Ctrl) vale também ali, ou quem digita
+ * durante a chamada não conseguiria falar.
  */
 export function usePushToTalk() {
   useEffect(() => {
-    const alvoDeTexto = (t: EventTarget | null): boolean =>
-      t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
-    const down = (event: KeyboardEvent) => {
-      const settings = useSettingsStore.getState();
-      if (!settings.pttAtivo || event.repeat || alvoDeTexto(event.target)) return;
-      if (event.key !== settings.pttTecla) return;
-      event.preventDefault();
+    // Quem fecha é a tecla física que abriu: `key` muda com Shift e Caps Lock ("v" abre, "V"
+    // solta), e o microfone ficava aberto sem a pessoa saber.
+    let aberta: string | null = null;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+
+    const largar = () => {
+      clearTimeout(espera);
+      espera = undefined;
+      aberta = null;
+    };
+    const fechar = () => {
+      largar();
+      if (useSettingsStore.getState().pttAtivo) useVoiceStore.getState().aplicarPTT(false);
+    };
+    const abrir = () => {
+      espera = undefined;
       useVoiceStore.getState().aplicarPTT(true);
     };
-    const up = (event: KeyboardEvent) => {
-      const settings = useSettingsStore.getState();
-      if (!settings.pttAtivo || event.key !== settings.pttTecla) return;
-      useVoiceStore.getState().aplicarPTT(false);
+    const down = (event: KeyboardEvent) => {
+      const { pttAtivo, pttTecla } = useSettingsStore.getState();
+      if (!pttAtivo || event.repeat) return;
+      // Outra tecla antes de o microfone abrir: era atalho, e não fala.
+      if (espera !== undefined) largar();
+      if (event.key.toLowerCase() !== pttTecla.toLowerCase() || doCampo(event.target, event.key)) return;
+      const modificadora = MODIFICADORA.test(event.key);
+      // Sozinha, a modificadora não faz nada a evitar, e o que vem com ela é de quem digita.
+      if (!modificadora) event.preventDefault();
+      aberta = event.code;
+      if (modificadora && ehCampo(event.target)) espera = setTimeout(abrir, ESPERA_DE_ATALHO_MS);
+      else abrir();
     };
-    const blur = () => {
-      const settings = useSettingsStore.getState();
-      if (!settings.pttAtivo) return;
-      useVoiceStore.getState().aplicarPTT(false);
+    const up = (event: KeyboardEvent) => {
+      if (aberta !== null && event.code === aberta) fechar();
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
-    window.addEventListener("blur", blur);
+    window.addEventListener("blur", fechar);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
-      window.removeEventListener("blur", blur);
+      window.removeEventListener("blur", fechar);
+      // Sem ouvinte, ninguém veria a tecla ser solta.
+      if (aberta !== null) fechar();
     };
   }, []);
 }

@@ -181,13 +181,15 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
         <p>conteúdo</p>
       </Sincronizador>,
     );
-    expect(screen.getByText("O núcleo não respondeu")).toBeTruthy();
+    expect(screen.getByText("O Uniduni não respondeu")).toBeTruthy();
     expect(screen.queryByText("conteúdo")).toBeNull();
     const botao = screen.getByRole("button", { name: "Tentar novamente" });
     fireEvent.click(botao);
     expect(reconectarSincronizacao).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Tentando…" }).hasAttribute("disabled")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Tentando…" }));
+    // O rótulo continua no lugar e o botão ocupado não aceita outro clique (§17).
+    expect(botao.getAttribute("aria-busy")).toBe("true");
+    expect(botao.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(botao);
     expect(reconectarSincronizacao).toHaveBeenCalledTimes(1);
     await act(async () => soltarReconexao());
     expect(screen.getByRole("button", { name: "Tentar novamente" }).hasAttribute("disabled")).toBe(false);
@@ -201,7 +203,7 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
       </Sincronizador>,
     );
     expect(screen.getByText("conteúdo")).toBeTruthy();
-    expect(screen.getByText("Reconectando ao núcleo local…")).toBeTruthy();
+    expect(screen.getByText("Reconectando… Você pode continuar lendo.")).toBeTruthy();
   });
 
   it("pronto: declara interesse de digitação no canal aberto e troca quando o canal troca", () => {
@@ -241,10 +243,10 @@ describe("menu da mensagem (§6, fatia de menus)", () => {
     const espiao = comRetangulos();
     try {
       const linha = container.querySelector("#msg-m1")!;
-      expect(fireEvent.contextMenu(linha, { clientX: 420, clientY: 35 })).toBe(false);
+      expect(fireEvent.contextMenu(linha, { clientX: 420, clientY: 45 })).toBe(false);
       const menu = screen.getByRole("menu", { name: "Ações da mensagem" });
       expect(menu.style.getPropertyValue("--menu-x")).toBe("420px");
-      expect(menu.style.getPropertyValue("--menu-y")).toBe("35px");
+      expect(menu.style.getPropertyValue("--menu-y")).toBe("45px");
       expect(screen.getByRole("menuitem", { name: "Copiar texto" })).toBeTruthy();
     } finally {
       espiao.mockRestore();

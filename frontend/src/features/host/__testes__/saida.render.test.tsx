@@ -99,7 +99,7 @@ describe("ouvinte da saída do host (§132.5, §18.7)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("sem leitura no prazo: não confirma, e o diálogo diz que não dá para afirmar que nada se perde", async () => {
+  it("sem leitura no prazo: não confirma, e o diálogo diz que não deu para conferir", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     nucleoResponde("nunca");
     render(<HostExitListener />);
@@ -108,18 +108,17 @@ describe("ouvinte da saída do host (§132.5, §18.7)", () => {
       vi.advanceTimersByTime(2_500);
     });
     expect(confirmarSaida).not.toHaveBeenCalled();
-    expect(screen.getByText(/O núcleo não respondeu quanto ainda falta replicar/)).toBeTruthy();
+    expect(screen.getByText(/Não foi possível conferir se tudo já chegou a outro computador/)).toBeTruthy();
   });
 
-  it("o que falta replicar vira o título, e \"Cancelar\" devolve a janela ao main", async () => {
+  it("o que falta replicar vira o título, e \"Cancelar\" não fecha nada", async () => {
     nucleoResponde([{ communityId: "c1", onlineCount: 0, inCallCount: 0, pendingReplication: 3 }]);
     render(<HostExitListener />);
     await pedirSaida();
-    expect(screen.getByText("3 operações ainda não foram para outro dispositivo")).toBeTruthy();
-    expect(confirmarSaida).not.toHaveBeenCalled();
+    expect(screen.getByText("3 mudanças ainda estão só neste computador")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-    expect(cancelarSaida).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/operações ainda não foram/)).toBeNull();
+    expect(confirmarSaida).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("\"Fechar mesmo assim\" confirma — não é o mesmo botão que cancelar", async () => {
@@ -129,7 +128,29 @@ describe("ouvinte da saída do host (§132.5, §18.7)", () => {
     expect(screen.getByText("Fechar o app desconecta 2 pessoas")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fechar mesmo assim" }));
     expect(confirmarSaida).toHaveBeenCalledTimes(1);
-    expect(cancelarSaida).not.toHaveBeenCalled();
+  });
+
+  // O main fecha a janela 10 s depois do pedido se ninguém responder (`prazoDeSaida`), e só
+  // `cancelExit`/`confirmExit` desarmam o prazo. Quem lia o aviso com calma via o app fechar.
+  it("com o aviso na tela, o prazo do main é desarmado antes de qualquer clique", async () => {
+    nucleoResponde([{ communityId: "c1", onlineCount: 2, inCallCount: 0, pendingReplication: 0 }]);
+    render(<HostExitListener />);
+    await pedirSaida();
+    expect(cancelarSaida).toHaveBeenCalledTimes(1);
+    expect(confirmarSaida).not.toHaveBeenCalled();
+  });
+
+  it("pedir para fechar de novo com o aviso aberto relê o impacto e desarma o prazo novo", async () => {
+    nucleoResponde([{ communityId: "c1", onlineCount: 2, inCallCount: 0, pendingReplication: 0 }]);
+    render(<HostExitListener />);
+    await pedirSaida();
+    act(() => {
+      nucleoResponde([{ communityId: "c1", onlineCount: 5, inCallCount: 0, pendingReplication: 0 }]);
+    });
+    await pedirSaida();
+    expect(screen.getByText("Fechar o app desconecta 5 pessoas")).toBeTruthy();
+    expect(cancelarSaida).toHaveBeenCalledTimes(2);
+    expect(confirmarSaida).not.toHaveBeenCalled();
   });
 });
 

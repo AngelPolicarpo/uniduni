@@ -154,6 +154,15 @@ interface Espectador {
 }
 
 /**
+ * Sem nome para dar, o sistema põe no rótulo da captura o id dela (`screen:-3:0`), que não é nome.
+ * Vazio é "não há o que dizer além de que é uma tela".
+ */
+export function nomeDaFonte(rotulo: string): string {
+  if (rotulo.startsWith("window:")) return "Janela";
+  return /^(screen|web-contents-media-stream):/.test(rotulo) ? "" : rotulo;
+}
+
+/**
  * A sessão de tela que ESTA instalação apresenta, e as que ela assiste.
  *
  * O canal aceita várias transmissões ao mesmo tempo (§17.5, 2026-08-26); o que é único é a
@@ -235,9 +244,9 @@ export class EstrelaDeTela {
     return this.#stream;
   }
 
-  /** Como a fonte escolhida se chama, dita pelo sistema — nunca inventado pela UI. */
+  /** Como a fonte escolhida se chama, dita pelo sistema (`nomeDaFonte`). */
   get rotuloDaFonte(): string {
-    return this.#track?.label ?? "";
+    return nomeDaFonte(this.#track?.label ?? "");
   }
 
   /**

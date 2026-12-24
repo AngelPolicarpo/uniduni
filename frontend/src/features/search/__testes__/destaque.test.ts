@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { destacarCasamentos } from "../searchIndex";
+import { destacarCasamentos, destacarNome, trechoDaMensagem } from "../searchIndex";
 
 const marcado = (text: string, query: string) =>
   destacarCasamentos(text, query)
@@ -56,5 +56,27 @@ describe("destacarCasamentos", () => {
       { text: "plano", match: true },
       { text: " hoje", match: false },
     ]);
+  });
+
+  it("casa como o núcleo: a última palavra pelo começo, as outras inteiras, as de uma letra não", () => {
+    expect(marcado("Olhem essa série de cartazes", "es")).toEqual(["es"]);
+    expect(marcado("a sala de voz depois do almoço", "de voz")).toEqual(["de", "voz"]);
+    expect(marcado("a gata na mesa", "a mesa")).toEqual(["mesa"]);
+  });
+});
+
+it("destacarNome casa por qualquer pedaço, uma vez", () => {
+  expect(destacarNome("apresentações", "acoes").filter((t) => t.match)).toEqual([{ text: "ações", match: true }]);
+});
+
+describe("trechoDaMensagem", () => {
+  it("tira a marcação e mantém a palavra achada à vista", () => {
+    const antes = "Um parágrafo comprido que vem antes da parte que interessa, ";
+    const trecho = trechoDaMensagem(`${antes}com \`mesas\` **livres** no salão`, "mesas");
+    expect(trecho).toBe("…vem antes da parte que interessa, com mesas livres no salão");
+  });
+
+  it("sem texto procurado, começa do começo", () => {
+    expect(trechoDaMensagem("```js\nconst x = 1\n```\nficou assim", "")).toBe("const x = 1 ficou assim");
   });
 });

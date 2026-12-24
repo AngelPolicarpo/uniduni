@@ -128,22 +128,43 @@ export function chaveDoChip(messageId: string, emoji: string): string {
  * (`erro`), ou onde continua o histórico (`cursorAnterior`, `temMais`) e se a página anterior
  * está a caminho. Sem entrada = a primeira leitura não voltou ainda (carregando).
  */
-export type PaginaDoCanal =
-  | { estado: "erro" }
-  | {
-      estado: "ok";
-      cursorAnterior?: string;
-      temMais: boolean;
-      anteriores?: "carregando" | "falhou";
-      /** O `seq` mais antigo da página nova: abaixo dele, o trecho que se carregou rolando. */
-      inicioDaPaginaNova?: number;
-    };
+export type PaginaDoCanal = { estado: "erro" } | HistoricoDoCanal;
+
+interface HistoricoDoCanal {
+  estado: "ok";
+  cursorAnterior?: string;
+  temMais: boolean;
+  anteriores?: "carregando" | "falhou";
+  /** O `seq` mais antigo da página nova: abaixo dele, o trecho que se carregou rolando. */
+  inicioDaPaginaNova?: number;
+  /**
+   * O trecho na tela, em `seq`: de `desde` até antes de `ate`. O que a store guarda fora dele
+   * está do outro lado de mensagens que ainda não vieram (`paginaEncosta`).
+   */
+  desde?: number;
+  ate?: number;
+  /** O trecho mais novo, à espera de a pessoa chegar ao fim do que está na tela. */
+  adiante?: HistoricoDoCanal;
+}
+
+/** Só as mensagens seguidas: a lista não emenda dois trechos que não se encostam. */
+export function trechoDaTela(mensagens: Message[], pagina: PaginaDoCanal | undefined): Message[] {
+  if (pagina?.estado !== "ok") return mensagens;
+  const { desde, ate } = pagina;
+  if (desde === undefined && ate === undefined) return mensagens;
+  // A bolha do que se acabou de escrever ainda não tem `seq`.
+  return mensagens.filter(
+    ({ seq }) => seq === undefined || (seq >= (desde ?? 0) && seq < (ate ?? Infinity)),
+  );
+}
 
 interface MessageState {
   /** Base vinda do núcleo, por canal (§15.6 `query.messages`). */
   remoteMessages: Record<string, Message[]>;
   paginaPorCanal: Record<string, PaginaDoCanal>;
   marcarPagina: (channelId: string, pagina: PaginaDoCanal) => void;
+  /** A tela passa ao trecho mais novo, que esperava em `adiante`. */
+  irParaAPaginaNova: (channelId: string) => void;
   /** Threads vindas de `query.thread`, por id. */
   remoteThreads: Record<string, Thread>;
   /** Leituras de `query.thread` hidratadas sob demanda — o painel aberto. */
@@ -189,7 +210,7 @@ interface MessageState {
    * B65 (emenda de 2026-12-01) — bolhas da fila cuja última tentativa voltou com
    * `E_STORAGE_FULL`: o host recusou por disco cheio e a op segue enfileirada (§11.9). A
    * linha diz isso em vez de "será enviada quando voltar", que acusaria o host de sumir.
-   * Substituído a cada `aplicarFila`, como a própria fila.
+   * Trocado a cada `aplicarFila`, como a própria fila.
    */
   semEspacoPorRef: Record<string, true>;
   /**
@@ -223,12 +244,12 @@ interface MessageState {
    */
   alvoPorRef: Record<string, { messageId: string; channelId: string; campos: ReadonlyArray<keyof Message> }>;
   /**
-   * O pedido de envio que originou cada bolha, enquanto ela não tiver `opId`.
+   * O pedido de envio que originou cada bolha, até o aceite.
    *
-   * Sem núcleo — ou com o comando falhando antes da resposta — a op nunca chegou
-   * à outbox: não existe envelope para `message.retry` reenviar (§11.3), e o
-   * botão "Tentar novamente" da linha ficava clicando no vazio. Guardar o pedido
-   * é o que dá a esse botão o único significado possível ali: enviar de novo.
+   * Sem `opId` — o comando falhou antes da resposta, ou o núcleo descartou a op (§11.7) — não
+   * existe envelope para `message.retry` reenviar (§11.3), e o botão "Tentar novamente" da
+   * linha ficava clicando no vazio. Guardar o pedido é o que dá a esse botão o único
+   * significado possível ali: enviar de novo.
    */
   envioPorRef: Record<string, SendMessageInput>;
 
@@ -288,7 +309,10 @@ interface MessageState {
   assentarAceita: (ref: string, messageId: string) => void;
   /** `message.failed`/`message.dropped` — a bolha fica visível COM o motivo. */
   marcarFalha: (ref: string, motivo: string) => void;
-  /** Redesenho da fila a partir de `query.outbox`; substitui o conjunto anterior. */
+  /**
+   * Redesenho da fila a partir de `query.outbox`, que se lê uma comunidade por vez: troca o que
+   * havia em `canais`, os dela, e não mexe nas pendentes das outras.
+   */
   aplicarFila: (
     bolhas: Array<{
       ref: string;
@@ -298,7 +322,9 @@ interface MessageState {
       timestamp: string;
       deliveryState: Message["deliveryState"];
       semEspaco?: boolean;
+      descartada?: boolean;
     }>,
+    canais: ReadonlySet<string>,
   ) => void;
   /**
    * O desfecho que o evento não entregou, lido da fila (§11.6, emenda de 2026-09-06).
@@ -389,20 +415,21 @@ function semEmAberto(emAberto: MessageState["emAbertoPorRef"], ref: string): Mes
  * núcleo é inglês ("disk is full") e não é frase para a linha. O resto segue como vinha.
  */
 const FALHA_NOMEADA: Readonly<Record<string, string>> = {
-  E_STORAGE_FULL: "sem espaço em disco nesta máquina",
+  E_STORAGE_FULL: "sem espaço em disco neste computador",
 };
 
 function motivoDaFalha(e: unknown): string {
   const codigo = codigoDoErro(e);
-  if (FALHA_NOMEADA[codigo] !== undefined) return FALHA_NOMEADA[codigo];
-  // Recusa do núcleo guarda o código, que a tela traduz (`explicarFalha`); o texto inglês da
-  // exceção só sobra para o que não é recusa nomeada.
-  if (codigo !== "E_INTERNAL") return codigo;
-  return e instanceof Error ? e.message : String(e);
+  // A tela traduz o código (`explicarFalha`). O texto da exceção é inglês e fica no console.
+  if (codigo === "E_INTERNAL") console.warn("[mensagens] falha sem nome:", e);
+  return FALHA_NOMEADA[codigo] ?? codigo;
 }
 
+/** O motivo que `live/sincronizacao.ts` guarda para uma op que o núcleo descartou (§11.7). */
+const ehDescarte = (motivo: string | undefined): boolean => motivo?.startsWith("descartada (") === true;
+
 const DESFECHO_EM_ABERTO: Readonly<Record<string, string>> = {
-  E_CORE_RESTARTED: "o núcleo reiniciou antes de registrar",
+  E_CORE_RESTARTED: "o Uniduni reiniciou antes de registrar",
   E_TIMEOUT: "a resposta demorou e a ação não foi registrada",
 };
 
@@ -495,7 +522,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   ): void {
     const canal = get().escrita;
     if (canal === null) {
-      get().marcarFalha(ref, "O núcleo não está acessível");
+      get().marcarFalha(ref, "E_NO_PORT");
       return;
     }
     chamada(canal)
@@ -529,7 +556,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     if (canal === null) {
       set((state) => ({
         ...withOverride(state, ref, { deliveryState: "failed" }),
-        errosPorRef: { ...state.errosPorRef, [ref]: "O núcleo não está acessível" },
+        errosPorRef: { ...state.errosPorRef, [ref]: "E_NO_PORT" },
       }));
       return;
     }
@@ -560,11 +587,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         return;
       }
       // Com envelope na fila, o retry passa a ser o de §11.3 (o MESMO envelope).
-      set((state) => {
-        const envioPorRef = { ...state.envioPorRef };
-        delete envioPorRef[ref];
-        return { opIdPorRef: { ...state.opIdPorRef, [ref]: r.opId }, envioPorRef };
-      });
+      set((state) => ({ opIdPorRef: { ...state.opIdPorRef, [ref]: r.opId } }));
     } catch (e) {
       // A bolha segue "enviando": dizer "falhou" aqui ofereceria "Tentar novamente" sobre uma
       // op que pode estar na fila, e tentar de novo sem `opId` é mandar uma mensagem nova.
@@ -581,6 +604,10 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   paginaPorCanal: {},
   marcarPagina: (channelId, pagina) =>
     set((s) => ({ paginaPorCanal: { ...s.paginaPorCanal, [channelId]: pagina } })),
+  irParaAPaginaNova: (channelId) => {
+    const atual = get().paginaPorCanal[channelId];
+    if (atual?.estado === "ok" && atual.adiante !== undefined) get().marcarPagina(channelId, atual.adiante);
+  },
   remoteThreads: {},
   aplicarRemoto: (patch) => set(patch),
   threadLeituras: {},
@@ -637,7 +664,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         ...state.sentByChannel,
         [channelId]: [...(state.sentByChannel[channelId] ?? []), message],
       },
-      // Enquanto não houver `opId`, este pedido é a única forma de tentar de novo.
+      // Sem `opId`, este pedido é a única forma de tentar de novo.
       envioPorRef: {
         ...state.envioPorRef,
         [ref]: { communityId, channelId, content, mentions, ...(replyToId !== undefined ? { replyToId } : {}), ...(threadId !== undefined ? { threadId } : {}), ...(attachment !== undefined ? { attachment } : {}) },
@@ -707,6 +734,13 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       // isso que o botão faz; devolver em silêncio o deixava morto na tela.
       const entrada = state.envioPorRef[ref];
       if (entrada === undefined) return;
+      if (ehDescarte(state.errosPorRef[ref])) {
+        // A linha descartada fica na fila com este `ref` (§11.2), e a leitura seguinte condenaria
+        // de novo a bolha: o que sai agora é outra mensagem.
+        get().tirarBolha(ref);
+        void get().send(entrada);
+        return;
+      }
       set((s) => ({
         ...withOverride(s, ref, { deliveryState: "sending" }),
         errosPorRef: Object.fromEntries(Object.entries(s.errosPorRef).filter(([id]) => id !== ref)),
@@ -740,7 +774,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     }
     const canal = state.escrita;
     if (canal === null) {
-      useToastStore.getState().showToast("Não foi possível descartar (o núcleo não está acessível)", "error");
+      useToastStore.getState().showToast(`Não foi possível descartar (${explicarFalha("E_NO_PORT")})`, "error");
       return;
     }
     canal
@@ -897,6 +931,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       const base = {
         aceitasRefs: { ...state.aceitasRefs, [ref]: messageId },
         errosPorRef: Object.fromEntries(Object.entries(state.errosPorRef).filter(([id]) => id !== ref)),
+        envioPorRef: Object.fromEntries(Object.entries(state.envioPorRef).filter(([id]) => id !== ref)),
         undoPorRef,
         alvoPorRef: semAlvo(state.alvoPorRef, ref),
         emAbertoPorRef: semEmAberto(state.emAbertoPorRef, ref),
@@ -939,10 +974,17 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       });
       return;
     }
-    set((state) => ({
-      ...withOverride(state, ref, { deliveryState: "failed" }),
-      errosPorRef: { ...state.errosPorRef, [ref]: motivo },
-    }));
+    set((state) => {
+      // §11.7 — `dropped` é o fim da op: reenviar ou cancelar esse `opId` só devolve
+      // `E_NOT_FOUND`, e a bolha ficava presa na tela, sem sair nem se deixar descartar.
+      const opIdPorRef = { ...state.opIdPorRef };
+      if (ehDescarte(motivo)) delete opIdPorRef[ref];
+      return {
+        ...withOverride(state, ref, { deliveryState: "failed" }),
+        errosPorRef: { ...state.errosPorRef, [ref]: motivo },
+        opIdPorRef,
+      };
+    });
   },
 
   hidratarReacoes(channelId, messageId) {
@@ -1004,15 +1046,26 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     });
   },
 
-  aplicarFila(bolhas) {
+  aplicarFila(bolhas, canais) {
     set((state) => {
-      const filaPorCanal: Record<string, Message[]> = {};
+      const filaPorCanal = { ...state.filaPorCanal };
+      const semEspacoPorRef = { ...state.semEspacoPorRef };
+      // A fila pode chegar antes da estrutura: o canal da bolha também é desta leitura.
+      for (const channelId of [...canais, ...bolhas.map((b) => b.channelId)]) {
+        for (const { id } of filaPorCanal[channelId] ?? []) delete semEspacoPorRef[id];
+        delete filaPorCanal[channelId];
+      }
       const opIdPorRef = { ...state.opIdPorRef };
-      const semEspacoPorRef: Record<string, true> = {};
       for (const b of bolhas) {
         // Já observada na réplica: a linha real vem por `query.messages`.
         if (state.aceitasRefs[b.ref] !== undefined) continue;
-        opIdPorRef[b.ref] = b.opId;
+        // A linha `dropped` nunca sai da fila (§11.2). É da tela a que esta sessão viu esperar ou
+        // cair, até a pessoa a descartar: deixá-la de fora era a mensagem sumir calada (§18).
+        if (b.descartada === true) {
+          if (state.opIdPorRef[b.ref] === undefined && state.errosPorRef[b.ref] === undefined) continue;
+        } else {
+          opIdPorRef[b.ref] = b.opId;
+        }
         if (b.semEspaco === true) semEspacoPorRef[b.ref] = true;
         const lista = filaPorCanal[b.channelId] ?? [];
         filaPorCanal[b.channelId] = [
@@ -1053,9 +1106,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         if (opId !== undefined) {
           set((s) => {
             // Com envelope na fila, "Tentar novamente" é o reenvio do MESMO `opId` (§11.3).
-            const envioPorRef = { ...s.envioPorRef };
-            delete envioPorRef[ref];
-            return { opIdPorRef: { ...s.opIdPorRef, [ref]: opId }, envioPorRef, emAbertoPorRef: semEmAberto(s.emAbertoPorRef, ref) };
+            return { opIdPorRef: { ...s.opIdPorRef, [ref]: opId }, emAbertoPorRef: semEmAberto(s.emAbertoPorRef, ref) };
           });
           continue;
         }
@@ -1076,7 +1127,8 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       // que só a fila contou deixava a mensagem escondida para sempre, sem aviso.
       if (s.undoPorRef[ref] !== undefined) return true;
       for (const channelId of canais) {
-        if ((s.sentByChannel[channelId] ?? []).some((m) => m.id === ref)) return true;
+        const bolhas = [...(s.sentByChannel[channelId] ?? []), ...(s.filaPorCanal[channelId] ?? [])];
+        if (bolhas.some((m) => m.id === ref)) return true;
       }
       return false;
     };
@@ -1152,20 +1204,21 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   descartarCanal: (channelIds) => {
     if (channelIds.length === 0) return 0;
     const alvos = new Set(channelIds);
-    let dropped = 0;
+    // A que se escreveu nesta sessão está nas duas listas: conta-se o `ref`.
+    const caidas = new Set<string>();
     set((state) => {
       const sentByChannel: Record<string, Message[]> = {};
       const filaPorCanal: Record<string, Message[]> = {};
       for (const [channelId, messages] of Object.entries(state.sentByChannel)) {
         if (alvos.has(channelId)) {
-          dropped += messages.length;
+          for (const { id } of messages) caidas.add(id);
           continue;
         }
         sentByChannel[channelId] = messages;
       }
       for (const [channelId, messages] of Object.entries(state.filaPorCanal)) {
         if (alvos.has(channelId)) {
-          dropped += messages.length;
+          for (const { id } of messages) caidas.add(id);
           continue;
         }
         filaPorCanal[channelId] = messages;
@@ -1174,9 +1227,15 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       const emAbertoPorRef = Object.fromEntries(
         Object.entries(state.emAbertoPorRef).filter(([, aberto]) => !alvos.has(aberto.channelId)),
       );
-      return { sentByChannel, filaPorCanal, emAbertoPorRef };
+      const envioPorRef = Object.fromEntries(
+        Object.entries(state.envioPorRef).filter(([, envio]) => !alvos.has(envio.channelId)),
+      );
+      // Quem exclui o canal já diz quantas não saíram: a leitura seguinte da fila não repete.
+      const opIdPorRef = Object.fromEntries(Object.entries(state.opIdPorRef).filter(([ref]) => !caidas.has(ref)));
+      const errosPorRef = Object.fromEntries(Object.entries(state.errosPorRef).filter(([ref]) => !caidas.has(ref)));
+      return { sentByChannel, filaPorCanal, emAbertoPorRef, envioPorRef, opIdPorRef, errosPorRef };
     });
-    return dropped;
+    return caidas.size;
   },
 
   reset: () =>
@@ -1261,6 +1320,8 @@ export function compose(
       bolhas.push(fila === undefined ? bolha : { ...bolha, deliveryState: fila.deliveryState });
     }
     for (const restante of daFila.values()) bolhas.push(restante);
+    // As que só a fila tem são de antes de reabrir: sem isto, a escrita agora ficava acima delas.
+    bolhas.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
 
     const vivas = bolhas.filter((bolha) => {
       const aceitada = aceitasRefs[bolha.id];
@@ -1410,11 +1471,6 @@ export function useReatores(
   return useMessageStore((state) => state.reatoresPorChip[chaveDoChip(messageId, emoji)]);
 }
 
-/** O mapa inteiro de anexos hidratados; a referência só muda quando o fio muda. */
-export function useAnexosRemotos(): Record<string, Attachment> {
-  return useMessageStore((state) => state.anexosRemotos);
-}
-
 export function useTypingIn(channelId: string): string[] {
   return useMessageStore(
     useShallow((state) => state.typingByChannel[channelId] ?? []),
@@ -1427,17 +1483,16 @@ export function useTypingIn(channelId: string): string[] {
  * exceto as já aceitas (§11.3: aceito é quem saiu da fila por observação).
  */
 export function contaPendentes(state: MessageState, channelId: string): number {
-  const pendentes = (messages: Message[]): number =>
-    messages.filter(
+  // A que se escreveu nesta sessão está nas duas listas (ver `compose`): conta-se o `ref`.
+  const refs = [...(state.sentByChannel[channelId] ?? []), ...(state.filaPorCanal[channelId] ?? [])]
+    .filter(
       (message) =>
         state.aceitasRefs[message.id] === undefined &&
         (deliveryOf(state, message) === "queued" ||
           deliveryOf(state, message) === "sending"),
-    ).length;
-  return (
-    pendentes(state.sentByChannel[channelId] ?? []) +
-    pendentes(state.filaPorCanal[channelId] ?? [])
-  );
+    )
+    .map((message) => message.id);
+  return new Set(refs).size;
 }
 
 export function useQueuedCount(channelId: string): number {

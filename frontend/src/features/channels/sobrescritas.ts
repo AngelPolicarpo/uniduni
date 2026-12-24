@@ -8,6 +8,9 @@ import type { ChannelType, Permission, Sobrescrita } from "../../domain/types";
 
 export type EstadoDaPermissao = "negar" | "herdar" | "permitir";
 
+/** O que uma aba tem por salvar, dito ao diálogo que a contém. */
+export type EstadoDoRascunho = "limpo" | "sujo" | "salvando";
+
 /** Por cargo, só o que não é "herdar". Imutável: cada mudança devolve outro. */
 export type Rascunho = Readonly<Record<string, Readonly<Partial<Record<Permission, "negar" | "permitir">>>>>;
 
@@ -34,6 +37,19 @@ export function comEstado(r: Rascunho, roleId: string, p: Permission, estado: Es
   if (Object.keys(e).length === 0) delete next[roleId];
   else next[roleId] = e;
   return next;
+}
+
+/**
+ * Só o que a pessoa tocou, aplicado sobre a lista que vale agora. Guardar a lista inteira fazia
+ * da mudança de outra pessoa, ou da troca de categoria, uma alteração minha por salvar.
+ */
+export type Toques = Readonly<Record<string, Readonly<Partial<Record<Permission, EstadoDaPermissao>>>>>;
+
+export function comToques(original: Rascunho, toques: Toques): Rascunho {
+  let r = original;
+  for (const [roleId, porPermissao] of Object.entries(toques))
+    for (const [p, estado] of Object.entries(porPermissao)) r = comEstado(r, roleId, p as Permission, estado);
+  return r;
 }
 
 /** A entrada inteira do cargo, como `overwrite.set` a leva (§15.4); listas em ordem estável. */

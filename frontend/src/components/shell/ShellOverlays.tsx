@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Spinner } from "../ui/Spinner";
+import { LoaderCircle } from "lucide-react";
 import { ChannelDialogs } from "../../features/channels/ChannelDialogs";
 import { CreateCommunityModal } from "../../features/communities/CreateCommunityModal";
 import { JoinCommunityOverlay } from "../../features/invites/JoinCommunityOverlay";
@@ -41,18 +41,23 @@ export function ShellOverlays({ community }: ShellOverlaysProps) {
       {overlay === "create-community" && <CreateCommunityModal />}
       {overlay === "join-community" && <JoinCommunityOverlay layout="modal" />}
       <Suspense fallback={
-        <div className="absolute inset-0 z-40 grid place-items-center bg-surface-overlay-scrim">
-          <Spinner label="Abrindo configurações" />
+        // Só surge se demorar, e sem véu: o do modal entra do zero, e um depois do outro piscava
+        // a janela inteira.
+        <div className="absolute inset-0 z-40 grid place-items-center animate-se-demorar">
+          <p role="status" className="flex items-center gap-3 rounded-xl border border-border-default bg-surface-elevated px-4 py-3 text-body text-text-primary shadow-elevated">
+            <LoaderCircle className="shrink-0 motion-safe:animate-spin" size={16} strokeWidth={2} aria-hidden="true" />
+            Abrindo as configurações…
+          </p>
         </div>
       }>
         {overlay === "account-settings" && <AccountSettings onClose={closeOverlay} />}
         {overlay === "community-settings" && community && (
-          <CommunitySettings community={community} onClose={closeOverlay} />
+          <CommunitySettings key={community.id} community={community} onClose={closeOverlay} />
         )}
       </Suspense>
 
       {/* §10, 3.4 — gestão de canais e categorias, disparada da lista. */}
-      {community && <ChannelDialogs community={community} />}
+      {community && <ChannelDialogs key={community.id} community={community} />}
 
       <RelayConsentModal />
 

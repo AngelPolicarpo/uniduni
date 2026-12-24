@@ -30,7 +30,7 @@ interface Deeplinks {
   /** B64 — a chave vinda do link `u/`, à espera da confirmação em "Nova conversa". */
   contato: { peerKey: string } | null;
 
-  receber(link: DeepLink): Promise<void>;
+  receber(link: DeepLink): void;
   /**
    * O desfecho de §15.6 para o MSGREF em voo. Escrito por `DeepLinkMensagem`, que é quem
    * chama `query.resolveMessageLink` — e chama **quando há núcleo**. Resolver aqui, no
@@ -47,37 +47,47 @@ export const useDeeplinks = create<Deeplinks>((set) => ({
   mensagem: null,
   contato: null,
 
-  async receber(link) {
+  receber(link) {
+    // As três rotas levam a outro lugar: o que está aberto fecha antes, e quem tem algo por
+    // salvar é perguntado. Sem isso a comunidade mudava por baixo do rascunho.
+    const { pedirATela } = useUiStore.getState();
     if (link.route === "user" && typeof link.key === "string") {
-      // §3.5 regra 3: posiciona na confirmação, nunca dispara `dm.open`.
-      set({ contato: { peerKey: link.key.toLowerCase() } });
-      // **Posicionar inclui chegar lá.** Quem reage a `contato` e abre o modal é
-      // `DmDestino`, e ele só está montado com o destino em `dm` (B63(a)): clicar num
-      // `comunidadep2p://u/…` de dentro de uma comunidade guardava a chave num store que
-      // ninguém estava olhando, e o app não fazia nada visível. "Sem ação" em §3.5 é sobre
-      // **`dm.open`**, não sobre navegar — a navegação é o que torna a confirmação possível.
-      useUiStore.getState().abrirDm();
+      const peerKey = link.key.toLowerCase();
+      pedirATela(() => {
+        // §3.5 regra 3: posiciona na confirmação, nunca dispara `dm.open`.
+        set({ contato: { peerKey } });
+        // **Posicionar inclui chegar lá.** Quem reage a `contato` e abre o modal é
+        // `DmDestino`, e ele só está montado com o destino em `dm` (B63(a)): clicar num
+        // `uniduni://u/…` de dentro de uma comunidade guardava a chave num store que
+        // ninguém estava olhando, e o app não fazia nada visível. "Sem ação" em §3.5 é sobre
+        // **`dm.open`**, não sobre navegar — a navegação é o que torna a confirmação possível.
+        useUiStore.getState().abrirDm();
+      });
       return;
     }
     if (link.route === "join" && link.code !== undefined) {
-      /*
-       * A prévia do convite é a de 0.3, e não uma segunda tela só para deep link.
-       * Havia uma: este store guardava `convite.previa` resolvida por `invite.resolve`,
-       * e nenhum componente a lia — dois caminhos para o mesmo desfecho, um deles sem
-       * superfície. O que sobra é o de sempre: o código vira convite pendente e o
-       * overlay de §11 A2 abre com ele, incluindo o passo por onboarding quando ainda
-       * não há identidade.
-       */
-      usePendingInviteStore.getState().setPendingInvite(link.code);
-      // Mesma regra do `u/`: posicionar inclui chegar lá. Com o destino em `dm`, o
-      // overlay do shell continua montado, mas a pessoa cairia numa confirmação
-      // flutuando sobre a lista de conversas.
-      useUiStore.getState().abrirComunidades();
-      useUiStore.getState().openJoinCommunity("link");
+      const { code } = link;
+      pedirATela(() => {
+        /*
+         * A prévia do convite é a de 0.3, e não uma segunda tela só para deep link.
+         * Havia uma: este store guardava `convite.previa` resolvida por `invite.resolve`,
+         * e nenhum componente a lia — dois caminhos para o mesmo desfecho, um deles sem
+         * superfície. O que sobra é o de sempre: o código vira convite pendente e o
+         * overlay de §11 A2 abre com ele, incluindo o passo por onboarding quando ainda
+         * não há identidade.
+         */
+        usePendingInviteStore.getState().setPendingInvite(code);
+        // Mesma regra do `u/`: posicionar inclui chegar lá. Com o destino em `dm`, o
+        // overlay do shell continua montado, mas a pessoa cairia numa confirmação
+        // flutuando sobre a lista de conversas.
+        useUiStore.getState().abrirComunidades();
+        useUiStore.getState().openJoinCommunity("link");
+      });
       return;
     }
     if (link.route === "message" && link.ref !== undefined) {
-      set({ mensagem: { ref: link.ref, resultado: null } });
+      const { ref } = link;
+      pedirATela(() => set({ mensagem: { ref, resultado: null } }));
     }
   },
 
@@ -96,6 +106,6 @@ export const useDeeplinks = create<Deeplinks>((set) => ({
 
 export function assinarDeepLinks(): () => void {
   return ouvirDeepLinks((link) => {
-    void useDeeplinks.getState().receber(link);
+    useDeeplinks.getState().receber(link);
   });
 }

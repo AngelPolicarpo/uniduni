@@ -31,28 +31,33 @@ import { fileURLToPath } from 'node:url';
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const MODULO = path.resolve(AQUI, '../dist/main/deeplink.js');
 
-const { parseDeepLink } = await import(pathToFileURL(MODULO).href);
+const { acharDeepLink, parseDeepLink } = await import(pathToFileURL(MODULO).href);
 
 const CHAVE64 = 'A'.repeat(64);
 const casos = [
   // Aceita: as três rotas de §3.5 + B64.
-  ['comunidadep2p://join/0123456789ABCDEF', { route: 'join', code: '0123456789ABCDEF' }],
+  ['uniduni://join/0123456789ABCDEF', { route: 'join', code: '0123456789ABCDEF' }],
   // A caixa do código de convite é tolerada (Crockford case-insensitive, §15.4), e o código segue em maiúsculas.
-  ['comunidadep2p://join/0123456789abcdef', { route: 'join', code: '0123456789ABCDEF' }],
+  ['uniduni://join/0123456789abcdef', { route: 'join', code: '0123456789ABCDEF' }],
+  [`uniduni://m/${'A'.repeat(86)}`, { route: 'message', ref: 'A'.repeat(86) }],
+  [`uniduni://u/${CHAVE64}`, { route: 'user', key: CHAVE64.toLowerCase() }],
+  // A caixa da URL é tolerada na rota de pessoa, e a chave segue em minúsculas.
+  [`  uniduni://u/${CHAVE64.toLowerCase()}  `, { route: 'user', key: CHAVE64.toLowerCase() }],
+
+  // O esquema de até a 1.7.0 continua abrindo as três rotas.
+  ['comunidadep2p://join/0123456789ABCDEF', { route: 'join', code: '0123456789ABCDEF' }],
   [`comunidadep2p://m/${'A'.repeat(86)}`, { route: 'message', ref: 'A'.repeat(86) }],
   [`comunidadep2p://u/${CHAVE64}`, { route: 'user', key: CHAVE64.toLowerCase() }],
-  // A caixa da URL é tolerada na rota de pessoa, e a chave segue em minúsculas.
-  [`  comunidadep2p://u/${CHAVE64.toLowerCase()}  `, { route: 'user', key: CHAVE64.toLowerCase() }],
 
   // Recusa: gramática fechada quer dizer que tudo o mais é `null`.
-  ['comunidadep2p://join/invalid-short', null],
-  ['comunidadep2p://join/0123456789ABCDEFG', null], // 17 caracteres
-  ['comunidadep2p://join/0123456789ABCDEI', null], // `I` não existe em Crockford
-  [`comunidadep2p://u/${'A'.repeat(63)}`, null],
-  [`comunidadep2p://u/${'Z'.repeat(64)}`, null], // fora do alfabeto hexadecimal
-  [`comunidadep2p://m/${'A'.repeat(85)}`, null],
+  ['uniduni://join/invalid-short', null],
+  ['uniduni://join/0123456789ABCDEFG', null], // 17 caracteres
+  ['uniduni://join/0123456789ABCDEI', null], // `I` não existe em Crockford
+  [`uniduni://u/${'A'.repeat(63)}`, null],
+  [`uniduni://u/${'Z'.repeat(64)}`, null], // fora do alfabeto hexadecimal
+  [`uniduni://m/${'A'.repeat(85)}`, null],
   ['https://comunidadep2p.org/join/0123456789ABCDEF', null],
-  ['comunidadep2p://outra/coisa', null],
+  ['uniduni://outra/coisa', null],
   ['javascript:alert(1)', null],
   ['file:///etc/passwd', null],
   ['', null],
@@ -73,6 +78,12 @@ if (falhas > 0) {
   console.error(`\nsmoke:deeplink REPROVADO — ${falhas} de ${casos.length} casos`);
   process.exit(1);
 }
+
+for (const esquema of ['uniduni', 'comunidadep2p']) {
+  const link = `${esquema}://join/0123456789ABCDEF`;
+  assert.equal(acharDeepLink(['/opt/Uniduni/uniduni', '--no-sandbox', link]), link);
+}
+assert.equal(acharDeepLink(['/opt/Uniduni/uniduni', '--no-sandbox']), undefined);
 console.log(`gramática ok — ${casos.length} casos de §3.5`);
 
 // ── Parte 2: o link chega ao renderer, e o renderer faz algo com ele ──────────────────

@@ -1,17 +1,12 @@
-import { useEffect } from "react";
-import {
-  AlertCircle,
-  ArrowUpCircle,
-  CheckCircle2,
-  Download,
-  RefreshCw,
-  Sparkles,
-  ShieldCheck,
-} from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { ArrowUpCircle, CheckCircle2, CircleAlert, Download, RefreshCw, Sparkles } from "lucide-react";
 import { UniduniMark } from "../../components/brand/UniduniMark";
 import { Button } from "../../components/ui/Button";
-import { SettingsSection } from "./SettingsLayout";
+import { Detalhes } from "../../components/ui/Detalhes";
+import { SettingsSection, SettingsStatus } from "./SettingsLayout";
+import { formatDate, formatFileSize } from "../../lib/format";
 import { useUpdateStore } from "../../store/updateStore";
+import { lerNotasDaVersao, motivoDaFalhaDeAtualizacao } from "./textosDaAtualizacao";
 
 export function AccountAboutTab() {
   const {
@@ -29,6 +24,17 @@ export function AccountAboutTab() {
     void inicializar();
   }, [inicializar]);
 
+  const procurar = (rotulo: string) => (
+    <Button
+      variant="secondary"
+      size="sm"
+      loading={verificando || status.status === "checking"}
+      onClick={() => void verificarAtualizacao()}
+    >
+      {rotulo}
+    </Button>
+  );
+
   return (
     <>
       <section aria-label="Versão instalada" className="mb-6 overflow-hidden rounded-lg border border-border-default">
@@ -41,181 +47,153 @@ export function AccountAboutTab() {
             </p>
           </div>
         </div>
-        <p className="bg-surface-sidebar px-5 py-3 text-body text-text-secondary">
-          Voz, vídeo e mensagens em comunidades sem servidor central.
-        </p>
+        <div className="bg-surface-sidebar px-5 py-3">
+          <p className="text-body text-text-secondary">
+            Voz, vídeo e mensagens em comunidades sem servidor central.
+          </p>
+          {/* U-31, texto obrigatório. */}
+          <p className="mt-1 text-meta text-text-tertiary">
+            Este aplicativo roda em Windows e Linux. Não há versão para Mac.
+          </p>
+        </div>
       </section>
-      <SettingsSection title="Atualizações">
+
+      <SettingsSection
+        title="Atualizações"
+        description="O Uniduni consulta as versões publicadas no GitHub. Você escolhe quando baixar e quando reiniciar."
+      >
+        {status.status === "idle" && (
+          <SettingsStatus
+            icon={<RefreshCw size={24} strokeWidth={2} className="text-text-secondary" />}
+            title="Nenhuma busca feita ainda"
+            action={procurar("Procurar atualizações")}
+          >
+            O Uniduni procura uma versão nova pouco depois de abrir.
+          </SettingsStatus>
+        )}
+
         {status.status === "checking" && (
-          <div className="flex items-center gap-2 text-text-secondary">
-            <RefreshCw size={16} className="animate-spin text-conn-reconnecting" />
-            <p className="text-body">Verificando se há atualizações…</p>
-          </div>
+          <SettingsStatus
+            icon={<RefreshCw size={24} strokeWidth={2} className="text-text-secondary" />}
+            title="Procurando atualizações…"
+            action={procurar("Procurar atualizações")}
+          />
         )}
 
         {status.status === "not-available" && (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2.5 rounded-md border border-conn-ok/20 bg-conn-ok/5 p-3">
-              <CheckCircle2 size={18} className="shrink-0 text-conn-ok" />
-              <p className="text-body text-text-primary">
-                Você está usando a versão mais recente.
-              </p>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void verificarAtualizacao()}
-              loading={verificando}
-              className="self-start"
-            >
-              <RefreshCw size={14} className="mr-1.5" />
-              Verificar novamente
-            </Button>
-          </div>
+          <SettingsStatus
+            icon={<CheckCircle2 size={24} strokeWidth={2} className="text-conn-ok" />}
+            title="Você está usando a versão mais recente"
+            action={procurar("Procurar atualizações")}
+          />
         )}
 
         {status.status === "available" && (
-          <div className="flex flex-col gap-3 rounded-lg border border-conn-reconnecting/40 bg-surface-primary p-4">
-            <div className="flex items-start gap-2.5">
-              <Sparkles size={20} className="mt-0.5 shrink-0 text-conn-reconnecting" />
-              <div className="min-w-0 flex-1">
-                <p className="text-body-emphasis text-text-primary">
-                  Versão {status.version} disponível
-                </p>
-                {status.releaseDate && (
-                  <p className="text-meta text-text-tertiary">
-                    Publicada em {new Date(status.releaseDate).toLocaleDateString()}
-                  </p>
-                )}
-                {status.releaseNotes && (
-                  <div className="mt-2 max-h-32 overflow-y-auto rounded-sm border border-border-subtle bg-surface-sidebar p-2 text-meta text-text-secondary whitespace-pre-wrap">
-                    {status.releaseNotes}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void baixarAtualizacao()}
-              loading={baixando}
-              className="self-start"
+          <>
+            <SettingsStatus
+              icon={<Sparkles size={24} strokeWidth={2} className="text-accent-readable" />}
+              title={`Versão ${status.version} disponível`}
+              action={
+                <Button
+                  size="sm"
+                  loading={baixando}
+                  leadingIcon={<Download size={16} strokeWidth={2} />}
+                  onClick={() => void baixarAtualizacao()}
+                >
+                  Baixar
+                </Button>
+              }
             >
-              <Download size={14} className="mr-1.5" />
-              Baixar atualização
-            </Button>
-          </div>
+              {status.releaseDate && `Publicada em ${formatDate(new Date(status.releaseDate))}`}
+            </SettingsStatus>
+            {status.releaseNotes && <NotasDaVersao versao={status.version} notas={status.releaseNotes} />}
+          </>
         )}
 
         {status.status === "downloading" && (
-          <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-primary p-4">
-            <div className="flex items-center justify-between text-body">
-              <span className="text-body-emphasis text-text-primary">
-                Baixando atualização…
-              </span>
-              <span className="font-mono text-text-secondary">
-                {status.percent}%
-              </span>
-            </div>
-
-            {/* Trilho de progresso: `border-default`, o mesmo do `AttachmentCard`.
-                `surface-secondary` não existe, e sem trilho a barra de download
-                não mostrava quanto FALTA — só a parte já preenchida. */}
+          <SettingsStatus
+            icon={<Download size={24} strokeWidth={2} className="text-accent-readable" />}
+            title="Baixando a versão nova"
+          >
+            {/* Trilho de progresso: `border-default`, o mesmo do `AttachmentCard`. */}
             <div
               role="progressbar"
               aria-label="Download da atualização"
               aria-valuenow={status.percent}
-              className="h-2 w-full overflow-hidden rounded-full bg-border-default">
+              className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-border-default"
+            >
               <div
                 className="h-full bg-accent-readable transition-[width] duration-(--duration-base) ease-out"
                 style={{ width: `${status.percent}%` }}
               />
             </div>
-
-            <div className="flex flex-wrap justify-between gap-1 text-meta text-text-secondary tabular-nums">
+            <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 tabular-nums">
               <span>
-                {(status.transferred / 1024 / 1024).toFixed(1)} MB de{" "}
-                {(status.total / 1024 / 1024).toFixed(1)} MB
+                {formatFileSize(status.transferred)} de {formatFileSize(status.total)}, a{" "}
+                {formatFileSize(status.bytesPerSecond)}/s
               </span>
-              <span>
-                {(status.bytesPerSecond / 1024 / 1024).toFixed(2)} MB/s
-              </span>
+              <span>{status.percent}%</span>
             </div>
-          </div>
+          </SettingsStatus>
         )}
 
         {status.status === "ready" && (
-          <div className="flex flex-col gap-3 rounded-lg border border-conn-ok/40 bg-surface-primary p-4">
-            <div className="flex items-start gap-2.5">
-              <ArrowUpCircle size={20} className="mt-0.5 shrink-0 text-conn-ok" />
-              <div className="min-w-0 flex-1">
-                <p className="text-body-emphasis text-text-primary">
-                  Versão {status.version} pronta para instalar
-                </p>
-                <p className="text-meta text-text-secondary">
-                  O Uniduni vai encerrar as conexões e reiniciar. Envie suas mensagens pendentes antes de continuar.
-                </p>
-              </div>
-            </div>
-
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void aplicarAtualizacao()}
-              className="self-start"
-            >
-              <RefreshCw size={14} className="mr-1.5" />
-              Reiniciar e atualizar agora
-            </Button>
-          </div>
+          <SettingsStatus
+            icon={<ArrowUpCircle size={24} strokeWidth={2} className="text-conn-ok" />}
+            title={`Versão ${status.version} pronta para instalar`}
+            action={
+              <Button size="sm" onClick={() => void aplicarAtualizacao()}>
+                Reiniciar e atualizar
+              </Button>
+            }
+          >
+            O Uniduni encerra as conexões e reinicia. Envie as mensagens pendentes antes.
+          </SettingsStatus>
         )}
 
         {status.status === "error" && (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-start gap-2.5 rounded-lg border border-conn-failed/40 bg-conn-failed/10 p-3">
-              <AlertCircle size={18} className="mt-0.5 shrink-0 text-conn-failed" />
-              <div className="min-w-0 flex-1">
-                <p className="text-body-emphasis text-conn-failed">
-                  Falha na atualização
-                </p>
-                <p className="text-meta text-text-secondary break-words">
-                  {status.message}
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void verificarAtualizacao()}
-              loading={verificando}
-              className="self-start"
+          <>
+            <SettingsStatus
+              icon={<CircleAlert size={24} strokeWidth={2} className="text-conn-failed" />}
+              title="Não foi possível atualizar"
+              action={procurar("Tentar de novo")}
             >
-              <RefreshCw size={14} className="mr-1.5" />
-              Tentar novamente
-            </Button>
-          </div>
+              {motivoDaFalhaDeAtualizacao(status.message)}
+            </SettingsStatus>
+            <Detalhes resumo="Detalhe técnico">
+              <p className="max-h-32 overflow-y-auto font-mono break-words select-text">{status.message}</p>
+            </Detalhes>
+          </>
         )}
-
-        {status.status === "idle" && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void verificarAtualizacao()}
-            loading={verificando}
-            className="self-start"
-          >
-            <RefreshCw size={14} className="mr-1.5" />
-            Verificar se há atualizações
-          </Button>
-        )}
-      </SettingsSection>
-
-      <SettingsSection title="Como funciona" icon={ShieldCheck}>
-        <p className="text-body text-text-secondary">
-          O Uniduni consulta as versões publicadas no GitHub. Você escolhe quando baixar a atualização e reiniciar o aplicativo.
-        </p>
       </SettingsSection>
     </>
+  );
+}
+
+function NotasDaVersao({ versao, notas }: { versao: string; notas: string }) {
+  const linhas = useMemo(() => lerNotasDaVersao(notas), [notas]);
+  if (linhas.length === 0) return null;
+  return (
+    <div
+      role="region"
+      aria-label={`Novidades da versão ${versao}`}
+      tabIndex={0}
+      className="flex max-h-60 flex-col gap-1.5 overflow-y-auto rounded-md border border-border-subtle bg-surface-sidebar p-3 text-meta text-text-secondary"
+    >
+      {linhas.map((linha, i) =>
+        linha.tipo === "titulo" ? (
+          <p key={i} className="mt-2 font-semibold text-text-primary first:mt-0">
+            {linha.texto}
+          </p>
+        ) : linha.tipo === "item" ? (
+          <p key={i} className="flex gap-2">
+            <span aria-hidden="true">•</span>
+            <span className="min-w-0">{linha.texto}</span>
+          </p>
+        ) : (
+          <p key={i}>{linha.texto}</p>
+        ),
+      )}
+    </div>
   );
 }

@@ -57,7 +57,11 @@ export interface Identity {
  * aparência própria por `endedAt`/`removedReason`, e caem aqui em `offline`.
  */
 export type HostStatus = "online" | "offline" | "connecting" | "reconnecting" | "incompatible" | "forked";
-export type MeshStatus = "ok" | "degraded" | "failed";
+/**
+ * A conexão de voz com UMA pessoa da chamada (§9, 2.3 · §11, B7). `connecting` é quem ainda está
+ * chegando, ou voltando de uma queda: não é conexão ruim, e a tela não o acusa.
+ */
+export type MeshStatus = "ok" | "connecting" | "degraded" | "failed";
 
 export interface ConnectionHealth {
   hostStatus: HostStatus;
@@ -255,6 +259,12 @@ export interface Member {
   banned: boolean;
 }
 
+/**
+ * Quem escreveu, como o núcleo o nomeia junto da mensagem (`UserRef`). A lista de membros manda;
+ * isto vale para quem já saiu dela, que aparecia como "Membro desconhecido".
+ */
+export type PessoaDoFio = Pick<Member, "displayName" | "nickname" | "avatarColor" | "avatarRgb" | "avatarImageId">;
+
 /* ─── Mensagens (§9, 2.1) ────────────────────────────────────────── */
 
 export interface Reaction {
@@ -315,6 +325,8 @@ export interface Message {
   seq?: number;
   channelId: string;
   authorId: string;
+  /** Ausente nas bolhas otimistas, que são sempre de quem está olhando. */
+  autor?: PessoaDoFio;
   /** Markdown básico, renderizado só depois de enviado (§11, C9). */
   content: string;
   timestamp: string;
@@ -328,6 +340,7 @@ export interface Message {
    */
   replyTo?: {
     authorId: string;
+    autor?: PessoaDoFio;
     excerpt: string | null;
     deleted: boolean;
     /** §18.2 (emenda de 2026-12-02, B15) — a citada está oculta por ban: a citação diz isso. */
@@ -414,20 +427,27 @@ export type InvitePreview =
 
 /* ─── Busca (§23.1) — resultados de `query.search`, já adaptados ──────────── */
 
-/** Uma mensagem achada pelo FTS do núcleo — o trecho já vem recortado. */
+/** Uma mensagem achada pelo FTS do núcleo. O trecho mostrado sai de `content`. */
 export interface SearchMessageHit {
   id: string;
   channelId: string;
   channelName: string;
   authorId: string;
   content: string;
-  snippet: string;
   timestamp: string;
 }
 
 export interface SearchChannelHit {
   id: string;
   name: string;
+  type: ChannelType;
+}
+
+/** O que o fio diz de uma pessoa achada. Cor, foto, presença e `handle` são do roster. */
+export interface SearchMemberHit {
+  identityId: string;
+  displayName: string;
+  nickname?: string;
 }
 
 /** As quatro causas de `partial` de §23.1/RT-11 — nomeadas pelo fio. */
@@ -440,7 +460,7 @@ export type SearchPartialReason =
 export interface BuscaResults {
   messages: SearchMessageHit[];
   channels: SearchChannelHit[];
-  members: Member[];
+  members: SearchMemberHit[];
   partial: boolean;
   partialReason?: SearchPartialReason;
 }

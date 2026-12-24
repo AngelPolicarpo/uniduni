@@ -368,6 +368,26 @@ describe('§31.16.1/§31.10 — `dm.send` responde síncrono, com o registro já
     await b.close();
   });
 
+  it('texto fora do limite de §31.7.5 é `E_VALIDATION` e não entra no log, em vez de `written`', async () => {
+    const a = await no('alice');
+    const b = await no('bob');
+    const id = idEntre(a, b);
+    ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+    const enviada = ok(await a.request('dm.send', { conversationId: id, content: 'o cartaz' }));
+    const antes = a.dm.dm.coreDe(id)!.length;
+
+    for (const content of ['', '  \n', 'x'.repeat(4001)]) {
+      assert.equal((await a.request('dm.send', { conversationId: id, content })).code, 'E_VALIDATION');
+      assert.equal(
+        (await a.request('dm.edit', { conversationId: id, messageId: enviada['messageId'], content })).code,
+        'E_VALIDATION',
+      );
+    }
+    assert.equal(a.dm.dm.coreDe(id)!.length, antes, 'o registro que os dois lados recusariam foi escrito');
+    await a.close();
+    await b.close();
+  });
+
   it('escrever numa conversa que não existe é `E_NOT_FOUND`; antes do aceite, `E_DM_NOT_AUTHORIZED`', async () => {
     const a = await no('alice');
     const b = await no('bob');

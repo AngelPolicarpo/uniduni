@@ -21,7 +21,7 @@ import {
   compararMensagens,
   corDoPar,
   composerDaConversa,
-  contarPendentesDm,
+  avisoNoRail,
   descartarFaixaReordenada,
   faixaDeCamera,
   faixaDeChamada,
@@ -167,7 +167,22 @@ describe("U-33 — o composer, e a única exceção à regra de §15", () => {
     const c = composerDaConversa("accepted", "desynced");
     expect(c.visivel).toBe(true);
     expect(c.habilitado).toBe(false);
-    expect(c.motivo).toBeTruthy();
+    expect(c.motivo).toMatch(/próximo contato/);
+  });
+
+  it("conversa com registro de versão mais nova também para o composer: o núcleo recusa (§31.4)", () => {
+    const c = composerDaConversa("accepted", "synced", { partialInterpretation: true });
+    expect(c).toMatchObject({ visivel: true, habilitado: false });
+    expect(c.motivo).toMatch(/^Atualize/);
+    // Onde não há composer, continua não havendo.
+    expect(composerDaConversa("blocked", "synced", { partialInterpretation: true }).visivel).toBe(false);
+  });
+
+  it("com o meu lado inválido (§31.7.4), nenhum outro motivo promete que a escrita volta", () => {
+    for (const sync of ["synced", "desynced", "forked"] as const) {
+      const c = composerDaConversa("accepted", sync, { partialInterpretation: true, selfInvalid: true });
+      expect(c).toEqual({ visivel: true, habilitado: false, motivo: "Não dá mais para escrever nesta conversa." });
+    }
   });
 });
 
@@ -341,13 +356,15 @@ describe("lerChaveDeIdentidade — a porta de entrada da conversa direta", () =>
   });
 
   it("o link de pessoa é aceito colado e a chave é extraída (B64, §3.5)", () => {
-    expect(lerChaveDeIdentidade(`comunidadep2p://u/${OUTRA}`, vazio)).toEqual({
+    // O esquema de até a 1.7.0 também: há links dele em conversas antigas.
+    expect(lerChaveDeIdentidade(`comunidadep2p://u/${OUTRA}`, vazio).ok).toBe(true);
+    expect(lerChaveDeIdentidade(`uniduni://u/${OUTRA}`, vazio)).toEqual({
       ok: true,
       peerKey: OUTRA,
       jaExiste: null,
     });
     // Caixa e espaços externos não mudam o valor.
-    expect(lerChaveDeIdentidade(`  comunidadep2p://u/${OUTRA.toUpperCase()}  `, vazio)).toEqual({
+    expect(lerChaveDeIdentidade(`  uniduni://u/${OUTRA.toUpperCase()}  `, vazio)).toEqual({
       ok: true,
       peerKey: OUTRA,
       jaExiste: null,
@@ -355,9 +372,9 @@ describe("lerChaveDeIdentidade — a porta de entrada da conversa direta", () =>
   });
 
   it("o link de pessoa com chave inválida cai no mesmo erro de formato", () => {
-    expect(lerChaveDeIdentidade(`comunidadep2p://u/${OUTRA.slice(0, 63)}`, vazio).ok).toBe(false);
-    expect(lerChaveDeIdentidade(`comunidadep2p://u/${OUTRA}00`, vazio).ok).toBe(false);
-    expect(lerChaveDeIdentidade("comunidadep2p://u/", vazio).ok).toBe(false);
+    expect(lerChaveDeIdentidade(`uniduni://u/${OUTRA.slice(0, 63)}`, vazio).ok).toBe(false);
+    expect(lerChaveDeIdentidade(`uniduni://u/${OUTRA}00`, vazio).ok).toBe(false);
+    expect(lerChaveDeIdentidade("uniduni://u/", vazio).ok).toBe(false);
   });
 
   it("campo vazio pede a chave em vez de reclamar do formato", () => {
@@ -411,7 +428,7 @@ describe("lerChaveDeIdentidade — a porta de entrada da conversa direta", () =>
   });
 });
 
-describe("contarPendentesDm — o selo do rail com conversa muda (B63(b))", () => {
+describe("avisoNoRail — o selo do rail com conversa muda (B63(b))", () => {
   const PAR = { key: "bb", displayName: "Bia", handle: "@bia", avatarColor: 0 } as never;
   const item = (over: {
     conversationId: string;
@@ -426,14 +443,15 @@ describe("contarPendentesDm — o selo do rail com conversa muda (B63(b))", () =
       unread: { count: over.count ?? 0 },
     }) as never;
 
-  it("sem nada mudo, é a conta de antes: pedidos + não lidas de todas", () => {
-    const conversas = [item({ conversationId: "a", count: 2 }), item({ conversationId: "b", count: 3 })];
-    expect(contarPendentesDm(conversas as never, {})).toBe(5);
+  const contar = (conversas: unknown, mudas: Record<string, boolean>) => avisoNoRail(conversas as never, mudas, true).numero;
+
+  it("sem nada mudo, soma as não lidas de todas", () => {
+    expect(contar([item({ conversationId: "a", count: 2 }), item({ conversationId: "b", count: 3 })], {})).toBe(5);
   });
 
   it("conversa muda não soma — como canal mudo não soma no traço do rail", () => {
     const conversas = [item({ conversationId: "a", count: 2 }), item({ conversationId: "b", count: 3 })];
-    expect(contarPendentesDm(conversas as never, { b: true })).toBe(2);
+    expect(contar(conversas, { b: true })).toBe(2);
   });
 
   it("pedido soma sempre: ainda não é conversa para ter mudo (§31.9 regra 4)", () => {
@@ -442,7 +460,7 @@ describe("contarPendentesDm — o selo do rail com conversa muda (B63(b))", () =
       item({ conversationId: "a", count: 4 }),
     ];
     // Nem marcando o pedido como mudo ele some — pedido invisível é pedido perdido.
-    expect(contarPendentesDm(conversas as never, { p: true, a: true })).toBe(1);
+    expect(contar(conversas, { p: true, a: true })).toBe(1);
   });
 });
 
@@ -606,6 +624,17 @@ describe("U-33 — o painel de chamada que sobrevive à navegação", () => {
     expect(rotuloDoPainelDeChamada("na-chamada")).toBe("Em chamada");
   });
 
+  it("atendida, a chamada ainda conecta: não é mais \"Chamando…\" nem já \"Em chamada\"", () => {
+    expect(rotuloDoPainelDeChamada("chamando", "connecting")).toBe("Conectando…");
+    expect(rotuloDoPainelDeChamada("na-chamada", "connecting")).toBe("Conectando…");
+    expect(rotuloDoPainelDeChamada("na-chamada", "connected")).toBe("Em chamada");
+  });
+
+  it("uma queda no meio tenta de novo: só o veredito de §99 diz que não há conexão", () => {
+    expect(rotuloDoPainelDeChamada("na-chamada", "failed")).toBe("Conectando…");
+    expect(rotuloDoPainelDeChamada("na-chamada", "failed", "sem caminho")).toBe("Sem conexão");
+  });
+
   it("nenhum rótulo afirma nada sobre o outro lado (L-26/L-28)", () => {
     // "Chamando…" é fato local. "Está tocando lá" exigiria um atestado que o protocolo
     // não dá — o mesmo que `faixaDeChamada` já recusa.
@@ -677,7 +706,6 @@ describe("U-33 (emenda de 2026-09-13) — o nome do contato, deste aparelho", ()
       temNomeLocal: false,
       muda: false,
       alternarMudo: () => {},
-      aceitar: () => {},
       desbloquear: () => {},
       abrir: () => {},
     };
@@ -690,11 +718,10 @@ describe("U-33 (emenda de 2026-09-13) — o nome do contato, deste aparelho", ()
       "bloquear",
       "esquecer",
     ]);
-    expect(ids("pending-in")).toEqual(["silenciar-conversa", "aceitar", "editar-perfil", "bloquear", "esquecer"]);
+    // Bloqueada não oferece o perfil: `dm.setProfile` é escrita, e o núcleo a recusa ali.
     expect(ids("blocked", { muda: true })).toEqual([
       "reativar-notificacoes",
       "renomear-contato",
-      "editar-perfil",
       "desbloquear",
       "esquecer",
     ]);

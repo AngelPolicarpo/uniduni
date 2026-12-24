@@ -41,19 +41,19 @@ export const CAIXA_POR_COMANDO: Readonly<Record<string, CaixaDeConfirmacao>> = {
   },
   'community.end': {
     titulo: 'Encerrar a comunidade?',
-    detalhe: 'Quem está conectado cai, e a comunidade deixa de existir para todos os membros.',
+    detalhe: 'Ninguém mais escreve nem entra. O que cada pessoa já recebeu continua no computador dela.',
     botao: 'Encerrar',
     escopo: 'communityId',
   },
   'community.forget': {
-    titulo: 'Esquecer esta comunidade?',
-    detalhe: 'A réplica local é apagada desta máquina. A comunidade continua existindo para os outros.',
-    botao: 'Esquecer',
+    titulo: 'Excluir a cópia desta comunidade?',
+    detalhe: 'A cópia guardada neste computador é apagada. Nada muda para os outros membros.',
+    botao: 'Excluir',
     escopo: 'communityId',
   },
   'community.assumeHost': {
     titulo: 'Assumir a hospedagem?',
-    detalhe: 'Cria a continuação da comunidade sob esta máquina; os membros precisam reentrar.',
+    detalhe: 'Cria neste computador a continuação da comunidade. Os membros precisam entrar de novo.',
     botao: 'Assumir',
     escopo: 'communityId',
   },
@@ -70,9 +70,41 @@ export const CAIXA_POR_COMANDO: Readonly<Record<string, CaixaDeConfirmacao>> = {
     escopo: 'blobId',
   },
   'dm.forget': {
-    titulo: 'Esquecer esta conversa?',
-    detalhe: 'As mensagens locais desta conversa são apagadas desta máquina.',
-    botao: 'Esquecer',
+    titulo: 'Apagar as mensagens desta conversa?',
+    detalhe: 'Elas são apagadas deste computador e não há como recuperá-las.',
+    botao: 'Apagar',
     escopo: 'conversationId',
   },
 };
+
+export type RecusaDeAbertura = { titulo: string; texto: string };
+
+/**
+ * §3.6 "Conta que não abre" — o que a caixa diz, por código de §3.3. O núcleo manda o motivo em
+ * texto de diagnóstico, às vezes em inglês: ele fica no fim da caixa, para quem for pedir ajuda.
+ */
+export function textoDaRecusa(code: string): RecusaDeAbertura {
+  switch (code) {
+    case 'E_CORE_ALREADY_RUNNING':
+      return {
+        titulo: 'O Uniduni já está aberto',
+        texto: 'Outra janela do aplicativo está usando esta conta. Feche-a e abra de novo.',
+      };
+    case 'E_SCHEMA_AHEAD':
+      return {
+        titulo: 'Atualize o Uniduni para abrir esta conta',
+        texto: 'Os dados dela foram gravados por uma versão mais nova do aplicativo. Nada foi perdido.',
+      };
+    case 'E_KEYSTORE_UNAVAILABLE':
+    case 'E_KEYSTORE_MODE_CHANGED':
+      return {
+        titulo: 'O cofre de senhas do sistema não respondeu',
+        texto: 'É ele que protege a chave desta conta. Desbloqueie o cofre do sistema e abra o Uniduni de novo.',
+      };
+    default:
+      return {
+        titulo: 'O Uniduni não conseguiu abrir esta conta',
+        texto: 'Os dados dela continuam neste computador. Tente abrir de novo.',
+      };
+  }
+}

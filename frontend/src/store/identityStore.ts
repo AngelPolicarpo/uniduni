@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { AvatarColor, Identity, PresenceStatus } from "../domain/types";
+import { codigoDoErro } from "../ipc/frames";
+import { motivoDaRecusa } from "../live/recusas";
 import { useToastStore } from "./toastStore";
 
 /**
@@ -63,13 +65,11 @@ interface IdentityState {
 let portaDeIdentidade: CanalDeIdentidade | null = null;
 
 /** Devolve o valor anterior quando o núcleo recusa, e diz por quê (§20.1). */
-function reverter(anterior: Identity, acao: string, e: unknown): void {
+function reverter(anterior: Identity, efeito: string, e: unknown): void {
   useIdentityStore.setState((state) =>
     state.identity === null || state.identity.id !== anterior.id ? state : { identity: anterior },
   );
-  useToastStore
-    .getState()
-    .showToast(`Não foi possível ${acao} (${e instanceof Error ? e.message : String(e)})`, "error");
+  useToastStore.getState().showToast(`${efeito}. ${motivoDaRecusa(codigoDoErro(e))}`, "error");
 }
 
 export const useIdentityStore = create<IdentityState>()((set) => ({
@@ -88,10 +88,10 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
       if (anterior.presence === presence) return state;
       const porta = portaDeIdentidade;
       if (porta === null) {
-        useToastStore.getState().showToast("Sem núcleo: a presença não foi publicada", "error");
+        useToastStore.getState().showToast("Sua presença não mudou: o Uniduni ainda está se reconectando", "error");
         return state;
       }
-      void porta.definirPresenca(presence).catch((e: unknown) => reverter(anterior, "mudar a presença", e));
+      void porta.definirPresenca(presence).catch((e: unknown) => reverter(anterior, "Sua presença não mudou", e));
       return { identity: { ...anterior, presence } };
     }),
 
@@ -102,7 +102,7 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
       const displayName = patch.displayName?.trim();
       const porta = portaDeIdentidade;
       if (porta === null) {
-        useToastStore.getState().showToast("Sem núcleo: a alteração não foi salva", "error");
+        useToastStore.getState().showToast("A alteração não foi salva: o Uniduni ainda está se reconectando", "error");
         return state;
       }
       // §15.4 `identity.update` aceita os dois campos juntos. O `handle` sai da **chave**
@@ -114,7 +114,7 @@ export const useIdentityStore = create<IdentityState>()((set) => ({
           ...(patch.avatarRgb !== undefined ? { avatarRgb: patch.avatarRgb } : {}),
           ...(patch.avatarImage !== undefined ? { avatarImage: patch.avatarImage } : {}),
         })
-        .catch((e: unknown) => reverter(anterior, "salvar a identidade", e));
+        .catch((e: unknown) => reverter(anterior, "A alteração não foi salva", e));
       // Otimismo: nome e cor mudam já. A foto não — o id dela é o hash que o núcleo calcula, e
       // quem o traz de volta é o `query.identity` que o sincronizador relê depois de salvar.
       const proxima: Identity = { ...anterior };

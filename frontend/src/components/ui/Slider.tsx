@@ -60,13 +60,16 @@ export function Slider({
         onChange={(event) => onChange(Number(event.target.value))}
         style={{ "--slider-fill": `${percent}%` } as React.CSSProperties}
         className={cn(
-          "h-6 w-full cursor-pointer appearance-none rounded-full border-y-9 border-transparent bg-transparent bg-clip-padding",
-          // Trilha preenchida até o valor, o resto em `border-default`.
-          "bg-[linear-gradient(to_right,var(--color-accent-default)_var(--slider-fill),var(--color-border-default)_var(--slider-fill))]",
-          "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none",
+          "h-6 w-full cursor-pointer appearance-none rounded-full bg-transparent",
+          // A trilha é o próprio pseudo-elemento: preenchida até o valor, o resto em
+          // `border-default`. Pintada no `input`, que tem 24px de alvo, ela saía recortada
+          // por uma borda transparente e a ponta esquerda afinava.
+          "[&::-webkit-slider-runnable-track]:h-1.5 [&::-webkit-slider-runnable-track]:rounded-full",
+          "[&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--color-accent-default)_var(--slider-fill),var(--color-border-default)_var(--slider-fill))]",
+          "[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none",
           "[&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-text-primary",
-          "[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full",
-          "[&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-text-primary",
+          "[&::-webkit-slider-thumb]:transition-[scale] [&::-webkit-slider-thumb]:duration-(--duration-fast)",
+          "[&:hover::-webkit-slider-thumb]:scale-110 [&:active::-webkit-slider-thumb]:scale-110",
         )}
       />
     </label>

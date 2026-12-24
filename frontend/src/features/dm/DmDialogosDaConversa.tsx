@@ -3,10 +3,12 @@ import {
   DmEsquecerModal,
   DmNomeDoContatoModal,
   DmPerfilConversaModal,
+  DmRecusarModal,
 } from "./DmDialogs";
 import { bloquearConversa, definirPerfil, esquecerConversa } from "../../live/dm";
 import { useDmStore } from "../../store/dmStore";
 import { useIdentityStore } from "../../store/identityStore";
+import { destinoDm, useApagarRascunho } from "../../store/rascunhos";
 import type { DialogoDaConversa } from "./menuDaConversa";
 import type { DmConversationItem } from "../../ipc/dto";
 
@@ -19,8 +21,8 @@ export interface DmDialogosDaConversaProps {
 }
 
 /**
- * Os quatro diálogos que os itens de `itensDoMenuDaConversa` abrem, montados juntos para o
- * cabeçalho da conversa e a linha da lista abrirem os mesmos (emenda de 2026-12-10).
+ * Os diálogos da conversa, montados juntos para o cabeçalho, a linha da lista e o pedido
+ * abrirem os mesmos (emenda de 2026-12-10).
  */
 export function DmDialogosDaConversa({ conversa, nome, aberto, onClose }: DmDialogosDaConversaProps) {
   const id = conversa.conversationId;
@@ -37,6 +39,12 @@ export function DmDialogosDaConversa({ conversa, nome, aberto, onClose }: DmDial
       : s.porConversa[id]?.mensagens.find((m) => m.author.key === euHex)?.author.displayName,
   );
   const nomeAtual = meuNomeNaConversa ?? nomeDaIdentidade;
+  const apagarRascunho = useApagarRascunho();
+  /** Recusar um pedido é esquecê-lo (§31.9): o que se apaga é o mesmo nos dois. */
+  const esquecer = () =>
+    void esquecerConversa(id).then((esquecida) => {
+      if (esquecida) apagarRascunho(destinoDm(id));
+    });
 
   return (
     <>
@@ -50,7 +58,13 @@ export function DmDialogosDaConversa({ conversa, nome, aberto, onClose }: DmDial
         open={aberto === "esquecer"}
         nomeDoPar={nome}
         onClose={onClose}
-        onConfirm={() => void esquecerConversa(id)}
+        onConfirm={esquecer}
+      />
+      <DmRecusarModal
+        open={aberto === "recusar"}
+        nomeDoPar={nome}
+        onClose={onClose}
+        onConfirm={esquecer}
       />
       {/* `key`: o campo nasce do nome atual, e o nome atual pode chegar depois da montagem. */}
       <DmPerfilConversaModal

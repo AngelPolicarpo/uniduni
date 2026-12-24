@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { MonitorUp, MonitorX } from "lucide-react";
-import { Button } from "../../components/ui/Button";
+import { Monitor, MonitorUp } from "lucide-react";
+
+import { BotaoDaChamada } from "./BotaoDaChamada";
 import { iniciarTela, pararTela } from "../../live/dmVoz";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { ShareSourceModal } from "../voice/ShareSourceModal";
@@ -23,20 +24,17 @@ export function DmBotaoDeTela() {
 
   return (
     <>
-      <Button
-        variant="icon"
-        size="sm"
+      <BotaoDaChamada
+        rotulo={telaLigada ? "Parar compartilhamento" : "Compartilhar tela"}
+        ligado={telaLigada}
         onClick={() => (telaLigada ? void pararTela() : setEscolhendo(true))}
-        aria-label={telaLigada ? "Parar de compartilhar a tela" : "Compartilhar a tela"}
-        aria-pressed={telaLigada}
-        className="shrink-0"
       >
         {telaLigada ? (
-          <MonitorX size={16} strokeWidth={2} aria-hidden="true" />
+          <Monitor size={20} strokeWidth={2} aria-hidden="true" />
         ) : (
-          <MonitorUp size={16} strokeWidth={2} aria-hidden="true" />
+          <MonitorUp size={20} strokeWidth={2} aria-hidden="true" />
         )}
-      </Button>
+      </BotaoDaChamada>
       {escolhendo && (
         <ShareSourceModal
           comQualidade={false}

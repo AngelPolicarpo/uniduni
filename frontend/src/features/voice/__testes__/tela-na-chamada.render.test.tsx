@@ -108,6 +108,44 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
   });
 });
 
+describe("de quem é cada tela (emenda de 2026-12-23)", () => {
+  /** O selo some com os controles; fixo, não. */
+  const some = (texto: string) => /opacity-(0|100)/.test(screen.getByText(texto).className);
+
+  it("com duas no palco, o nome fica; com uma, some junto com os controles", () => {
+    act(() => useVoiceStore.setState({ expanded: true, shares: [transmissao({ sessionId: "b", presenterId: BIA })] }));
+    render(<VoiceOverlay />);
+    expect(some("Tela de Bia")).toBe(true);
+    act(() => useVoiceStore.setState({ shares: [...voz().shares, transmissao({ sessionId: "eu" })] }));
+    expect(some("Tela de Bia")).toBe(false);
+    expect(some("Sua tela")).toBe(false);
+  });
+
+  it("quem apresenta lê a conexão de quem assiste numa lista com nome", () => {
+    act(() => useVoiceStore.setState({
+      expanded: true,
+      shares: [transmissao({ saude: [{ key: BIA, rttMs: 12, lossPct: 0, quality: "high" }] })],
+    }));
+    render(<VoiceOverlay />);
+    const lista = screen.getByRole("list", { name: "Conexão de quem assiste" });
+    expect(lista.textContent).toBe("Bia · 12 ms · 0,0% · Alta");
+  });
+});
+
+it("os avisos do canto ficam acima dos controles da chamada", () => {
+  const altura = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const topo = this.querySelector(":scope > div > button, :scope > div > span > button") !== null ? window.innerHeight - 76 : window.innerHeight;
+    return { top: topo } as DOMRect;
+  });
+  const reserva = () => document.documentElement.style.getPropertyValue("--reserva-inferior");
+  act(() => useVoiceStore.setState({ expanded: true }));
+  const { unmount } = render(<VoiceOverlay />);
+  expect(reserva()).toBe("76px");
+  unmount();
+  expect(reserva()).toBe("0px");
+  altura.mockRestore();
+});
+
 describe("Modo Música entre o clique e o som", () => {
   it("o painel diz que está ligando", () => {
     render(<VoicePanel />);

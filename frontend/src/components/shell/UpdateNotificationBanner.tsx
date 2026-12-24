@@ -1,92 +1,114 @@
 import { useState, useEffect } from "react";
-import { ArrowUpCircle, Download, RefreshCw, Sparkles, X } from "lucide-react";
+import { ArrowUpCircle, CircleAlert, Download, RefreshCw, Sparkles, X } from "lucide-react";
+import { motivoDaFalhaDeAtualizacao } from "../../features/settings/textosDaAtualizacao";
 import { useUpdateStore } from "../../store/updateStore";
 import { useUiStore } from "../../store/uiStore";
 import { cn } from "../../lib/cn";
+import { Button } from "../ui/Button";
+import { Tooltip } from "../ui/Tooltip";
+
+const APARENCIA = {
+  available: { Icone: Sparkles, faixa: "border-conn-reconnecting/40 bg-conn-reconnecting/15", cor: "text-conn-reconnecting" },
+  downloading: { Icone: Download, faixa: "border-conn-reconnecting/40 bg-conn-reconnecting/15", cor: "text-conn-reconnecting" },
+  ready: { Icone: ArrowUpCircle, faixa: "border-conn-ok/40 bg-conn-ok/15", cor: "text-conn-ok" },
+  error: { Icone: CircleAlert, faixa: "border-feedback-danger/40 bg-feedback-danger/15", cor: "text-feedback-danger" },
+} as const;
 
 export function UpdateNotificationBanner() {
-  const { status, baixarAtualizacao, aplicarAtualizacao, baixando, inicializar } = useUpdateStore();
+  const { status, verificarAtualizacao, baixarAtualizacao, aplicarAtualizacao, baixando, inicializar } =
+    useUpdateStore();
   const openAccountSettings = useUiStore((state) => state.openAccountSettings);
   const [dispensadoParaVersao, setDispensadoParaVersao] = useState<string | null>(null);
+  /**
+   * A versão que a pessoa mandou baixar por esta faixa. Ela some da vista de quem não pediu
+   * nada, mas quem clicou em "Baixar" vê o download andar e fica sabendo se ele falhou.
+   */
+  const [pedida, setPedida] = useState<string | null>(null);
 
   useEffect(() => {
     void inicializar();
   }, [inicializar]);
 
-  if (status.status !== "available" && status.status !== "ready") {
+  const anunciada = status.status === "available" || status.status === "ready" ? status.version : null;
+  const acompanhada = status.status === "downloading" || status.status === "error" ? pedida : null;
+  const versao = anunciada ?? acompanhada;
+  if (versao === null || versao === dispensadoParaVersao) return null;
+  if (status.status === "idle" || status.status === "checking" || status.status === "not-available")
     return null;
-  }
 
-  if (dispensadoParaVersao === status.version) {
-    return null;
-  }
+  const { Icone, faixa, cor } = APARENCIA[status.status];
 
-  const isReady = status.status === "ready";
+  function dispensar() {
+    // Dispensar a falha não cala a versão: ela volta a ser anunciada na próxima busca.
+    if (status.status === "error") setPedida(null);
+    else setDispensadoParaVersao(versao);
+  }
 
   return (
     <aside
       aria-label="Aviso de atualização"
-      className={cn(
-        "flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 text-meta transition-colors",
-        isReady
-          ? "border-conn-ok/40 bg-conn-ok/15 text-text-primary"
-          : "border-conn-reconnecting/40 bg-conn-reconnecting/15 text-text-primary",
-      )}
+      className={cn("flex shrink-0 items-center gap-3 border-b px-4 py-1.5 text-meta text-text-primary", faixa)}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        {isReady ? (
-          <ArrowUpCircle size={16} className="shrink-0 text-conn-ok" />
-        ) : (
-          <Sparkles size={16} className="shrink-0 text-conn-reconnecting" />
-        )}
-        <span className="truncate">
-          {isReady
-            ? `Versão ${status.version} pronta para instalação.`
-            : `Nova versão ${status.version} disponível.`}
-        </span>
-      </div>
+      <Icone size={16} strokeWidth={2} aria-hidden="true" className={cn("shrink-0", cor)} />
+      <p className="min-w-0 flex-1 tabular-nums">
+        {status.status === "available" && `A versão ${versao} está disponível.`}
+        {status.status === "downloading" && `Baixando a versão ${versao}: ${status.percent}%`}
+        {status.status === "ready" && `A versão ${versao} está pronta. Reinicie o Uniduni para usar.`}
+        {status.status === "error" &&
+          `Não foi possível baixar a versão ${versao}. ${motivoDaFalhaDeAtualizacao(status.message)}`}
+      </p>
 
-      <div className="flex shrink-0 items-center gap-2">
-        {isReady ? (
-          <button
-            type="button"
-            onClick={() => void aplicarAtualizacao()}
-            className="flex items-center gap-1.5 rounded-sm bg-conn-ok/20 px-2.5 py-1 text-body-emphasis text-text-primary hover:bg-conn-ok/30"
-          >
-            <RefreshCw size={12} />
-            Reiniciar agora
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => void baixarAtualizacao()}
-              disabled={baixando}
-              className="flex items-center gap-1.5 rounded-sm bg-conn-reconnecting/20 px-2.5 py-1 text-body-emphasis text-text-primary hover:bg-conn-reconnecting/30 disabled:cursor-not-allowed disabled:text-text-disabled"
-            >
-              <Download size={12} />
-              {baixando ? "Baixando..." : "Baixar"}
-            </button>
-            <button
-              type="button"
-              // "Detalhes" da atualização: a aba Sobre, onde estão versão e notas — não Minha conta.
-              onClick={() => openAccountSettings("about")}
-              className="rounded-sm px-2 py-1 text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
-            >
-              Detalhes
-            </button>
-          </>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setDispensadoParaVersao(status.version)}
-          aria-label="Dispensar aviso de atualização"
-          className="rounded-sm p-1 text-text-tertiary hover:bg-surface-elevated hover:text-text-primary"
+      {status.status !== "ready" && (
+        // "Detalhes" da atualização: a aba Sobre, onde estão versão e notas — não Minha conta.
+        <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openAccountSettings("about")}>
+          Detalhes
+        </Button>
+      )}
+      {status.status === "available" && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          leadingIcon={<Download size={16} strokeWidth={2} />}
+          loading={baixando}
+          onClick={() => {
+            setPedida(versao);
+            void baixarAtualizacao();
+          }}
         >
-          <X size={14} />
-        </button>
-      </div>
+          Baixar
+        </Button>
+      )}
+      {status.status === "error" && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          leadingIcon={<RefreshCw size={16} strokeWidth={2} />}
+          onClick={() => void verificarAtualizacao()}
+        >
+          Tentar de novo
+        </Button>
+      )}
+      {status.status === "ready" && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          leadingIcon={<RefreshCw size={16} strokeWidth={2} />}
+          onClick={() => void aplicarAtualizacao()}
+        >
+          Reiniciar agora
+        </Button>
+      )}
+
+      {status.status !== "downloading" && (
+        <Tooltip label="Dispensar" side="bottom" className="shrink-0">
+          <Button variant="icon" size="sm" aria-label="Dispensar aviso de atualização" onClick={dispensar}>
+            <X size={16} strokeWidth={2} aria-hidden="true" />
+          </Button>
+        </Tooltip>
+      )}
     </aside>
   );
 }

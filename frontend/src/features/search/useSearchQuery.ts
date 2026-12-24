@@ -1,23 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../../ipc/api";
-import { useMessageStore } from "../../store/messageStore";
+import { codigoDoErro } from "../../ipc/frames";
 import { resultadoDeBusca } from "../../live/adaptadores";
+import { useFindMembers } from "../../store/communityStore";
+import { useMessageStore } from "../../store/messageStore";
 import {
   RESULTS_MAX_PER_GROUP,
   RESULTS_PER_GROUP,
   hasFilters,
+  palavrasDaBusca,
+  pessoasDaBusca,
 } from "./searchIndex";
-import type { BuscaResults, SearchFilters } from "./searchIndex";
-import type { Channel } from "../../domain/types";
+import type { PessoaAchada, SearchFilters } from "./searchIndex";
+import type { BuscaResults, Channel, SearchPartialReason } from "../../domain/types";
 
 /** §8, 1.2 — debounce da digitação. */
 const DEBOUNCE_MS = 250;
 
-const VAZIO: BuscaResults = {
+/** As três listas da tela, já cortadas, e em quais delas existe mais do que se mostra. */
+export type Resultados = Pick<BuscaResults, "messages" | "channels"> & {
+  pessoas: PessoaAchada[];
+  mais: { messages: boolean; channels: boolean; pessoas: boolean };
+};
+
+const NADA: Resultados = {
   messages: [],
   channels: [],
-  members: [],
-  partial: false,
+  pessoas: [],
+  mais: { messages: false, channels: false, pessoas: false },
 };
 
 export interface SearchQueryParams {
@@ -29,133 +39,110 @@ export interface SearchQueryParams {
 }
 
 /**
- * A consulta em si (§23.1): debounce, ida ao núcleo e o corte da lista de
- * mensagens. Quem busca é o núcleo (FTS sobre view.db) — a tela só pergunta.
+ * A consulta em si (§23.1): debounce, ida ao núcleo e o corte de cada lista. Quem busca é o
+ * núcleo (FTS sobre view.db) — a tela só pergunta, e completa as pessoas com o roster.
+ *
+ * Resposta, falha e expansão guardam **para qual consulta** valem. O que está na tela sai da
+ * comparação com a consulta de agora, no mesmo desenho: não há quadro em que a resposta velha
+ * apareça sob o termo novo, nem efeito que pergunte duas vezes a mesma coisa.
  */
-export function useSearchQuery({
-  communityId,
-  query,
-  filters,
-  scope,
-  activeChannel,
-}: SearchQueryParams) {
+export function useSearchQuery({ communityId, query, filters, scope, activeChannel }: SearchQueryParams) {
   const [debounced, setDebounced] = useState("");
-  const [results, setResults] = useState<BuscaResults>(VAZIO);
-  const [carregando, setCarregando] = useState(false);
-  /** Motivo nomeado da última falha, ou `null`. Nunca "resultado vazio". */
-  const [erro, setErro] = useState<string | null>(null);
+  const [tentativa, setTentativa] = useState(0);
+  const [resposta, setResposta] = useState<{ chave: string; expandida: boolean; dados: BuscaResults } | null>(null);
+  const [falha, setFalha] = useState<{ chave: string; codigo: string } | null>(null);
+  const [expandidoPara, setExpandidoPara] = useState<string | null>(null);
   // O que esta sessão apagou/editou e o índice do núcleo ainda não sabe: a op pode
   // estar na fila (§11.3) e o FTS só deixa de responder a mensagem quando o
   // tombstone é projetado. Até lá o resultado mostraria o texto antigo — e uma
   // mensagem que a pessoa acabou de mandar apagar.
   const deletedIds = useMessageStore((state) => state.deletedIds);
   const overrides = useMessageStore((state) => state.overrides);
-  // Termo novo recolhe a expansão: "Ver todos" é sobre ESTA busca, e mantê-la ligada faria
-  // a consulta seguinte já nascer pedindo 100 sem ninguém ter pedido.
-  //
-  // Guardamos PARA QUAL consulta a expansão foi pedida, em vez de desligá-la num efeito.
-  // O efeito custava uma consulta a mais em toda troca de termo: ele só rodava depois da
-  // pintura, então a busca nova saía uma vez expandida (pedindo o teto de §23.1) e outra
-  // recolhida, porque `expandMessages` está nas dependências da consulta.
-  const [expandidoPara, setExpandidoPara] = useState<string | null>(null);
+  const membros = useFindMembers()(communityId);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const assinatura = useMemo(
-    () => JSON.stringify([debounced, filters, scope]),
-    [debounced, filters, scope],
-  );
-  const expandMessages = expandidoPara === assinatura;
-  const setExpandMessages = useCallback(
-    (v: boolean) => setExpandidoPara(v ? assinatura : null),
-    [assinatura],
-  );
+  const termo = debounced.trim();
+  const pedido =
+    palavrasDaBusca(termo).length === 0 && !hasFilters(filters)
+      ? null
+      : {
+          communityId,
+          query: termo,
+          filters: {
+            ...(filters.authorId ? { authorKey: filters.authorId } : {}),
+            ...(filters.channelId ? { channelId: filters.channelId } : {}),
+            ...(filters.date ? { date: filters.date } : {}),
+            ...(filters.kind ? { kind: filters.kind } : {}),
+          },
+          // O canal escolhido nos filtros tem precedência sobre o canal ativo.
+          ...(scope === "channel" && activeChannel && !filters.channelId ? { scopeChannelId: activeChannel.id } : {}),
+        };
+  const chave = JSON.stringify([pedido, tentativa]);
+  const expandida = expandidoPara === chave;
 
-  // O token `vivo` descarta a resposta de uma consulta velha que voltou
-  // depois da nova.
   useEffect(() => {
-    const termo = debounced.trim();
-    if (termo === "" && !hasFilters(filters)) {
-      setResults(VAZIO);
-      setCarregando(false);
-      return;
-    }
+    if (pedido === null) return;
+    // O token `vivo` descarta a resposta de uma consulta velha que voltou depois da nova.
     let vivo = true;
-    setCarregando(true);
-    setErro(null);
     api
-      .search({
-        communityId,
-        query: termo,
-        filters: {
-          ...(filters.authorId ? { authorKey: filters.authorId } : {}),
-          ...(filters.channelId ? { channelId: filters.channelId } : {}),
-          ...(filters.date ? { date: filters.date } : {}),
-          ...(filters.kind ? { kind: filters.kind } : {}),
-        },
-        // Se o usuário especificou in:canal explicitamente, o filtro tem precedência sobre o canal ativo.
-        ...(scope === "channel" && activeChannel && !filters.channelId
-          ? { scopeChannelId: activeChannel.id }
-          : {}),
-        // **B12 — `limitPerGroup` nunca era enviado.** Sem ele o núcleo aplicava o default
-        // de 20 (§23.1), e daí saíam DOIS defeitos que se escondiam um no outro: "Ver
-        // todos" nunca aparecia, porque a condição é `length > 20` e o núcleo nunca
-        // devolvia 21; e se aparecesse, expandiria para a mesma lista de 20 que já estava
-        // na tela. Pede-se 21 fechado, para saber que há mais, e o teto de §23.1 expandido.
-        limitPerGroup: expandMessages ? RESULTS_MAX_PER_GROUP : RESULTS_PER_GROUP + 1,
-      })
+      // B12 — 21 fechado: a que sobra diz que há mais. Expandido, o teto de §23.1.
+      .search({ ...pedido, limitPerGroup: expandida ? RESULTS_MAX_PER_GROUP : RESULTS_PER_GROUP + 1 })
       .then((r) => {
-        if (!vivo) return;
-        setResults(resultadoDeBusca(r));
-        setCarregando(false);
+        if (vivo) setResposta({ chave, expandida, dados: resultadoDeBusca(r) });
       })
       .catch((e: unknown) => {
-        if (!vivo) return;
-        // Sem isto, `results` guardava a resposta da busca ANTERIOR e o painel a
-        // desenhava sob o termo novo, sem dizer que a consulta falhou.
-        setResults(VAZIO);
-        setErro(e instanceof Error ? e.message : String(e));
-        setCarregando(false);
+        if (vivo) setFalha({ chave, codigo: codigoDoErro(e) });
       });
     return () => {
       vivo = false;
     };
-    // `expandMessages` entra nas dependências porque ele MUDA a consulta, não só o corte
-    // da lista: expandir é ir buscar o resto, não revelar o que já estava aqui.
-  }, [communityId, debounced, filters, scope, activeChannel, expandMessages]);
+    // `chave` é o conteúdo de `pedido`, que muda de identidade sem mudar de pergunta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chave, expandida]);
 
-  // A janela local por cima do índice: o que foi apagado sai, o que foi editado
-  // aparece com o texto novo. Sem isso a busca contradizia a conversa.
-  const reconciliados = useMemo(() => {
+  const atual = resposta?.chave === chave ? resposta : null;
+  const erro = falha?.chave === chave ? falha.codigo : null;
+
+  const resultados = useMemo<Resultados>(() => {
+    if (atual === null) return NADA;
+    const { messages, channels, members } = atual.dados;
+    const corte = atual.expandida ? RESULTS_MAX_PER_GROUP : RESULTS_PER_GROUP;
     const apagadas = new Set(deletedIds);
-    const messages = results.messages
-      .filter((m) => !apagadas.has(m.id))
-      .map((m) => {
-        const conteudo = overrides[m.id]?.content;
-        if (conteudo === undefined) return m;
-        // O `snippet` do núcleo é derivado do conteúdo indexado; com o conteúdo
-        // novo em mãos, ele é o trecho honesto.
-        return { ...m, content: conteudo, snippet: conteudo };
-      });
-    return messages.length === results.messages.length && messages.every((m, i) => m === results.messages[i])
-      ? results
-      : { ...results, messages };
-  }, [results, deletedIds, overrides]);
-
-  const visibleMessages = expandMessages
-    ? reconciliados.messages
-    : reconciliados.messages.slice(0, RESULTS_PER_GROUP);
+    // O roster está aqui inteiro: a lista de pessoas não depende da expansão.
+    const pessoas = pessoasDaBusca(members, membros, termo);
+    return {
+      // A janela local por cima do índice: o que foi apagado sai, o que foi editado aparece
+      // com o texto novo. Sem isso a busca contradizia a conversa.
+      messages: messages
+        .slice(0, corte)
+        .filter((m) => !apagadas.has(m.id))
+        .map((m) => ({ ...m, content: overrides[m.id]?.content ?? m.content })),
+      channels: channels.slice(0, corte),
+      pessoas: pessoas.slice(0, RESULTS_MAX_PER_GROUP),
+      mais: {
+        // Expandida, a lista cheia parou no teto do núcleo, que não diz quantas ficaram.
+        messages: messages.length > corte || messages.length === RESULTS_MAX_PER_GROUP,
+        channels: channels.length > corte,
+        pessoas: pessoas.length > RESULTS_MAX_PER_GROUP,
+      },
+    };
+  }, [atual, deletedIds, membros, overrides, termo]);
 
   return {
     debounced,
-    results: reconciliados,
-    carregando,
+    resultados,
+    motivoParcial: atual?.dados.partial ? (atual.dados.partialReason ?? "stalled") : (null as SearchPartialReason | null),
     erro,
-    expandMessages,
-    setExpandMessages,
-    visibleMessages,
+    /** Sem resposta para o que está digitado agora: a lista anterior não vale mais. */
+    carregando: query !== debounced || (pedido !== null && atual === null && erro === null),
+    expandida: atual?.expandida === true,
+    /** "Ver todos" foi pedido e o resto ainda não chegou: os primeiros continuam na tela. */
+    ampliando: expandida && atual?.expandida === false && erro === null,
+    expandir: () => setExpandidoPara(chave),
+    tentarDeNovo: () => setTentativa((n) => n + 1),
   };
 }

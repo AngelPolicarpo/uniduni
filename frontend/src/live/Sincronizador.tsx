@@ -23,18 +23,45 @@ import {
 import { useCommunityStore } from "../store/communityStore";
 import { contaAberta, useContasDoComputador } from "../features/contas/contasDoComputador";
 import { Button } from "../components/ui/Button";
+import { Spinner } from "../components/ui/Spinner";
 import { StatusBanner } from "../components/ui/StatusBanner";
+import { cn } from "../lib/cn";
 
-function Aviso({ titulo, texto, acao }: { titulo: string; texto: string; acao?: ReactNode }) {
+function Aviso({
+  titulo,
+  texto,
+  detalhe,
+  acao,
+  abrindo = false,
+}: {
+  titulo: string;
+  texto?: string;
+  /** Diagnóstico como veio, não texto de produto: fica à parte, em monoespaçada (§12). */
+  detalhe?: string | null;
+  acao?: ReactNode;
+  /** Ainda abrindo: o cartão só surge se demorar, para não piscar em toda partida rápida. */
+  abrindo?: boolean;
+}) {
   return (
     <div className="welcome flex h-full overflow-auto p-6">
-      <div className="m-auto w-full max-w-md rounded-2xl border border-border-default bg-surface-primary p-8 text-center shadow-elevated">
+      <div
+        className={cn(
+          "m-auto w-full max-w-md rounded-2xl border border-border-default bg-surface-primary p-8 text-center shadow-elevated",
+          abrindo && "animate-se-demorar",
+        )}
+      >
         <div className="mb-5 flex justify-center">
           <UniduniMark size={48} />
         </div>
         <h1 className="text-heading-1 text-text-primary">{titulo}</h1>
-        <p className="mt-2 text-body text-text-secondary">{texto}</p>
+        {texto !== undefined && <p className="mt-2 text-body text-text-secondary">{texto}</p>}
+        {abrindo && <Spinner className="mt-4 size-5 text-text-secondary" label="Abrindo" />}
         {acao !== undefined && <div className="mt-5 flex justify-center">{acao}</div>}
+        {detalhe && (
+          <p className="mt-5 border-t border-border-subtle pt-4 font-mono text-meta wrap-anywhere text-text-tertiary">
+            {detalhe}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -49,13 +76,13 @@ function BotaoDeReconectar() {
   const [tentando, setTentando] = useState(false);
   return (
     <Button
-      disabled={tentando}
+      loading={tentando}
       onClick={() => {
         setTentando(true);
         void reconectarSincronizacao().finally(() => setTentando(false));
       }}
     >
-      {tentando ? "Tentando…" : "Tentar novamente"}
+      Tentar novamente
     </Button>
   );
 }
@@ -64,7 +91,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
   const estado = useSessao((s) => s.estado);
   const motivo = useSessao((s) => s.motivo);
   // U-35 — com mais de uma conta no computador, a tela de conexão diz QUAL está abrindo: é
-  // a tela que aparece logo depois de uma troca, e "Conectando ao núcleo" não diz de quem.
+  // a tela que aparece logo depois de uma troca, e "Abrindo o Uniduni" não diz de quem.
   const contas = useContasDoComputador((s) => s.lista);
   const carregarContas = useContasDoComputador((s) => s.carregar);
   useEffect(() => {
@@ -103,18 +130,26 @@ export function Sincronizador({ children }: { children: ReactNode }) {
     return (
       <Aviso
         titulo="Abra o Uniduni no computador"
-        texto={motivo ?? "Esta janela não está rodando dentro do shell Electron do produto."}
+        texto={motivo ?? "Esta janela não está rodando dentro do aplicativo."}
       />
     );
   }
   if (estado === "falhou") {
-    return <Aviso titulo="O núcleo não respondeu" texto={motivo ?? ""} acao={<BotaoDeReconectar />} />;
+    return (
+      <Aviso
+        titulo="O Uniduni não respondeu"
+        texto="Suas conversas estão guardadas neste computador, mas não foi possível abri-las agora. Tente de novo. Se não adiantar, feche e abra o aplicativo."
+        detalhe={motivo}
+        acao={<BotaoDeReconectar />}
+      />
+    );
   }
   if (estado === "inicial" || estado === "conectando") {
-    return abrindo !== undefined ? (
-      <Aviso titulo={`Abrindo a conta de ${abrindo}…`} texto="Um instante." />
-    ) : (
-      <Aviso titulo="Conectando ao núcleo" texto="Um instante." />
+    return (
+      <Aviso
+        abrindo
+        titulo={abrindo !== undefined ? `Abrindo a conta de ${abrindo}…` : "Abrindo o Uniduni…"}
+      />
     );
   }
   // §15.2 4e — no instante em que o núcleo cai, mostra o estado conn-reconnecting full-width
@@ -122,7 +157,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full w-full flex-col">
       {estado === "reconectando" && (
-        <StatusBanner tone="reconnecting">Reconectando ao núcleo local…</StatusBanner>
+        <StatusBanner tone="reconnecting">Reconectando… Você pode continuar lendo.</StatusBanner>
       )}
       <div className="min-h-0 flex-1">{children}</div>
     </div>

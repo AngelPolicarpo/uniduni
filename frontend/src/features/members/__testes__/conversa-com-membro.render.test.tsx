@@ -154,7 +154,7 @@ describe("a confirmação do pedido", () => {
 
   it("mandar chama dm.open e só então vai para as conversas", async () => {
     confirmacao();
-    fireEvent.click(screen.getByRole("button", { name: "Mandar pedido" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
     expect(abrirConversaCom).toHaveBeenCalledWith(BIA);
     await waitFor(() => expect(useUiStore.getState().destino).toBe("dm"));
     expect(useUiStore.getState().pedidoDeConversa).toBeNull();
@@ -163,7 +163,7 @@ describe("a confirmação do pedido", () => {
   it("se dm.open falha, a tela fica na comunidade (o motivo vai no toast)", async () => {
     vi.mocked(abrirConversaCom).mockResolvedValue(null);
     confirmacao();
-    fireEvent.click(screen.getByRole("button", { name: "Mandar pedido" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
     await waitFor(() => expect(useUiStore.getState().pedidoDeConversa).toBeNull());
     expect(useUiStore.getState().destino).toBe("comunidade");
   });
@@ -171,7 +171,7 @@ describe("a confirmação do pedido", () => {
   it("um pedido DELA que chega com a confirmação aberta não é aceito ao confirmar", () => {
     confirmacao();
     useDmStore.setState({ conversas: [conversaComBia("pending-in")] });
-    fireEvent.click(screen.getByRole("button", { name: /Mandar pedido|Ver pedido recebido/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pedido|Ver pedido recebido/ }));
     expect(abrirConversaCom).not.toHaveBeenCalled();
     expect(abrirConversa).toHaveBeenCalledWith(CONVERSA);
   });

@@ -1,7 +1,11 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, FolderPlus, MoreHorizontal, Plus, Search, Settings } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, FolderPlus, MoreHorizontal, Plus, Search, Settings, Trash2 } from "lucide-react";
+import { andarPelasSetas, useParadaUnica } from "../../lib/andarPelasSetas";
 import { cn } from "../../lib/cn";
+import { useFocoDaLinhaQueSai } from "../../lib/focoDaLinhaQueSai";
+import { mencoesPendentes } from "../../lib/format";
+import { Badge } from "../ui/Badge";
 import { ChannelListItem } from "./ChannelListItem";
 import { useArrastarParaOrdenar } from "../ui/useArrastarParaOrdenar";
 import {
@@ -14,11 +18,19 @@ import {
   type DestinoDoCanal,
   type DicaDePosicao,
 } from "../../features/channels/ordemDosCanais";
-import { moverCanal, moverCategoria } from "../../features/channels/moverCanal";
+import { excluirCategoriaVazia, moverCanal, moverCategoria } from "../../features/channels/moverCanal";
 import { useContextMenu } from "./useContextMenu";
 import { Menu, type MenuItem } from "../ui/Menu";
+import { Skeleton } from "../ui/Skeleton";
 import { Tooltip } from "../ui/Tooltip";
 import { useGestoDeContexto } from "../ui/useGestoDeContexto";
+import {
+  COR_DO_ESTADO,
+  ehHistorica,
+  estadoDaComunidade,
+  estruturaLida,
+  motivoSemEstrutura,
+} from "./estadoDaComunidade";
 import {
   useCategories,
   useChannels,
@@ -28,8 +40,12 @@ import {
 } from "../../store/communityStore";
 import { useHostStatus } from "../../store/connectionStore";
 import { useUiStore } from "../../store/uiStore";
-import { dicaSemHost } from "../../live/recusas";
+import { useVoiceStore } from "../../store/voiceStore";
 import type { Category, Community } from "../../domain/types";
+
+/** O que as setas percorrem, e os botões ("+", "⋯") que ficam a um Tab da linha focada (§19.4). */
+const LINHAS = "[data-linha-da-lista]";
+const ACOES = "[data-acao-da-linha]";
 
 /**
  * §8 1.1 (emenda de 2026-12-11) — o arrasto de canais, visto de uma categoria: onde está o
@@ -93,6 +109,14 @@ function CategorySection({
   aoDescer,
 }: CategorySectionProps) {
   const channels = useChannels(category.channelIds);
+  // Recolher guarda os canais, não o que está acontecendo: o canal aberto e a sala em que se está
+  // continuam à vista, e o cabeçalho responde pelas não lidas e menções dos que sumiram.
+  const minhaSala = useVoiceStore((state) => state.channelId);
+  const continuaAVista = (id: string) => !collapsed || id === activeChannelId || id === minhaSala;
+  const aVista = channels.filter((channel) => continuaAVista(channel.id));
+  const guardados = channels.filter((channel) => !continuaAVista(channel.id));
+  const naoLida = guardados.some((channel) => channel.unreadCount > 0 && !channel.muted);
+  const mencoes = guardados.reduce((soma, channel) => soma + channel.pendingMentions, 0);
   // O traço desta categoria. Sem linha à vista para colar nele — recolhida ou vazia —, quem
   // marca o destino é o próprio cabeçalho.
   const marca = arrasto?.marca?.categoryId === category.id ? arrasto.marca : null;
@@ -135,12 +159,12 @@ function CategorySection({
     itensDoMenu.push({
       id: "delete",
       label: "Excluir categoria",
+      icon: <Trash2 size={16} strokeWidth={2} />,
       danger: true,
       onSelect: () =>
-        openChannelDialog({
-          kind: "delete-category",
-          categoryId: category.id,
-        }),
+        category.channelIds.length === 0
+          ? void excluirCategoriaVazia(category.communityId, category.id)
+          : openChannelDialog({ kind: "delete-category", categoryId: category.id }),
     });
 
   return (
@@ -163,7 +187,7 @@ function CategorySection({
       {arrastoDaCategoria?.movendo && <span className="sr-only">Movendo {category.name}</span>}
       <div
         className={cn(
-          "relative flex items-center gap-1 rounded-md pr-1",
+          "group/cabecalho relative flex items-center gap-1 rounded-md pr-1",
           marcaNoCabecalho && "bg-accent-muted-bg ring-1 ring-accent-default",
           arrastoDaCategoria?.levantada && "bg-surface-elevated shadow-elevated ring-1 ring-border-strong",
           arrastoDaCategoria?.movendo && "opacity-60",
@@ -177,29 +201,43 @@ function CategorySection({
         data-recolhida={arrasto ? String(collapsed) : undefined}
         data-total={arrasto ? category.channelIds.length : undefined}
       >
-        <h3 className="min-w-0 flex-1">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={!collapsed}
-          className={cn(
-            "flex w-full items-center gap-1 rounded-sm px-1 py-1",
-            "text-caption text-text-tertiary tracking-[0.08em] uppercase",
-            "transition-colors duration-(--duration-fast) ease-out",
-            "hover:text-text-secondary",
-          )}
-        >
-          <ChevronDown
-            size={16}
-            strokeWidth={2}
+        {naoLida && (
+          <span
+            className="pointer-events-none absolute top-1/2 -left-1.5 h-2 w-1 -translate-y-1/2 rounded-full bg-text-primary"
             aria-hidden="true"
-            className={cn(
-              "shrink-0 transition-transform duration-(--duration-fast) ease-out",
-              collapsed && "-rotate-90",
-            )}
           />
-          <span className="truncate">{category.name}</span>
-        </button>
+        )}
+        <h3 className="min-w-0 flex-1">
+          <Tooltip label={category.name} soSeCortado side="right" className="w-full">
+            <button
+              type="button"
+              data-linha-da-lista={category.id}
+              onClick={onToggle}
+              aria-expanded={!collapsed}
+              className={cn(
+                "flex w-full items-center gap-1 rounded-sm px-1 py-1",
+                "text-caption tracking-[0.08em] uppercase",
+                "transition-colors duration-(--duration-fast) ease-out",
+                naoLida ? "text-text-primary" : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              <ChevronDown
+                size={16}
+                strokeWidth={2}
+                aria-hidden="true"
+                className={cn(
+                  "shrink-0 transition-transform duration-(--duration-fast) ease-out",
+                  collapsed && "-rotate-90",
+                )}
+              />
+              <span className="truncate">{category.name}</span>
+              {mencoes > 0 ? (
+                <Badge count={mencoes} srLabel={mencoesPendentes(mencoes)} className="ml-1" />
+              ) : (
+                naoLida && <span className="sr-only">Mensagens não lidas</span>
+              )}
+            </button>
+          </Tooltip>
         </h3>
 
         {/*
@@ -218,6 +256,7 @@ function CategorySection({
             <button
               type="button"
               data-sem-arrasto
+              data-acao-da-linha
               disabled={!hostOnline}
               onClick={() =>
                 openChannelDialog({
@@ -234,16 +273,16 @@ function CategorySection({
               aria-label={
                 hostOnline
                   ? `Criar canal em ${category.name}`
-                  : `Criar canal em ${category.name} — ${motivoSemHost}`
+                  : `Criar canal em ${category.name}. ${motivoSemHost}`
               }
               className={cn(
                 "grid size-6 shrink-0 place-items-center rounded-sm",
                 "text-text-tertiary transition-colors duration-(--duration-fast) ease-out",
                 "hover:bg-surface-primary hover:text-text-primary",
                 "disabled:cursor-not-allowed disabled:text-text-disabled disabled:hover:bg-transparent",
-                // Opacidade, não `invisible`: `visibility: hidden` não recebe foco, e o
-                // `focus-visible` desta linha nunca acontecia.
-                "tablet:opacity-0 tablet:group-hover/category:opacity-100 tablet:focus-visible:opacity-100",
+                // Opacidade, não `invisible`: `visibility: hidden` não recebe foco. Aparece com o
+                // do cabeçalho, que é de onde o Tab chega aqui.
+                "tablet:opacity-0 tablet:group-hover/category:opacity-100 tablet:group-has-focus-visible/cabecalho:opacity-100",
               )}
             >
               <Plus size={16} strokeWidth={2} aria-hidden="true" />
@@ -256,23 +295,26 @@ function CategorySection({
           caminho de teclado e de toque para o mesmo menu, como no item de canal.
         */}
         {temMenu && (
-          <button
-            type="button"
-            data-sem-arrasto
-            onClick={menu.toggle}
-            aria-label={`Opções da categoria ${category.name}`}
-            aria-haspopup="menu"
-            aria-expanded={menu.open}
-            className={cn(
-              "grid size-6 shrink-0 place-items-center rounded-sm",
-              "text-text-tertiary transition-colors duration-(--duration-fast) ease-out",
-              "hover:bg-surface-primary hover:text-text-primary",
-              "tablet:opacity-0 tablet:group-hover/category:opacity-100 tablet:focus-visible:opacity-100",
-              menu.open && "tablet:opacity-100",
-            )}
-          >
-            <MoreHorizontal size={16} strokeWidth={2} aria-hidden="true" />
-          </button>
+          <Tooltip label="Opções da categoria" side="top">
+            <button
+              type="button"
+              data-sem-arrasto
+              data-acao-da-linha
+              onClick={menu.toggle}
+              aria-label={`Opções da categoria ${category.name}`}
+              aria-haspopup="menu"
+              aria-expanded={menu.open}
+              className={cn(
+                "grid size-6 shrink-0 place-items-center rounded-sm",
+                "text-text-tertiary transition-colors duration-(--duration-fast) ease-out",
+                "hover:bg-surface-primary hover:text-text-primary",
+                "tablet:opacity-0 tablet:group-hover/category:opacity-100 tablet:group-has-focus-visible/cabecalho:opacity-100",
+                menu.open && "tablet:opacity-100",
+              )}
+            >
+              <MoreHorizontal size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </Tooltip>
         )}
 
         {temMenu && (
@@ -287,9 +329,9 @@ function CategorySection({
         )}
       </div>
 
-      {!collapsed && (
+      {(!collapsed || aVista.length > 0) && (
         <ul className="mt-1 flex flex-col gap-0.5">
-          {channels.map((channel, indice) => (
+          {aVista.map((channel, indice) => (
             <ChannelListItem
               key={channel.id}
               channel={channel}
@@ -299,8 +341,9 @@ function CategorySection({
               hostOnline={hostOnline}
               onSelect={() => onSelectChannel(channel.id)}
               onJoinVoice={() => onJoinVoice(channel.id)}
+              // Recolhida, o alvo é o cabeçalho: a linha que sobrou não tem as vizinhas de verdade.
               arrasto={
-                arrasto
+                arrasto && !collapsed
                   ? {
                       categoryId: category.id,
                       indice,
@@ -323,6 +366,28 @@ function CategorySection({
         </ul>
       )}
     </section>
+  );
+}
+
+/** Larguras dos nomes fingidos: iguais, pareceriam uma tabela, e não uma lista de canais. */
+const NOMES_FINGIDOS = ["w-24", "w-32", "w-20", "w-28"];
+
+/** Entre abrir a comunidade e a primeira leitura dos canais dela. Só aparece se demorar. */
+function EsqueletoDosCanais() {
+  return (
+    <div
+      role="status"
+      aria-label="Carregando os canais"
+      className="px-2 animate-se-demorar"
+    >
+      <Skeleton className="my-2 h-2.5 w-20" />
+      {NOMES_FINGIDOS.map((largura) => (
+        <div key={largura} className="flex h-9 items-center gap-2">
+          <Skeleton className="size-5 shrink-0" />
+          <Skeleton className={cn("h-3", largura)} />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -365,23 +430,23 @@ export function ChannelList({
     (state) => state.openCommunitySettings,
   );
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
-  const canManage = useHasPermission(community.id, "manage_channels");
-  const canManageRoles = useHasPermission(community.id, "manage_roles");
+  // Encerrada, ou de que não faço mais parte: não é "agora não dá", é "não dá mais", e o
+  // gatilho sai em vez de ficar desligado (§15).
+  const historica = ehHistorica(community);
+  const canManage = useHasPermission(community.id, "manage_channels") && !historica;
+  const canManageRoles = useHasPermission(community.id, "manage_roles") && !historica;
   // O afinador de §19.1 derruba o host sem tocar no espelho, então a
   // verdade está no `connectionStore`, não em `community` (§12).
   const hostStatus = useHostStatus(community);
   const hostOnline = hostStatus === "online";
-  // §16.3 (emenda de 2026-12-02, B15) — com o host em outra versão ele está conectado, e
-  // "está offline" seria falso; o botão fica desligado do mesmo jeito.
-  // §18.9 (emenda de 2026-12-02, B70) — idem com o log bifurcado.
-  const motivoSemHost =
-    hostStatus === "incompatible" || hostStatus === "forked"
-      ? `${community.name}: a estrutura de canais ${dicaSemHost(hostStatus)}`
-      : `${community.name} está offline — a estrutura de canais ${dicaSemHost(hostStatus)}`;
+  const motivoSemHost = motivoSemEstrutura(community, hostStatus);
+  const estado = estadoDaComunidade(community, hostStatus);
 
   // §8 1.1 (emenda de 2026-12-11) — arrastar canal. A op é síncrona (3.4): só com o host
   // conectado, e uma de cada vez — enquanto a anterior não volta, não começa outra.
   const lista = useRef<HTMLElement>(null);
+  useParadaUnica(lista, LINHAS, ACOES);
+  const foco = useFocoDaLinhaQueSai(lista, LINHAS);
   const [movendo, setMovendo] = useState<{ channelId: string; destino: DestinoDoCanal } | null>(null);
 
   function dicaDo(channelId: string, destino: DestinoDoCanal): DicaDePosicao | null {
@@ -480,26 +545,26 @@ export function ChannelList({
         próprio — o mesmo destino que o menu de contexto do ícone no rail.
       */}
       <header className="flex h-14 shrink-0 items-center border-b border-border-subtle pr-1">
-        <button
-          type="button"
-          onClick={toggleMembersPanel}
-          title="Ver membros"
-          className={cn(
-            "flex h-full min-w-0 flex-1 flex-col justify-center pl-4 pr-1 text-left",
-            "transition-colors duration-(--duration-fast) ease-out",
-            "hover:bg-surface-primary",
-          )}
-        >
-          <h2 className="truncate text-heading-3 text-text-primary">
-            {community.name}
-          </h2>
-          {hostOnline && community.removedReason === undefined && community.endedAt === undefined && (
+        {/* O nome inteiro vai no tooltip: aqui ele trunca (§18), e é a única outra pista. */}
+        <Tooltip label={`Ver membros de ${community.name}`} side="bottom" className="h-full min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={toggleMembersPanel}
+            className={cn(
+              "flex h-full w-full min-w-0 flex-col justify-center pl-4 pr-1 text-left",
+              "transition-colors duration-(--duration-fast) ease-out",
+              "hover:bg-surface-primary",
+            )}
+          >
+            <h2 className="max-w-full truncate text-heading-3 text-text-primary">
+              {community.name}
+            </h2>
             <span className="flex items-center gap-1.5 text-meta text-text-tertiary">
-              <span className="size-1.5 rounded-full bg-conn-ok" aria-hidden="true" />
-              {community.isHostedByMe ? "Você é o host" : "Host online"}
+              <span className={cn("size-1.5 rounded-full", COR_DO_ESTADO[estado.tom])} aria-hidden="true" />
+              {estado.texto}
             </span>
-          )}
-        </button>
+          </button>
+        </Tooltip>
 
         {canManage && (
           <Tooltip
@@ -508,7 +573,7 @@ export function ChannelList({
                 ? "Criar canal"
                 : motivoSemHost
             }
-            side="top"
+            side="bottom"
           >
             <button
               type="button"
@@ -517,7 +582,7 @@ export function ChannelList({
               aria-label={
                 hostOnline
                   ? "Criar canal"
-                  : `Criar canal — ${motivoSemHost}`
+                  : `Criar canal. ${motivoSemHost}`
               }
               className={cn(
                 "grid size-8 shrink-0 place-items-center rounded-md",
@@ -531,21 +596,23 @@ export function ChannelList({
           </Tooltip>
         )}
 
-        <button
-          type="button"
-          onClick={() => openCommunitySettings()}
-          aria-label="Configurações da comunidade"
-          className={cn(
-            "grid size-8 shrink-0 place-items-center rounded-md",
-            "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
-            "hover:bg-surface-primary hover:text-text-primary",
-          )}
-        >
-          <Settings size={20} strokeWidth={2} aria-hidden="true" />
-        </button>
+        <Tooltip label="Configurações da comunidade" side="bottom">
+          <button
+            type="button"
+            onClick={() => openCommunitySettings()}
+            aria-label="Configurações da comunidade"
+            className={cn(
+              "grid size-8 shrink-0 place-items-center rounded-md",
+              "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
+              "hover:bg-surface-primary hover:text-text-primary",
+            )}
+          >
+            <Settings size={20} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </Tooltip>
       </header>
 
-      <div className="relative mx-3 mt-3 shrink-0">
+      <div className="relative mx-3 mt-3 mb-2 shrink-0">
         <button
           type="button"
           className="flex w-full items-center gap-2 rounded-md border border-border-default bg-surface-app px-2.5 py-2 text-meta text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
@@ -564,8 +631,12 @@ export function ChannelList({
       <nav
         ref={lista}
         aria-label="Canais"
-        className="group/list flex-1 overflow-y-auto px-2 py-3"
+        onKeyDown={(evento) => andarPelasSetas(evento, LINHAS, ACOES)}
+        {...foco}
+        // `scroll-py-2`: a linha trazida à vista pelas setas para antes da borda, com o anel inteiro.
+        className="group/list flex-1 scroll-py-2 overflow-y-auto px-2 pt-1 pb-3"
       >
+        {categories.length === 0 && !estruturaLida(community) && <EsqueletoDosCanais />}
         {categories.map((category, indice) => (
           <CategorySection
             key={category.id}
@@ -591,6 +662,7 @@ export function ChannelList({
         {canManage && hostOnline && (
           <button
             type="button"
+            data-linha-da-lista="nova-categoria"
             onClick={() => openChannelDialog({ kind: "create-category" })}
             className={cn(
               "mt-2 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5",

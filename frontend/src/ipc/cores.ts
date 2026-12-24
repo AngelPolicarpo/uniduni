@@ -89,7 +89,7 @@ export const HEX_DO_CATALOGO: Readonly<Record<TokenDeCor, string>> = {
   "role-gold": "#e8b84b",
   "role-blue": "#4fa3d1",
   "role-green": "#4cc38a",
-  "role-red": "#e5636b",
+  "role-red": "#e6676f",
   "role-purple": "#a98cf0",
   "role-pink": "#e572b0",
   "role-neutral": "#9aa0ac",

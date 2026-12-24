@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 
 import { aparencia, cargo, corLivreDoCargo, membroDeRef } from "../../live/adaptadores";
 import { aparenciaDoPar } from "../../features/dm/dmRegras";
-import { contraste, TINTA_ESCURA } from "../cor";
+import tokens from "../../styles/tokens.css?raw";
+import { contraste } from "../cor";
 import { CONTRASTE_DO_NOME, corDoCargoComoFundo, corDoCargoComoTexto, legivelComoTexto } from "../role";
 
 describe("adaptadores", () => {
@@ -49,13 +50,20 @@ describe("adaptadores", () => {
 describe("cor de cargo na tela", () => {
   it("curada usa a classe; livre vai em estilo", () => {
     expect(corDoCargoComoTexto({ color: "role-gold" })).toEqual({ className: "text-role-gold" });
+    // O neutro é o cargo de todo mundo: o nome não sai apagado, só o ponto fica cinza.
+    expect(corDoCargoComoTexto({ color: "role-neutral" })).toEqual({ className: "text-text-primary" });
+    expect(corDoCargoComoFundo({ color: "role-neutral" })).toEqual({ className: "bg-role-neutral" });
     expect(corDoCargoComoFundo({ color: "role-gold" })).toEqual({ className: "bg-role-gold" });
     expect(corDoCargoComoFundo({ color: "role-gold", colorRgb: "#123456" }).style).toEqual({ backgroundColor: "#123456" });
   });
 
   it("a livre escura é clareada até ler; a clara passa como veio", () => {
     const escura = legivelComoTexto("#1b2a3c");
-    expect(contraste(escura, TINTA_ESCURA)).toBeGreaterThanOrEqual(CONTRASTE_DO_NOME);
+    // Medida só no fundo mais escuro, ela ficava em 3,9:1 na conversa.
+    for (const fundo of ["app", "sidebar", "primary", "elevated"]) {
+      const cor = new RegExp(`--color-surface-${fundo}: (#[0-9a-f]{6});`).exec(tokens)![1]!;
+      expect(contraste(escura, cor), fundo).toBeGreaterThanOrEqual(CONTRASTE_DO_NOME);
+    }
     expect(legivelComoTexto("#ffee00")).toBe("#ffee00");
     expect(corDoCargoComoTexto({ color: "role-gold", colorRgb: "#1b2a3c" }).style).toEqual({ color: escura });
   });
