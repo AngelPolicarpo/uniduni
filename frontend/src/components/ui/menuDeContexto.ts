@@ -34,7 +34,7 @@ export const EDGE = 8;
  * Altura da `TitleBar`. O que flutua para abaixo dela: a barra arrasta a janela mesmo com algo
  * por cima, e o clique ali nunca chega ao item do menu.
  */
-export const BARRA_DE_TITULO = 32;
+export const BARRA_DE_TITULO = 28;
 
 function prender(valor: number, tamanho: number, limite: number, inicio = EDGE): number {
   return Math.min(Math.max(inicio, valor), Math.max(inicio, limite - tamanho - EDGE));

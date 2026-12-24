@@ -158,7 +158,7 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
       </div>
 
       {cheia && palco.tela !== null && (
-        <div className="fixed inset-0 z-50 flex flex-col gap-2 bg-surface-app p-4">
+        <div className="app-no-drag fixed inset-0 z-50 flex flex-col gap-2 bg-surface-app p-4">
           <DmVideoTile
             rotulo={rotuloDaTela}
             tipo="tela"

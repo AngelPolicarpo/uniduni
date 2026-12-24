@@ -1,30 +1,21 @@
 import { useEffect, useState } from "react";
 import type { ComponentType, MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Minus, ShieldOff, Square, X } from "lucide-react";
+import { Copy, Minus, Square, X } from "lucide-react";
 import { UniduniMark } from "../brand/UniduniMark";
 import { useModalDoTopo, useSobreOModal } from "../ui/camadaModal";
 import { Spinner } from "../ui/Spinner";
 import { Tooltip } from "../ui/Tooltip";
 import { useImpactoDoNucleo } from "../../features/host/hostExit";
-import { SEM_COFRE } from "../../features/settings/chaveDeIdentidade";
 import { cn } from "../../lib/cn";
-import { useSessao } from "../../live/sessao";
-import { useUiStore } from "../../store/uiStore";
 
 /**
- * Titlebar customizada do Uniduni.
+ * O topo da janela, que é `frameless`: uma faixa fina na cor do rail e sem linha embaixo, para os
+ * dois lerem como uma moldura só, com o resto da tela encaixado dentro. A marca fica no canto,
+ * alinhada aos ícones do rail; o escudo do cofre mora no pé dele (`IndicadorDoCofre`).
  *
- * Substitui os controles nativos do sistema operacional / Electron por uma barra
- * integrada ao design system do projeto (superfície `surface-app`, borda `border-subtle`,
- * ícones do padrão Lucide e estados de hover consistentes).
- *
- * Integração com o Electron:
- * - Área de arrasto via `.app-drag-region` (-webkit-app-region: drag).
- * - Botões e elementos interativos protegidos com `.app-no-drag`.
- * - Duplo clique na barra alterna maximização/restauração da janela.
- * - Sincronização em tempo real do estado maximizado via IPC.
- * - Fechamento aciona o ciclo gracioso existente no Electron (`close` -> `exit-impact`).
+ * - Arrasta a janela (`.app-drag-region`), e o duplo clique maximiza ou restaura.
+ * - Minimizar, maximizar e fechar, que passa pelo ciclo gracioso do main (`close` -> `exit-impact`).
  *
  * Com um modal aberto, a barra aparece também por cima dele. `showModal()` cobre a janela
  * inteira e deixa o resto inerte: os botões ficavam borrados sob o véu, e clicar em Minimizar
@@ -100,17 +91,20 @@ function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse
       role={soMouse ? undefined : "banner"}
       aria-label="Barra de título"
       onDoubleClick={handleDoubleClick}
-      className="app-drag-region flex h-8 w-full shrink-0 select-none items-center justify-between border-b border-border-subtle bg-surface-app text-text-secondary"
+      className={cn(
+        "app-drag-region flex h-7 w-full shrink-0 select-none items-center",
+        // Por cima do modal só os botões: a faixa de baixo escurece com o véu, como o resto.
+        !soMouse && "bg-surface-app",
+      )}
     >
-      <div className="flex items-center gap-2 px-3">
-        <UniduniMark size={18} />
-        <span className="text-meta font-semibold tracking-tight text-text-primary">
-          Uniduni
-        </span>
-        <IndicadorDoCofre soDesenho={soMouse} />
-      </div>
+      {!soMouse && (
+        <div className="flex items-center gap-1.5 pl-3">
+          <UniduniMark size={16} />
+          <span className="text-meta font-semibold text-text-tertiary">Uniduni</span>
+        </div>
+      )}
 
-      <div className="app-no-drag flex h-full items-center">
+      <div className="app-no-drag ml-auto flex h-full items-center">
         <BotaoDaJanela {...botao} rotulo="Minimizar" icone={Minus} aoClicar={() => void window.electron?.windowMinimize?.()} />
         <BotaoDaJanela
           {...botao}
@@ -135,42 +129,6 @@ function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse
         />
       </div>
     </header>
-  );
-}
-
-/**
- * §3.2 e §25.8 (L-2) — o indicador permanente de que a chave ficou sem o cofre do sistema. Mora
- * na barra, à vista em toda tela da conta, e é discreto porque é estado, não alarme.
- *
- * Por cima de um modal é só o desenho: abrir as configurações dali descartaria o que o diálogo
- * tem, e o balão voltaria sobre a tela que o próprio clique abriu.
- */
-function IndicadorDoCofre({ soDesenho }: { soDesenho: boolean }) {
-  // Fora destes dois estados não há shell na tela, nem Minha conta a que levar.
-  const semCofre = useSessao(
-    (s) => (s.estado === "pronto" || s.estado === "reconectando") && s.status?.keystore === "insecure-fallback",
-  );
-  const abrirConfiguracoes = useUiStore((s) => s.openAccountSettings);
-  if (!semCofre) return null;
-
-  const icone = <ShieldOff size={16} strokeWidth={2} aria-hidden="true" />;
-  if (soDesenho) return <span className="grid size-7 place-items-center">{icone}</span>;
-  return (
-    <Tooltip label={SEM_COFRE} side="bottom">
-      <button
-        type="button"
-        onClick={() => abrirConfiguracoes("privacidade")}
-        aria-label={SEM_COFRE}
-        aria-haspopup="dialog"
-        className={cn(
-          "app-no-drag grid size-7 place-items-center rounded-md",
-          "transition-colors duration-(--duration-fast) ease-out",
-          "hover:bg-surface-elevated hover:text-text-primary active:bg-surface-elevated/70",
-        )}
-      >
-        {icone}
-      </button>
-    </Tooltip>
   );
 }
 

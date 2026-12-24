@@ -207,8 +207,8 @@ export function Modal({
         "outline-none open:flex open:flex-col",
         "bg-surface-primary text-text-primary",
         "backdrop:bg-surface-overlay-scrim backdrop:backdrop-blur-[3px]",
-        // Mobile: tela cheia, sem scrim visível, sem cantos arredondados.
-        "m-0 h-full max-h-none w-full max-w-none rounded-none border-0 p-0",
+        // Mobile: a tela toda abaixo da barra de título, sem cantos arredondados.
+        "mx-0 mt-7 mb-0 h-[calc(100%-1.75rem)] max-h-none w-full max-w-none rounded-none border-0 p-0",
         // `h-fit` e não `h-auto`: o `<dialog>` nativo vem com `inset: 0`, e
         // altura automática entre top e bottom fixos estica para a viewport
         // inteira em vez de acompanhar o conteúdo.

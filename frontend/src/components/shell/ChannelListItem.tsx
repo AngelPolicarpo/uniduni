@@ -79,9 +79,9 @@ export interface ArrastoDaLinha {
  *
  * Canal de voz é o ponto de entrada de 2.3: clicar entra na chamada e abre a
  * grade **por cima** do conteúdo — o canal de texto aberto continua onde
- * estava (§4). Por isso o item nunca fica "ativo": ele não é o que a área de
- * conteúdo está mostrando. A sala em que se está tem destaque próprio, no verde de "ao vivo",
- * e cada pessoa nela mostra se fala, se está muda e se transmite, sem abrir a grade.
+ * estava (§4). A sala em que se está tem destaque próprio, no verde de "ao vivo", e cada pessoa
+ * nela mostra se fala, se está muda e se transmite, sem abrir a grade. Com a grade na tela ela é o
+ * item ativo, e ganha o contorno dele.
  */
 export function ChannelListItem({
   channel,
@@ -150,7 +150,7 @@ export function ChannelListItem({
         strokeWidth={2}
         className={cn(
           "shrink-0",
-          active ? "text-accent-readable" : inThisCall ? "text-presence-online" : "text-text-tertiary",
+          inThisCall ? "text-presence-online" : active ? "text-accent-readable" : "text-text-tertiary",
         )}
         aria-hidden="true"
       />
@@ -229,20 +229,22 @@ export function ChannelListItem({
   const rowClass = cn(
     "flex h-9 w-full items-center gap-2 rounded-md px-2.5",
     "transition-colors duration-(--duration-fast) ease-out",
-    active
-      ? "bg-accent-muted-bg text-body-emphasis text-text-primary inset-ring inset-ring-accent-default/25"
+    inThisCall && active
+      ? "bg-presence-online/10 text-body-emphasis text-text-primary inset-ring inset-ring-presence-online/25"
       : semVoz !== null
         ? "cursor-not-allowed text-text-disabled"
-        : cn(
-            "hover:bg-surface-primary hover:text-text-primary",
-            inThisCall
-              ? "bg-presence-online/10 text-body-emphasis text-text-primary"
-              : unread
-                ? "text-body-emphasis text-text-primary"
-                : channel.muted
-                  ? "text-text-tertiary"
-                  : "text-text-secondary",
-          ),
+        : active
+          ? "bg-accent-muted-bg text-body-emphasis text-text-primary inset-ring inset-ring-accent-default/25"
+          : cn(
+              "hover:bg-surface-primary hover:text-text-primary",
+              inThisCall
+                ? "bg-presence-online/10 text-body-emphasis text-text-primary"
+                : unread
+                  ? "text-body-emphasis text-text-primary"
+                  : channel.muted
+                    ? "text-text-tertiary"
+                    : "text-text-secondary",
+            ),
   );
 
   const linha = (

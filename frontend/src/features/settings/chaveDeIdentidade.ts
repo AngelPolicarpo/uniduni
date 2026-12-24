@@ -37,7 +37,7 @@ export const TEXTO_CHAVE_PRIVADA =
   "Essa é a sua chave privada, a que prova que você é você. Ela existe só neste computador e " +
   "nunca sai dele, a não ser no backup que você fizer, cifrada pela frase secreta.";
 
-/** §3.2, L-2 — o nome do indicador permanente, na barra de título, que leva ao aviso abaixo. */
+/** §3.2, L-2 — o nome do indicador permanente, no pé do rail, que leva ao aviso abaixo. */
 export const SEM_COFRE = "Sua identidade está sem a proteção do cofre do sistema";
 
 /**

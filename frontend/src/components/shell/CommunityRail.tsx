@@ -70,8 +70,7 @@ const ITENS = "[data-linha-da-lista]";
  * uma coluna sem rolagem, e com umas dez comunidades o "+" saía da janela.
  *
  * O avatar da identidade local ficava aqui no rodapé e era a porta de 3.1;
- * quem faz os dois papéis agora é a barra de usuário (`UserBar`), que
- * atravessa o rodapé desta coluna e da lista de canais.
+ * quem faz os dois papéis agora é a barra de usuário (`UserBar`), embaixo da lista ao lado.
  */
 export function CommunityRail() {
   const communities = useJoinedCommunities();
@@ -128,7 +127,7 @@ export function CommunityRail() {
       ref={rail}
       aria-label="Comunidades e conversas"
       onKeyDown={(evento) => andarPelasSetas(evento, ITENS)}
-      className="flex min-h-0 w-18 shrink-0 flex-col items-center gap-2 bg-surface-app py-3"
+      className="flex min-h-0 w-18 flex-1 flex-col items-center gap-2 bg-surface-app pt-1 pb-3"
     >
       {/*
         U-33 / B63(a) — a conversa direta no TOPO do rail, antes das comunidades: ela não

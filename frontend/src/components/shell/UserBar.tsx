@@ -5,6 +5,7 @@ import { Avatar } from "../ui/Avatar";
 import { Tooltip } from "../ui/Tooltip";
 import { PRESENCE_LABEL } from "../../lib/avatar";
 import { ProfilePopover } from "../../features/members/ProfilePopover";
+import { useControlesNaGrade } from "../../features/voice/controlesNaGrade";
 import { useIdentityStore } from "../../store/identityStore";
 import { useUiStore } from "../../store/uiStore";
 import { selectCanTransmitIn, useCommunityStore } from "../../store/communityStore";
@@ -51,7 +52,7 @@ function Control({ label, icon, onClick, pressed, inert = false, alerta = false 
         {alerta && (
           <span
             aria-hidden="true"
-            className="absolute top-1 right-1 size-2 rounded-full bg-feedback-warning ring-2 ring-surface-app"
+            className="absolute top-1 right-1 size-2 rounded-full bg-feedback-warning ring-2 ring-surface-sidebar"
           />
         )}
       </button>
@@ -62,21 +63,17 @@ function Control({ label, icon, onClick, pressed, inert = false, alerta = false 
 export interface UserBarProps {
   className?: string;
   /**
-   * Hub vazio (0.2): não há lista de canais nem de conversas para a barra
-   * atravessar, então ela se recolhe à largura do rail e empilha o que mostrava
+   * Hub vazio (0.2): não há lista de canais nem de conversas acima da barra,
+   * então ela vai para o pé do rail, na largura dele, e empilha o que mostrava
    * em fileira.
-   *
-   * Sem isto a barra era o elemento mais largo da coluna da esquerda e, como a
-   * coluna é `w-auto`, era ela quem decidia a largura: o rail de 72px de §5.6
-   * aparecia com 250px, com 178px de superfície vazia ao lado dos ícones, até
-   * a pessoa entrar na primeira comunidade.
    */
   compacta?: boolean;
 }
 
 /**
- * §8, 1.1 — barra de usuário, no rodapé da coluna da esquerda, atravessando
- * o rail e a lista de canais.
+ * §8, 1.1 — barra de usuário, embaixo da lista de canais e da largura dela. Com o painel da
+ * chamada, é o rodapé da lista: da cor dela, separado só por uma linha fina em cima.
+ * Na cor do rail, ela lia como um bloco solto que cortava a lista.
  *
  * É a superfície permanente da identidade local: quem eu sou, como estou
  * aparecendo e os dois controles de áudio. Os dois valem **fora** da chamada
@@ -114,6 +111,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
   );
   const desmutarBloqueado = voiceChannelId !== null && !podeTransmitir && muted;
 
+  const naGrade = useControlesNaGrade();
   const [profile, setProfile] = useState<DOMRect | null>(null);
 
   if (!identity) return null;
@@ -121,10 +119,11 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
   return (
     <div
       className={cn(
-        "flex shrink-0 gap-1 border-t border-border-subtle bg-surface-app",
+        "flex shrink-0",
         compacta
-          ? "w-18 flex-col items-center px-2 py-2"
-          : "h-16 items-center px-3",
+          ? "w-18 flex-col items-center gap-1 bg-surface-app px-2 py-2"
+          : // A altura da `VoiceControlBar`: com a grade aberta, as duas linhas são uma só.
+            "h-16 items-center border-t border-border-subtle bg-surface-sidebar px-2",
         className,
       )}
     >
@@ -133,84 +132,96 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
         apelido e o caminho para 3.1 já moram lá. A engrenagem continua indo
         direto, para quem quer as configurações e não o perfil.
       */}
-      <button
-        type="button"
-        onClick={(event) => {
-          // Sem comunidade (Hub vazio) não há popover de membro para abrir, e o clique não
-          // fazia nada: vai direto para 3.1, o mesmo destino que o popover ofereceria.
-          if (!activeCommunityId) {
-            openAccountSettings();
-            return;
-          }
-          setProfile(event.currentTarget.getBoundingClientRect());
-        }}
-        aria-haspopup="dialog"
-        className={cn(
-          "flex items-center rounded-md p-1 text-left",
-          "transition-colors duration-(--duration-fast) ease-out",
-          "hover:bg-surface-primary",
-          compacta ? "shrink-0" : "min-w-0 flex-1 gap-2",
-        )}
+      <Tooltip
+        label={identity.displayName}
+        soSeCortado
+        side="top"
+        className={compacta ? "shrink-0" : "min-w-0 flex-1"}
       >
-        <Avatar
-          name={identity.displayName}
-          color={identity.avatarColor}
-          rgb={identity.avatarRgb}
-          imageId={identity.avatarImageId}
-          size="md"
-          presence={identity.presence}
-          presenceRingClass="border-surface-app"
-        />
-        {/* No rail recolhido o nome não cabe em 72px — quem o diz é o tooltip
-            do avatar e o popover que este botão abre. */}
-        <span className={cn("flex min-w-0 flex-col", compacta && "sr-only")}>
-          <span className="truncate text-body-emphasis text-text-primary">
-            {identity.displayName}
+        <button
+          type="button"
+          onClick={(event) => {
+            // Sem comunidade (Hub vazio) não há popover de membro para abrir, e o clique não
+            // fazia nada: vai direto para 3.1, o mesmo destino que o popover ofereceria.
+            if (!activeCommunityId) {
+              openAccountSettings();
+              return;
+            }
+            setProfile(event.currentTarget.getBoundingClientRect());
+          }}
+          aria-haspopup="dialog"
+          className={cn(
+            "flex items-center rounded-md p-1 text-left",
+            "transition-colors duration-(--duration-fast) ease-out",
+            "hover:bg-surface-primary",
+            !compacta && "w-full min-w-0 gap-2",
+          )}
+        >
+          <Avatar
+            name={identity.displayName}
+            color={identity.avatarColor}
+            rgb={identity.avatarRgb}
+            imageId={identity.avatarImageId}
+            size="md"
+            presence={identity.presence}
+            presenceRingClass={compacta ? "border-surface-app" : "border-surface-sidebar"}
+          />
+          {/* No rail recolhido o nome não cabe em 72px — quem o diz é o tooltip
+              do avatar e o popover que este botão abre. */}
+          <span className={cn("flex min-w-0 flex-col", compacta && "sr-only")}>
+            <span data-nome className="truncate text-body-emphasis text-text-primary">
+              {identity.displayName}
+            </span>
+            <span className="truncate text-meta text-text-tertiary">
+              {PRESENCE_LABEL[identity.presence]}
+            </span>
           </span>
-          <span className="truncate text-meta text-text-tertiary">
-            {PRESENCE_LABEL[identity.presence]}
-          </span>
-        </span>
-      </button>
+        </button>
+      </Tooltip>
 
-      <Control
-        label={
-          (desmutarBloqueado
-            ? "Aguardando vez ou sem permissão de fala neste canal"
-            : muted
-              ? "Ativar microfone"
-              : "Silenciar microfone") +
-          (erroDeMicrofone !== null ? ` — ${erroDeMicrofone}` : "")
-        }
-        alerta={erroDeMicrofone !== null}
-        pressed={muted}
-        inert={desmutarBloqueado}
-        onClick={toggleMute}
-        icon={
-          muted ? (
-            <MicOff size={20} strokeWidth={2} aria-hidden="true" />
-          ) : (
-            <Mic size={20} strokeWidth={2} aria-hidden="true" />
-          )
-        }
-      />
-      <Control
-        label={deafened ? "Reativar áudio" : "Ensurdecer"}
-        pressed={deafened}
-        onClick={toggleDeafen}
-        icon={
-          deafened ? (
-            <HeadphoneOff size={20} strokeWidth={2} aria-hidden="true" />
-          ) : (
-            <Headphones size={20} strokeWidth={2} aria-hidden="true" />
-          )
-        }
-      />
-      <Control
-        label="Configurações de conta"
-        onClick={() => openAccountSettings()}
-        icon={<Settings size={20} strokeWidth={2} aria-hidden="true" />}
-      />
+      {/* Com a grade aberta, os três estão na barra dela: aqui ficam só quem eu sou e como apareço. */}
+      {!naGrade && (
+        <>
+          <Control
+            label={
+              (desmutarBloqueado
+                ? "Aguardando vez ou sem permissão de fala neste canal"
+                : muted
+                  ? "Ativar microfone"
+                  : "Silenciar microfone") +
+              (erroDeMicrofone !== null ? ` — ${erroDeMicrofone}` : "")
+            }
+            alerta={erroDeMicrofone !== null}
+            pressed={muted}
+            inert={desmutarBloqueado}
+            onClick={toggleMute}
+            icon={
+              muted ? (
+                <MicOff size={20} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Mic size={20} strokeWidth={2} aria-hidden="true" />
+              )
+            }
+          />
+          <Control
+            label={deafened ? "Reativar áudio" : "Ensurdecer"}
+            pressed={deafened}
+            onClick={toggleDeafen}
+            icon={
+              deafened ? (
+                <HeadphoneOff size={20} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Headphones size={20} strokeWidth={2} aria-hidden="true" />
+              )
+            }
+          />
+          <Control
+            label="Configurações de conta"
+            onClick={() => openAccountSettings()}
+            icon={<Settings size={20} strokeWidth={2} aria-hidden="true" />}
+          />
+        </>
+      )}
 
       {/*
         O popover é do meu perfil NESTA comunidade — apelido é por comunidade

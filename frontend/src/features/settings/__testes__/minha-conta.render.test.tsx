@@ -197,7 +197,7 @@ describe("U-28 e L-2 — o que fica legível neste computador", () => {
     expect(screen.queryByText(/fica protegida pelo cofre/)).toBeNull();
   });
 
-  it("o indicador da barra de título abre a aba já nesta seção, com o foco no aviso", async () => {
+  it("o escudo do rail abre a aba já nesta seção, com o foco no aviso", async () => {
     const rolou = vi.fn();
     Element.prototype.scrollIntoView = rolou;
     useSessao.setState({ status: { keystore: "insecure-fallback" } as CoreStatus });

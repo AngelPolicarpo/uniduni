@@ -41,6 +41,7 @@ import {
 import { useHostStatus } from "../../store/connectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
+import { useGradeNaTela } from "../../features/voice/controlesNaGrade";
 import type { Category, Community } from "../../domain/types";
 
 /** O que as setas percorrem, e os botões ("+", "⋯") que ficam a um Tab da linha focada (§19.4). */
@@ -112,6 +113,8 @@ function CategorySection({
   // Recolher guarda os canais, não o que está acontecendo: o canal aberto e a sala em que se está
   // continuam à vista, e o cabeçalho responde pelas não lidas e menções dos que sumiram.
   const minhaSala = useVoiceStore((state) => state.channelId);
+  // O destaque é do que está na tela: com a grade aberta, a sala, e não o canal atrás dela.
+  const naTela = useGradeNaTela() ? minhaSala : activeChannelId;
   const continuaAVista = (id: string) => !collapsed || id === activeChannelId || id === minhaSala;
   const aVista = channels.filter((channel) => continuaAVista(channel.id));
   const guardados = channels.filter((channel) => !continuaAVista(channel.id));
@@ -335,7 +338,7 @@ function CategorySection({
             <ChannelListItem
               key={channel.id}
               channel={channel}
-              active={channel.id === activeChannelId}
+              active={channel.id === naTela}
               canManage={canManage}
               canManageRoles={canManageRoles}
               hostOnline={hostOnline}
@@ -531,10 +534,8 @@ export function ChannelList({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col border-r border-border-subtle bg-surface-sidebar",
-        // §16: 240px fixos no Desktop e no Tablet; no Mobile a lista de
-        // canais é a tela inteira ao lado do rail.
-        "w-full tablet:w-60 tablet:shrink-0",
+        // A largura é a da coluna (`ShellLeftColumn`): 240px, e no Mobile a tela ao lado do rail.
+        "flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sidebar",
         className,
       )}
     >

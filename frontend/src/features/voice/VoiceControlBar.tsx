@@ -61,7 +61,7 @@ function Control({
           "grid size-11 place-items-center rounded-full border border-border-subtle",
           "transition-colors duration-(--duration-fast) ease-out",
           tone === "danger"
-            ? "ml-2 bg-feedback-danger text-surface-app hover:brightness-110"
+            ? "bg-feedback-danger text-surface-app hover:brightness-110"
             : tone === "warning"
               ? "bg-feedback-danger/15 text-feedback-danger hover:bg-feedback-danger/25"
               : "bg-surface-elevated text-text-secondary hover:bg-border-strong hover:text-text-primary",
@@ -126,7 +126,9 @@ export function VoiceControlBar({
   const showToast = useToastStore((state) => state.showToast);
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border-subtle bg-surface-sidebar p-4">
+    // `min-h-16` é a altura da barra de usuário ao lado: a linha de cima das duas se encontra. Sem
+    // fundo próprio: cada coluna tem uma cor só, do cabeçalho ao rodapé, e a desta é a da grade.
+    <div className="flex min-h-16 shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border-subtle px-4 py-2">
   <Control
     label={
       !podeTransmitir
@@ -277,7 +279,10 @@ export function VoiceControlBar({
         gravando ? (
           <Square size={22} strokeWidth={2} aria-hidden="true" />
         ) : (
-          <Circle size={22} strokeWidth={2} aria-hidden="true" />
+          // O círculo vazio não dizia nada: com o miolo cheio é o símbolo de gravar.
+          <Circle size={22} strokeWidth={2} aria-hidden="true">
+            <circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none" />
+          </Circle>
         )
       }
     />

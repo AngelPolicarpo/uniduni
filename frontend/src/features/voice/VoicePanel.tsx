@@ -28,7 +28,7 @@ import { useUiStore } from "../../store/uiStore";
 import { minhaTelaEmCurso, useVoiceStore } from "../../store/voiceStore";
 
 interface WideButtonProps {
-  /** Curto: são três botões em 312 px. Quem diz ligado ou desligado é o ícone e o fundo. */
+  /** Curto: são três botões em 240 px. Quem diz ligado ou desligado é o ícone e o fundo. */
   label: string;
   /** O que o clique faz agora, por extenso. */
   dica: string;
@@ -40,7 +40,7 @@ interface WideButtonProps {
   disabled?: boolean;
 }
 
-/** Ação larga da chamada: ícone + rótulo, todas com a mesma largura. */
+/** Ação larga da chamada: o rótulo embaixo do ícone, que ao lado não cabe; todas da mesma largura. */
 function WideButton({ label, dica, icon, onClick, ligado, rotuloDizOEstado, disabled }: WideButtonProps) {
   return (
     <Tooltip label={dica} side="top" className="min-w-0 flex-1">
@@ -50,7 +50,7 @@ function WideButton({ label, dica, icon, onClick, ligado, rotuloDizOEstado, disa
         aria-pressed={rotuloDizOEstado ? undefined : ligado}
         aria-disabled={disabled || undefined}
         className={cn(
-          "flex h-11 w-full min-w-0 items-center justify-center gap-1.5 rounded-md px-2 tablet:h-8",
+          "flex h-12 w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-md px-1",
           "text-meta transition-colors duration-(--duration-fast) ease-out",
           disabled
             ? "cursor-not-allowed bg-surface-primary text-text-disabled"
@@ -60,7 +60,7 @@ function WideButton({ label, dica, icon, onClick, ligado, rotuloDizOEstado, disa
         )}
       >
         {icon}
-        <span className="truncate">{label}</span>
+        <span className="max-w-full truncate">{label}</span>
       </button>
     </Tooltip>
   );
@@ -268,7 +268,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
           )}
           {noKaraoke && avisoDaFila !== null && <AvisoDoPainel texto={avisoDaFila} tom="text-feedback-warning" />}
 
-          {!falhou && <div className="flex items-center gap-2">
+          {!falhou && <div className="flex items-center gap-1">
             {(canShareScreen || musicaAtiva || musicaPendente) && <WideButton
               label={musicaPendente ? "Ligando…" : "Música"}
               dica={

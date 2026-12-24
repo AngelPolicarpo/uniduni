@@ -366,9 +366,8 @@ export function DmList({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        // §16 — no Mobile a lista É a tela (o rail de 72px fica ao lado); do Tablet para
-        // cima ela volta aos 240px do slot da lista de canais.
-        "flex min-w-0 flex-1 flex-col border-r border-border-subtle bg-surface-sidebar tablet:w-60 tablet:flex-none",
+        // A largura é a da coluna (`ShellLeftColumn`), como a da lista de canais.
+        "flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sidebar",
         className,
       )}
     >

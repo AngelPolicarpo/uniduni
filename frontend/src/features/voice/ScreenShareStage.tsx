@@ -129,7 +129,7 @@ export function ScreenShareStage({
     <div
       className={cn(
         "flex min-h-0 flex-col gap-2",
-        fullscreen ? "fixed inset-0 z-50 bg-surface-app p-4" : "min-h-0 flex-1",
+        fullscreen ? "app-no-drag fixed inset-0 z-50 bg-surface-app p-4" : "min-h-0 flex-1",
       )}
     >
       {isPresenter && share.viewerCount === 0 && aoVivo && (

@@ -190,8 +190,7 @@ export function AppShell() {
         activeChannel={activeChannel}
         contentPaneVisible={contentPaneVisible}
         // U-33 — a lista de conversas ocupa o slot da lista de canais, **dentro** da
-        // coluna: é o que faz a barra de usuário atravessá-la (§8, 1.1) e o que impede o
-        // rail de herdar a largura da barra quando não há lista nenhuma ao lado.
+        // coluna: é ali que a barra de usuário e a chamada ficam embaixo dela (§8, 1.1).
         lista={
           destino === "dm" ? (
             <DmList className={cn(contentPaneVisible && "hidden tablet:flex")} />

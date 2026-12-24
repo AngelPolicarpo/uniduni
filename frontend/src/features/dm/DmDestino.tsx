@@ -28,9 +28,8 @@ import { useUiStore } from "../../store/uiStore";
  * conversa não sabem onde estão.
  *
  * **A lista não é montada aqui.** Ela ocupa o slot de 240px da coluna da esquerda do
- * shell, junto do rail, porque a barra de usuário atravessa os dois (§8, 1.1) — montada
- * neste componente, ela ficava ao lado da coluna, que então assumia a largura intrínseca
- * da barra de usuário e esticava o rail. Quem oferece o ato de abrir conversa são as
+ * shell, ao lado do rail, porque divide a largura com a barra de usuário e a chamada em curso,
+ * que ficam embaixo dela (§8, 1.1). Quem oferece o ato de abrir conversa são as
  * duas colunas, e por isso o modal é estado de sessão (`uiStore`) e não deste componente;
  * o deep link `u/` (B64) o abre pelo mesmo caminho.
  */

@@ -312,17 +312,6 @@ export function VoiceOverlay() {
       </div>
 
       <div ref={base} className="flex min-h-0 flex-col">
-      {/* Recusada ou encerrada, não há o que controlar nem recolher: só o que ler (§11 B7). */}
-      {haChamada && <VoiceControlBar
-        channel={channel}
-        local={local}
-        podeTransmitir={podeTransmitir}
-        canShareScreen={canShareScreen}
-        sharing={sharing}
-        onChooseSource={() => setChoosingSource(true)}
-        onLeave={guard.requestLeave}
-      />}
-
       {/* §16.4 (emenda de 2026-08-28) — a fila de karaokê, só em canal do modo fila. */}
       {haChamada && channel.speechMode === "queue" && (
         <FilaKaraokê
@@ -341,6 +330,18 @@ export function VoiceOverlay() {
       )}
 
       <MusicaQuickControls />
+
+      {/* Recusada ou encerrada, não há o que controlar nem recolher: só o que ler (§11 B7). Vem por
+          último: a fila e a música entram acima, e os botões não saem do lugar. */}
+      {haChamada && <VoiceControlBar
+        channel={channel}
+        local={local}
+        podeTransmitir={podeTransmitir}
+        canShareScreen={canShareScreen}
+        sharing={sharing}
+        onChooseSource={() => setChoosingSource(true)}
+        onLeave={guard.requestLeave}
+      />}
       </div>
 
       {/* U-33 (emenda de 2026-12-10) — o menu de membro no tile, como na linha de

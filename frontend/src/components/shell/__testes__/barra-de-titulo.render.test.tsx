@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
+import App from "../../../App";
 import type { Community } from "../../../domain/types";
 import { HostExitListener } from "../../../features/host/HostExitGuard";
 import { PRAZO_DA_LEITURA_MS, useImpactoDoNucleo } from "../../../features/host/hostExit";
@@ -80,6 +81,15 @@ describe("com um modal aberto", () => {
     rerender(pilha(false));
     expect(naBarraDe("De baixo")).toBe(1);
   });
+});
+
+it("a borda de cima redimensiona: as alças vêm depois da barra, e recortam o arrasto dela", () => {
+  // O Electron junta as áreas na ordem do documento: antes da barra, o `no-drag` delas não valia.
+  Object.defineProperty(window, "electron", { configurable: true, value: { ...ponte, windowSetBounds: vi.fn() } });
+  const { container } = render(<App />);
+  const barra = screen.getByRole("banner", { name: "Barra de título" });
+  const alca = container.querySelector(".cursor-ns-resize")!;
+  expect(barra.compareDocumentPosition(alca) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("o duplo clique em Fechar pede para fechar uma vez só", () => {

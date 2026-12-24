@@ -125,7 +125,7 @@ export const WindowResizeHandles: React.FC = () => {
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden app-no-drag">
+    <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
       {/* Bordas lineares (espessura de 5px) */}
       <div
         className="pointer-events-auto absolute top-0 left-0 right-0 h-[5px] cursor-ns-resize app-no-drag"
