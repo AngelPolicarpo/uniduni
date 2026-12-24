@@ -21,7 +21,8 @@ export default defineConfig({
   test: {
     // O Vitest devolve todo CSS vazio por padrão. `tokens.css` é a exceção: o catálogo de
     // cores de §6.4.2 tem um espelho em TS (`ipc/cores.ts`) e o teste lê o arquivo `?raw`
-    // para conferir que os dois não divergem.
-    css: { include: [/styles\/tokens\.css/] },
+    // para conferir que os dois não divergem. `index.css`, só como texto: a regra de movimento
+    // reduzido tem teste próprio.
+    css: { include: [/styles\/tokens\.css/, /src\/index\.css\?raw/] },
   },
 })

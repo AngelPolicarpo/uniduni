@@ -105,7 +105,10 @@
     *::backdrop {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      /* Zero, e não 0.01ms: quem não declara transição tem `transition-property: all`, e com
+         qualquer duração a própria posição transita. O popover, o menu e o balão, medidos
+         depois de montados, saíam por um quadro no canto da tela antes de ir para o lugar. */
+      transition-duration: 0s !important;
     }
   }
 }

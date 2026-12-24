@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 import { Modal } from "../Modal";
@@ -69,4 +70,16 @@ it("foca o campo de nome depois que o formulário fica visível", async () => {
   );
   await Promise.resolve();
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Nome do canal" }));
+});
+
+it("o popover só anima depois de medido: antes, a animação o mostrava no canto da tela", () => {
+  const popover = <Popover anchor={new DOMRect(20, 40, 30, 30)} label="Perfil" onClose={() => {}}>Cartão</Popover>;
+  // O servidor não roda efeitos: é o quadro antes da medida.
+  const antes = renderToStaticMarkup(popover);
+  expect(antes).toContain("tablet:opacity-0");
+  expect(antes).not.toContain("animate-modal-in");
+  render(popover);
+  const depois = screen.getByRole("dialog", { name: "Perfil" }).className;
+  expect(depois).toContain("animate-modal-in");
+  expect(depois).not.toContain("opacity-0");
 });

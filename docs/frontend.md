@@ -412,7 +412,7 @@ Linha (outline, peso de traço consistente), não preenchida — combina com a d
 
 Easing: `ease-out` em entradas, `ease-in` em saídas. Pulse de "reconectando" / "fala ativa": loop contínuo ~1.2s, opacidade 0.5↔1.
 
-**`prefers-reduced-motion` é respeitado globalmente.** Todo motion desta spec é decorativo — nenhuma informação existe *só* na animação —, então com movimento reduzido as transições viram corte seco (`duration` 0) e os loops contínuos param num estado estável. Duas exceções que **não** podem simplesmente parar, porque §5.4 as define como "forma + movimento, nunca só cor": o pulse de `conn-reconnecting` vira um ícone de spinner estático acompanhado do rótulo textual ("Reconectando…"), e o anel de fala ativa vira anel sólido de espessura constante — a distinção contra o dot de presença passa a ser só a forma (anel em volta do avatar vs. dot no canto), que já basta.
+**`prefers-reduced-motion` é respeitado globalmente.** Todo motion desta spec é decorativo — nenhuma informação existe *só* na animação —, então com movimento reduzido as transições viram corte seco (`duration` 0, e não quase zero: com 0.01ms a posição também transita, e popover, menu e tooltip piscavam no canto da janela antes de ir para o lugar) e os loops contínuos param num estado estável. Duas exceções que **não** podem simplesmente parar, porque §5.4 as define como "forma + movimento, nunca só cor": o pulse de `conn-reconnecting` vira um ícone de spinner estático acompanhado do rótulo textual ("Reconectando…"), e o anel de fala ativa vira anel sólido de espessura constante — a distinção contra o dot de presença passa a ser só a forma (anel em volta do avatar vs. dot no canto), que já basta.
 
 ### 5.10 Data, hora e números
 
@@ -828,7 +828,7 @@ Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma
 **Estrutura:** grade de tiles de participante (avatar + anel de fala + ícones de estado sobrepostos) + barra de controles inferior (mudo, ensurdecer, câmera, compartilhar tela, sair, atalho de configuração de dispositivo).
 **Conteúdo mockado:** `Sala de Estudos` com Rafael, Diego, Bianca conectados (dataset §2); Diego com anel de fala ativo no momento inicial da tela.
 **Ações:** mutar/desmutar microfone, ensurdecer/desensurdecer, ativar câmera, compartilhar tela (abre 2.4), sair do canal, ajustar volume individual por participante (slider no popover de perfil, 1.4, quando aberto durante a chamada).
-**Interações:** clicar num tile abre popover de perfil (1.4) com slider de volume adicional específico da chamada.
+**Interações:** clicar num tile abre popover de perfil (1.4) com slider de volume adicional específico da chamada. O popover abre ao lado do clique (pelo teclado, a partir do centro do tile), e não ao lado do tile: sozinho na sala, ele ocupa a área toda e não sobra lado.
 **Estados:** conectando (skeleton dos tiles + banner `conn-reconnecting` "Conectando…") · reconectando (o host perdeu a sessão — emenda de 2026-12-01 abaixo) · conectado normal · peer com problema pontual de conexão (ícone de sinal fraco só no tile dele, não afeta os demais) · mesh parcialmente degradado (um peer específico não conecta com Ana mas conecta com os outros — banner "Conexão instável com Diego Alves", `conn-degraded`) · saindo.
 
 > **Emenda de 2026-08-26 (§91) — "Conectando…" é banner, e sozinho não é conectando.**

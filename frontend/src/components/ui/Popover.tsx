@@ -122,7 +122,7 @@ export function Popover({
       style={style}
       className={cn(
         "fixed z-50 overflow-x-hidden overflow-y-auto overscroll-contain border border-border-default",
-        "bg-surface-elevated text-text-primary shadow-elevated animate-modal-in",
+        "bg-surface-elevated text-text-primary shadow-elevated",
         // Zera o estilo de agente de usuário do `<dialog>` (caixa centrada com
         // margem, padding e largura `fit-content`), como em `Modal`.
         "m-0 w-auto max-h-[calc(100dvh-56px)] max-w-none p-0",
@@ -132,8 +132,9 @@ export function Popover({
         "tablet:inset-x-auto tablet:bottom-auto tablet:rounded-xl",
         "tablet:left-(--popover-x) tablet:top-(--popover-y) tablet:w-(--popover-w)",
         // Só aparece depois de medido, para não piscar no canto. Transparente, e não `invisible`:
-        // o `show()` leva o foco ao primeiro controle, e o invisível não o recebe.
-        position === null && "tablet:opacity-0",
+        // o `show()` leva o foco ao primeiro controle, e o invisível não o recebe. A entrada espera
+        // a medida: a opacidade da animação vence a da classe, e o cartão surgia no canto.
+        position === null ? "tablet:opacity-0" : "animate-modal-in",
       )}
     >
       {children}

@@ -42,10 +42,26 @@ describe("menu de membro no tile da chamada", () => {
     // O jsdom não mede: sem retângulo, o ponto do clique cairia "fora" e viraria o canto.
     vi.spyOn(tile, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 360));
     expect(fireEvent.contextMenu(tile, { clientX: 300, clientY: 200 })).toBe(false);
-    expect(onOpenMenu).toHaveBeenCalledWith(BIA, { x: 300, y: 200 }, expect.any(DOMRect));
+    expect(onOpenMenu).toHaveBeenCalledWith(BIA, { x: 300, y: 200 }, new DOMRect(300, 200, 0, 0));
     expect(onOpenProfile).not.toHaveBeenCalled();
     fireEvent.click(tile);
-    expect(onOpenProfile).toHaveBeenCalledWith(BIA, expect.any(DOMRect));
+    // Pelo teclado, o centro do tile.
+    expect(onOpenProfile).toHaveBeenCalledWith(BIA, new DOMRect(320, 180, 0, 0));
+  });
+
+  it("o perfil abre ao lado do clique, e não no canto de um tile do tamanho da tela", () => {
+    vi.useFakeTimers();
+    const onOpenProfile = vi.fn();
+    render(
+      <ul>
+        <VoiceTile communityId="c1" participant={participante} isLocal={false} onOpenProfile={onOpenProfile} />
+      </ul>,
+    );
+    fireEvent.click(screen.getByRole("button"), { detail: 1, clientX: 900, clientY: 500 });
+    vi.runAllTimers();
+    vi.useRealTimers();
+    const ancora = onOpenProfile.mock.calls[0]![1] as DOMRect;
+    expect([ancora.left, ancora.top, ancora.width]).toEqual([900, 500, 0]);
   });
 
   it("sem quem trate o menu, o botão direito segue para o sistema", () => {

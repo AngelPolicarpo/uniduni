@@ -74,13 +74,12 @@ export function VoiceTile({
   onOpenProfile,
   onOpenMenu,
 }: VoiceTileProps) {
-  const botao = useRef<HTMLButtonElement>(null);
   const gesto = useGestoDeContexto(
     (ponto) =>
       onOpenMenu?.(
         participant.identityId,
         ponto,
-        botao.current?.getBoundingClientRect() ?? new DOMRect(ponto.x, ponto.y, 0, 0),
+        new DOMRect(ponto.x, ponto.y, 0, 0),
       ),
     onOpenMenu !== undefined,
   );
@@ -188,10 +187,15 @@ export function VoiceTile({
   return (
     <li className={cn(!compact && "min-w-0", destaque && "flex min-h-0 flex-1")}>
       <button
-        ref={botao}
         type="button"
         onClick={(event) => {
-          const ancora = event.currentTarget.getBoundingClientRect();
+          // O tile pode ocupar a tela inteira, e ao lado dele não cabe nada: ancorado nele, o
+          // perfil ia parar no canto da janela. A âncora é o clique; pelo teclado, o centro.
+          const r = event.currentTarget.getBoundingClientRect();
+          const ancora =
+            event.detail === 0
+              ? new DOMRect(r.left + r.width / 2, r.top + r.height / 2, 0, 0)
+              : new DOMRect(event.clientX, event.clientY, 0, 0);
           // `detail` é a contagem de cliques do mouse. Pelo teclado ela é zero, e não há segundo
           // clique a esperar.
           if (event.detail === 0) onOpenProfile(participant.identityId, ancora);
