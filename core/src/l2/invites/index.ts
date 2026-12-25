@@ -627,13 +627,12 @@ export class InviteManager {
     // na máquina, e o segundo resgate esbarrava em R-9 — o par `(convite, autor)` já usado é
     // `E_INVITE_INVALID`. A prova viva acima já mostrou que quem pede tem o segredo do convite,
     // e o Noise, que é a chave do membro; devolver a ele o que ele já recebeu não abre nada.
+    //
+    // Emenda de 2026-12-25 — vale para o membro ativo com QUALQUER convite. Quem perdeu o
+    // computador só tem o convite novo, e a entrada dele aplicada de novo o devolveria ao cargo base.
     const ds = this.#getState();
     const candidatoHex = req.candidatePublicKey.toString('hex');
-    if (
-      ds.joinedByInvite.has(`${req.invitePublicKey.toString('hex')}:${candidatoHex}`) &&
-      ds.members.get(candidatoHex)?.state === 'active' &&
-      ds.community.endedAt === undefined
-    ) {
+    if (ds.members.get(candidatoHex)?.state === 'active' && ds.community.endedAt === undefined) {
       return { ok: true, seq: ds.interpretedSeq };
     }
 

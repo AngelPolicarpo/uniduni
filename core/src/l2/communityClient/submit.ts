@@ -462,9 +462,11 @@ export function prepareSubmission(args: {
   // §7.1 item 2 — o número é `max(local, lastAuthorSeq observado no log) + 1`, e a reserva o
   // aplica aqui, onde o log já está lido (emenda de 2026-11-30, B72). Sem o piso, o contador
   // local ficava atrás do log sempre que um número era consumido fora desta ponte: o
-  // `member.join` do convite sai com `authorSeq` 1 direto do resgate, e a primeira op seguinte
-  // da pessoa no escopo da comunidade — a saída, a troca de perfil — saía também com 1. O host
-  // respondia `E_DUPLICATE`, que a fila trata como já aplicada, e a op sumia em silêncio.
+  // `member.join` do convite saía sempre com `authorSeq` 1, e a primeira op seguinte da pessoa
+  // no escopo da comunidade — a saída, a troca de perfil — saía também com 1. O host respondia
+  // `E_DUPLICATE`, que a fila trata como já aplicada, e a op sumia em silêncio. Desde a emenda
+  // de 2026-12-25 o resgate reserva o número dele aqui, e o primeiro de cada escopo sai do
+  // relógio (§7.5): o log que diria o maior pode não ter chegado inteiro.
   const scopeKey = opScopeKey(scope);
   const observado = state.lastAuthorSeq.get(`${authorKeyHex}\u0000${scopeKey}`) ?? 0;
   const authorSeq = binding.outbox.nextAuthorSeq(scopeKey, observado);

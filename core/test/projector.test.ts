@@ -70,6 +70,27 @@ describe('projector — projeção (§10.5)', () => {
     }
   });
 
+  it('encerrar() espera o lote em curso e não começa outro (§18.4, emenda de 2026-12-25)', async () => {
+    const { log } = miniLog();
+    const h = await setup(log);
+    try {
+      const p = makeProjector(h, { foldBuildId: buildId, batch: 1 });
+      const giro = p.boot();
+      while (p.ds.interpretedSeq < 2) await new Promise((r) => setImmediate(r));
+      await p.encerrar();
+      const parou = p.ds.interpretedSeq;
+      assert.ok(parou < log.length - 1, 'o projetor foi até o fim do log em vez de parar');
+      // Daqui em diante a projeção pode ser apagada: ninguém escreve nela de novo.
+      h.view.purgeCommunityData(h.communityId);
+      await giro;
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(p.ds.interpretedSeq, parou);
+      assert.equal(count(h.view, 'SELECT COUNT(*) AS n FROM observed_ops WHERE community_id=?', h.communityId), 0);
+    } finally {
+      await h.close();
+    }
+  });
+
   it('uma transação por lote; notify depois do commit (§10.5 passo 5, §10.7)', async () => {
     const { log } = miniLog();
     const h = await setup(log);

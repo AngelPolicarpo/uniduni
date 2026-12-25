@@ -79,11 +79,10 @@ export function identitySeedOf(identity: { readonly secretKey: Buffer }): Buffer
 }
 
 /**
- * O core de blobs local do membro nesta comunidade (§13.1, §19.1 passo 3): **derivado**,
- * nunca sorteado — `memberBlobsSeed = BLAKE2b-256('ns/memberblobs/1' ‖ identitySeed ‖
- * communityId)`. É a derivação que faz valer a promessa de §13.1/§5.5: quem restaura a
- * identidade recupera o core em qualquer instalação, mesmo sem o `manifest.db` — o backup
- * de §5.5 carrega `identitySeed` e a lista de comunidades, e nunca carregou esta semente.
+ * O core de anexos com que uma comunidade NASCE aqui (§13.1, §19.1 passo 3): derivado da
+ * identidade, `memberBlobsSeed = BLAKE2b-256('ns/memberblobs/1' ‖ identitySeed ‖ communityId)`.
+ * Só vale para comunidade recém-criada, cujo id é novo e cujo core ninguém escreveu. Depois
+ * disso a semente é a que está guardada (`coreDeAnexos.ts`, emenda de 2026-12-25).
  */
 export function memberBlobsKeyPairFor(
   identity: { readonly secretKey: Buffer },
@@ -587,7 +586,8 @@ export type ForgetCommunityResult = { ok: true } | { ok: false; code: string };
 export async function forgetCommunity(
   args: {
     manifest: ManifestDb;
-    forget(communityId: string): void;
+    /** Resolve com o log e os anexos da comunidade já fechados: só então dá para apagar. */
+    forget(communityId: string): Promise<void>;
     purge(): Promise<void>;
     /** §18.5 — a comunidade é terminal? Opcional: sem a porta, só left/removed é esquecível. */
     isEnded?(communityId: string): boolean;
@@ -623,7 +623,7 @@ export async function forgetCommunity(
   }
   // A orquestração é a mesma do `removed.purge`, disparada fora da cadência: esquecer do
   // runtime/swarm PRIMEIRO, purgar bancos e disco depois (§54.1).
-  args.forget(communityId);
+  await args.forget(communityId);
   await args.purge();
   return { ok: true };
 }

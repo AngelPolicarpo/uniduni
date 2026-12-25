@@ -38,7 +38,8 @@ import { RPC_TIMEOUT_REDEEM_MS, RpcClient } from '../l3/rpcClient/index.ts';
 import { RpcServer } from '../l3/rpcServer/index.ts';
 import type { ProtomuxTransport } from '../l3/rpcServer/protomux.ts';
 import type { CoreRuntime } from './boot.ts';
-import { aeadSealPacked, memberBlobsKeyPairFor, type BootIdentityLike } from './community.ts';
+import { type BootIdentityLike } from './community.ts';
+import { novaSementeDeAnexos, sementeDeAnexos } from './coreDeAnexos.ts';
 import { opCodecSignPort } from './ports.ts';
 import type { AdmissionChannelInfo, CommunityTransport } from './transport.ts';
 
@@ -197,7 +198,7 @@ type Sessao = {
   /** Último preview recebido — resolve repetido não refaz o round-trip. */
   lastPreview: InvitePreview | null;
   /** Último preview `ok`, com o `communityId` que §12.4 passo 1 exige para o resgate. */
-  previewOk: { readonly communityId: string } | null;
+  previewOk: { readonly communityId: string; readonly jaMembro: boolean } | null;
   readonly waiters: Array<() => void>;
 };
 
@@ -332,14 +333,14 @@ export class AdmissionService {
     if (typeof bruto.status !== 'string' || !DESFECHOS.has(bruto.status)) return { ok: false, code: 'E_MALFORMED' };
     const preview = r.body as unknown as InvitePreview;
     sessao.lastPreview = preview;
-    if (preview.status === 'ok') sessao.previewOk = { communityId: preview.community.id };
+    if (preview.status === 'ok') sessao.previewOk = { communityId: preview.community.id, jaMembro: false };
     // §12.4 (emenda de 2026-12-07) — o host diz que já sou membro, e a comunidade não está
     // nesta máquina: o resgate anterior foi aplicado no log do host e a resposta não chegou. O
     // resgate de novo é idempotente para quem já entrou por este convite, e é ele que traz as
     // chaves que faltam. Sem isto, "já está nessa comunidade" levava a uma comunidade que não
     // abre.
     if (preview.status === 'already-member' && this.#deps.runtime.get(preview.community.id) === undefined) {
-      sessao.previewOk = { communityId: preview.community.id };
+      sessao.previewOk = { communityId: preview.community.id, jaMembro: true };
     }
     // Desfecho que não leva a resgate: o tópico do convite deixa de ser procurado.
     if (sessao.previewOk === null) transporte.releaseInviteTopic(sessao.topicHex);
@@ -403,7 +404,7 @@ export class AdmissionService {
       if (!pre.ok) return recusaDe(pre);
       if (sessao.previewOk === null) return { ok: false, code: desfechoParaCodigo(pre.preview) };
     }
-    const alvoCid = sessao.previewOk!.communityId;
+    const { communityId: alvoCid, jaMembro } = sessao.previewOk!;
     if (sessao.client === null) {
       // A prévia fechou o canal (§12.6, emenda de 2026-12-07): reabre na conexão que já existe.
       transporte.seekInviteTopic(sessao.topicHex);
@@ -411,7 +412,7 @@ export class AdmissionService {
     }
     const canal = sessao.transport!;
     try {
-      const r = await this.#resgatar(sessao, identity, alvoCid, displayName, avatarColor);
+      const r = await this.#resgatar(sessao, identity, alvoCid, jaMembro, displayName, avatarColor);
       if (!r.ok && DEFINITIVAS.has(r.code)) {
         // O convite morreu entre a prévia e o clique: a prévia guardada não vale mais, e
         // colar o código de novo tem de perguntar ao host em vez de mostrá-la.
@@ -437,22 +438,18 @@ export class AdmissionService {
     sessao: Sessao,
     identity: { readonly publicKey: Buffer; readonly secretKey: Buffer },
     alvoCid: string,
+    jaMembro: boolean,
     displayName: string,
     avatarColor: number,
   ): Promise<RedeemResultado> {
-
-    // Core de blobs local de quem entra (§13.1): a semente é DERIVADA da identidade —
-    // `BLAKE2b-256('ns/memberblobs/1' ‖ identitySeed ‖ communityId)`, a linha de §5.2 —,
-    // não sorteada. Assim a chave publicada no `member.join` volta a existir a partir do
-    // backup de §5.5 sozinho; a linha cifrada do manifest é atalho e verificação cruzada.
+    // Core de anexos local de quem entra (§13.1, emenda de 2026-12-25): a semente guardada, se
+    // este computador já tem uma para a comunidade, ou uma sorteada. Derivá-la da identidade
+    // devolveria a quem já esteve aqui, noutro computador, uma chave com os blocos já usados.
     const cidBuf = Buffer.from(alvoCid, 'hex');
-    const blobs = memberBlobsKeyPairFor(identity, cidBuf);
+    const guarda = { manifest: this.#deps.manifest, dataKey: this.#deps.dataKey, communityId: alvoCid };
+    const blobs = sementeDeAnexos(guarda) ?? novaSementeDeAnexos(guarda);
+    blobs.seed.fill(0);
     const blobsPublicKey = blobs.publicKey;
-    this.#deps.manifest.setMemberBlobsCore({
-      communityId: alvoCid,
-      coreKey: blobsPublicKey,
-      secretSeedEnc: aeadSealPacked(blobs.seed, this.#deps.dataKey),
-    });
 
     // §12.4 passo 1 — a Op member.join assinada pelo PRÓPRIO candidato (F-06).
     const joinProof = createJoinProof(sessao.inviteSk, cidBuf, sessao.invitePk, identity.publicKey);
@@ -464,6 +461,12 @@ export class AdmissionService {
       blobsCoreKey: blobsPublicKey,
     });
     if (encodedPayload === null) return { ok: false, code: 'E_INTERNAL' };
+    // §12.4 (emenda de 2026-12-25) — quem volta já usou números neste escopo, e pode não ter mais
+    // nem o log nem o contador que diriam quais: o da entrada sai do relógio. Quem já é membro
+    // não está entrando, só buscando as chaves que faltam aqui: o 1 garante que um host anterior a
+    // esta emenda recuse a op repetida, em vez de aplicá-la e devolver a pessoa ao cargo base.
+    const agora = this.#deps.now();
+    const authorSeq = jaMembro ? 1 : this.#deps.manifest.nextAuthorSeq(alvoCid, 'community', agora);
     const sealed = this.#codec.sealOp({
       opVersion: OP_VERSION,
       communityId: cidBuf,
@@ -471,8 +474,8 @@ export class AdmissionService {
       author: identity.publicKey,
       secretKey: identity.secretKey,
       sequenceScope: { kind: 'community' },
-      authorSeq: 1,
-      ts: this.#deps.now(),
+      authorSeq,
+      ts: agora,
       payload: encodedPayload,
     });
 
@@ -508,8 +511,9 @@ export class AdmissionService {
     const blobsKey = Buffer.from(resp['blobsKey'], 'hex');
     // §11.1 (emenda de 2026-11-30, B72) — voltar a entrar substitui a saída que ainda não tinha
     // chegado: a comunidade em segundo plano fecha (e o `member.leave` da fila é cancelado)
-    // antes de reabrir pelo caminho normal. Sem isto ela seria aberta duas vezes.
-    if (this.#deps.runtime.client.isLeaving(resp['communityId'])) {
+    // antes de reabrir pelo caminho normal. O mesmo vale para a que ficou aberta em modo
+    // histórico depois de uma remoção (emenda de 2026-12-25): sem isto ela abriria duas vezes.
+    if (this.#deps.runtime.get(resp['communityId']) !== undefined) {
       this.#deps.runtime.encerrarSaida(resp['communityId'], { cancelarFila: true });
     }
     this.#deps.manifest.upsertCommunity({
@@ -518,6 +522,7 @@ export class AdmissionService {
       blobsKey,
       isHost: false,
       joinedAt: this.#deps.now(),
+      joinSeq: resp['seq'],
     });
     try {
       this.#deps.runtime.register(

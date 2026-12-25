@@ -201,8 +201,11 @@ export class Swarm {
   /** Papel de §14.1 por tópico — o que `attachBackend` repete ao backend que chega depois. */
   #roles = new Map<string, { server: boolean; client: boolean }>();
   #peerCountByTopic = new Map<string, Set<string>>();
-  /** §31.8 — pares procurados por chave, sem tópico (conversa direta). */
-  #pares = new Set<string>();
+  /**
+   * §31.8 — pares procurados por chave, sem tópico, e por quem: a conversa direta e o host que
+   * restaurou o backup (§5.5) podem querer o mesmo par, e um não pode soltar o do outro.
+   */
+  #pares = new Map<string, Set<string>>();
   #anunciando = false;
   #onConnection: ((peer: SwarmPeer) => void) | undefined = undefined;
   /**
@@ -236,7 +239,7 @@ export class Swarm {
     // §31.8 — pelo mesmo motivo dos tópicos: um `joinPeer` anterior ao anexo não pode morrer
     // na memória, senão a conversa aberta antes de haver rede nunca encontraria o par.
     if (this.#anunciando) backend.listenSelf?.();
-    for (const peerKeyHex of this.#pares) backend.joinPeer?.(peerKeyHex);
+    for (const peerKeyHex of this.#pares.keys()) backend.joinPeer?.(peerKeyHex);
     // E pela terceira vez o mesmo motivo: quem se inscreveu em `onConexao` antes de haver
     // rede não pode ficar surdo depois que ela chega. É o caso da conversa direta montada
     // junto com a identidade (§31, emenda de 2026-09-03), que pode preceder o anexo.
@@ -281,19 +284,25 @@ export class Swarm {
     this.#backend?.listenSelf?.();
   }
 
-  joinPeer(peerKeyHex: string): void {
-    if (this.#pares.has(peerKeyHex)) return;
-    this.#pares.add(peerKeyHex);
+  joinPeer(peerKeyHex: string, motivo = 'dm'): void {
+    const motivos = this.#pares.get(peerKeyHex);
+    if (motivos !== undefined) {
+      motivos.add(motivo);
+      return;
+    }
+    this.#pares.set(peerKeyHex, new Set([motivo]));
     this.#backend?.joinPeer?.(peerKeyHex);
   }
 
-  leavePeer(peerKeyHex: string): void {
-    if (!this.#pares.delete(peerKeyHex)) return;
+  leavePeer(peerKeyHex: string, motivo = 'dm'): void {
+    const motivos = this.#pares.get(peerKeyHex);
+    if (motivos === undefined || !motivos.delete(motivo) || motivos.size > 0) return;
+    this.#pares.delete(peerKeyHex);
     this.#backend?.leavePeer?.(peerKeyHex);
   }
 
   listPeers(): string[] {
-    return [...this.#pares];
+    return [...this.#pares.keys()];
   }
 
   /** Anúncio/consulta concluídos na DHT. Sem backend não há o que esperar. */

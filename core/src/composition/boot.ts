@@ -41,7 +41,7 @@ import {
   type WritableCoreHandle,
 } from '../l0/corestore/index.ts';
 import type { Swarm } from '../l0/swarm/index.ts';
-import { HostAdmission } from '../l2/communityHost/index.ts';
+import { ConfirmacaoDoLog, HostAdmission } from '../l2/communityHost/index.ts';
 import { CommunityClient, type HostSubmitPort } from '../l2/communityClient/index.ts';
 import { Outbox } from '../l2/outbox/index.ts';
 import { InviteManager } from '../l2/invites/index.ts';
@@ -69,6 +69,7 @@ import { RELAY_TTL_MS } from '../l1/fold/constants.ts';
 import {
   aplicarRemocaoPropria,
   causaDaPropriaSaida,
+  entradaMaisRecente,
   kicksSobreMimEm,
   type CausaDeRemocao,
   type RemocaoDeps,
@@ -105,10 +106,10 @@ import { RpcClient } from '../l3/rpcClient/index.ts';
 import { RpcServer, type RpcTransportPort } from '../l3/rpcServer/index.ts';
 import { peerSignalRelay } from '../l3/rpcServer/media.ts';
 import { AdmissionService, type AdmissionServiceDeps } from './admission.ts';
+import { abrirCoreDeAnexos } from './coreDeAnexos.ts';
 import { HostStatusTracker, type HostStatusDeps } from './hostStatus.ts';
 import { intervalosDosLoops, prazoDeVivacidade, startJobs, startLoops, VOICE_OCCUPANCY_COALESCE_MS, VOICE_OCCUPANCY_FIRST_KEYS, type JobRunner, type LoopRunner } from './jobs.ts';
 import {
-  aeadOpenPacked,
   aeadSealPacked,
   createCommunity,
   endCommunity,
@@ -245,6 +246,8 @@ export type CommunityRow = {
   readonly forked_at?: number | null;
   /** §18.9 (emenda de 2026-12-02, B70) — quem hospeda escolheu continuar hospedando aqui. */
   readonly fork_kept_at?: number | null;
+  /** §5.5 (emenda de 2026-12-25) — hospedada aqui, e o log ainda está voltando dos membros. */
+  readonly log_unconfirmed_at?: number | null;
 };
 
 export type BootDeps = {
@@ -713,6 +716,12 @@ export class CoreRuntime {
    * comunidade nele.
    */
   hostStatus: HostStatusTracker | null = null;
+  /**
+   * §5.5 (emenda de 2026-12-25) — comunidades hospedadas aqui que abriram sem o log e ainda
+   * não sabem se o que voltou está inteiro. `conferir` olha de novo e diz se já está;
+   * `confirmar` encerra a espera.
+   */
+  readonly #porConfirmar = new Map<string, { conferir(): boolean; confirmar(): void }>();
   /**
    * A fase de §3.3/§15.6 `CoreStatus.phase`. `opening` é o próprio boot; quem muda para
    * `ready` é o fim do boot (ou a identidade chegando), para `draining` é o
@@ -1392,6 +1401,7 @@ export class CoreRuntime {
       await c.core.close();
     }
     this.#open.clear();
+    await Promise.all(this.#fechando.values());
     // §22.5 — nenhum job sobrevive ao fechamento do escopo dele.
     this.espaco?.fechar();
     this.jobs?.stop();
@@ -1479,21 +1489,100 @@ export class CoreRuntime {
     else this.#deps.manifest.marcarBifurcada(communityId, null);
     this.#conflitosNaCopiaMantida.delete(communityId);
     this.client.markForked(communityId, false);
+    // §5.5 (emenda de 2026-12-25) — escolher esta cópia é dizer que o log dela é o que vale.
+    this.#porConfirmar.get(communityId)?.confirmar();
     this.hostStatus?.reemitir(communityId);
     this.transportOrNull?.religar(communityId);
     return { ok: true };
   }
 
-  /** Saída local de §11.1 (exceção) — a comunidade deixa de estar aberta aqui. */
-  forget(communityId: string): void {
+  /** §5.5 (emenda de 2026-12-25) — hospedada aqui e sem escrever: o log ainda não está confirmado. */
+  logPorConfirmar(communityId: string): boolean {
+    return this.#porConfirmar.has(communityId);
+  }
+
+  /** Um giro da conferência, no laço de `outbox.flush`: o prazo vence sem evento nenhum. */
+  girarConfirmacoes(): void {
+    for (const c of [...this.#porConfirmar.values()]) c.conferir();
+  }
+
+  /**
+   * §5.5 (emenda de 2026-12-25) — liga a conferência do log que volta dos membros
+   * (`ConfirmacaoDoLog`) ao core, à projeção e à rede. Enquanto ela não termina, o host chama
+   * pela chave cada membro que ainda não ouviu: quem já estava ligado quando o host caiu só
+   * procuraria a comunidade de novo dali a dez minutos.
+   */
+  #conferirLogRestaurado(communityId: string, core: CoreHandle, projector: Projector): () => void {
+    const { manifest, swarm } = this.#deps;
+    const motivo = `log:${communityId}`;
+    const chamados = new Set<string>();
+    const confirmacao = new ConfirmacaoDoLog({ agora: this.#now, esperaMs: this.config.hostRestoreWaitMs });
+    const soltar = (): void => {
+      for (const keyHex of chamados) swarm.leavePeer(keyHex, motivo);
+      chamados.clear();
+      this.#porConfirmar.delete(communityId);
+    };
+    const confirmar = (): void => {
+      soltar();
+      manifest.marcarLogPorConfirmar(communityId, null);
+      this.logger?.info('host', 'log-confirmed', { communityId });
+      this.hostStatus?.reemitir(communityId);
+    };
+    const conferir = (): boolean => {
+      if (!this.#porConfirmar.has(communityId)) return true;
+      const eu = this.#deps.identity()?.publicKey.toString('hex') ?? null;
+      const membros: string[] = [];
+      for (const [keyHex, m] of projector.ds.members) if (keyHex !== eu && m.state === 'active') membros.push(keyHex);
+      const pronto = confirmacao.observar({
+        comprimento: core.length,
+        naCabeca: projector.interpretedSeq === core.length - 1,
+        pares: core.remotePeers?.() ?? [],
+        membros,
+      });
+      if (!pronto) {
+        for (const keyHex of membros) {
+          if (confirmacao.ouviu(keyHex)) {
+            if (chamados.delete(keyHex)) swarm.leavePeer(keyHex, motivo);
+          } else if (!chamados.has(keyHex)) {
+            chamados.add(keyHex);
+            swarm.joinPeer(keyHex, motivo);
+          }
+        }
+        return false;
+      }
+      confirmar();
+      return true;
+    };
+    this.#porConfirmar.set(communityId, { conferir, confirmar });
+    const offProjetado = this.onProjected((cid) => {
+      if (cid === communityId) conferir();
+    });
+    return () => {
+      offProjetado();
+      soltar();
+    };
+  }
+
+  /**
+   * Fechamentos em curso (§18.4, emenda de 2026-12-25). Esquecer é síncrono para quem chama, mas
+   * o disco demora: abrir ou apagar a mesma pasta antes de terminar esbarra na trava do arquivo.
+   */
+  readonly #fechando = new Map<string, Promise<void>>();
+
+  /**
+   * Saída local de §11.1 (exceção) — a comunidade deixa de estar aberta aqui. A promessa resolve
+   * com o log e o core de anexos fechados, e nunca rejeita.
+   */
+  forget(communityId: string): Promise<void> {
     const c = this.#open.get(communityId);
-    if (c === undefined) return;
+    if (c === undefined) return this.#fechando.get(communityId) ?? Promise.resolve();
     // Desligar da rede ANTES de soltar a comunidade. Sem isto, os aceitadores `p2p-community/1`
     // dela continuavam registrados nos muxes vivos: um par ainda conectado abria o canal, o
     // `attachMemberConnection` recusava com "não é hospedada aqui" DENTRO do `mux.pair` — e
     // o throw nasce no processamento do stream, com o processo inteiro no caminho. É o mesmo
     // recorte de `desligarDaRede` (§18.4 passo 1), que fecha canais e purga os aceitadores.
     this.transportOrNull?.leaveCommunity(communityId);
+    const anexos = this.blobs.detachLocalCore(communityId);
     c.stop();
     this.#open.delete(communityId);
     this.#dispatchers.delete(communityId);
@@ -1501,6 +1590,11 @@ export class CoreRuntime {
     this.#router.forget(communityId);
     this.#escoposDeMidia.delete(communityId);
     this.#mediaHost?.esquecer(communityId);
+    const fim = Promise.allSettled([anexos, c.projector.encerrar().then(() => c.core.close())]).then(() => {
+      if (this.#fechando.get(communityId) === fim) this.#fechando.delete(communityId);
+    });
+    this.#fechando.set(communityId, fim);
+    return fim;
   }
 
   /**
@@ -1520,7 +1614,7 @@ export class CoreRuntime {
     }
     this.#deps.manifest.clearLeavePending(communityId);
     this.client.removeCommunity(communityId);
-    this.forget(communityId);
+    void this.forget(communityId);
   }
 
   /**
@@ -1560,6 +1654,7 @@ export class CoreRuntime {
     const deps = this.#deps;
     const now = this.#now;
     const communityId = row.community_id;
+    await this.#fechando.get(communityId);
     const isHost = row.is_host === 1;
     const coresDir = path.join(deps.dataDir, 'cores');
     const captureTokenTtlMs = deps.captureTokenTtlMs ?? MEDIA_TICKET_TTL_MS;
@@ -1632,62 +1727,35 @@ export class CoreRuntime {
     const offConflito = core.onConflict?.(() => this.aoConflito(communityId));
     if (offConflito !== undefined) paradas.push(offConflito);
 
-    // §13.1/§19.1 passo 3 — o core de blobs LOCAL desta comunidade é **derivado** da
-    // identidade (`ns/memberblobs/1' ‖ identitySeed ‖ communityId`); a linha
-    // `member_blobs_core` (§10.2) guarda a mesma semente cifrada pela Data Key como atalho
-    // e verificação cruzada. Derivar é o que torna o core recuperável só com o backup de
-    // §5.5, que nunca carregou esta semente. Quem tem o core anuncia o tópico de §14.1 e o
-    // replica nos muxes vivos; falha aqui não derruba a comunidade — anexo é subsistema
-    // dela, não o log.
-    const linhaBlobs = deps.manifest.getMemberBlobsCore(communityId);
-    const sementeGravada =
-      linhaBlobs === null ? null : aeadOpenPacked(Buffer.from(linhaBlobs.secretSeedEnc), deps.dataKey);
-    const sementeBlobs =
-      identidade !== null
-        ? memberBlobsKeyPairFor(identidade, communityId).seed
-        : sementeGravada !== null && sementeGravada.length === 32
-          ? sementeGravada
-          : null;
-    // A chave a bater é a que o log publicou em `member.join`/`member.setBlobsCore` — dado
-    // de réplica, não local. A linha do manifest é a cópia usada enquanto o log desta
-    // instalação ainda não tem a entrada do próprio (comunidade recém-criada no mesmo tick).
-    const chaveDeBlobsPublicada = ((): Buffer | null => {
-      const eu = selfKeyHex();
-      const doLog = eu === null ? undefined : projector.ds.members.get(eu)?.blobsCoreKey;
-      if (doLog !== undefined) return Buffer.from(doLog);
-      return linhaBlobs === null || linhaBlobs.coreKey.length !== 32 ? null : Buffer.from(linhaBlobs.coreKey);
-    })();
-    if (sementeBlobs !== null) {
-      try {
-        const writer = await blobCorePorts(coresDir).openWriter(sementeBlobs);
-        // A chave derivada TEM que ser a que o log publicou; divergência é corrupção local
-        // (ou dado de instalação anterior à derivação) — não escrever em core algum com ela.
-        if (chaveDeBlobsPublicada !== null && writer.key.equals(chaveDeBlobsPublicada)) {
-          this.blobs.attachLocalCore(communityId, writer);
-          // Reescreve o atalho quando ele faltava ou estava ilegível: a linha é derivada da
-          // identidade, então recriá-la é reparo local — é este caminho que devolve os
-          // anexos a quem restaurou a identidade sem o `manifest.db` (§5.5).
-          if (linhaBlobs === null || sementeGravada === null) {
-            deps.manifest.setMemberBlobsCore({
-              communityId,
-              coreKey: writer.key,
-              secretSeedEnc: aeadSealPacked(sementeBlobs, deps.dataKey),
-            });
-          }
-          paradas.push(() => {
-            void this.blobs.detachLocalCore(communityId);
-          });
-        } else {
-          await writer.close().catch(() => {});
-        }
-      } catch {
-        // Sem core de blobs local, `blob.stage` recusa (`E_NO_BLOBS_KEY`) e o resto segue.
-      } finally {
-        if (sementeGravada !== null && sementeGravada !== sementeBlobs) {
-          sementeGravada.fill(0);
-        }
-        sementeBlobs.fill(0);
+    // §5.5 (emenda de 2026-12-25) — hospedar com o log vazio é ter restaurado o backup (ou
+    // perdido a pasta dos cores): a gênese é gravada antes de a comunidade nova abrir. A marca
+    // fica no manifest porque o boot seguinte já acharia aqui o pedaço que voltou.
+    if (isHost && (core.length === 0 || row.log_unconfirmed_at != null)) {
+      if (row.log_unconfirmed_at == null) deps.manifest.marcarLogPorConfirmar(communityId, now());
+      paradas.push(this.#conferirLogRestaurado(communityId, core, projector));
+    }
+
+    // §13.1 — o core de anexos LOCAL desta comunidade, anunciado no tópico de §14.1 e replicado
+    // nos muxes vivos. Falha aqui não derruba a comunidade: anexo é subsistema dela, não o log.
+    // Sem ele, `blob.stage` recusa (`E_NO_BLOBS_KEY`) e o resto segue.
+    try {
+      const writer = await abrirCoreDeAnexos({
+        communityId,
+        manifest: deps.manifest,
+        view: deps.view,
+        dataKey: deps.dataKey,
+        identidade,
+        logVazio: core.length === 0,
+        openWriter: (seed) => blobCorePorts(coresDir).openWriter(seed),
+      });
+      if (writer !== null) {
+        this.blobs.attachLocalCore(communityId, writer);
+        paradas.push(() => {
+          void this.blobs.detachLocalCore(communityId);
+        });
       }
+    } catch (err) {
+      this.logger?.warn('blobs', 'local-core-unavailable', { communityId, code: (err as { code?: string }).code ?? 'E_INTERNAL' });
     }
 
     const observacao = {
@@ -1727,6 +1795,8 @@ export class CoreRuntime {
       const admission = new HostAdmission({
         core: core as WritableCoreHandle,
         state: projector.ds,
+        projetado: () => projector.ds,
+        logConfirmado: () => this.#porConfirmar.get(communityId)?.conferir() ?? true,
         makeHostRecord: hostRecordSigner(keyPair.secretKey),
         now,
         // §11.4 passo 5 (emenda de 2026-12-01, B65) — `E_STORAGE_FULL` só quando faltou espaço.
@@ -2447,6 +2517,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     orphanMs: config.stagingOrphanMs,
     cacheMaxBytes: config.blobCacheMaxBytes,
     openReader: blobCorePorts(coresDir).openReader,
+    // §31.14 (emenda de 2026-12-25) — só a conversa direta espera: na comunidade, quem perdeu os
+    // blocos escreve noutro core (§13.1). É o código de "escrever aqui bifurcaria" (§20.2).
+    recusaDeAnexo: async (escopo): Promise<string | null> =>
+      (await runtime.dm?.conferirAnexos(escopo)) === false ? 'E_DM_FORKED' : null,
     // §13.4 passo 4 — `hostAvailable` é o `hostKey` corrente do log entre os pares que
     // anunciam ter a faixa; muda por `community.assumeHost` (§18.8), então lê-se do DS.
     hostKeyOf: (cid) => abertas.get(cid)?.projector.ds.community.hostKey ?? null,
@@ -2615,7 +2689,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     // Quem hospeda não se remove: `mod.ban` sobre o próprio host não existe (R-11), e
     // aplicar isto ali desligaria a comunidade da rede por causa da própria auditoria.
     if (c.isHost) return;
-    const causa = causaDaPropriaSaida(c.projector.ds, eu, kicksSobreMimEm(deps.view, communityId, eu));
+    if (c.projector.ds.members.get(eu)?.state === 'active') return;
+    // §12.4 (emenda de 2026-12-25) — quem voltou relê o histórico, e nele está a própria saída
+    // anterior. Até a réplica alcançar a entrada mais nova, "saí" é passado, não notícia.
+    const entrada = entradaMaisRecente(deps.manifest, communityId);
+    if (c.projector.interpretedSeq < entrada) return;
+    const causa = causaDaPropriaSaida(c.projector.ds, eu, kicksSobreMimEm(deps.view, communityId, eu, entrada));
     if (causa === null) return;
     const aplicada = aplicarRemocaoPropria(removidoDeps(), { communityId, causa });
     if (aplicada !== null) {
@@ -2757,6 +2836,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     outboxOf: (cid) => runtime.get(cid)?.outbox ?? undefined,
     stateFor,
     replicationStateOf: (cid) => client.getState(cid)?.state ?? null,
+    logPorConfirmar: (cid) => runtime.logPorConfirmar(cid),
     selfKeyHex,
     limites: {
       reconnectFlushDelayMs: config.reconnectFlushDelayMs,
@@ -2967,8 +3047,12 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         // §11.1 (emenda de 2026-11-30, B72) — antes do envio: enfileira a saída pendente que
         // tem host acessível e encerra a que a réplica já viu projetada.
         runtime.girarSaidas();
+        runtime.girarConfirmacoes();
         for (const c of runtime.communities()) {
           if (c.outbox === null) continue;
+          // §5.5 (emenda de 2026-12-25) — o mesmo motivo do membro sem canal, abaixo: o que
+          // está na fila sai no giro em que o log se confirma, sem o recuo de tentativas vãs.
+          if (runtime.logPorConfirmar(c.communityId)) continue;
           if (!c.isHost) {
             const estado = runtime.hostStatus?.statusOf(c.communityId) ?? 'unknown';
             if (estado !== 'online' && estado !== 'connecting') continue;
@@ -3235,6 +3319,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // isto o runtime caía no piso de §31.7.5, e toda gênese saía com o `handle` no lugar do
       // nome: quem recebia o pedido lia "@abcd-efgh @abcd-efgh".
       perfil: () => deps.identityProfile?.() ?? null,
+      // §31.13 (emenda de 2026-12-25) — a cor livre e a foto que `open` e `accept` mandam logo
+      // depois do `dm.hello`, e que não saíram porque o `hello` esperava o par.
+      aoNascerDepois: (conversationId) => {
+        if (temAparenciaEstendida()) void aparenciaNaConversa(conversationId);
+      },
       now,
       retentionDays: config.removedRetentionDays,
       // §31.18/§27.2 — os `P2P_DM_*` e os tetos de frame das duas colunas de §14.4.
@@ -3263,6 +3352,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         soltar: async (conversationId) => {
           await blobs.detachLocalCore(conversationId);
         },
+        abrirCopiaDoPar: async (conversationId, blobsCoreKey) => {
+          await blobs.abrirCopia(blobsCoreKey, conversationId);
+        },
+        alcancaOPar: (conversationId) => blobs.alcancaOsPares(conversationId),
+        pularAte: async (conversationId, blocos) => await blobs.pularAte(conversationId, blocos),
         foiStaged: (a) => blobs.stagedMatching(a) !== null,
         // §31.16.3 — o mesmo `local_blob_cache` de §13.4 que `query.message` já lê. Sem
         // esta ponta, `query.dmMessage` devolvia meio `AttachmentDto` e o cartão da
@@ -3619,9 +3713,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
         await forgetCommunity(
           {
             manifest: deps.manifest,
-            forget: (id) => {
-              runtime.forget(id);
+            forget: async (id) => {
+              const fechou = runtime.forget(id);
               client.removeCommunity(id);
+              await fechou;
             },
             purge: async () => {
               await purgeUmaComunidade({ manifest: deps.manifest, view: deps.view, dataDir: deps.dataDir }, cid);
@@ -4074,8 +4169,9 @@ async function purgeRemovidas(args: {
     if (row.removed_reason === null || row.left_at === null || row.retain_until === null) continue;
     if (row.retain_until > agoraMs) continue;
     // Esquecida do runtime ANTES de purgar (§54.1) — job zumbi em banco purgado não existe.
-    args.runtime.forget(row.community_id);
+    const fechou = args.runtime.forget(row.community_id);
     args.client.removeCommunity(row.community_id);
+    await fechou;
     await purgeUmaComunidade({ manifest: args.manifest, view: args.view, dataDir: args.dataDir }, row.community_id);
     purgadas++;
   }

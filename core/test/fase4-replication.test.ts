@@ -216,6 +216,29 @@ describe('Fase 4 — §14.2 Escalonador multicomunidade', () => {
     assert.deepEqual(leaves, [topicoLog]);
   });
 
+  it('o par procurado por dois motivos só é solto quando os dois o soltam (§5.5, §31.8)', () => {
+    const swarm = new Swarm();
+    const eventos: string[] = [];
+    swarm.attachBackend({
+      join: () => {},
+      leave: () => {},
+      flush: async () => {},
+      onConnection: () => () => {},
+      connectionCount: () => 0,
+      destroy: async () => {},
+      joinPeer: (k) => void eventos.push(`+${k}`),
+      leavePeer: (k) => void eventos.push(`-${k}`),
+    });
+    swarm.joinPeer('ana');
+    swarm.joinPeer('ana', 'log:c1');
+    swarm.leavePeer('ana', 'log:c2');
+    swarm.leavePeer('ana', 'log:c1');
+    assert.deepEqual(swarm.listPeers(), ['ana'], 'a conversa direta ainda procura a ana');
+    swarm.leavePeer('ana');
+    assert.deepEqual(swarm.listPeers(), []);
+    assert.deepEqual(eventos, ['+ana', '-ana']);
+  });
+
   it('attachBackend também religa quem assinou a conexão crua antes da rede (§31.8)', () => {
     const swarm = new Swarm();
     // A conversa direta é montada junto com a identidade, e nessa ordem o backend ainda não

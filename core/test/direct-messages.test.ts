@@ -138,6 +138,9 @@ type No = {
   recomposicao: DmRecomposicao;
   /** Chamado dentro do `recompor`, antes de ele responder: é a espera pelo contato com o par. */
   duranteRecompor: (() => Promise<void>) | null;
+  aoNascerDepois: ((conversationId: string) => void) | null;
+  /** Segura a abertura do core próprio: no disco de verdade ela não é instantânea. */
+  aoAbrirProprio: (() => Promise<void>) | null;
   projetados: string[];
 };
 
@@ -176,6 +179,8 @@ function montar(
     paresAbertos,
     recomposicao: { resultado: 'indisponivel' },
     duranteRecompor: null,
+    aoNascerDepois: null,
+    aoAbrirProprio: null,
     projetados,
     dm: undefined as unknown as DirectMessages,
   } as No;
@@ -216,7 +221,8 @@ function montar(
   };
 
   const coresPort: DmCorePort = {
-    abrirProprio: ({ conversationId, keyPair }) => {
+    abrirProprio: async ({ conversationId, keyPair }) => {
+      await no.aoAbrirProprio?.();
       const existente = cores.get(conversationId);
       if (existente !== undefined) return Promise.resolve(existente);
       const c = new CoreEscrevivel(keyPair.publicKey, diario);
@@ -269,6 +275,7 @@ function montar(
       : {}),
     ...(o.pendingMax !== undefined ? { pendingMax: o.pendingMax } : {}),
     ...(o.maxConversations !== undefined ? { maxConversations: o.maxConversations } : {}),
+    aoNascerDepois: (id) => no.aoNascerDepois?.(id),
   });
   // O objeto é o **mesmo** que as portas fecharam por cima: `recomposicao` é escrita pelo
   // teste e lida pela porta, e uma cópia por spread quebraria essa ligação em silêncio.
@@ -595,6 +602,202 @@ describe('§31.13 — `self_high_water`, `desynced` e a ordem de `ACHADO-G14-02`
     // Esquecer não apaga a marca: retomar a conversa aqui appendaria no ramo divergente.
     assert.equal((await depois.dm.esquecer(id)).ok, true);
     assert.equal(typeof depois.manifest.getDmConversation(id)?.forked_at, 'number');
+  });
+});
+
+// ─── §31.13 (emenda de 2026-12-25) — a conversa que nasce depois de restaurar o backup ─────
+
+describe('§31.13 (emenda de 2026-12-25) — quem restaurou o backup espera o par antes de escrever', () => {
+  /** Um computador novo com a identidade do backup: nem linha, nem core, nem marca de perda. */
+  function restaurado(rotulo: string): No {
+    const n = criarNo(rotulo);
+    n.manifest.marcarIdentidadeRestaurada(n.identity.publicKey.toString('hex'));
+    return n;
+  }
+  const abrir = async (n: No, par: Buffer): Promise<string> =>
+    ((await n.dm.abrir(par)) as { conversationId: string }).conversationId;
+  const ehHello = (bloco: Uint8Array | undefined): boolean => {
+    const envelope = bloco === undefined ? null : decodeDmEnvelope(bloco);
+    return envelope !== null && decodeDmOp(envelope.op)?.kind === DM_KINDS['dm.hello'];
+  };
+
+  it('a conversa nasce sem `dm.hello` e recusa a escrita, inclusive depois de reiniciar', async () => {
+    const a = restaurado('alice');
+    const id = await abrir(a, dmKeypair('bob').publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    assert.equal(a.dm.sync(id), 'desynced');
+    assert.ok(a.eventos.some((e) => e.topic === 'dm.desynced'), 'a tela não ficou sabendo da espera');
+    assert.equal(codigo(await a.dm.append(id, [Buffer.from('cedo')])), 'E_DM_FORKED');
+    assert.equal(core.length, 0, 'escreveu num índice que o par pode já ter');
+
+    const b2 = montar(a.identity, a.seed, { manifest: a.manifest, cores: a.cores });
+    await b2.dm.boot();
+    assert.equal(b2.dm.sync(id), 'desynced', 'reiniciar no meio da espera liberou a escrita');
+    assert.equal(codigo(await b2.dm.append(id, [Buffer.from('cedo')])), 'E_DM_FORKED');
+    assert.equal(core.length, 0);
+  });
+
+  it('quando o par devolve o log, a escrita segue dele: sem outro `dm.hello`, e com a marca no lugar', async () => {
+    const a = restaurado('alice');
+    const id = await abrir(a, dmKeypair('bob').publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    a.duranteRecompor = async () => {
+      for (const t of ['hello antigo', 'r1', 'r2']) core.blocos.push(Buffer.from(t));
+    };
+    a.recomposicao = { resultado: 'restaurado' };
+    assert.deepEqual(await a.dm.recuperarDesynced(id), { ok: true, resultado: 'restaurado' });
+    assert.equal(core.length, 3, 'escreveu um segundo `dm.hello`');
+    const row = a.manifest.getDmConversation(id);
+    assert.equal(row?.log_unconfirmed_at, null);
+    assert.equal(row?.self_high_water, 3, 'um core que encurtasse agora passaria pela barreira');
+    assert.equal(typeof row?.blobs_unconfirmed_at, 'number', 'o log conferido não confere os anexos');
+    assert.deepEqual(await a.dm.append(id, [Buffer.from('r3')]), { ok: true, from: 3, to: 4 });
+  });
+
+  it('quando o par não tem nada, o `dm.hello` sai antes de qualquer mensagem, e só então se avisa', async () => {
+    const a = restaurado('alice');
+    const id = await abrir(a, dmKeypair('bob').publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    const avisos: string[] = [];
+    let perfil: Promise<unknown> | null = null;
+    a.aoNascerDepois = (qual) => {
+      avisos.push(qual);
+      perfil = a.dm.append(qual, [Buffer.from('perfil')]);
+    };
+    a.recomposicao = { resultado: 'restaurado' };
+    const saida = a.dm.recuperarDesynced(id);
+    // Mandada no mesmo instante em que o par responde: ou é recusada, ou entra depois do `hello`.
+    const cedo = a.dm.append(id, [Buffer.from('cedo')]);
+    await saida;
+    await cedo;
+    assert.ok(ehHello(core.blocos[0]), 'o índice 0 não é o `dm.hello`: o meu lado fica inválido para sempre (RD-1)');
+    assert.deepEqual(avisos, [id]);
+    assert.equal(((await perfil) as unknown as { ok: boolean }).ok, true, 'quem ouve o aviso ainda não podia escrever');
+    assert.equal(a.eventos.filter((e) => e.topic === 'dm.conversationChanged' && String(e.data['fields']) === 'sync').length, 1);
+  });
+
+  it('uma queda entre a marca e o `dm.hello` deixa a conversa esperando, e não aberta sem ele', async () => {
+    const a = restaurado('alice');
+    const id = await abrir(a, dmKeypair('bob').publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    core.falharNoProximoAppend = true;
+    a.recomposicao = { resultado: 'restaurado' };
+    await assert.rejects(a.dm.recuperarDesynced(id));
+    assert.equal(typeof a.manifest.getDmConversation(id)?.log_unconfirmed_at, 'number');
+
+    const b2 = montar(a.identity, a.seed, { manifest: a.manifest, cores: a.cores });
+    await b2.dm.boot();
+    assert.equal(b2.dm.sync(id), 'desynced');
+    b2.recomposicao = { resultado: 'inexistente' };
+    await b2.dm.recuperarDesynced(id);
+    assert.ok(ehHello(core.blocos[0]));
+    assert.equal(core.length, 1);
+    assert.equal((await b2.dm.append(id, [Buffer.from('oi')])).ok, true);
+  });
+
+  it('a conversa que remonta enquanto o `dm.hello` é gravado não fica presa na espera', async () => {
+    const a = restaurado('alice');
+    const b = criarNo('bob');
+    const id = await abrir(a, b.identity.publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    await b.dm.receberHello({ peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
+    await b.dm.aceitar(id);
+    const gravar = core.append.bind(core);
+    core.append = async (blocos) => {
+      await a.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
+      await gravar(blocos);
+    };
+    a.recomposicao = { resultado: 'restaurado' };
+    await a.dm.recuperarDesynced(id);
+    core.append = gravar;
+    assert.equal(a.manifest.getDmConversation(id)?.state, 'accepted');
+    assert.notEqual(a.dm.sync(id), 'desynced');
+    assert.equal((await a.dm.append(id, [Buffer.from('oi')])).ok, true);
+  });
+
+  it('nem a que ainda abria o core quando a espera terminou', async () => {
+    const a = restaurado('alice');
+    const b = criarNo('bob');
+    const id = await abrir(a, b.identity.publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    await b.dm.receberHello({ peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
+    await b.dm.aceitar(id);
+    let abriu!: () => void;
+    const portao = new Promise<void>((r) => (abriu = r));
+    let remontagem: Promise<unknown> | null = null;
+    const gravar = core.append.bind(core);
+    core.append = async (blocos) => {
+      core.append = gravar;
+      a.aoAbrirProprio = () => portao;
+      // A remontagem leu a linha ainda com a marca, e só confere a barreira depois de o core abrir.
+      remontagem = a.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
+      await gravar(blocos);
+    };
+    a.recomposicao = { resultado: 'restaurado' };
+    await a.dm.recuperarDesynced(id);
+    assert.equal(a.manifest.getDmConversation(id)?.log_unconfirmed_at, null);
+    abriu();
+    await remontagem;
+    assert.notEqual(a.dm.sync(id), 'desynced');
+    assert.equal((await a.dm.append(id, [Buffer.from('oi')])).ok, true);
+  });
+
+  it('o pedido que chega primeiro do par espera do mesmo jeito depois do aceite', async () => {
+    const a = restaurado('alice');
+    const b = criarNo('bob');
+    const id = await abrir(b, a.identity.publicKey);
+    await a.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
+    assert.equal(a.manifest.getDmConversation(id)?.state, 'pending-in');
+    assert.equal((await a.dm.aceitar(id)).ok, true);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    assert.equal(a.dm.sync(id), 'desynced');
+    assert.equal(core.length, 0, 'aceitar escreveu o `dm.hello` por cima do que o par já tinha');
+    a.recomposicao = { resultado: 'restaurado' };
+    await a.dm.recuperarDesynced(id);
+    assert.ok(ehHello(core.blocos[0]));
+  });
+
+  it('bloquear e desbloquear durante a espera não transforma quem abriu em quem recebeu', async () => {
+    const a = restaurado('alice');
+    const id = await abrir(a, dmKeypair('bob').publicKey);
+    a.dm.bloquear(id);
+    assert.deepEqual(await a.dm.desbloquear(id), { ok: true, state: 'pending-out' });
+    assert.equal(a.dm.sync(id), 'desynced', 'desbloquear liberou a escrita sem o contato');
+
+    // O pedido recebido e nunca aceito continua pedido.
+    const b = criarNo('bob');
+    const outro = await abrir(b, a.identity.publicKey);
+    a.manifest.raw.prepare('DELETE FROM dm_conversations').run();
+    const c = montar(a.identity, a.seed, { manifest: a.manifest });
+    await c.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: outro, coreKey: (b.cores.get(outro) as CoreEscrevivel).key });
+    c.dm.bloquear(outro);
+    assert.deepEqual(await c.dm.desbloquear(outro), { ok: true, state: 'pending-in' });
+  });
+
+  it('quem criou a identidade aqui não espera, nem quem criou outra depois de uma restauração', async () => {
+    for (const marca of [null, 'f'.repeat(64)]) {
+      const a = criarNo('alice');
+      if (marca !== null) a.manifest.marcarIdentidadeRestaurada(marca);
+      const id = await abrir(a, dmKeypair('bob').publicKey);
+      assert.notEqual(a.dm.sync(id), 'desynced');
+      assert.ok(ehHello((a.cores.get(id) as CoreEscrevivel).blocos[0]));
+      assert.equal(a.manifest.getDmConversation(id)?.blobs_unconfirmed_at, null);
+    }
+  });
+
+  it('o `dm.hello` interrompido numa instalação comum também é escrito na saída', async () => {
+    // Não depende de restaurar: a queda entre a marca e o primeiro append (`ACHADO-G14-05`) saía
+    // da espera com o core vazio, e a mensagem seguinte ia para o índice 0.
+    const a = criarNo('alice');
+    const id = await abrir(a, dmKeypair('bob').publicKey);
+    const core = a.cores.get(id) as CoreEscrevivel;
+    core.encurtar(0);
+    const b2 = montar(a.identity, a.seed, { manifest: a.manifest, cores: a.cores });
+    await b2.dm.boot();
+    b2.recomposicao = { resultado: 'inexistente' };
+    await b2.dm.recuperarDesynced(id);
+    assert.ok(ehHello(core.blocos[0]), 'a conversa saiu da espera sem `dm.hello`');
+    assert.equal(b2.manifest.getDmConversation(id)?.self_high_water, 1);
   });
 });
 

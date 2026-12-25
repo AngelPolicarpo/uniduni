@@ -143,8 +143,12 @@ export function wireHostRpc(
         out.push({ index, ok: true, seq: result.seq, hostTs: result.hostTs });
       } else {
         out.push({ index, ok: false, code: result.code });
-        // §11.9: só infraestrutura interrompe o lote
-        if (result.code === 'E_STORAGE_FULL' || result.code === 'E_BUSY') infraFailure = true;
+        // §11.9: só infraestrutura interrompe o lote. `E_HOST_UNAVAILABLE` é o log do host ainda
+        // voltando (§11.4): se ele terminasse entre dois itens, o segundo entraria antes do
+        // primeiro, que seria descartado como ultrapassado (§11.6).
+        if (result.code === 'E_STORAGE_FULL' || result.code === 'E_BUSY' || result.code === 'E_HOST_UNAVAILABLE') {
+          infraFailure = true;
+        }
       }
     }
     return Buffer.from(JSON.stringify(out), 'utf8');
@@ -292,7 +296,10 @@ export function admissionSubmitPort(admission: Pick<HostAdmission, 'submit'>): S
     for (const envelope of envelopes) {
       const r = await admission.submit(envelope);
       out.push(r.ok ? { ok: true, seq: r.seq, hostTs: r.hostTs } : { ok: false, code: r.code });
+      // §11.9 — o log ainda está voltando: o resto do lote espera, para não passar na frente.
+      if (!r.ok && r.code === 'E_HOST_UNAVAILABLE') break;
     }
+    while (out.length < envelopes.length) out.push({ ok: false, code: 'E_NOT_ATTEMPTED' });
     return out;
   };
 }
@@ -483,6 +490,8 @@ export function blobAttachmentPort(opts: {
 
   return {
     async pick(communityId) {
+      // Antes da caixa do sistema: escolher o arquivo para ouvir depois que não dá é trabalho à toa.
+      await opts.blobs.exigirAnexoPossivel(communityId);
       // O diálogo do main é async por natureza (§15.7); a porta aceita as duas formas.
       const escolhido = await opts.pickFile(communityId);
       if (escolhido === null || escolhido === undefined) throw Object.assign(new Error('cancelado'), { code: 'E_CANCELLED' });
@@ -546,6 +555,9 @@ export function blobAttachmentPort(opts: {
   };
 }
 
+/** O escritor de §13.1 e quantos blocos ele tem aqui (emenda de 2026-12-25). */
+export type BlobsWriterMedido = BlobsWriterPort & { readonly length: number };
+
 /**
  * Os dois adaptadores de Hypercore para o `BlobManager` (§13.1, §13.4). O armazenamento é
  * o de §10.1: os cores de blobs vivem em `<coresDir>/blobs/<blobsCoreKeyHex>` — a chave é
@@ -554,7 +566,7 @@ export function blobAttachmentPort(opts: {
  * pública e é esparso por natureza.
  */
 export function blobCorePorts(coresDir: string): {
-  openWriter(seed: Buffer): Promise<BlobsWriterPort>;
+  openWriter(seed: Buffer): Promise<BlobsWriterMedido>;
   openReader(blobsCoreKey: Buffer): Promise<BlobsReaderPort | null>;
 } {
   const dirDe = (key: Buffer): string => path.join(coresDir, 'blobs', key.toString('hex'));
@@ -565,9 +577,12 @@ export function blobCorePorts(coresDir: string): {
       const secretKey = Buffer.alloc(sodium.crypto_sign_SECRETKEYBYTES);
       sodium.crypto_sign_seed_keypair(publicKey, secretKey, seed);
       const core = await createCore(dirDe(publicKey), { publicKey, secretKey });
-      const handle: BlobsWriterPort = {
+      const handle: BlobsWriterMedido = {
         get key() {
           return core.key;
+        },
+        get length() {
+          return core.length;
         },
         replicate(mux) {
           core.replicate?.(mux);
@@ -583,6 +598,7 @@ export function blobCorePorts(coresDir: string): {
         // §13.5/§22.4 — o GC de staging poda blocos locais; cabo real tem o hypercore por
         // baixo, rig de memória não e fica sem a porta.
         ...(core.clear !== undefined ? { clearRange: (startBlock: number, endBlock: number) => core.clear!(startBlock, endBlock) } : {}),
+        ...(core.remoteLengths !== undefined ? { remoteLengths: () => core.remoteLengths!() } : {}),
         close: () => core.close(),
       };
       return handle;

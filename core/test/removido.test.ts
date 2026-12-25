@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { resolveConfig } from '../src/l0/config/index.ts';
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
@@ -20,7 +21,7 @@ import { silentLogger } from '../src/composition/logger.ts';
 import { RpcServer } from '../src/l3/rpcServer/index.ts';
 import { wireRefusedCommunityRpc } from '../src/composition/ports.ts';
 import { rpcPair, tempDir } from './helpers/composition.ts';
-import { T0, World, genesis, joinMember, keypairFromSeed, makeRecord } from './helpers/world.ts';
+import { T0, World, genesis, joinMember, joinProof, keypairFromSeed, makeRecord } from './helpers/world.ts';
 
 const DATA_KEY = Buffer.alloc(32, 66);
 
@@ -360,3 +361,126 @@ async function esperar(cond: () => boolean, msg: string, timeoutMs = 3_000): Pro
   }
   assert.fail(`${msg} (esperou ${timeoutMs} ms)`);
 }
+
+// ─── Quem voltou (§12.4, emenda de 2026-12-25) ──────────────────────────────────────────
+
+describe('§18.4 — a remoção que ficou no passado de quem voltou', { timeout: 60_000 }, () => {
+  it('reler a expulsão antiga não remove de novo; sair depois é saída; e excluir espera o log fechar', async () => {
+    const dir = tempDir('removido-volta');
+    const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
+    const view = openViewDb(path.join(dir, 'view.db'));
+    const g = genesis(new World(keypairFromSeed('rv-core')), keypairFromSeed('rv-fundador'));
+    const membro = joinMember(g, 'rv-membro');
+    const cid = g.world.core.publicKey.toString('hex');
+    g.world.submit({ kind: 'mod.kick', author: g.founder, hostTs: T0 + 200, payload: { targetKey: membro.publicKey } });
+    const convite = keypairFromSeed('rv-convite-novo');
+    g.world.submit({ kind: 'invite.create', author: g.founder, hostTs: T0 + 300, payload: { invitePublicKey: convite.publicKey } });
+    g.world.submit({
+      kind: 'member.join',
+      author: membro,
+      hostTs: T0 + 400,
+      payload: {
+        invitePublicKey: convite.publicKey,
+        joinProof: joinProof(g.world.core.publicKey, convite, membro.publicKey),
+        displayName: 'De volta',
+        avatarColor: 1,
+        blobsCoreKey: keypairFromSeed('rv-anexos').publicKey,
+      },
+    });
+    manifest.upsertCommunity({
+      communityId: cid,
+      coreKey: g.world.core.publicKey,
+      blobsKey: keypairFromSeed('rv-blobs').publicKey,
+      isHost: false,
+      joinedAt: T0 + 400,
+      joinSeq: g.world.log.length - 1,
+    });
+
+    // A réplica abre vazia, como a de quem excluiu a cópia: o histórico chega depois.
+    let chegou = 0;
+    let aindaGuardadaAoFechar: boolean | null = null;
+    let aoAnexar: (() => void) | null = null;
+    const nucleo = {
+      key: g.world.core.publicKey,
+      get length() {
+        return chegou;
+      },
+      get: async (seq: number) => (g.world.log as Array<Uint8Array | undefined>)[seq] ?? null,
+      onAppend: (l: () => void) => {
+        aoAnexar = l;
+        return () => {
+          aoAnexar = null;
+        };
+      },
+      close: async () => {
+        await new Promise((r) => setTimeout(r, 40));
+        aindaGuardadaAoFechar = manifest.getCommunity(cid) !== null;
+      },
+    };
+    const replicar = (): void => {
+      chegou = g.world.log.length;
+      (aoAnexar as (() => void) | null)?.();
+    };
+    const [coreSide, rendererSide] = MemoryIpcPort.createPair();
+    const respostas = new Map<number, Record<string, unknown>>();
+    const revogacoes: unknown[] = [];
+    rendererSide.onMessage((raw) => {
+      const f = raw as Record<string, unknown>;
+      if (f['t'] === 'res') respostas.set(f['id'] as number, f);
+      if (f['t'] === 'ev' && f['topic'] === 'community.accessRevoked') revogacoes.push((f['data'] as Record<string, unknown>)['cause']);
+    });
+    const runtime: CoreRuntime = await bootCore({
+      dataDir: dir,
+      manifest,
+      view,
+      swarm: new Swarm(),
+      dataKey: DATA_KEY,
+      // Um registro por lote: a expulsão antiga é projetada sozinha, antes da entrada nova.
+      config: { ...resolveConfig(), projectorBatch: 1 },
+      identity: () => membro,
+      foldBuildId: 'removido-volta',
+      ipcPort: coreSide,
+      epoch: 1,
+      tokenVerifier: { consume: () => true },
+      hostTurnSecret: () => Buffer.alloc(32, 7),
+      now: () => T0 + 2_000,
+      schedule: () => 0,
+      cancel: () => {},
+      logger: silentLogger(),
+      openCore: async () => nucleo,
+    });
+    const vivo = setInterval(() => {}, 5);
+    rendererSide.postMessage({ t: 'sub', epoch: 1, id: 9001, topic: 'community.accessRevoked' });
+    const linha = () => manifest.getCommunity(cid) as { left_at: number | null; removed_reason: string | null };
+    const estado = () => runtime.get(cid)?.projector.ds.members.get(membro.publicKey.toString('hex'))?.state;
+    try {
+      replicar();
+      await esperar(() => estado() === 'active' && runtime.get(cid)?.projector.interpretedSeq === g.world.log.length - 1, 'a réplica não alcançou a entrada nova');
+      assert.equal(linha().removed_reason, null, 'a expulsão de antes da volta removeu a pessoa de novo');
+      assert.equal(linha().left_at, null);
+      assert.deepEqual(revogacoes, []);
+
+      g.world.submit({ kind: 'member.leave', author: membro, hostTs: T0 + 500, payload: {} });
+      replicar();
+      await esperar(() => linha().removed_reason !== null, 'a saída nova não foi vista');
+      assert.equal(linha().removed_reason, 'left', 'a saída voluntária virou a expulsão antiga');
+      assert.deepEqual(revogacoes, ['left']);
+      rendererSide.postMessage({ t: 'req', epoch: 1, id: 77, cmd: 'query.selfModeration', arg: { communityId: cid }, authToken: 'ok' });
+      await esperar(() => respostas.has(77), 'a consulta não respondeu');
+      assert.equal((respostas.get(77)!['data'] as { kicked: boolean }).kicked, false, 'a tela diria que a pessoa foi expulsa');
+
+      // Excluir a cópia de uma comunidade ainda aberta: o disco só é apagado com o log já fechado.
+      rendererSide.postMessage({ t: 'req', epoch: 1, id: 78, cmd: 'community.forget', arg: { communityId: cid }, authToken: 'ok' });
+      await esperar(() => respostas.has(78), 'excluir a cópia não respondeu');
+      assert.equal(respostas.get(78)!['ok'], true);
+      assert.equal(aindaGuardadaAoFechar, true, 'a cópia foi apagada com o log ainda aberto');
+      assert.equal(manifest.getCommunity(cid), null);
+    } finally {
+      clearInterval(vivo);
+      await runtime.close().catch(() => {});
+      view.close();
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+});

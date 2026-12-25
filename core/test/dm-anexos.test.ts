@@ -11,8 +11,11 @@
 // de o registro entrar no log.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+
+import Database from 'better-sqlite3';
 
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
@@ -85,8 +88,7 @@ type Rig = {
   close(): Promise<void>;
 };
 
-async function rig(nome: string, identity: { publicKey: Buffer; secretKey: Buffer }): Promise<Rig> {
-  const dir = tempDir(nome);
+async function rig(nome: string, identity: { publicKey: Buffer; secretKey: Buffer }, dir = tempDir(nome)): Promise<Rig> {
   const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
   const view = openViewDb(path.join(dir, 'view.db'));
   const [coreSide, rendererSide] = MemoryIpcPort.createPair();
@@ -260,6 +262,74 @@ describe('§31.14 — o core de blobs da conversa, e as guardas da escrita', () 
       assert.equal(enviada.ok, true, `dm.send recusou: ${enviada.code}`);
     } finally {
       await r.close();
+    }
+  });
+});
+
+describe('§31.14 (emenda de 2026-12-25) — o que falta para anexar depois de restaurar', () => {
+  it('sem o log lido até o fim não se sabe se há anexo meu; com anexo, só o par diz se dá', async () => {
+    const eu = keypairFromSeed('anexos-eu-6');
+    const dir = tempDir('dm-anexos-confere');
+    const r = await rig('dm-anexos-confere', eu, dir);
+    try {
+      const par = keypairFromSeed('anexos-par-6').publicKey.toString('hex');
+      const { conversationId: cid } = (await r.request('dm.open', { peerKey: par })).data as { conversationId: string };
+      await ate(() => r.runtime.dm?.blobsCoreKeyOf(cid) != null, 'sem core de blobs');
+      const conferir = async (): Promise<boolean> => await r.runtime.dm!.conferirAnexos(cid);
+      const porConferir = (): void => {
+        const db = new Database(path.join(dir, 'manifest.db'));
+        db.prepare('UPDATE dm_conversations SET blobs_unconfirmed_at = 1').run();
+        db.close();
+      };
+      const preparar = async (nome: string): Promise<{ ok: boolean; data: unknown; code: string | null }> => {
+        const arquivo = path.join(dir, nome);
+        fs.writeFileSync(arquivo, nome);
+        const { ticketId } = r.runtime.blobs.createTicketForMain(cid, arquivo, nome.length);
+        return await r.request('blob.stage', { ticketId });
+      };
+
+      // O log voltou com um registro que a projeção ainda não leu: pode ser um anexo.
+      porConferir();
+      const core = r.runtime.dm!.dm.coreDe(cid)!;
+      const real = core.length;
+      Object.defineProperty(core, 'length', { configurable: true, get: () => real + 1 });
+      assert.equal(await conferir(), false);
+      assert.equal((await preparar('cedo.txt')).code, 'E_DM_FORKED');
+      delete (core as { length?: number }).length;
+      assert.equal(await conferir(), true, 'sem anexo meu no log, não há o que perguntar ao par');
+
+      const pronto = await preparar('um.txt');
+      assert.equal(pronto.ok, true, `blob.stage recusou: ${pronto.code}`);
+      assert.equal((await r.request('dm.send', { conversationId: cid, content: 'um', attachment: pronto.data })).ok, true);
+      porConferir();
+      await ate(() => r.runtime.dm!.queries.messages({ conversationId: cid }).messages.length === 1, 'a mensagem não apareceu');
+      assert.equal(await conferir(), false, 'há anexo meu, e o par não disse o que tem');
+      assert.equal((await preparar('dois.txt')).code, 'E_DM_FORKED');
+      assert.equal((await r.request('dm.send', { conversationId: cid, content: 'só texto' })).ok, true);
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe('§31.14 (emenda de 2026-12-25) — fechar logo depois de abrir a conversa', () => {
+  it('o core de blobs que ainda abria não sobra aberto: o próximo núcleo o abre', async () => {
+    // Solto antes de chegar, ele abria depois do `close()` e segurava o diretório: a conversa
+    // reaberta ficava sem core de blobs, e anexar nela era recusado.
+    const eu = keypairFromSeed('anexos-eu-5');
+    const par = keypairFromSeed('anexos-par-5');
+    const dir = tempDir('dm-anexos-fecha');
+    const primeiro = await rig('dm-anexos-fecha', eu, dir);
+    const aberta = await primeiro.request('dm.open', { peerKey: par.publicKey.toString('hex') });
+    const { conversationId } = aberta.data as { conversationId: string };
+    assert.equal(primeiro.runtime.dm?.blobsCoreKeyOf(conversationId), null, 'já tinha aberto: o caso não mede nada');
+    await primeiro.close();
+
+    const segundo = await rig('dm-anexos-fecha', eu, dir);
+    try {
+      await ate(() => segundo.runtime.dm?.blobsCoreKeyOf(conversationId) != null, 'o core de blobs não reabriu');
+    } finally {
+      await segundo.close();
     }
   });
 });

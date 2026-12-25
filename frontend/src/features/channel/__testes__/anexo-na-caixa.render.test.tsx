@@ -78,6 +78,18 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+// `backend-v2.md` §31.14 (emenda de 2026-12-25): só acontece na conversa direta, depois do backup.
+it("na conversa direta, o anexo que ainda não é seguro diz do que depende, e o texto segue", async () => {
+  const frase = "Os anexos desta conversa voltam quando a outra pessoa se conectar com o Uniduni atualizado.";
+  nucleo.filePickForAttachment.mockRejectedValueOnce(recusa("E_DM_FORKED"));
+  render(<DmComposer conversationId="d1" nomeDoPar="Bia" desabilitado={false} />);
+  escrever("oi");
+  await clicar("Anexar arquivo");
+  expect(naTela(frase)).toBe(true);
+  await enter();
+  expect(daDireta()).toEqual([["oi", undefined]]);
+});
+
 describe.each([
   { onde: "no canal", tela: <Composer channel={canal()} />, escopo: "c1", saiu: doCanal },
   { onde: "na thread", tela: <Composer channel={canal()} threadId="t1" />, escopo: "c1", saiu: doCanal },

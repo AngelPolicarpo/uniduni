@@ -334,6 +334,10 @@ buscar. Quem baixa vira seeder daquele range.
 
 **Consequências.**
 - A escrita passa a ser possível e o host não vira gargalo de upload.
+- **Emenda de 2026-12-25:** a derivação da identidade só vale para a comunidade que nasce na
+  instalação. Ela recupera a chave e não os blocos, e reabrir a mesma chave vazia repetia posições
+  que os outros já tinham. Quem restaura o backup ou entra por convite usa uma semente sorteada
+  (`backend-v2.md` §13.1).
 - `blobsKey` deixa de ser irrecuperável: está no log.
 - **Disponibilidade depende de haver ao menos um par com os blocos** (L-9). Se o autor
   sumir e ninguém tiver baixado, o anexo fica `unavailable` — estado nomeado e desenhado.

@@ -550,6 +550,15 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
         porTopico.delete(topicHex);
         deps.swarm.leave(topicHex);
       }
+      // O log sai também das conexões que continuam vivas (§18.4, emenda de 2026-12-25). A marca
+      // de "já replica aqui" ficava, e o log reaberto na volta nunca entrava na mesma conexão.
+      const c = deps.runtime.get(communityId);
+      for (const conn of vivas) {
+        const stream = conn.stream as unknown as object;
+        if (replicando.get(stream)?.delete(communityId) !== true) continue;
+        const mux = muxes.get(stream);
+        if (mux !== undefined) c?.core.unreplicate?.(mux);
+      }
       const daComunidade = canais.get(communityId);
       if (daComunidade !== undefined) {
         for (const canal of [...daComunidade.values()]) fecharCanal(canal);

@@ -706,6 +706,10 @@ export const BLOB_CHUNK_BYTES = 64 * 1024;
  */
 const STAGE_BATCH_BLOCKS = 64;
 
+/** §31.14 (emenda de 2026-12-25) — o que ocupa o lugar de um bloco perdido, e quantos por append. */
+const BLOCO_PULADO = Buffer.alloc(1);
+const PULO_POR_LOTE = 4_096;
+
 /** §22.1 — cadência do loop `blob.progress` de quem baixa. */
 export const BLOB_PROGRESS_MS = 500;
 
@@ -722,6 +726,10 @@ export type BlobsWriterPort = {
    * o hypercore real (rig) não tem bitfield para podar.
    */
   clearRange?(startBlock: number, endBlock: number): Promise<void>;
+  /** Blocos no core: é onde o próximo anexo começa. Opcional pela mesma razão. */
+  readonly length?: number;
+  /** §31.14 (emenda de 2026-12-25) — quantos blocos deste core cada par conectado disse ter. */
+  remoteLengths?(): number[];
   close(): Promise<void>;
 };
 
@@ -800,6 +808,11 @@ export type BlobManagerOptions = {
    * travaria o armazenamento de todos os cores. Ausente = quem decide é a escrita.
    */
   cabeNoDisco?(bytes: number): Promise<boolean>;
+  /**
+   * §31.14 (emenda de 2026-12-25) — o código da recusa quando este escopo ainda não pode receber
+   * anexo, ou `null`. Quem sabe é quem compõe: o estado da conversa não é deste módulo.
+   */
+  recusaDeAnexo?(escopo: string): Promise<string | null>;
 };
 
 export type StageResult = {
@@ -837,6 +850,7 @@ export class BlobManager {
   readonly #timeoutMs: number;
   readonly #onEvent: ((ev: BlobEvent) => void) | null;
   readonly #cabeNoDisco: ((bytes: number) => Promise<boolean>) | null;
+  readonly #recusaDeAnexo: ((escopo: string) => Promise<string | null>) | null;
   readonly #hostKeyOf: ((communityId: string) => Buffer | null) | null;
   readonly #progressMs: number;
   readonly #startInterval: (fn: () => void, ms: number) => () => void;
@@ -883,6 +897,8 @@ export class BlobManager {
    * é servido a ninguém.
    */
   readonly #cores = new Map<string, { port: BlobsWriterPort | BlobsReaderPort; announce: boolean; topicHex: string; communityId: string | null }>();
+  /** Aberturas de cópia em voo, por chave hex — uma por diretório. */
+  readonly #abrindo = new Map<string, Promise<BlobsReaderPort | null>>();
   /**
    * Estado de replicação por mux — `replicate` é UMA vez por (mux, core). `autoriza` é a
    * pergunta de §14.3(1) sobre o par DAQUELE mux: este escopo pode receber os blocos?
@@ -909,6 +925,7 @@ export class BlobManager {
     this.cache = new DownloadCache(opts.manifest, { clock });
     this.#cacheMaxBytes = opts.cacheMaxBytes ?? BLOB_CACHE_MAX_BYTES_DEFAULT;
     this.#openReader = opts.openReader ?? null;
+    this.#recusaDeAnexo = opts.recusaDeAnexo ?? null;
     this.#timeoutMs = opts.downloadTimeoutMs ?? 20_000;
     this.#onEvent = opts.onEvent ?? null;
     this.#cabeNoDisco = opts.cabeNoDisco ?? null;
@@ -1105,7 +1122,18 @@ export class BlobManager {
       return existente.port as BlobsReaderPort;
     }
     if (existente !== undefined) return null; // é o core local; dono não baixa de si mesmo
-    if (this.#openReader === undefined || this.#openReader === null) return null;
+    // Uma abertura por diretório (emenda de 2026-12-25): a cópia agora abre no contato, e um
+    // download pedido nesse instante abriria o mesmo diretório de novo. O hypercore recusa, e o
+    // anexo aparecia como indisponível com o autor conectado.
+    const emVoo = this.#abrindo.get(keyHex);
+    if (emVoo !== undefined) return await emVoo;
+    const abertura = this.#abrirLeitor(blobsCoreKey, escopo).finally(() => this.#abrindo.delete(keyHex));
+    this.#abrindo.set(keyHex, abertura);
+    return await abertura;
+  }
+
+  async #abrirLeitor(blobsCoreKey: Buffer, escopo: string | null): Promise<BlobsReaderPort | null> {
+    if (this.#openReader === null) return null;
     const reader = await this.#openReader(blobsCoreKey);
     if (reader === null) return null;
     this.#cores.set(reader.key.toString('hex'), {
@@ -1121,6 +1149,56 @@ export class BlobManager {
 
   #emitir(ev: BlobEvent): void {
     this.#onEvent?.(ev);
+  }
+
+  // ── §31.14 (emenda de 2026-12-25) — o core de anexos de quem restaurou o backup ───────────
+
+  /**
+   * Abre a cópia daqui do core de anexos do outro lado da conversa, sem baixar nada. É por ela que
+   * ele fica sabendo até onde os blocos dele chegaram aqui: sem isso, um core recomeçado do zero
+   * escreve outro bloco 0, que esta cópia não aceita.
+   */
+  async abrirCopia(blobsCoreKey: Buffer, escopo: string): Promise<void> {
+    await this.#readerFor(blobsCoreKey, escopo);
+  }
+
+  /**
+   * Alguém conectado disse o que tem do meu core de anexos neste escopo, e ele já chegou a isso?
+   * Só então o próximo bloco cai num índice que ninguém tem ocupado.
+   */
+  alcancaOsPares(escopo: string): boolean {
+    const writer = this.#locais.get(escopo);
+    const pares = writer?.remoteLengths?.() ?? [];
+    return pares.length > 0 && (writer?.length ?? 0) >= Math.max(...pares);
+  }
+
+  /**
+   * Leva o meu core de anexos até `blocos` sem guardar nada: o próximo anexo começa depois do que
+   * o log já aponta. São blocos que ninguém tem mais, e nem eu — por isso são podados em seguida,
+   * e quem pedir um anexo dali ouve que ele não está disponível, em vez de receber outro conteúdo.
+   *
+   * Na fila dos anexos deste escopo: intercalado com um que está sendo gravado, partiria a faixa
+   * dele no meio. `false` quando o core deste escopo já foi solto (o núcleo fechando): nada foi
+   * pulado, e quem pergunta não pode dar a conferência por feita.
+   */
+  async pularAte(escopo: string, blocos: number): Promise<boolean> {
+    return await this.#umPorVez(escopo, async () => {
+      const writer = this.#locais.get(escopo);
+      if (writer === undefined || writer.length === undefined) return false;
+      const inicio = writer.length;
+      if (inicio >= blocos) return true;
+      for (let i = inicio; i < blocos; i += PULO_POR_LOTE) {
+        await writer.appendBlocks(new Array<Uint8Array>(Math.min(PULO_POR_LOTE, blocos - i)).fill(BLOCO_PULADO));
+      }
+      await writer.clearRange?.(inicio, blocos - 1);
+      return true;
+    });
+  }
+
+  /** Lança o código da recusa quando o escopo ainda não pode receber anexo. */
+  async exigirAnexoPossivel(escopo: string): Promise<void> {
+    const code = (await this.#recusaDeAnexo?.(escopo)) ?? null;
+    if (code !== null) throw Object.assign(new Error('O core de anexos ainda não foi conferido'), { code });
   }
 
   // ── Ticket ingest via IPC-M (§15.7 staging.ticket) ────────────────────────
@@ -1178,6 +1256,7 @@ export class BlobManager {
     if (this.#stagingEmVoo.has(ticketId)) throw Object.assign(new Error('Ticket já usado'), { code: 'E_TICKET_INVALID' });
     this.#stagingEmVoo.add(ticketId);
     try {
+      if (stagingRow.communityId !== null) await this.exigirAnexoPossivel(stagingRow.communityId);
       return await this.#stage(ticketId, stagingRow, opts);
     } finally {
       this.#stagingEmVoo.delete(ticketId);
@@ -1797,6 +1876,8 @@ export class BlobManager {
 
   /** Fecha os cores de blobs que este manager abreu/registrou e sai dos tópicos dele. */
   async close(): Promise<void> {
+    // Uma cópia que está abrindo entraria em `#cores` depois do laço, sem ninguém para fechá-la.
+    await Promise.allSettled([...this.#abrindo.values()]);
     for (const [keyHex, registro] of [...this.#cores]) {
       this.#cores.delete(keyHex);
       if (registro.announce) this.swarm.leave(registro.topicHex);

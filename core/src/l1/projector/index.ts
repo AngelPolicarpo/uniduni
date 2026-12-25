@@ -192,6 +192,8 @@ export class Projector {
   #lastSnapshotSeq = -1;
   /** §21.3 — um lote por comunidade por vez. */
   #inFlight: Promise<void> | null = null;
+  /** `encerrar()` foi chamado: nenhum lote novo começa. */
+  #encerrado = false;
   #offAppend: (() => void) | null = null;
 
   constructor(view: ViewDb, core: CoreHandle, opts: ProjectorOptions) {
@@ -281,6 +283,16 @@ export class Projector {
     this.#offAppend = null;
   }
 
+  /**
+   * Fim deste projetor: o lote em curso é o último, e quem espera pode fechar o core e apagar a
+   * projeção sem que ele leia ou escreva depois (§18.4, emenda de 2026-12-25).
+   */
+  async encerrar(): Promise<void> {
+    this.#encerrado = true;
+    this.stop();
+    await this.#inFlight?.catch(() => {});
+  }
+
   /** Interpreta do `interpretedSeq + 1` até `core.length`. Idempotente e não reentrante. */
   async catchUp(): Promise<void> {
     for (;;) {
@@ -289,17 +301,22 @@ export class Projector {
       await inFlight; // §21.3 — nunca reentrante; o append entrou no lote seguinte
     }
     const before = this.#core.length;
-    const run = this.#run({ reprojecting: false });
+    await this.#girar({ reprojecting: false });
+    // Um `append` que caiu **durante** o giro fica para o próximo. Um buraco de replicação
+    // (bloco ainda não disponível) não dispara nova corrida: o próprio `append` que chegar
+    // depois chama `catchUp` de novo (§10.5 passo 6).
+    if (!this.#encerrado && this.#core.length > before) await this.catchUp();
+  }
+
+  /** Todo giro passa por aqui: é o que deixa `catchUp` e `encerrar` saberem que há um em curso. */
+  async #girar(opts: { reprojecting: boolean }): Promise<void> {
+    const run = this.#run(opts);
     this.#inFlight = run;
     try {
       await run;
     } finally {
       this.#inFlight = null;
     }
-    // Um `append` que caiu **durante** o giro fica para o próximo. Um buraco de replicação
-    // (bloco ainda não disponível) não dispara nova corrida: o próprio `append` que chegar
-    // depois chama `catchUp` de novo (§10.5 passo 6).
-    if (this.#core.length > before) await this.catchUp();
   }
 
   /**
@@ -319,11 +336,13 @@ export class Projector {
    * (§3.3), antes de abrir a primeira comunidade.
    */
   async reproject(): Promise<void> {
+    while (this.#inFlight !== null) await this.#inFlight.catch(() => {});
+    if (this.#encerrado) return;
     this.#view.purgeCommunityData(this.#communityId);
     this.#writeOpVersion();
     this.#ds = emptyState(this.#core.key, this.#communityId);
     this.#lastSnapshotSeq = -1;
-    await this.#run({ reprojecting: true });
+    await this.#girar({ reprojecting: true });
   }
 
   /**
@@ -346,7 +365,7 @@ export class Projector {
   async #run(opts: { reprojecting: boolean }): Promise<void> {
     let ds = this.#ds;
     const total = this.#core.length;
-    while (ds.interpretedSeq + 1 < this.#core.length) {
+    while (!this.#encerrado && ds.interpretedSeq + 1 < this.#core.length) {
       const from = ds.interpretedSeq + 1;
       const to = Math.min(from + this.#opts.batch, this.#core.length);
       const batch: Array<{ seq: number; res: FoldResult }> = [];

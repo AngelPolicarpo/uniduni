@@ -24,6 +24,9 @@ const MOTIVOS: Record<string, string> = {
   // §13.8 — sem cota por membro, é o desfecho normal de quem anexa um arquivo grande.
   E_STORAGE_FULL: "Sem espaço em disco para guardar este anexo.",
   E_CORE_RESTARTED: "O Uniduni reiniciou antes de guardar o anexo. Escolha o arquivo de novo.",
+  // §31.14 (emenda de 2026-12-25) — só na conversa direta, depois de restaurar o backup: falta
+  // saber o que a outra pessoa já tem dos anexos antigos, e quem diz é a versão nova dela.
+  E_DM_FORKED: "Os anexos desta conversa voltam quando a outra pessoa se conectar com o Uniduni atualizado.",
 };
 
 /**

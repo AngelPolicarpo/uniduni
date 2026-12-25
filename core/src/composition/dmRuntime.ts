@@ -197,6 +197,12 @@ export type DmRuntimeDeps = {
     anexar(conversationId: string, seed: Buffer): Promise<Buffer>;
     /** §31.19 — `dm.forget` e `close()`: solta o core e sai do tópico de §13.4. */
     soltar(conversationId: string): Promise<void>;
+    /** §31.14 (emenda de 2026-12-25) — abre a cópia daqui do core de anexos do par, sem baixar. */
+    abrirCopiaDoPar?(conversationId: string, blobsCoreKey: Buffer): Promise<void>;
+    /** §31.14 (emenda de 2026-12-25) — o par disse o que tem do meu, e o meu já chegou a isso? */
+    alcancaOPar?(conversationId: string): boolean;
+    /** §31.14 (emenda de 2026-12-25) — o próximo anexo começa no bloco `blocos`, ou depois; `false` se não deu. */
+    pularAte?(conversationId: string, blocos: number): Promise<boolean>;
     /**
      * §31.8(4) (emenda de 2026-12-07) — reconfere a quem os anexos desta conversa são servidos.
      * O estado da conversa decide (`autorizaDm`): bloqueada, os blocos param de sair.
@@ -224,6 +230,8 @@ export type DmRuntimeDeps = {
       readonly path: string | null;
     } | null;
   };
+  /** §31.13 (emenda de 2026-12-25) — o `dm.hello` foi escrito no contato, e não no comando. */
+  aoNascerDepois?(conversationId: string): void;
   /** Injetável para teste: sem isto, cores de verdade em disco. */
   abrirCore?(a: {
     readonly conversationId: string;
@@ -263,6 +271,11 @@ export type DmRuntime = {
    * o que a guarda de RD-11 confere antes de deixar um anexo entrar no log.
    */
   blobsCoreKeyOf(conversationId: string): Buffer | null;
+  /**
+   * §31.14 (emenda de 2026-12-25) — dá para anexar nesta conversa? `false` só depois de restaurar
+   * um backup, enquanto não se sabe até onde os meus anexos de antes chegaram ao par.
+   */
+  conferirAnexos(conversationId: string): Promise<boolean>;
   boot(): Promise<void>;
   close(): Promise<void>;
 };
@@ -513,6 +526,60 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     return await emVoo.catch(() => null);
   };
 
+  /**
+   * §31.14 (emenda de 2026-12-25) — a chave do core de anexos de uma conversa é derivada e não
+   * pode ser trocada (RD-11), então quem perdeu os blocos volta a escrever **no mesmo core**. O
+   * bloco que repete um índice que o par já tem não entra na cópia dele: o anexo sai, a mensagem
+   * chega, e o download não termina nunca. Dá para escrever quando:
+   *
+   * - o meu log voltou, está lido até o fim, e nele não há anexo meu: o par nunca soube desta
+   *   chave; ou
+   * - há, e o par disse o que tem do core, e o meu já chegou a isso (a árvore volta pela
+   *   replicação, como a do log).
+   *
+   * No segundo caso, o que o par tem pode ser menos do que o log aponta: ele só guarda o que
+   * baixou. O próximo anexo começa depois do último que o log conhece, e não no meio dele: dois
+   * anexos na mesma faixa são o mesmo `blobId`, e o download de um acha o outro.
+   */
+  const conferirAnexos = async (conversationId: string): Promise<boolean> => {
+    const row = deps.manifest.getDmConversation(conversationId);
+    if (row === null || row.blobs_unconfirmed_at == null) return true;
+    const vivo = vivos.get(conversationId);
+    if (row.log_unconfirmed_at != null || vivo === undefined || vivo.selfCore === null) return false;
+    const meu = vivo.projetor.state.sides[vivo.meuLado];
+    if (meu.length < vivo.selfCore.length) return false;
+    if (meu.blobsCoreKey !== undefined) {
+      if (deps.blobs?.alcancaOPar?.(conversationId) !== true) return false;
+      const fim = fimDosMeusAnexos(conversationId, meu.blobsCoreKey);
+      if ((await deps.blobs.pularAte?.(conversationId, fim)) !== true) return false;
+    }
+    deps.manifest.confirmarAnexosDm(conversationId);
+    return true;
+  };
+
+  /** Onde termina, no meu core, o último anexo meu que a conversa mostra. */
+  const fimDosMeusAnexos = (conversationId: string, chave: Buffer): number => {
+    const linhas = deps.view
+      .prepare('SELECT blob_id FROM dm_attachments WHERE conversation_id = ? AND blobs_core_key = ? AND owner_key = ?')
+      .all(conversationId, chave, eu().publicKey) as Array<{ blob_id: string }>;
+    return linhas.reduce((fim, l) => {
+      const b = JSON.parse(l.blob_id) as { blockOffset: number; blockLength: number };
+      return Math.max(fim, b.blockOffset + b.blockLength);
+    }, 0);
+  };
+
+  /**
+   * O outro lado da mesma regra: quem restaurou só descobre o que eu tenho dos anexos dele se a
+   * minha cópia estiver no cabo, e ela só abria quando eu baixava alguma coisa. Num pedido ainda
+   * não aceito, não: ele não paga um core a mais nesta máquina (§31.9).
+   */
+  const abrirCopiaDoPar = (conversationId: string): void => {
+    const vivo = vivos.get(conversationId);
+    if (vivo === undefined || deps.manifest.getDmConversation(conversationId)?.state !== 'accepted') return;
+    const chave = vivo.projetor.state.sides[outroLado(vivo.meuLado)].blobsCoreKey;
+    if (chave !== undefined) void deps.blobs?.abrirCopiaDoPar?.(conversationId, chave).catch(() => {});
+  };
+
   /** O `DmState` que a projeção em `view.db` ainda guarda, para o corte sem projetor vivo. */
   const estadoDaProjecao = (
     id: { conversationId: string; conversationKey: Buffer; loKey: Buffer; hiKey: Buffer },
@@ -710,6 +777,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     now,
     ...(deps.compartilhaComunidade !== undefined ? { compartilhaComunidade: deps.compartilhaComunidade } : {}),
     ...(deps.retentionDays !== undefined ? { retentionDays: deps.retentionDays } : {}),
+    ...(deps.aoNascerDepois !== undefined ? { aoNascerDepois: deps.aoNascerDepois } : {}),
     sincronizacao: (conversationId): DmSyncState | null => {
       const s = estado(conversationId);
       if (s === null) return null;
@@ -888,6 +956,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     },
     onEvent: (topic, data) => deps.onEvent(topic, data),
     clock: { now },
+    aoContatar: abrirCopiaDoPar,
+    conferirAnexos,
   });
   transporte = transport;
 
@@ -924,6 +994,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     blobsCoreKeyOf(conversationId: string) {
       return blobsPorConversa.get(conversationId) ?? null;
     },
+
+    conferirAnexos,
 
     activate(conversationId: string | null) {
       if (conversationId !== null && deps.manifest.getDmConversation(conversationId) === null) {
@@ -969,7 +1041,12 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         await c.then((h) => h.close()).catch(() => {});
       }
       cabos.clear();
-      for (const id of blobsLocais.keys()) await deps.blobs?.soltar(id).catch(() => {});
+      // Uma abertura ainda em voo não tem o que soltar: solta antes de chegar, o core abriria depois
+      // do `close()` e seguraria o diretório sem dono (o mesmo cuidado de `cabos`, acima).
+      for (const [id, abertura] of blobsLocais) {
+        await abertura.catch(() => {});
+        await deps.blobs?.soltar(id).catch(() => {});
+      }
       blobsLocais.clear();
       blobsPorConversa.clear();
       await dm.close();

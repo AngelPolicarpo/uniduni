@@ -1,11 +1,9 @@
-// §48 — a semente do core de blobs do membro é DERIVADA da identidade, não sorteada
-// (§13.1, §5.2 `ns/memberblobs/1`, §19.1 passo 3).
+// §48 — a comunidade que nasce aqui usa um core de blobs DERIVADO da identidade (§13.1, §5.2
+// `ns/memberblobs/1`, §19.1 passo 3).
 //
-// A propriedade que estes testes fixam é a de §13.1/§5.5: a chave publicada no `member.join`
-// tem de voltar a existir a partir do `identitySeed` sozinho — em qualquer instalação, sem o
-// `manifest.db` da máquina anterior. O segundo teste é literalmente esse cenário: o mesmo
-// `dataDir`, um manifesto recriado como o `identity.import` o recria (só a linha de
-// `communities`), e o boot tem de reabrir o writer e reescrever o atalho de §10.2.
+// O segundo teste perde só os bancos: os cores continuam no disco, o log mostra que nenhum bloco
+// falta, e o boot reabre o mesmo core. Num computador novo os blocos não estão, e a chave é outra
+// (emenda de 2026-12-25, `core-de-anexos.test.ts`).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -127,8 +125,7 @@ describe('§48 — o core de blobs do membro nasce derivado da identidade', () =
     }
     assert.ok(communitySeed !== null, 'a comunidade hospedada ficou sem semente no manifest');
 
-    // O que `identity.import` recria (§5.5): identidade + a lista de comunidades. A semente
-    // do core de blobs NÃO está no backup — e é justamente por isso que ela é derivada.
+    // A identidade e a linha da comunidade voltam; a semente do core de blobs, não.
     for (const f of fs.readdirSync(dir)) {
       if (f.startsWith('manifest.db') || f.startsWith('view.db')) fs.rmSync(path.join(dir, f), { force: true });
     }

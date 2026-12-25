@@ -216,6 +216,12 @@ export type DirectMessagesOptions = {
   readonly retentionDays?: number;
   readonly maxConversations?: number;
   readonly pendingMax?: number;
+  /**
+   * §31.13 (emenda de 2026-12-25) — o `dm.hello` desta conversa acabou de ser escrito **fora** do
+   * comando que a abriu ou aceitou, porque ela esperava o par. É a hora do que costuma ir logo
+   * depois dele, e que o comando não pôde escrever.
+   */
+  readonly aoNascerDepois?: (conversationId: string) => void;
 };
 
 type Runtime = {
@@ -226,7 +232,10 @@ type Runtime = {
   core: WritableCoreHandle | null;
   peerCore: CoreHandle | null;
   projetor: DmProjetorLike | null;
-  /** §31.13 — `core.length < self_high_water` na abertura. Enquanto ligado, **não appenda**. */
+  /**
+   * §31.13 — `core.length < self_high_water` na abertura, ou a conversa ainda por conferir com o
+   * par (emenda de 2026-12-25). Enquanto ligado, **não appenda**.
+   */
   desynced: boolean;
   /** §18.9 — bloco conflitante reportado pelo Hypercore. Terminal: não há merge automático. */
   forked: boolean;
@@ -249,6 +258,7 @@ export class DirectMessages {
   readonly #retencaoMs: number;
   readonly #maxConversations: number;
   readonly #pendingMax: number;
+  readonly #aoNascerDepois: (conversationId: string) => void;
   readonly #rt = new Map<string, Runtime>();
   /** §31.10 — a cadeia de escrita por conversa; ver `#serializado`. */
   readonly #escritas = new Map<string, Promise<void>>();
@@ -266,6 +276,7 @@ export class DirectMessages {
     this.#retencaoMs = (o.retentionDays ?? DM_REMOVED_RETENTION_DAYS_DEFAULT) * DIA_MS;
     this.#maxConversations = o.maxConversations ?? P2P_DM_MAX_CONVERSATIONS;
     this.#pendingMax = o.pendingMax ?? P2P_DM_PENDING_MAX;
+    this.#aoNascerDepois = o.aoNascerDepois ?? (() => {});
   }
 
   // ── Boot ─────────────────────────────────────────────────────────────────────────────
@@ -318,7 +329,7 @@ export class DirectMessages {
       // §31.13 (emenda de 2026-12-02, B70) — quem observa o `conflict` do próprio core.
       const off = rt.core.onConflict?.(() => this.marcarForked(row.conversation_id));
       if (off !== undefined) rt.desligar.push(off);
-      this.#verificarBarreira(row, rt);
+      this.#verificarBarreira(row.conversation_id, rt);
     }
     if (row.peer_core_key !== null && row.state !== 'blocked') {
       rt.peerCore = await this.#cores.abrirDoPar({
@@ -368,11 +379,21 @@ export class DirectMessages {
   /**
    * `core.length ≥ self_high_water` → normal. `core.length < self_high_water` → **`desynced`**:
    * o nó não appenda, emite `dm.desynced`, e escrita devolve `E_DM_FORKED`.
+   *
+   * **Quem restaurou o backup não tem marca para comparar** (emenda de 2026-12-25). A marca se
+   * perdeu com o `manifest.db`, a linha renasce com zero, e um core vazio passava por inteiro: o
+   * `dm.hello` da gênese ia para o índice 0, onde o par já tinha outro, e a conversa bifurcava
+   * para sempre. `log_unconfirmed_at` diz que o zero não é informação, e a conversa espera o
+   * mesmo contato que qualquer `desynced`.
+   *
+   * A linha é relida: a que a montagem recebeu é de antes de o core abrir, e a espera pode ter
+   * terminado enquanto isso.
    */
-  #verificarBarreira(row: DmConversationRow, rt: Runtime): void {
+  #verificarBarreira(conversationId: string, rt: Runtime): void {
     const core = rt.core;
-    if (core === null) return;
-    if (core.length >= row.self_high_water) {
+    const row = this.#manifest.getDmConversation(conversationId);
+    if (core === null || row === null) return;
+    if (row.log_unconfirmed_at == null && core.length >= row.self_high_water) {
       rt.desynced = false;
       return;
     }
@@ -382,6 +403,11 @@ export class DirectMessages {
       coreLength: core.length,
       highWater: row.self_high_water,
     });
+  }
+
+  /** §31.13 (emenda de 2026-12-25) — a marca de uma conversa que nasce depois de restaurar. */
+  #porConferir(): number | null {
+    return this.#manifest.identidadeRestaurada(this.#identity.publicKey.toString('hex')) ? this.#now() : null;
   }
 
   /**
@@ -409,6 +435,13 @@ export class DirectMessages {
    *
    * Custo declarado: a conversa fica `desynced` até o próximo contato com o par. Um nó que
    * morreu na janela e nunca mais encontra o par não volta a escrever naquela conversa.
+   *
+   * **A decisão e a gênese são uma coisa só, dentro da trava de §31.10** (emenda de 2026-12-25).
+   * Um core que sai da espera vazio ainda não tem `dm.hello`, e a primeira mensagem no índice 0
+   * marcaria o meu lado como inválido (RD-1), para sempre. É o caso da conversa nova depois de
+   * restaurar, e era também o do `dm.hello` interrompido entre a marca e o append. O `hello` vai
+   * antes de a marca sair: uma queda no meio deixa a conversa esperando de novo, e nunca aberta
+   * sem gênese.
    */
   async recuperarDesynced(conversationId: string): Promise<
     { readonly ok: true; readonly resultado: DmRecomposicao['resultado'] | 'nada-a-fazer' } | DmFalha
@@ -430,30 +463,43 @@ export class DirectMessages {
             alvo: row.self_high_water,
           });
 
-    // A espera é a do contato com o par, e nesse meio-tempo a conversa muda: o `dmHello` do
-    // mesmo canal vincula o core do par e remonta o runtime, e ela pode ter sido esquecida ou
-    // ter bifurcado. Decide-se sobre o estado de agora — o runtime atual, desde que o core
-    // seja o mesmo que foi recomposto, e a linha relida: gravar a lida antes da espera
-    // desfaria o vínculo e o aceite que entraram nela.
-    const atual = this.#manifest.getDmConversation(conversationId);
-    const agora = this.#rt.get(conversationId);
-    if (atual === null || agora === undefined || agora.core !== core) return falha('E_NOT_FOUND');
-    if (agora.forked) return falha('E_DM_FORKED');
-    if (!agora.desynced) return { ok: true, resultado: 'nada-a-fazer' };
+    let nasceu = false;
+    const desfecho = await this.#serializado(conversationId, async () => {
+      // A espera é a do contato com o par, e nesse meio-tempo a conversa muda: o `dmHello` do
+      // mesmo canal vincula o core do par e remonta o runtime, e ela pode ter sido esquecida ou
+      // ter bifurcado. Decide-se sobre o estado de agora — o runtime atual, desde que o core
+      // seja o mesmo que foi recomposto, e a linha relida: gravar a lida antes da espera
+      // desfaria o vínculo e o aceite que entraram nela.
+      const atual = this.#manifest.getDmConversation(conversationId);
+      const agora = this.#rt.get(conversationId);
+      if (atual === null || agora === undefined || agora.core !== core) return falha('E_NOT_FOUND');
+      if (agora.forked) return falha('E_DM_FORKED');
+      if (!agora.desynced) return { ok: true, resultado: 'nada-a-fazer' } as const;
 
-    if (r.resultado === 'restaurado' && core.length >= atual.self_high_water) {
-      agora.desynced = false;
-    } else if (r.resultado === 'inexistente') {
-      // A marca era especulativa: baixa-a para o que o core de fato tem. `raiseDmSelfHighWater`
-      // é `MAX`, então quem baixa é o upsert da linha inteira — e ele só chega aqui com a
-      // confirmação do par.
-      this.#gravar(atual, { selfHighWater: core.length });
-      agora.desynced = false;
-    }
-    if (!agora.desynced) {
+      if (r.resultado === 'inexistente') {
+        // A marca era especulativa: baixa-a para o que o core de fato tem. `raiseDmSelfHighWater`
+        // é `MAX`, então quem baixa é o upsert da linha inteira — e ele só chega aqui com a
+        // confirmação do par.
+        this.#gravar(atual, { selfHighWater: core.length });
+      } else if (r.resultado !== 'restaurado' || core.length < atual.self_high_water) {
+        return { ok: true, resultado: r.resultado } as const;
+      }
+      if (core.length === 0 && (atual.state === 'accepted' || atual.state === 'pending-out')) {
+        this.#manifest.raiseDmSelfHighWater(conversationId, 1);
+        await core.append([this.#hello(agora, core)]);
+        nasceu = true;
+      }
+      this.#manifest.confirmarDm(conversationId, core.length);
+      // O runtime de agora, e não o de antes do append: a remontagem reaproveita o core, e a
+      // barreira dela pode ter lido a linha ainda com a marca.
+      const vivo = this.#rt.get(conversationId);
+      if (vivo !== undefined && vivo.core === core) vivo.desynced = false;
       this.#emitir('dm.conversationChanged', { conversationId, fields: ['sync'] });
-    }
-    return { ok: true, resultado: r.resultado };
+      return { ok: true, resultado: r.resultado } as const;
+    });
+    // Fora da trava: quem ouve escreve nesta mesma conversa.
+    if (nasceu) this.#aoNascerDepois(conversationId);
+    return desfecho;
   }
 
   /**
@@ -594,6 +640,7 @@ export class DirectMessages {
       state: 'pending-out',
       createdAt: agora,
       selfHighWater: 0,
+      unconfirmedAt: this.#porConferir(),
     });
     const row = this.#manifest.getDmConversation(conversationId);
     /* c8 ignore next */
@@ -668,18 +715,21 @@ export class DirectMessages {
     return { ok: true, state: 'accepted' };
   }
 
-  /** RD-1 — `dm.hello` no índice 0 do meu core, e só quando o core ainda está vazio. */
+  /**
+   * RD-1 — `dm.hello` no índice 0 do meu core, e só quando o core ainda está vazio. Em `desynced`
+   * o `append` recusa, e quem o escreve é a saída da espera (`recuperarDesynced`).
+   */
   async #genese(conversationId: string, rt: Runtime): Promise<void> {
-    if (rt.core === null) return;
-    await this.append(conversationId, (from) => {
-      if (from > 0 || rt.core === null) return [];
-      return [
-        this.#cripto.hello({
-          conversationKey: rt.conversationKey,
-          peerKey: rt.peerKey,
-          selfCoreKey: rt.core.key,
-        }),
-      ];
+    const core = rt.core;
+    if (core === null) return;
+    await this.append(conversationId, (from) => (from > 0 ? [] : [this.#hello(rt, core)]));
+  }
+
+  #hello(rt: Runtime, core: WritableCoreHandle): Uint8Array {
+    return this.#cripto.hello({
+      conversationKey: rt.conversationKey,
+      peerKey: rt.peerKey,
+      selfCoreKey: core.key,
     });
   }
 
@@ -705,6 +755,10 @@ export class DirectMessages {
    * para `accepted`; quem nunca criou o próprio core volta para `pending-in`; o resto é
    * `pending-out`. Guardar um "estado anterior" seria uma coluna a mais para reconstruir o que
    * as três que já existem dizem.
+   *
+   * Core vazio não basta para dizer que o pedido era do outro (emenda de 2026-12-25): a conversa
+   * que abri depois de restaurar também não tem nada escrito até o primeiro contato. O que separa
+   * as duas é a chave do core do par, que um pedido recebido sempre traz e um feito nunca tem.
    */
   async desbloquear(
     conversationId: string,
@@ -713,7 +767,11 @@ export class DirectMessages {
     if (row === null) return falha('E_NOT_FOUND');
     if (row.state !== 'blocked') return { ok: true, state: row.state };
     const state: DmConversationState =
-      row.accepted_at !== null ? 'accepted' : row.self_high_water > 0 ? 'pending-out' : 'pending-in';
+      row.accepted_at !== null
+        ? 'accepted'
+        : row.self_high_water > 0 || row.peer_core_key === null
+          ? 'pending-out'
+          : 'pending-in';
     this.#gravar(row, { state, blockedAt: null });
     const atual = this.#manifest.getDmConversation(conversationId);
     /* c8 ignore next */
@@ -931,6 +989,7 @@ export class DirectMessages {
       state: 'pending-in',
       createdAt: this.#now(),
       selfHighWater: 0,
+      unconfirmedAt: this.#porConferir(),
     });
     const row = this.#manifest.getDmConversation(a.conversationId);
     /* c8 ignore next */

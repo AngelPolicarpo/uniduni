@@ -88,6 +88,12 @@ export type DmConversationInput = {
   readonly retainUntil?: number | null;
   /** §31.19 regra 2 (emenda de 2026-11-28, B78) — o ponto de corte, opaco aqui (L1 o define). */
   readonly forgetCut?: string | null;
+  /**
+   * §31.13 (emenda de 2026-12-25) — a conversa nasce sem saber o que já foi escrito nela. Só vale
+   * na **criação** da linha: vai no mesmo `INSERT`, para não existir conversa sem a marca que
+   * deveria ter, e a atualização de estado não a toca.
+   */
+  readonly unconfirmedAt?: number | null;
 };
 
 export type DmConversationRow = {
@@ -112,6 +118,13 @@ export type DmConversationRow = {
    * só `marcarDmBifurcada` o grava ou apaga.
    */
   readonly forked_at?: number | null;
+  /**
+   * §31.13 (emenda de 2026-12-25) — a identidade veio de um backup, e o par ainda não disse o que
+   * tem do meu log nesta conversa. Enquanto não disser, escrever pode repetir um índice.
+   */
+  readonly log_unconfirmed_at?: number | null;
+  /** §31.14 (emenda de 2026-12-25) — o mesmo, para o meu core de anexos nesta conversa. */
+  readonly blobs_unconfirmed_at?: number | null;
 };
 
 export type DmReadStateRow = {
@@ -181,7 +194,9 @@ CREATE TABLE IF NOT EXISTS communities (
   origin_community_id TEXT,
   leave_pending INTEGER NOT NULL DEFAULT 0,
   forked_at INTEGER,
-  fork_kept_at INTEGER
+  fork_kept_at INTEGER,
+  log_unconfirmed_at INTEGER,
+  join_seq INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS member_blobs_core (
@@ -327,7 +342,9 @@ CREATE TABLE IF NOT EXISTS dm_conversations (
   removed_at INT,
   retain_until INT,
   forget_cut TEXT,
-  forked_at INT
+  forked_at INT,
+  log_unconfirmed_at INT,
+  blobs_unconfirmed_at INT
 );
 CREATE INDEX IF NOT EXISTS idx_dm_conv_peer ON dm_conversations(peer_key);
 CREATE INDEX IF NOT EXISTS idx_dm_conv_state ON dm_conversations(state);
@@ -406,7 +423,14 @@ export class ManifestDb {
     // padrão: colunas anuláveis, que um binário mais velho ignora.
     if (!communityCols.has('forked_at')) this.#db.exec('ALTER TABLE communities ADD COLUMN forked_at INTEGER');
     if (!communityCols.has('fork_kept_at')) this.#db.exec('ALTER TABLE communities ADD COLUMN fork_kept_at INTEGER');
+    // §5.5 (emenda de 2026-12-25) — mesmo padrão: anulável, e um binário mais velho a ignora.
+    if (!communityCols.has('log_unconfirmed_at')) this.#db.exec('ALTER TABLE communities ADD COLUMN log_unconfirmed_at INTEGER');
+    // §12.4 (emenda de 2026-12-25) — idem.
+    if (!communityCols.has('join_seq')) this.#db.exec('ALTER TABLE communities ADD COLUMN join_seq INTEGER');
     if (!dmConvCols.has('forked_at')) this.#db.exec('ALTER TABLE dm_conversations ADD COLUMN forked_at INT');
+    // §31.13 e §31.14 (emenda de 2026-12-25) — idem.
+    if (!dmConvCols.has('log_unconfirmed_at')) this.#db.exec('ALTER TABLE dm_conversations ADD COLUMN log_unconfirmed_at INT');
+    if (!dmConvCols.has('blobs_unconfirmed_at')) this.#db.exec('ALTER TABLE dm_conversations ADD COLUMN blobs_unconfirmed_at INT');
     const version = this.metaGet('manifest_schema_version');
     if (version !== null && Number(version) > Number(MANIFEST_SCHEMA_VERSION)) {
       throw Object.assign(new Error('manifest schema is ahead of this binary'), { code: 'E_SCHEMA_AHEAD' });
@@ -442,13 +466,16 @@ export class ManifestDb {
    * `observado` é o maior número deste autor já visto no log. O piso é o que mantém o contador
    * à frente de todo número consumido fora da ponte de submissão (o `member.join` do convite,
    * um manifest restaurado de backup).
+   *
+   * `inicio` vale só enquanto este computador não tem contador no escopo (§7.5, emenda de
+   * 2026-12-25).
    */
-  nextAuthorSeq(communityId: string, sequenceScope: string, observado = 0): number {
+  nextAuthorSeq(communityId: string, sequenceScope: string, observado = 0, inicio = 1): number {
     const tx = this.#db.transaction((cid: string, scope: string): number => {
       const row = this.#db
         .prepare('SELECT next_author_seq AS n FROM local_author_seq WHERE community_id = ? AND sequence_scope = ?')
         .get(cid, scope) as { n: number } | undefined;
-      const n = Math.max(row?.n ?? 1, observado + 1);
+      const n = Math.max(row?.n ?? inicio, observado + 1);
       this.#db
         .prepare(
           'INSERT INTO local_author_seq(community_id, sequence_scope, next_author_seq) VALUES (?, ?, ?) ' +
@@ -714,6 +741,8 @@ export class ManifestDb {
     communitySeedNonce?: Buffer | null;
     isHost: boolean;
     joinedAt: number;
+    /** §12.4 (emenda de 2026-12-25) — o `seq` que o host respondeu ao resgate. */
+    joinSeq?: number | null;
     leftAt?: number | null;
     removedReason?: string | null;
     retainUntil?: number | null;
@@ -721,8 +750,8 @@ export class ManifestDb {
   }): void {
     this.#db
       .prepare(
-        'INSERT INTO communities(community_id, core_key, blobs_key, community_seed_enc, community_seed_nonce, is_host, joined_at, left_at, removed_reason, retain_until, origin_community_id) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(community_id) DO UPDATE SET core_key = excluded.core_key, blobs_key = excluded.blobs_key, community_seed_enc = excluded.community_seed_enc, community_seed_nonce = excluded.community_seed_nonce, is_host = excluded.is_host, joined_at = excluded.joined_at, left_at = excluded.left_at, removed_reason = excluded.removed_reason, retain_until = excluded.retain_until, origin_community_id = excluded.origin_community_id, leave_pending = 0',
+        'INSERT INTO communities(community_id, core_key, blobs_key, community_seed_enc, community_seed_nonce, is_host, joined_at, left_at, removed_reason, retain_until, origin_community_id, join_seq) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(community_id) DO UPDATE SET core_key = excluded.core_key, blobs_key = excluded.blobs_key, community_seed_enc = excluded.community_seed_enc, community_seed_nonce = excluded.community_seed_nonce, is_host = excluded.is_host, joined_at = excluded.joined_at, left_at = excluded.left_at, removed_reason = excluded.removed_reason, retain_until = excluded.retain_until, origin_community_id = excluded.origin_community_id, join_seq = excluded.join_seq, leave_pending = 0',
       )
       .run(
         row.communityId,
@@ -736,6 +765,7 @@ export class ManifestDb {
         row.removedReason ?? null,
         row.retainUntil ?? null,
         row.originCommunityId ?? null,
+        row.joinSeq ?? null,
       );
   }
 
@@ -777,9 +807,49 @@ export class ManifestDb {
     this.#db.prepare('UPDATE communities SET forked_at = NULL, fork_kept_at = ? WHERE community_id = ?').run(at, communityId);
   }
 
+  /**
+   * §5.5 (emenda de 2026-12-25) — a comunidade hospedada aqui abriu sem o log, que volta dos
+   * membros: `at` marca, `null` desfaz, quando se confirmou que ele está inteiro. Persistido
+   * porque reiniciar no meio reabriria o que chegou até ali como se fosse o log todo.
+   */
+  marcarLogPorConfirmar(communityId: string, at: number | null): void {
+    this.#db.prepare('UPDATE communities SET log_unconfirmed_at = ? WHERE community_id = ?').run(at, communityId);
+  }
+
   /** §31.13 (emenda de 2026-12-02, B70) — o par de `marcarBifurcada` para a conversa direta. */
   marcarDmBifurcada(conversationId: string, at: number | null): void {
     this.#db.prepare('UPDATE dm_conversations SET forked_at = ? WHERE conversation_id = ?').run(at, conversationId);
+  }
+
+  /**
+   * §31.13 (emenda de 2026-12-25) — o par disse o que tem do meu log, e o daqui chegou a isso.
+   * `length` sobe a marca de perda junto: a linha nasceu com zero, e um core que encurtasse antes
+   * da primeira escrita passaria pela barreira.
+   */
+  confirmarDm(conversationId: string, length: number): void {
+    this.#db
+      .prepare(
+        'UPDATE dm_conversations SET log_unconfirmed_at = NULL, self_high_water = MAX(self_high_water, ?) WHERE conversation_id = ?',
+      )
+      .run(length, conversationId);
+  }
+
+  /** §31.14 (emenda de 2026-12-25) — o mesmo, para o meu core de anexos nesta conversa. */
+  confirmarAnexosDm(conversationId: string): void {
+    this.#db.prepare('UPDATE dm_conversations SET blobs_unconfirmed_at = NULL WHERE conversation_id = ?').run(conversationId);
+  }
+
+  /**
+   * §5.5 (emenda de 2026-12-25) — esta instalação recebeu a identidade de um backup, que não traz
+   * as conversas. Guarda a chave, e não um sim ou não: a marca vale para aquela identidade, e
+   * nunca para outra que venha a ser criada aqui depois de um `wipe` ou de um import que falhou.
+   */
+  marcarIdentidadeRestaurada(publicKeyHex: string): void {
+    this.metaSet('identity_restored_key', publicKeyHex);
+  }
+
+  identidadeRestaurada(publicKeyHex: string): boolean {
+    return this.metaGet('identity_restored_key') === publicKeyHex;
   }
 
   /**
@@ -1166,8 +1236,9 @@ export class ManifestDb {
       .prepare(
         'INSERT INTO dm_conversations(conversation_id, peer_key, self_core_key, self_core_seed_enc, ' +
           'peer_core_key, state, created_at, accepted_at, blocked_at, self_high_water, ' +
-          'forgotten_self_length, forgotten_peer_length, removed_at, retain_until, forget_cut) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+          'forgotten_self_length, forgotten_peer_length, removed_at, retain_until, forget_cut, ' +
+          'log_unconfirmed_at, blobs_unconfirmed_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
           'ON CONFLICT(conversation_id) DO UPDATE SET peer_key = excluded.peer_key, ' +
           'self_core_key = excluded.self_core_key, self_core_seed_enc = excluded.self_core_seed_enc, ' +
           'peer_core_key = excluded.peer_core_key, state = excluded.state, ' +
@@ -1194,6 +1265,8 @@ export class ManifestDb {
         row.removedAt ?? null,
         row.retainUntil ?? null,
         row.forgetCut ?? null,
+        row.unconfirmedAt ?? null,
+        row.unconfirmedAt ?? null,
       );
   }
 

@@ -72,12 +72,22 @@ export type RemocaoDeps = {
   readonly emitir: (communityId: string, cause: CausaDeRemocao) => void;
 };
 
-/** Um kick sobre esta identidade registrado a partir de `desde` (auditoria de §6.13). */
-export function kicksSobreMimEm(view: ViewDb, communityId: string, selfKeyHex: string): (desde: number) => boolean {
+/**
+ * O `seq` da entrada mais recente desta pessoa por convite, ou -1 (§12.4, emenda de 2026-12-25).
+ * O que o log diz sobre ela antes disto é de uma membresia que já acabou — e `joinedAt` não serve
+ * para separar as duas: quem volta mantém a data da primeira entrada (§6.3).
+ */
+export function entradaMaisRecente(manifest: ManifestDb, communityId: string): number {
+  const linha = manifest.getCommunity(communityId) as { join_seq?: number | null } | null;
+  return linha?.join_seq ?? -1;
+}
+
+/** Um kick sobre esta identidade registrado a partir de `desde` e depois do `seq` da entrada. */
+export function kicksSobreMimEm(view: ViewDb, communityId: string, selfKeyHex: string, entrada: number): (desde: number) => boolean {
   return (desde) => {
     const linha = view
-      .prepare("SELECT 1 AS achou FROM moderation_log WHERE community_id = ? AND type = 'kick' AND target_id = ? AND at >= ? LIMIT 1")
-      .get(communityId, selfKeyHex, desde) as { achou: number } | undefined;
+      .prepare("SELECT 1 AS achou FROM moderation_log WHERE community_id = ? AND type = 'kick' AND target_id = ? AND at >= ? AND seq > ? LIMIT 1")
+      .get(communityId, selfKeyHex, desde, entrada) as { achou: number } | undefined;
     return linha !== undefined;
   };
 }

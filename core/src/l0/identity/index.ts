@@ -691,6 +691,10 @@ export class IdentityManager {
       }
     }
     try {
+      // §5.5 (emenda de 2026-12-25) — antes de a identidade existir no disco: gravada depois, uma
+      // queda entre as duas deixaria uma identidade restaurada que não sabe que foi, e a primeira
+      // conversa direta escreveria por cima do que a outra pessoa já tem (§31.13).
+      this.#manifest?.marcarIdentidadeRestaurada(chavePublicaDaSemente(decoded.identitySeed));
       const criado = await this.create(
         decoded.displayName ?? 'Membro',
         decoded.avatarColor ?? 0,
@@ -729,6 +733,9 @@ export class IdentityManager {
       } catch {}
       try {
         this.#manifest.raw.prepare('DELETE FROM meta WHERE key = ?').run('identity_meta');
+      } catch {}
+      try {
+        this.#manifest.raw.prepare('DELETE FROM meta WHERE key = ?').run('identity_restored_key');
       } catch {}
     }
     for (const nome of ['identity.enc', 'datakey.wrapped', 'identity.meta.json']) {

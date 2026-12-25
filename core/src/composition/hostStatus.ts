@@ -96,6 +96,11 @@ export type HostStatusDeps = {
   stateFor(communityId: string): DecisionState | null;
   /** Estado de replicação de §14.5 — fonte de `unauthorized`/`forked`. */
   replicationStateOf(communityId: string): string | null;
+  /**
+   * §5.5 (emenda de 2026-12-25) — a comunidade hospedada aqui ainda confere com os membros se o
+   * log está inteiro, e não escreve. É `connecting`: "Você é o host" prometeria o que não há.
+   */
+  logPorConfirmar?(communityId: string): boolean;
   /** Chave pública hex da identidade local — semeia o jitter de §11.8. */
   selfKeyHex(): string | null;
   /**
@@ -140,7 +145,7 @@ export class HostStatusTracker {
     this.#dinamico.set(communityId, { estado: opts.isHost ? 'online' : 'unknown', attempts: 0 });
     if (opts.isHost) {
       this.#deps.manifest.setLastHostSeenAt(communityId, this.#deps.now());
-      this.#emitir(communityId, 'online');
+      this.reemitir(communityId);
     }
   }
 
@@ -319,6 +324,7 @@ export class HostStatusTracker {
    */
   statusOf(communityId: string): HostConnectionState {
     const terminal = this.#atual(communityId);
+    if (terminal === null && this.#deps.logPorConfirmar?.(communityId) === true) return 'connecting';
     return terminal ?? this.#dinamico.get(communityId)?.estado ?? 'unknown';
   }
 

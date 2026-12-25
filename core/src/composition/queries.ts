@@ -32,6 +32,7 @@ import type { SearchPartialReason } from '../l2/search/service.ts';
 import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
 import { inactiveDaysFrom } from './hostStatus.ts';
 import { queryUserRef, type QueryUserRef } from './ports.ts';
+import { entradaMaisRecente } from './removido.ts';
 import { redeForaDoPadrao, stunDeTerceiros } from './stunDeTerceiros.ts';
 
 // ─── Tetos e recortes de §23.3 (paginação) ──────────────────────────────────────────────
@@ -1494,7 +1495,8 @@ export function queryReadPorts(deps: QueryReadDeps) {
     /**
      * `query.selfModeration` (§15.6, alimenta a tela de §18.4): o que ESTA instalação sofreu.
      * Os flags primários saem do roster do DS; `kicked` é derivável da auditoria — um kick
-     * sobre mim dentro da membresia CORRENTE (`at >= joinedAt`) e eu fora por isso.
+     * sobre mim dentro da membresia CORRENTE (`at >= joinedAt`, e depois da entrada mais recente
+     * — §12.4, emenda de 2026-12-25) e eu fora por isso.
      */
     selfModeration(a: { communityId: string }) {
       const estado = ds(a.communityId);
@@ -1509,7 +1511,8 @@ export function queryReadPorts(deps: QueryReadDeps) {
         )
         .all(a.communityId, eu) as Array<{ seq: number; type: string; byLabel: string; reason: string | null; at: number }>;
       const banidoAtivo = entradas.find((e) => e.type === 'ban');
-      const kickDaVidaAtual = entradas.find((e) => e.type === 'kick' && e.at >= membro.joinedAt);
+      const entrada = entradaMaisRecente(deps.manifest, a.communityId);
+      const kickDaVidaAtual = entradas.find((e) => e.type === 'kick' && e.at >= membro.joinedAt && e.seq > entrada);
       const timeoutAtivo = entradas.find((e) => e.type === 'timeout');
       const kicked = membro.state === 'left' && kickDaVidaAtual !== undefined;
       let rotulo: { byLabel: string; reason?: string } | null = null;

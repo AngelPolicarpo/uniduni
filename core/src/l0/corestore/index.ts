@@ -79,6 +79,11 @@ export type CoreHandle = {
    */
   remoteLengths?(): number[];
   /**
+   * §5.5 (emenda de 2026-12-25) — o mesmo que `remoteLengths`, dizendo QUEM disse. O host que
+   * restaurou o backup precisa saber quais membros já ouviu, e não só o maior número.
+   */
+  remotePeers?(): ParDoLog[];
+  /**
    * Notifica quando o progresso de replicação avançar (ex: novo bloco contíguo anunciado pelo par ou upload).
    * Devolve o desregistro.
    */
@@ -105,6 +110,9 @@ export type WritableCoreHandle = CoreHandle & {
   append(blocks: readonly Uint8Array[]): Promise<void>;
 };
 
+/** Um par que já disse ter `length` registros deste core (§5.5, §31.13). */
+export type ParDoLog = { readonly keyHex: string; readonly length: number };
+
 type Ouvinte = {
   readonly event: 'append' | 'download' | 'upload' | 'remote-contiguous-length';
   readonly fn: (...args: unknown[]) => void;
@@ -122,12 +130,16 @@ export function comprimentosDosPares(core: {
   readonly fork: number;
   readonly peers: ReadonlyArray<{ readonly remoteSynced: boolean; readonly remoteFork: number; readonly remoteLength: number }>;
 }): number[] {
+  return paresQueDisseram(core).map((peer) => peer.remoteLength);
+}
+
+function paresQueDisseram<P extends { readonly remoteSynced: boolean; readonly remoteFork: number }>(core: {
+  readonly closed: boolean;
+  readonly fork: number;
+  readonly peers: readonly P[];
+}): P[] {
   if (core.closed) return [];
-  const out: number[] = [];
-  for (const peer of core.peers) {
-    if (peer.remoteSynced && peer.remoteFork === core.fork) out.push(peer.remoteLength);
-  }
-  return out;
+  return core.peers.filter((peer) => peer.remoteSynced && peer.remoteFork === core.fork);
 }
 
 /**
@@ -311,6 +323,15 @@ export class CoreHandleImpl implements WritableCoreHandle {
 
   remoteLengths(): number[] {
     return comprimentosDosPares(this.#core);
+  }
+
+  remotePeers(): ParDoLog[] {
+    const out: ParDoLog[] = [];
+    for (const peer of paresQueDisseram(this.#core)) {
+      if (peer.remotePublicKey === null) continue;
+      out.push({ keyHex: Buffer.from(peer.remotePublicKey).toString('hex'), length: peer.remoteLength });
+    }
+    return out;
   }
 
   onReplicationProgress(listener: () => void): () => void {

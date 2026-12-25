@@ -114,6 +114,25 @@ describe('manifest — estado local durável e escopado', () => {
 });
 
 describe('outbox — reconciliação e recuperação', () => {
+  it('§7.5 (emenda de 2026-12-25) — sem contador aqui, o primeiro número sai do relógio; com contador, segue dele', () => {
+    const { manifest, dir } = openTemp();
+    try {
+      const agora = 1_800_000_000_000;
+      const outbox = makeOutbox(manifest, async () => null, observation(), agora);
+      // O log que já chegou diz 3, mas pode faltar um pedaço: o número passa de qualquer contagem.
+      assert.equal(outbox.nextAuthorSeq('channel:ch-a', 3), agora);
+      assert.equal(outbox.nextAuthorSeq('channel:ch-a', 3), agora + 1);
+      // Outro computador com o relógio adiantado já escreveu acima daqui: o log manda.
+      assert.equal(outbox.nextAuthorSeq('channel:ch-a', agora + 50), agora + 51);
+      // Quem nunca perdeu o contador continua de onde estava.
+      manifest.advanceAuthorSeq(COMMUNITY, 'channel:ch-b', 8);
+      assert.equal(outbox.nextAuthorSeq('channel:ch-b', 3), 8);
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
   it('nunca remove por watermark alto sem observar o opId', () => {
     const { manifest, dir } = openTemp();
     try {

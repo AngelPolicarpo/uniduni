@@ -20,6 +20,7 @@ import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
 import { HyperswarmBackend } from '../src/l0/swarm/hyperswarm.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
+import { deriveMemberBlobsPublicKey } from '../src/l2/blobs/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
 import { startCommunityTransport, type CommunityTransport } from '../src/composition/transport.ts';
 import { tempDir } from './helpers/composition.ts';
@@ -185,6 +186,11 @@ describe('§46 admissão — criar, convidar, resolver e resgatar pela rede', { 
     const linhaCand = cand.manifest.getCommunity(communityId) as { is_host: number };
     assert.equal(linhaCand.is_host, 0, 'o resgatado não é host');
     assert.notEqual(cand.runtime.get(communityId), undefined, 'a comunidade não entrou no runtime');
+    // §13.1 (emenda de 2026-12-25) — sorteada: a derivada da identidade pode já ter blocos noutro
+    // computador de quem está voltando.
+    const anexos = cand.runtime.blobs.localCoreKey(communityId);
+    assert.ok(anexos !== null, 'quem entrou já pode anexar');
+    assert.equal(anexos.equals(deriveMemberBlobsPublicKey(bea.secretKey.subarray(0, 32), communityId)), false);
 
     // §14.1/§14.2 — e a réplica alcança o log inteiro pela mesma conexão da DHT. O log
     // chega em rajada: compare com `>=`, nunca com igualdade exata de um `seq` intermediário.

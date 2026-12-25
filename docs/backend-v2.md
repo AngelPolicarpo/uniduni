@@ -760,7 +760,7 @@ contextos é bug de segurança.
 | `'opid/1'` | envelope canônico | `opId` (32 B) — correlação de cliente |
 | `'id/<entidade>/2'` | `communityId ‖ sequenceScope ‖ authorKey ‖ authorSeq` | id de entidade (16 B) — §7.3 |
 | `'ns/log/1'` / `'ns/blobs/1'` | `communitySeed` | semente de par de chaves do core |
-| `'ns/memberblobs/1'` | `identitySeed ‖ communityId` | semente do core de blobs do membro |
+| `'ns/memberblobs/1'` | `identitySeed ‖ communityId` | semente do core de blobs do membro na comunidade que nasce aqui (§13.1, emenda de 2026-12-25) |
 | `'invite-seed/1'` | `inviteSecret` (10 B) | semente do par de chaves do convite |
 | `'invite-topic/1'` | `invitePublicKey` | tópico DHT do convite |
 | `'invite-auth/1'` | `invitePk ‖ hostPk ‖ candidatePk ‖ challenge` | prova viva (RPC) |
@@ -854,6 +854,42 @@ automático. Frase secreta perdida = backup perdido; não há recuperação.
    emenda de 2026-12-08). É regra de interface: o núcleo continua aceitando qualquer frase
    não vazia, e importar não impõe mínimo — um backup antigo de frase curta continua
    restaurável.
+
+**Emenda de 2026-12-25 — o host restaurado confere o log antes de escrever.** O backup não leva o
+log das comunidades hospedadas: ele volta dos membros. O primeiro a responder pode ter parado de
+receber antes dos outros, e escrever a partir dele bifurca a comunidade (§18.9). Medido em DHT
+local: com um membro atrasado chegando primeiro, a escrita saía em menos de 1 s, e a comunidade
+bifurcava quando o membro adiantado voltava. Isso acontecia mesmo com ele **ligado** o tempo todo,
+porque quem já esgotou as tentativas só procura o host de novo em dez minutos. Fica:
+
+1. **Quando vale.** A comunidade hospedada aqui abriu com o log vazio. A gênese é gravada antes de
+   a comunidade nova abrir, então isto só acontece ao restaurar, ou ao perder a pasta dos cores. A
+   marca fica em `communities.log_unconfirmed_at` (§10.2) e sobrevive a reiniciar.
+2. **Enquanto vale**, o host não escreve: a admissão recusa com `E_HOST_UNAVAILABLE` (§11.4), que
+   é retentável, e `hostStatus` é `connecting`. As mensagens dos membros e as do próprio host
+   esperam na fila. O host chama pela chave (`joinPeer`) cada membro ativo que ainda não ouviu.
+3. **Um membro foi ouvido** quando disse até onde tem o log e o que ele tem já está aqui. Quem
+   anuncia mais do que chegou segura a escrita, mesmo que caia no meio. Se o log não avança por
+   `HOST_RESTORE_WAIT_MS`, esse anúncio deixa de contar: o número não é provado até os registros
+   chegarem, e um membro que mentisse prenderia a comunidade.
+4. **Deixa de valer** quando todos os outros membros ativos foram ouvidos ou, com ao menos um
+   ouvido, depois de `HOST_RESTORE_WAIT_MS` sem notícia de nada mais novo. `community.keepCopy`
+   (§18.9) também encerra a espera: a pessoa já escolheu esta cópia.
+5. **O `authorSeq` do host** parte do relógio, porque o contador também não está no backup (§7.5).
+
+**LIMITAÇÃO DECLARADA:** isto reduz a bifurcação e não a elimina. Se quem tem o fim do log está
+desligado e não volta dentro do prazo, o host escreve sem ele, e a volta dessa pessoa bifurca a
+comunidade. O mesmo vale para quem entrou no trecho que falta: o log atrasado não a conhece, e
+§14.3 não troca o log com quem não é membro. Esperar sem prazo deixaria a comunidade parada para
+sempre por causa de um computador que não volta.
+
+**Emenda de 2026-12-25 — a identidade restaurada fica marcada.** O backup também não leva as
+conversas diretas, e o núcleo não tinha como saber que uma conversa aberta depois de restaurar já
+existia no computador do par: abria com o core vazio, escrevia no índice 0 e bifurcava. O import
+grava `meta.identity_restored_key` (§10.2) com a chave pública restaurada, **antes** de a
+identidade existir: uma queda no meio deixa a marca sem identidade, que não vale nada, e nunca a
+identidade sem a marca. O valor é a chave, e não um booleano, para não valer para outra identidade
+criada depois. `identity.wipe` a apaga. O que ela muda está em §31.13 e §31.14.
 
 ---
 
@@ -957,7 +993,8 @@ pode `member.leave`: `E_HOST_CANNOT_LEAVE`.
 - Quem sai e volta recupera o `Member` com `roleIds` **resetado ao cargo base**. A volta
   exige um convite **novo**: R-9 registra o par `(invitePk, autor)` em `joinedByInvite` e
   nunca o aceita duas vezes — sem isso, um convite de `maxUses = 1` seria reusável
-  indefinidamente pela mesma pessoa entrando e saindo (§12.6).
+  indefinidamente pela mesma pessoa entrando e saindo (§12.6). Como o resgate faz isso
+  funcionar está em §12.4 (emenda de 2026-12-25).
 
 **LIMITAÇÃO DECLARADA (L-6):** um banido que volta com identidade nova é indistinguível de
 um membro novo. O backend **não** tenta heurística.
@@ -1843,6 +1880,7 @@ v2:
 | O cliente pode ter buracos em `authorSeq`? | Sim. A regra é **estritamente crescente**, não densa. Uma op recusada antes do append queima o número. |
 | Como o cliente sabe que a op entrou? | Procurando o `opId` entre as operações `APPLIED` da própria réplica projetada (§11.6). Não pela palavra do host nem por uma marca d'água. |
 | E se o cliente perder o contador? | Boot reconcilia por `(communityId, sequenceScope)`: `next = max(manifest, lastAuthorSeq no log) + 1`. |
+| E se o log também não estiver inteiro? | **Emenda de 2026-12-25:** é quem restaurou o backup (§5.5), e quem voltou por um convite novo depois de excluir a cópia ou noutro computador (§12.4). Nem o contador nem o log sabem os números já usados no trecho que falta, e repetir um deles perdia a mensagem (`E_DUPLICATE` ou `E_AUTHOR_SEQ_OVERTAKEN`) quando o trecho chegava. Num escopo em que este computador ainda não tem contador, o primeiro número é `max(log + 1, relógio em ms)`, e os seguintes continuam dele: a regra aceita buracos, e o relógio passa de qualquer contagem. Vale para toda op enviada pela fila; a gênese continua em 1..6 (R-27) |
 | Reenvio produz o mesmo `opId`? | Sim — o envelope é armazenado assinado e **nunca reassinado**. |
 
 **Ordem canônica:** o `seq` do registro no core do host. Não há relógio vetorial, não há
@@ -2639,10 +2677,10 @@ direta ao blocker B2.
 
 | Tabela | Colunas | Notas |
 |---|---|---|
-| `meta` | `key TEXT PK`, `value TEXT` | `manifest_schema_version`, `identity_public_key`, `wipe_state`, `install_id` |
+| `meta` | `key TEXT PK`, `value TEXT` | `manifest_schema_version`, `identity_public_key`, `wipe_state`, `install_id`, `identity_restored_key` (§5.5, emenda de 2026-12-25) |
 | `secrets` | `name TEXT PK`, `ciphertext BLOB`, `nonce BLOB` | `data_key` (embrulhada por `safeStorage`), `identity_seed` (cifrada pela Data Key) |
-| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT`, `leave_pending INT NOT NULL DEFAULT 0`, `forked_at INT`, `fork_kept_at INT` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera. `forked_at` e `fork_kept_at` (emenda de 2026-12-02, B70): o fork detectado e ainda sem escolha, e a escolha de quem hospeda de ficar com esta cópia (§18.9). O hypercore não lembra do conflito ao reabrir; a marca é esta |
-| `member_blobs_core` | `community_id TEXT PK`, `core_key BLOB`, `secret_seed_enc BLOB` | Core de blobs local por comunidade (§13.1); `secret_seed_enc` é cifra **empacotada** `nonce‖ciphertext‖tag` — a linha não tem coluna de nonce. **Emenda de 2026-08-22:** a linha é **derivada** (§13.1) — atalho e verificação cruzada, não fonte única; o boot a recria quando falta ou não decifra |
+| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT`, `leave_pending INT NOT NULL DEFAULT 0`, `forked_at INT`, `fork_kept_at INT`, `log_unconfirmed_at INT`, `join_seq INT` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera. `forked_at` e `fork_kept_at` (emenda de 2026-12-02, B70): o fork detectado e ainda sem escolha, e a escolha de quem hospeda de ficar com esta cópia (§18.9). O hypercore não lembra do conflito ao reabrir; a marca é esta. `log_unconfirmed_at` (emenda de 2026-12-25): a comunidade hospedada aqui abriu sem o log, e o que voltou dos membros ainda não foi conferido (§5.5). `join_seq` (emenda de 2026-12-25): o `seq` que o host respondeu ao último resgate desta pessoa (§12.4) |
+| `member_blobs_core` | `community_id TEXT PK`, `core_key BLOB`, `secret_seed_enc BLOB` | Core de blobs local por comunidade (§13.1); `secret_seed_enc` é cifra **empacotada** `nonce‖ciphertext‖tag` — a linha não tem coluna de nonce. **Emenda de 2026-08-22:** a linha é **derivada** (§13.1) — atalho e verificação cruzada, não fonte única; o boot a recria quando falta ou não decifra. **Emenda de 2026-12-25:** volta a ser a fonte da semente; a derivação só vale para a comunidade que nasce aqui (§13.1) |
 | `local_author_seq` | `community_id TEXT`, `sequence_scope TEXT`, `next_author_seq INT NOT NULL` · **PK `(community_id, sequence_scope)`** | §7.5 |
 | `local_outbox` | §11.2 | — |
 | `local_read_state`, `local_thread_read_state`, `local_channel_pref`, `local_community_pref`, `local_navigation`, `local_relay_consent`, `local_ack_mismatch`, `local_device_pref`, `local_participant_volume`, `local_blob_cache`, `local_blob_staging` | §6.15 | — |
@@ -3161,6 +3199,27 @@ duplicata.
   `communityHost` e o `DS` do `projector` são **a mesma instância** — o host não tem
   caminho privilegiado nem estado duplicado. Fecha `DR-18`.
 
+**Emenda de 2026-12-25 — o log do host também cresce por replicação.** Quem restaura o backup
+(§5.5) abre a comunidade com o log vazio, e ele volta dos membros depois. A admissão guardava o
+`DS` da abertura e só o avançava com os próprios appends: com o log inteiro de volta, recusava
+tudo com `E_GENESIS_MISPLACED` até o app reiniciar; e, com ele ainda vazio, aceitava uma op de
+gênese reenviada em até 24 h (R-2) e a escrevia no `seq` 0, por cima da história dos membros. Fica:
+
+1. A base de cada grupo é o `DS` **na cabeça do log**: o da própria admissão ou o do `projector`,
+   o que estiver mais adiantado.
+2. Se nenhum dos dois está na cabeça — log vazio, ou blocos anunciados e ainda não
+   interpretados —, o host recusa com `E_HOST_UNAVAILABLE`, sem escrever. É retentável: o que os
+   membros enfileiraram espera. Decidir contra o estado parcial daria recusa terminal
+   (`E_CHANNEL_NOT_FOUND`) a uma mensagem válida.
+3. Se o log anda dentro da janela do grupo, o grupo inteiro é recusado com o mesmo código, antes
+   do append.
+4. No lote de §11.9, esse código interrompe: o log que termina de voltar entre dois itens não
+   deixa o segundo passar na frente do primeiro.
+
+Isto não diz se o log que voltou é o mais recente: quem segura a escrita até se saber é a
+conferência de §5.5, que recusa pela regra 2. O core de anexos também volta
+vazio, e os anexos novos vão para outro (§13.1).
+
 **Quantas vezes cada registro é interpretado, no host (fecha `HOLE-13`).** "Mesma
 instância de `DS`" e "a projeção do host roda pelo mesmo caminho de todo mundo, a partir
 do log" lidos juntos sugeriam que o host interpretaria cada registro **duas** vezes — uma
@@ -3546,6 +3605,27 @@ resgate recusado de forma definitiva (`E_INVITE_INVALID`, `E_INVITE_EXHAUSTED`,
 `E_COMMUNITY_ENDED`, `E_BANNED`) descarta a prévia guardada na sessão de admissão: colar o
 código de novo pergunta ao host em vez de mostrar a prévia velha.
 
+**Emenda de 2026-12-25 — a volta de quem saiu, ou foi expulso.** §6.3 e R-9 sempre permitiram
+voltar com um convite novo, e nenhum caminho conseguia (medido em DHT local: sair, sair e excluir a
+cópia, ser expulso, ser banido e perdoado). Eram três defeitos, um atrás do outro. Fica:
+
+1. **O `authorSeq` do `member.join` sai do relógio** (§7.5), e não mais de 1. O 1 já tinha sido
+   usado na primeira entrada, e o host respondia `E_DUPLICATE`. A regra do `fold` não muda: um host
+   de antes desta emenda aceita a volta de quem já a tem.
+2. **A comunidade que ainda está aberta aqui fecha antes de reabrir**, seja a saída pendente
+   (§11.1), seja o modo histórico de uma remoção (§18.4). Fechar inclui o log em disco: ele ficava
+   aberto, e a volta esbarrava na trava do próprio processo.
+3. **A saída antiga é passado.** Quem volta relê o histórico, e nele estão a própria saída ou a
+   própria expulsão. O gatilho de §18.4 só vale a partir de `join_seq` (§10.2), o `seq` que o host
+   respondeu ao resgate. Sem isto, bastava a saída e a volta caírem em lotes diferentes do
+   `projector` para a pessoa ser removida da comunidade em que acabara de entrar.
+
+E o resgate de quem **já é membro ativo** é idempotente com qualquer convite, não só com aquele
+por que entrou: é quem perdeu o computador sem ter saído. O host responde o passo 5 sem op nova. A
+entrada aplicada de novo devolveria a pessoa ao cargo base e gastaria um uso do convite. Para o
+host de antes desta emenda, que aplicaria, o candidato que viu `already-member` na prévia manda
+`authorSeq` 1: a op é recusada (`E_DUPLICATE`), como já era.
+
 ### 12.5 O que o preview vaza, e o que não vaza
 
 | Desfecho | Devolve | Não devolve |
@@ -3667,6 +3747,34 @@ quem restaura a identidade recupera os cores de blobs sem o `manifest.db` da má
 anterior — o backup de §5.5 nunca carregou esta semente, e não precisa carregar. A chave do
 core fica determinística da identidade, e isso **não** expõe nada novo: ela já é dado do log
 público desde o `member.join`.
+
+**Emenda de 2026-12-25 — quem perdeu os blocos escreve noutro core.** A emenda acima recuperava a
+chave, e só a chave: num computador novo o core volta **vazio**, e os blocos dele já estão com quem
+baixou os anexos. O próximo anexo saía no bloco 0 de novo, e quem tinha o bloco 0 antigo não
+conseguia baixá-lo (medido: o download não terminava). Na sessão da restauração nem isso: a
+comparação com o log ainda vazio impedia de abrir o core, e anexar era recusado com
+`E_NO_BLOBS_KEY` até reiniciar. Valia para quem hospeda e para quem é só membro. Substitui a
+emenda de 2026-08-22 no que ela diz da fonte da semente:
+
+1. **A semente guardada em `member_blobs_core` é a fonte.** A derivação vale para a comunidade que
+   nasce aqui (`community.create` e a continuação de §18.8), cujo id é novo e cujo core ninguém
+   escreveu. `invite.redeem` usa a semente guardada, se houver, ou **sorteia** uma.
+2. **Ao abrir a comunidade**, o core guardado continua em uso se tem os blocos dos anexos que o log
+   mostra nele, desta pessoa. Se falta algum, ou se dois anexos diferentes ocupam o mesmo bloco (o
+   rastro de quem restaurou com uma versão até a 1.8.0), sorteia-se outra semente.
+3. **Sem semente legível:** com o log aqui, reabre-se o core derivado, pela mesma conferência do
+   item 2. Com o log vazio, que é a restauração do backup, sorteia-se.
+4. **Os anexos antigos não mudam.** O `AttachmentRef` leva a chave do core em que cada um foi
+   escrito. O core antigo passa a ser como o de outra pessoa, e quem restaurou pode baixar dele os
+   próprios anexos, enquanto alguém os servir.
+5. **A chave publicada no `member.join` não é conferida nem atualizada.** O único leitor dela era a
+   comparação do boot, que sai. `member.setBlobsCore` continua sem produtor.
+6. Trocar de semente anula as faixas de `local_blob_staging` da comunidade: são do core que ficou
+   para trás, e a limpeza de §13.5 as apagaria no novo.
+
+**LIMITAÇÃO DECLARADA:** quem restaurou com uma versão até a 1.8.0 e anexou depois disso escreveu
+esses anexos no core repetido. Eles não são reenviados: continuam indisponíveis para quem já tinha
+os blocos antigos. Os próximos vão para o core novo.
 
 **O host nunca recebe os bytes do anexo.** O caminho de controle (RPC de ops) e o caminho
 de dado (replicação de blobs) são cores diferentes, conexões diferentes e orçamentos
@@ -3813,6 +3921,12 @@ pedida é a do `blobId` projetado; o teto do passo 5 vale sobre os bytes que che
 hash do passo 6 sobre o recorte montado. Os blocos são pedidos com faixa **inclusiva** na
 fronteira do núcleo — a faixa do hypercore é meio-aberta (`end − start`), e traduzir isso
 na porta de L0 é o que impede o último bloco de ficar de fora.
+
+**Emenda de 2026-12-25 — a cópia do core de um autor abre uma vez só.** Dois downloads simultâneos
+do mesmo autor, com a cópia ainda fechada, abriam o mesmo diretório duas vezes, e a segunda
+abertura falhava na trava do arquivo. Quem chega durante a abertura espera a mesma, e fechar o
+núcleo espera as que estão em voo. Vale o mesmo para o core de blobs da conversa direta ao fechar:
+solto antes de terminar de abrir, ele abria depois e segurava o diretório até o processo sair.
 
 ### 13.5 Retomada e limpeza do staging (fecha `DS-22`)
 
@@ -4782,8 +4896,8 @@ HTTP em lugar nenhum.
 
 | Comando | Argumento | Cl. | Resposta | Erros |
 |---|---|---|---|---|
-| `file.pickForAttachment` | `{communityId}` | standard | `{ticketId, name, sizeBytes, kind}` — o main abre o diálogo | `E_CANCELLED`, `E_ATTACHMENT_TOO_LARGE`, `E_VALIDATION.name` |
-| `blob.stage` | `{ticketId}` | standard | `{blobsCoreKey, blobId, name, sizeBytes, kind, hash}` | `E_TICKET_INVALID`, `E_FILE_UNREADABLE`, `E_STORAGE_FULL` |
+| `file.pickForAttachment` | `{communityId}` | standard | `{ticketId, name, sizeBytes, kind}` — o main abre o diálogo | `E_CANCELLED`, `E_ATTACHMENT_TOO_LARGE`, `E_VALIDATION.name`, `E_DM_FORKED` (§31.14) |
+| `blob.stage` | `{ticketId}` | standard | `{blobsCoreKey, blobId, name, sizeBytes, kind, hash}` | `E_TICKET_INVALID`, `E_FILE_UNREADABLE`, `E_STORAGE_FULL`, `E_DM_FORKED` (§31.14) |
 | `blob.download` | `{communityId, blobsCoreKey, blobId}` | standard | `{state}` | `E_NO_PEERS` |
 | `blob.cancel` | `{blobsCoreKey, blobId}` | standard | `{}` | — |
 | `blob.reveal` | `{blobsCoreKey, blobId, mode:'open'\|'folder'}` | standard / main-confirmed | `{}` | `E_NOT_DOWNLOADED`, `E_TYPE_NOT_OPENABLE` |
@@ -7470,6 +7584,19 @@ comunidade **sumia do rail** — o oposto do que este passo manda. Réplica com
 é o que a tela de U-16 precisa saber sem uma query só para ela. O "por quem e com que
 motivo" continua em `query.selfModeration`, que é onde a auditoria mora.
 
+#### Emenda de 2026-12-25 — esquecer fecha o disco, e a expulsão antiga não conta
+
+O passo 6 apagava a pasta do log com o log ainda **aberto** neste processo. No Linux os arquivos
+saíam da lista e continuavam ocupando disco até o aplicativo fechar; num sistema que recuse apagar
+arquivo aberto, a cópia ficaria, porque a falha era ignorada. Fica: esquecer espera o lote em curso do `projector`,
+fecha o log e o core de anexos, tira o log das conexões vivas, e só então apaga. Abrir a mesma
+comunidade de novo espera o fechamento terminar.
+
+`kicked` × `left`: `joinedAt` é a data da **primeira** entrada (§6.3), então sozinho não separa a
+membresia corrente da anterior. O `kick` só conta se o `seq` dele for maior que `join_seq` (§10.2).
+Sem isto, quem foi expulso, voltou e depois saiu por vontade própria veria a expulsão antiga como
+motivo.
+
 ### 18.5 Comunidade encerrada
 
 `community.end` só pelo `hostKey` corrente. A comunidade fica terminal: zero ops novas, core
@@ -8577,7 +8704,7 @@ interface**, na superfície indicada.
 | **L-23** | O **roster não migra** na sucessão: a continuação nasce só com o sucessor, os demais reentram por convite assinando o próprio `member.join`, e quem não reentrar não existe lá. Cargos são reatribuídos pelo sucessor conforme as reentradas chegam; bans migram (R-28) | §18.8.1 | Tela de sucessão (U-18): conjunto pendente e aviso de migração assíncrona |
 | **L-24** | **A chave pública de identidade é o nó na DHT**, e portanto é ao mesmo tempo o **endereço** de uma pessoa e o que denuncia que ela está online a quem já conhece o `discoveryKey` de uma comunidade dela. Não há diretório, não há busca e o rendezvous derivado de segredo compartilhado foi recusado (§31.8): para falar com alguém pela primeira vez é preciso já ter a chave dela, obtida por fora do produto. **Acrescentada em 2026-09-02 (§111): a limitação já era declarada e numerada em §14.3 desde sempre, e nunca tinha entrado nesta tabela** — a omissão tornava a regra de completude de `deltas-ux-v2.md` incapaz de detectar a falta da superfície correspondente | §14.3, §31.8 | Duas, e as duas obrigatórias: o aviso de metadado de presença (**U-27**), e a chave própria **inteira e copiável** mais o campo para colar a do outro (**U-33**, **U-34**) |
 | **L-25** | Uma **conversa direta nunca some por inteiro** do disco de quem participou dela: `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water`, os comprimentos de esquecimento e o ponto de corte (§31.19 regra 2, emenda de 2026-11-28) — sem eles, escrever de novo produziria fork contra a cópia do par, e retomar a conversa traria de volta o que foi esquecido. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
-| **L-26** | **A entrega de uma DM exige as duas pontas online ao mesmo tempo**, em algum momento. Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a replicação | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
+| **L-26** | **A entrega de uma DM exige as duas pontas online ao mesmo tempo**, em algum momento. Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a replicação. **Exceção (2026-12-25):** depois de restaurar o backup, escrever também espera o primeiro contato (§31.13) | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que viu e posicionar as próprias mensagens fora da ordem causal; a outra vê isso **marcado** (`ackAhead`), não corrigido | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear uma conversa direta é silencioso e indistinguível de estar offline.** O bloqueado vê o `ack` parar de avançar, e nada mais. É deliberado: avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
 | **L-29** | **Retirada em 2026-12-06.** ~~Voz numa conversa direta falha mais que voz numa comunidade: não há relay voluntário, porque ele pressupõe uma comunidade com terceiros e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece~~ Cada lado serve o relay ao outro pelo `p2p-dm/1` que já está de pé (§17.3, §31.15), então a conversa direta deixou de falhar mais que a comunidade. Sem conexão entre os dois não há conversa nenhuma, nem texto nem voz | §31.15 | — |
@@ -8798,6 +8925,7 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 | `P2P_GROUP_COMMIT_WINDOW_MS` | 4 | 0–50 | §11.5 |
 | `P2P_GROUP_COMMIT_MAX` | 64 | 1–512 | — |
 | `P2P_HOST_QUEUE_DEPTH` | 512 | 32–8 192 | Shedding (§11.8) |
+| `P2P_HOST_RESTORE_WAIT_MS` | 60 000 | 5 000–3 600 000 | Quanto o host que restaurou o backup espera sem notícia de log mais novo antes de voltar a escrever (§5.5, emenda de 2026-12-25) |
 | `P2P_FLUSH_RATE_PER_S` | 20 | 1–500 | Anti-avalanche |
 | `P2P_RECONNECT_FLUSH_DELAY_MS` | 1 000 | 0–30 000 | — |
 | `P2P_REPLICATION_WATCH_MS` | 5 000 | 1 000–60 000 | §14.5 |
@@ -9241,7 +9369,9 @@ Regras normativas:
 1. **`dmCoreSeed` deriva do `identitySeed`.** Consequência exigida: quem restaura a
    identidade pelo backup de §5.5 recupera **a própria metade de toda conversa**, sem que o
    arquivo de backup carregue um único campo novo. É o mesmo argumento da emenda de
-   2026-08-22 de §13.1 para o core de blobs do membro, e vale pela mesma razão.
+   2026-08-22 de §13.1 para o core de blobs do membro, e vale pela mesma razão. O que se
+   recupera é a **chave**; os blocos voltam do par, e até lá não se escreve (§31.13, emenda de
+   2026-12-25).
 2. **O par não consegue derivar o seu core**, e isso é a propriedade que se quer: dois
    escritores no mesmo core produzem fork (§18.9). O par aprende a **chave pública**
    `dmPk` pelo handshake (§31.8) e a verifica com `dmCoreProof`, exatamente como R-19
@@ -9836,6 +9966,12 @@ Regras normativas:
    de novo é o ato (regra 1). Valem a política de contato (regra 5) e o teto de pendentes
    (regra 4), como num primeiro contato. Antes desta emenda o canal era recusado em silêncio,
    e esquecer funcionava como um bloqueio que a pessoa não pediu.
+10. **Desbloquear quem eu abri devolve `pending-out`** (emenda de 2026-12-25). A derivação olhava
+   só `self_high_water > 0`, que quer dizer "já escrevi". Na conversa que espera o par depois de
+   restaurar (§31.13) eu abri e ainda não escrevi: bloquear e desbloquear a transformava em
+   pedido recebido. Sem `accepted_at`, vale `pending-out` se `self_high_water > 0` **ou** se
+   `peer_core_key` é nulo, porque um pedido recebido sempre traz a chave do par; `pending-in` no
+   resto.
 
 ### 31.10 Caminho de escrita — não há outbox
 
@@ -9948,6 +10084,8 @@ Dois bancos, exatamente como A03. Nenhum arquivo novo, nenhum banco novo.
 | `removed_at` | `INT` | sim | §31.19, espelha §18.4 |
 | `retain_until` | `INT` | sim | idem |
 | `forked_at` | `INT` | sim | §31.13 (emenda de 2026-12-02, B70) — o fork do próprio core. Sobrevive a `dm.forget` |
+| `log_unconfirmed_at` | `INT` | sim | §31.13 (emenda de 2026-12-25) — a conversa nasceu numa identidade restaurada, e o par ainda não disse o que tem do meu core. Só é gravada na criação da linha |
+| `blobs_unconfirmed_at` | `INT` | sim | §31.14 (emenda de 2026-12-25) — o mesmo, para o meu core de blobs desta conversa. Sai depois da outra |
 
 Índices: `idx_dm_conv_peer(peer_key)`, `idx_dm_conv_state(state)`.
 
@@ -10112,6 +10250,36 @@ nunca saía do estado. Fica decidido:
    outro computador da mesma identidade continua escrevendo — o fork voltaria (**L-4**). A
    conversa bifurcada continua só para leitura neste computador.
 
+**Emenda de 2026-12-25 — depois de restaurar o backup, a conversa espera o par.** A detecção
+acima compara o core com `self_high_water`, e o backup não leva nenhum dos dois: a conversa
+reaberta tinha core vazio e marca zero, que é também o que tem uma conversa nova. O nó escrevia
+`dm.hello` no índice 0, onde o par já tinha outro, e a conversa bifurcava no contato. Fica:
+
+1. **Quando vale.** A linha de `dm_conversations` criada aqui — por `dm.open` ou pelo `dmHello` do
+   par — com a identidade restaurada (§5.5) nasce com `log_unconfirmed_at`. Vale também para quem
+   nunca falou com a pessoa: daqui não se distingue um caso do outro, só o par sabe.
+2. **Enquanto vale**, a conversa está `desynced`: nada é escrito, nem o `dm.hello`, e escrever
+   devolve `E_DM_FORKED`. Isso sobrevive a reiniciar, a bloquear e a esquecer.
+3. **Como sai.** Pela saída (1), no contato, com os mesmos desfechos. `restaurado`: o log voltou,
+   e a escrita segue dele. `inexistente`: o par não tem nada, e a conversa nasce ali. O
+   `dm.hello` que faltava é gravado na mesma trava da escrita, **antes** de a marca sair, para
+   nenhuma mensagem ocupar o índice 0 (RD-1); uma queda entre os dois deixa a conversa
+   esperando. Num pedido que ainda não aceitei, ele continua esperando o aceite (§31.9 regra 1).
+4. **A marca sai** gravando `self_high_water = core.length`, e a partir dali vale a detecção de
+   sempre.
+5. **A cor livre e a foto** (§6.4.2), que acompanham o `dm.hello` na conversa que nasce, vão
+   quando ela nasce por esta saída.
+
+O mesmo `dm.hello` faltava numa instalação comum, quando uma queda interrompia a gravação dele: a
+marca já estava em 1, a saída a baixava para 0, e a mensagem seguinte ia para o índice 0. O item 3
+fecha os dois casos.
+
+**LIMITAÇÃO DECLARADA:** com o par desligado não se escreve, o que abre uma exceção em **L-26**.
+Uma conversa que já bifurcou continua bifurcada. Quem restaurou numa versão até a 1.8.0 não tem a
+marca. E o par que **esqueceu** a conversa (§31.19) confirma o comprimento, mas não tem mais os
+blocos: a escrita chega a ele, e deste lado a projeção para no primeiro bloco que falta e não
+mostra nem o que é novo.
+
 **Fork detectado.** Se o Hypercore reportar bloco conflitante (identidade restaurada em duas
 máquinas escrevendo a mesma conversa — **L-4**), vale §18.9 sem alteração: para de appendar,
 marca `forked`, emite `dm.forked`, oferece exportar e escolher o ramo. **Não há merge
@@ -10186,6 +10354,29 @@ serve todo core conhecido (§13.4, §14.1) — o autor está nela. Três razões
 A alternativa — declarar a chave no `dm.hello` — fecharia RD-11 ao pé da letra só para
 conversas novas (o `hello` é o índice 0) e exigiria `DM_VERSION = 2`, forçando atualização de
 todos para continuar conversando com quem atualizou. Foi descartada por isso.
+
+**Emenda de 2026-12-25 — depois de restaurar o backup, o anexo espera o core de blobs.** O core de
+blobs da conversa também volta vazio, e RD-11 impede sortear outro. O bloco gravado num índice que
+o par já tem não entra na cópia dele: a mensagem chegava, e o download não terminava nunca. A
+conversa que nasce com `log_unconfirmed_at` nasce também com `blobs_unconfirmed_at` (§31.12):
+
+1. **Enquanto vale**, `file.pickForAttachment` e `blob.stage` recusam com `E_DM_FORKED`. O
+   primeiro recusa antes de abrir a caixa de arquivo; o ticket recusado no segundo continua
+   utilizável. O texto não depende disto: segue assim que o log volta (§31.13).
+2. **Como sai.** O log voltou e está lido até o fim. Se nele não há anexo meu, o par não conhece
+   este core, e basta. Se há, o par precisa ter dito o que tem do core, e o meu precisa ter chegado
+   a isso, como em §31.13.
+3. **O próximo anexo começa depois do último que o log conhece.** O par só guarda o que baixou, e
+   o comprimento que ele confirma pode ficar antes do fim do último anexo. Escrever dali daria ao
+   anexo novo o `blobId` do antigo, e nenhum dos dois baixaria (medido). Os índices que faltam são
+   ocupados com blocos de um byte, podados em seguida: quem pedir um anexo dali ouve que ele não
+   está disponível, em vez de receber outro conteúdo.
+4. **A cópia do core de blobs do par abre no contato**, na conversa aceita em que ele já mandou
+   anexo, e não só quando se baixa algo: é por ela que quem restaurou descobre o que o outro tem.
+
+**LIMITAÇÃO DECLARADA:** um par na 1.8.0 ou anterior não faz o item 4. Se já havia anexo meu na
+conversa, anexar ali espera ele atualizar, ou baixar um anexo meu. Os anexos antigos que o par não
+baixou se perderam com o computador, e os que ele baixou só existem na cópia dele.
 
 ### 31.15 Mídia numa conversa direta
 
@@ -10770,7 +10961,7 @@ As cinco entram na lista consolidada de §25.8, que se declara **completa e fech
 | # | Limitação | Onde | Superfície de UI obrigatória |
 |---|---|---|---|
 | **L-25** | **Uma conversa direta nunca some por inteiro do disco de quem participou dela.** `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water`, os comprimentos de esquecimento e o ponto de corte (§31.19 regra 2, emenda de 2026-11-28) — sem eles, escrever de novo produziria fork contra a cópia do par, e retomar a conversa traria de volta o que foi esquecido. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
-| **L-26** | **A entrega exige as duas pontas online ao mesmo tempo, em algum momento.** Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a **replicação**. Uma mensagem para alguém que nunca mais aparece nunca chega | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
+| **L-26** | **A entrega exige as duas pontas online ao mesmo tempo, em algum momento.** Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a **replicação**. **Exceção (2026-12-25):** depois de restaurar o backup, escrever também espera o primeiro contato (§31.13). Uma mensagem para alguém que nunca mais aparece nunca chega | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é um acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que realmente viu e posicionar as próprias mensagens fora da ordem causal. A outra vê isso **marcado** (`ackAhead`), não corrigido — não há terceiro a enganar, e recusar daria a um contador quebrado o poder de parar a conversa | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear é silencioso e indistinguível de estar offline.** O bloqueado vê o mesmo que veria se você estivesse desligado: o `ack` dele não avança. É deliberado — avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
 | **L-29** | **Retirada em 2026-12-06.** ~~Voz numa conversa direta falha mais que voz numa comunidade. Não há relay voluntário: ele pressupõe uma comunidade com terceiros, e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece e não há a quem recorrer~~ Cada lado serve o relay ao outro pelo `p2p-dm/1` que já está de pé (§17.3), e a conversa direta deixou de falhar mais que a comunidade | §31.15 | — |

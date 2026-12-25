@@ -154,6 +154,13 @@ export type DmTransportDeps = {
     readonly maxFrameBytesDesconhecido: number;
     readonly pendingMaxRecords: number;
   };
+  /** §31.14 (emenda de 2026-12-25) — a conversa acabou de entrar no cabo do par. */
+  readonly aoContatar?: (conversationId: string) => void;
+  /**
+   * §31.14 (emenda de 2026-12-25) — o meu core de anexos desta conversa já foi conferido com o
+   * par? Perguntar é o que confere: a resposta fica gravada quando vira sim.
+   */
+  readonly conferirAnexos?: (conversationId: string) => Promise<boolean>;
 };
 
 export type DmTransport = {
@@ -586,6 +593,9 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
       dele.download?.(marca);
     });
 
+    deps.aoContatar?.(conversationId);
+    conferirAnexos(conversationId);
+
     emitir('dm.sync', { conversationId, state: 'catching-up', lag: 0 });
   };
 
@@ -617,6 +627,26 @@ export function startDmTransport(deps: DmTransportDeps): DmTransport {
     })()
       .catch(() => {})
       .finally(() => recuperando.delete(conversationId));
+  };
+
+  /**
+   * §31.14 (emenda de 2026-12-25) — a conferência do core de anexos, enquanto houver canal. Ela
+   * depende de o meu log ter voltado, de ele ter sido lido, e de o par ter a cópia dele aberta;
+   * nada disso avisa, e o que o par disse some quando ele fecha a cópia (§22.4). Por isso se
+   * pergunta de novo, e não só quando a pessoa vai anexar.
+   */
+  const conferindo = new Set<string>();
+  const conferirAnexos = (conversationId: string): void => {
+    const conferir = deps.conferirAnexos;
+    if (conferir === undefined || conferindo.has(conversationId)) return;
+    conferindo.add(conversationId);
+    void (async () => {
+      while (!parado && canais.has(conversationId) && !(await conferir(conversationId))) {
+        await new Promise((resolve) => setTimeout(resolve, ENTRE_TENTATIVAS_MS));
+      }
+    })()
+      .catch(() => {})
+      .finally(() => conferindo.delete(conversationId));
   };
 
   /**

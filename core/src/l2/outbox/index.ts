@@ -198,10 +198,17 @@ export class Outbox {
     this.#breakerOpenMs = options.breakerOpenMs ?? DEFAULT_BREAKER_OPEN_MS;
   }
 
-  /** Reserva o próximo número antes da assinatura do envelope, no escopo solicitado. */
-  /** §7.1 item 2 — `observado` é o maior `authorSeq` deste autor no log; o número sai acima dele. */
+  /**
+   * Reserva o próximo número antes da assinatura do envelope, no escopo solicitado. §7.1 item 2 —
+   * `observado` é o maior `authorSeq` deste autor no log; o número sai acima dele.
+   *
+   * §7.5 (emenda de 2026-12-25) — o primeiro deste computador num escopo sai do relógio. Sem
+   * contador aqui, a pessoa pode já ter escrito nele noutro computador, ou antes de excluir a
+   * cópia, e o log que diria até onde talvez ainda não tenha chegado inteiro. Repetir um número
+   * perde a mensagem; pular não custa nada.
+   */
   nextAuthorSeq(sequenceScope: string, observado = 0): number {
-    return this.#manifest.nextAuthorSeq(this.#communityId, sequenceScope, observado);
+    return this.#manifest.nextAuthorSeq(this.#communityId, sequenceScope, observado, this.#now());
   }
 
   enqueue(envelope: Buffer, meta: EnqueueMeta, now = this.#now()): EnqueueResult | { readonly enqueued: false; readonly localSeq: null; readonly code: 'E_OUTBOX_FULL' } {

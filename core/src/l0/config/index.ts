@@ -61,6 +61,8 @@ export type AppConfig = {
   readonly groupCommitWindowMs: number;
   readonly groupCommitMax: number;
   readonly hostQueueDepth: number;
+  /** §5.5 (emenda de 2026-12-25) — quanto o host restaurado espera notícia dos membros. */
+  readonly hostRestoreWaitMs: number;
   readonly flushRatePerS: number;
   readonly reconnectFlushDelayMs: number;
   readonly replicationWatchMs: number;
@@ -175,6 +177,7 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_GROUP_COMMIT_WINDOW_MS: int('groupCommitWindowMs', 4, 0, 50),
   P2P_GROUP_COMMIT_MAX: int('groupCommitMax', 64, 1, 512),
   P2P_HOST_QUEUE_DEPTH: int('hostQueueDepth', 512, 32, 8_192),
+  P2P_HOST_RESTORE_WAIT_MS: int('hostRestoreWaitMs', 60_000, 5_000, 3_600_000),
   P2P_FLUSH_RATE_PER_S: int('flushRatePerS', 20, 1, 500),
   P2P_RECONNECT_FLUSH_DELAY_MS: int('reconnectFlushDelayMs', 1_000, 0, 30_000),
   P2P_REPLICATION_WATCH_MS: int('replicationWatchMs', 5_000, 1_000, 60_000),

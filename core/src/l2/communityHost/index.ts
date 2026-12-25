@@ -9,6 +9,8 @@ import {
   type FoldResult,
 } from '../../l1/fold/index.ts';
 
+export { ConfirmacaoDoLog, type ObservacaoDoLog } from './confirmacao.ts';
+
 export type AppendableCore = {
   readonly length: number;
   append(blocks: readonly Uint8Array[]): Promise<void>;
@@ -21,6 +23,18 @@ export type HostSubmitResult = HostSubmitOk | HostSubmitErr;
 export type HostAdmissionOptions = {
   readonly core: AppendableCore;
   readonly state: DecisionState;
+  /**
+   * §11.4 (emenda de 2026-12-25) — o `DS` que o projector tirou do log até agora. O log do host
+   * também cresce por replicação: quem restaura o backup (§5.5) abre a comunidade com o log
+   * vazio, e ele volta dos membros. Sem isto a admissão decidia para sempre contra o estado da
+   * abertura.
+   */
+  readonly projetado?: () => DecisionState;
+  /**
+   * §5.5 (emenda de 2026-12-25) — o log que voltou dos membros é mesmo o mais novo? Enquanto
+   * não se sabe, o host não escreve. Ausente = o log nunca saiu daqui.
+   */
+  readonly logConfirmado?: () => boolean;
   readonly makeHostRecord: (envelope: Uint8Array, hostTs: number) => Uint8Array;
   readonly now?: () => number;
   readonly groupWindowMs?: number;
@@ -84,6 +98,8 @@ type Decision =
 
 export class HostAdmission {
   readonly #core: AppendableCore;
+  readonly #projetado: (() => DecisionState) | undefined;
+  readonly #logConfirmado: () => boolean;
   readonly #makeHostRecord: HostAdmissionOptions['makeHostRecord'];
   readonly #now: () => number;
   readonly #groupWindowMs: number;
@@ -113,6 +129,8 @@ export class HostAdmission {
   constructor(options: HostAdmissionOptions) {
     this.#core = options.core;
     this.#committed = options.state;
+    this.#projetado = options.projetado;
+    this.#logConfirmado = options.logConfirmado ?? (() => true);
     this.#makeHostRecord = options.makeHostRecord;
     this.#now = options.now ?? Date.now;
     this.#groupWindowMs = options.groupWindowMs ?? 4;
@@ -174,11 +192,32 @@ export class HostAdmission {
     if (flight.promise !== null) await flight.promise.catch(() => {});
   }
 
+  /**
+   * O `DS` na cabeça do log, ou `null` enquanto o log não está inteiro aqui: vazio, porque a
+   * comunidade acabou de ser restaurada; com blocos anunciados que ainda não foram baixados e
+   * interpretados; ou inteiro, mas sem se saber se outro membro tem mais. Decidir nesse
+   * meio-tempo numeraria a op por um estado que não é o do log — e escreveria por cima da
+   * história que os membros guardam.
+   */
+  #naCabeca(): DecisionState | null {
+    const projetado = this.#projetado?.();
+    if (projetado !== undefined && projetado.interpretedSeq > this.#committed.interpretedSeq) {
+      this.#committed = projetado;
+    }
+    if (!this.#logConfirmado()) return null;
+    const cabeca = this.#core.length - 1;
+    return cabeca >= 0 && this.#committed.interpretedSeq === cabeca ? this.#committed : null;
+  }
+
   #decide(envelope: Uint8Array): Decision {
     if (this.#flushScheduled !== null) return { wait: this.#flushScheduled };
     if (this.#commitInFlight !== null) return { wait: this.#commitInFlight };
-    const group = this.#group ?? { before: this.#committed, state: this.#committed, pending: [] };
-    this.#group = group;
+    let group = this.#group;
+    if (group === null) {
+      const base = this.#naCabeca();
+      if (base === null) return { immediate: { ok: false, code: 'E_HOST_UNAVAILABLE' } };
+      group = { before: base, state: base, pending: [] };
+    }
     const agora = this.#now();
     this.#observarRelogio(agora, group.state.lastHostTs);
     const hostTs = Math.max(agora, group.state.lastHostTs);
@@ -195,6 +234,8 @@ export class HostAdmission {
       return { immediate: { ok: false, code: result.reason ?? 'E_INTERNAL' } };
     }
 
+    // Só um grupo com reserva fica aberto: vazio, ele guardaria a base de antes de o log andar.
+    this.#group = group;
     group.state = result.next;
     const pending = new Promise<HostSubmitResult>((resolve) => {
       group.pending.push({ seq, hostTs, record: raw, resolve });
@@ -239,6 +280,12 @@ export class HostAdmission {
   }
 
   async #appendGroup(group: Group): Promise<void> {
+    // O log andou por replicação dentro da janela do grupo: as decisões foram tomadas contra uma
+    // cabeça que não existe mais. Nada foi escrito, e quem mandou tenta de novo.
+    if (this.#core.length !== group.before.interpretedSeq + 1) {
+      for (const pending of group.pending) pending.resolve({ ok: false, code: 'E_HOST_UNAVAILABLE' });
+      return;
+    }
     try {
       await this.#core.append(group.pending.map((pending) => pending.record));
       this.metrics.groups++;

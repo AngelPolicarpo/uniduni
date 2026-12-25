@@ -948,8 +948,8 @@ describe('rpc §16 — escrita ponta a ponta: outbox → rpc → host → répli
   });
 
   it('§7.1 item 2 — a reserva de `authorSeq` fica acima do log, mesmo com o contador local vazio', async () => {
-    // O contador local fica atrás do log sempre que um número é consumido fora da ponte: o
-    // `member.join` do convite sai com `authorSeq` 1 direto do resgate. Sem o piso, a primeira
+    // O contador local fica atrás do log sempre que um número é consumido fora da ponte, como o
+    // do `member.join` do convite, que saía sempre com `authorSeq` 1. Sem o piso, a primeira
     // op seguinte no escopo da comunidade saía com 1, o host respondia `E_DUPLICATE` — que a
     // fila trata como já aplicada — e a op sumia em silêncio. Era assim que a saída nunca
     // chegava, e é por isso que este rig acertava o contador à mão antes de cada teste.
@@ -963,7 +963,9 @@ describe('rpc §16 — escrita ponta a ponta: outbox → rpc → host → répli
       const res = r.client.submitQueued(r.communityId, { kindName: 'identity.update', payload: { displayName: 'Ana Nova' } });
       assert.ok(res.ok, JSON.stringify(res));
       const linha = r.manifest.all(r.communityId).find((l) => l.op_id === res.opId);
-      assert.equal(linha?.author_seq, observado + 1);
+      // Sem contador, o número sai do relógio (§7.5, emenda de 2026-12-25); o piso do log com o
+      // contador já existente está em `outbox.test.ts`.
+      assert.ok(linha !== undefined && linha.author_seq > observado);
 
       await r.outbox.flush();
       await r.projector.catchUp();
