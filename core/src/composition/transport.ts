@@ -167,6 +167,10 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
     // a propriedade de §14.3 continua inteira por simetria: quem tem o dado é quem autoriza,
     // e o outro lado aplica a mesma regra sobre o `DS` dele.
     if (!c.projector.ds.community.exists) return true;
+    // A que leu só um pedaço (emenda de 2026-12-25): a comunidade existe desde o registro 0, que já
+    // diz quem é o host, e a entrada dele só vem no 3 (§19.1). Parada entre os dois, a réplica
+    // recusava o próprio host, que é quem tem o resto, e reabrir o Uniduni não a tirava dali.
+    if (!c.isHost && c.projector.ds.community.hostKey.toString('hex') === peerKeyHex) return true;
     const membro = c.projector.ds.members.get(peerKeyHex);
     return authorizeReplicationChannel({
       isMemberActive: membro !== undefined && membro.state === 'active',

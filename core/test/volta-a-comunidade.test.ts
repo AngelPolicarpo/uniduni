@@ -175,6 +175,8 @@ async function cenario(rotulo: string, bootstrap: Bootstrap, abertos: No[]) {
       await ate(() => host.mensagens(cid).includes('depois'), 'a mensagem de quem voltou não chegou ao host');
       await falar(host, 'resposta');
       await ate(() => quem.mensagens(cid).includes('resposta'), 'quem voltou não recebe mais o log');
+      // O host projeta o próprio log em separado: a resposta pode aparecer antes para quem voltou.
+      await ate(() => host.mensagens(cid).includes('resposta'), 'o host não projetou a própria resposta');
       assert.deepEqual(quem.mensagens(cid), host.mensagens(cid));
       assert.equal(noHost(quem)?.state, 'active');
       assert.equal(linha(quem)?.left_at, null, 'a saída antiga, relida do histórico, fechou a comunidade');

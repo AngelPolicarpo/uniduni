@@ -2837,6 +2837,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     stateFor,
     replicationStateOf: (cid) => client.getState(cid)?.state ?? null,
     logPorConfirmar: (cid) => runtime.logPorConfirmar(cid),
+    aoFalharEscrita: (err) => void espaco.classificar(err),
     selfKeyHex,
     limites: {
       reconnectFlushDelayMs: config.reconnectFlushDelayMs,

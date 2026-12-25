@@ -101,6 +101,8 @@ export type HostStatusDeps = {
    * log está inteiro, e não escreve. É `connecting`: "Você é o host" prometeria o que não há.
    */
   logPorConfirmar?(communityId: string): boolean;
+  /** §11.4 (B65) — uma gravação falhou fora de um comando: quem classifica é quem compõe. */
+  aoFalharEscrita?(err: unknown): void;
   /** Chave pública hex da identidade local — semeia o jitter de §11.8. */
   selfKeyHex(): string | null;
   /**
@@ -275,9 +277,17 @@ export class HostStatusTracker {
     this.#flushRodada.set(communityId, rodadas);
     rodadas.push(
       this.#deps.schedule(() => {
-        void this.#rodadaDeFlush(communityId);
+        this.#agendada(communityId);
       }, jitter),
     );
+  }
+
+  /**
+   * A rodada que o relógio dispara. A fila grava no `manifest.db`, e com o disco cheio isso falha
+   * (§11.4, B65): ninguém aguarda um temporizador, então a rejeição solta derrubaria o núcleo.
+   */
+  #agendada(communityId: string): void {
+    this.#rodadaDeFlush(communityId).catch((err: unknown) => this.#deps.aoFalharEscrita?.(err));
   }
 
   async #rodadaDeFlush(communityId: string): Promise<void> {
@@ -291,7 +301,7 @@ export class HostStatusTracker {
     this.#flushRodada.set(communityId, rodadas);
     rodadas.push(
       this.#deps.schedule(() => {
-        void this.#rodadaDeFlush(communityId);
+        this.#agendada(communityId);
       }, 1000),
     );
   }

@@ -39,6 +39,7 @@ import type { Diagnostics } from '../src/l2/diagnostics/index.ts';
 import type { SearchService } from '../src/l2/search/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
 import { createCommunity } from '../src/composition/community.ts';
+import { HostStatusTracker } from '../src/composition/hostStatus.ts';
 import { startCommunityTransport } from '../src/composition/transport.ts';
 import { createCore } from '../src/l0/corestore/index.ts';
 import type { SwarmBackendPort, SwarmConnection } from '../src/l0/swarm/ports.ts';
@@ -320,6 +321,34 @@ describe('B65 — a projeção da conversa direta também', () => {
   });
 });
 
+describe('B65 (emenda de 2026-12-25) — a fila que sai quando o host volta', () => {
+  it('a rodada agendada que não grava chega a quem classifica', async () => {
+    const cheio = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' });
+    const agendados: Array<() => void> = [];
+    const falhas: unknown[] = [];
+    const t = new HostStatusTracker({
+      manifest: { getLastHostSeenAt: () => null, setLastHostSeenAt: () => {} } as never,
+      emit: () => {},
+      now: () => 1_000,
+      schedule: (fn) => agendados.push(fn),
+      cancel: () => {},
+      outboxOf: () => ({ reconcile: () => {}, flush: async () => await Promise.reject(cheio) }) as never,
+      stateFor: () => null,
+      replicationStateOf: () => null,
+      selfKeyHex: () => null,
+      aoFalharEscrita: (err) => falhas.push(err),
+    });
+    t.ensure('c1', { isHost: false });
+    t.channelAttached('c1');
+    t.channelDown('c1');
+    t.markSeen('c1');
+    assert.equal(agendados.length, 1);
+    agendados[0]!();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(falhas, [cheio]);
+  });
+});
+
 describe('B65 — o anexo que não cabe e o que morre no meio', () => {
   async function rigAnexo(a: { cabe: boolean; falharNoLote?: number; tamanho: number }) {
     const dir = tempDir('disco-anexo');
@@ -514,6 +543,7 @@ describe('B65 — o host com disco cheio, pelo `bootCore` real', () => {
     return {
       runtime,
       manifest,
+      view,
       dir,
       identity,
       request,
@@ -627,6 +657,40 @@ describe('B65 — o host com disco cheio, pelo `bootCore` real', () => {
       for (let i = 0; i < 20 && r.runtime.espaco?.estado !== 'full'; i++) await new Promise((res) => setTimeout(res, 5));
       assert.equal(r.runtime.espaco?.estado, 'full');
     } finally {
+      await r.cleanup();
+    }
+  });
+
+  it('abrir a conversa com mensagem por projetar acende a faixa, e não derruba o núcleo', async () => {
+    // Emenda de 2026-12-25. Medido com o volume cheio de verdade e dois núcleos: cada abertura da
+    // conversa era uma rejeição solta, que no app é uma queda, e a quarta em 60 s o fecha.
+    const r = await rigHost();
+    const soltas: unknown[] = [];
+    const ouvir = (err: unknown): void => void soltas.push(err);
+    process.on('unhandledRejection', ouvir);
+    try {
+      const aberta = await r.request('dm.open', { peerKey: keypairFromSeed('disco-par').publicKey.toString('hex') });
+      const { conversationId } = aberta['data'] as { conversationId: string };
+      await r.request('dm.activate', { conversationId: null });
+      const original = r.view.transaction.bind(r.view);
+      // O envio projeta pelo gancho do `append`, que já tratava a falha. Com um erro que não é de
+      // espaço, ele deixa o registro por projetar sem acender a faixa: o que sobra é a abertura.
+      let erro: Error = new Error('outra coisa');
+      r.view.transaction = (() => {
+        throw erro;
+      }) as typeof r.view.transaction;
+      const estado = (): string | undefined => r.runtime.espaco?.estado;
+      assert.equal((await r.request('dm.send', { conversationId, content: 'oi' }))['ok'], true);
+      await new Promise((res) => setTimeout(res, 50));
+      assert.equal(estado(), 'ok', 'a premissa mudou: a faixa já estava acesa antes de abrir');
+      erro = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' });
+      assert.equal((await r.request('dm.activate', { conversationId }))['ok'], true);
+      for (let i = 0; i < 40 && estado() !== 'full'; i++) await new Promise((res) => setTimeout(res, 5));
+      r.view.transaction = original;
+      assert.deepEqual(soltas, []);
+      assert.equal(estado(), 'full');
+    } finally {
+      process.off('unhandledRejection', ouvir);
       await r.cleanup();
     }
   });

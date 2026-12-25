@@ -1005,7 +1005,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       for (const [id, vivo] of vivos) {
         if (id === conversationId) {
           vivo.projetor.start();
-          void vivo.projetor.catchUp();
+          // Com o disco cheio, projetar falha (§11.4, B65). Sem tratar aqui, a rejeição derrubava o núcleo
+          // a cada vez que a pessoa abria a conversa, e o aviso de falta de espaço nem aparecia.
+          vivo.projetor.catchUp().catch((err: unknown) => deps.aoFalharEscrita?.(err));
         } else {
           vivo.projetor.stop();
         }

@@ -3179,6 +3179,12 @@ de comunidade (§19.1); nas escritas de fundo — projeção, conversa direta, r
 que não têm a quem responder mas acendem o estado abaixo; e na fronteira IPC-R, por onde
 nenhum código fora de §20 passa (`SQLITE_FULL` cru vira `E_STORAGE_FULL`).
 
+**Emenda de 2026-12-25 — duas escritas de fundo escapavam.** A projeção disparada por **abrir** uma
+conversa direta e a rodada da fila que o relógio dispara quando o host volta (§11.8) rejeitavam
+sem ninguém ouvir, e rejeição solta encerra o núcleo (§3.3). Medido com o volume cheio: abrir uma
+conversa com mensagem nova derrubava o núcleo toda vez, e a quarta queda em 60 s fecha o app. As
+duas passam pelo mesmo classificador.
+
 O que se mediu, com o volume cheio de verdade (tmpfs) contra o núcleo compilado: o RocksDB
 **guarda** o erro e recusa toda escrita seguinte mesmo depois que o espaço volta — tentar de
 novo não solta, esperar não solta; só fechar e reabrir o core. O SQLite (`manifest.db`,
@@ -4221,6 +4227,13 @@ dizer.
    descobre quem é membro lendo o log. A propriedade fica inteira por simetria: quem tem o
    dado é quem autoriza, e aplica (1) sobre o próprio `DS`. O mesmo vale para o canal de
    §16.1: o membro só o abre depois de saber, pelo log, quem é o host.
+3. **Uma réplica que leu só um pedaço autoriza o host** (emenda de 2026-12-25). A comunidade
+   existe desde o registro 0, e a entrada do fundador só vem no 3 (§19.1). A réplica que parasse
+   entre os dois já tinha `DecisionState`, não achava o host entre os membros e, por (1), tirava o
+   log do mux dele: o resto nunca chegava, e reabrir o Uniduni repetia a recusa. O registro 0 já
+   diz quem é o host, e ele não pode ser banido, expulso nem sair. Na réplica, o `hostKey` corrente
+   é sempre autorizado. O defeito nasceu com a revogação de (3) da emenda de 2026-12-07: antes
+   dela, o que já estava ligado não era desligado.
 
 **Consequência para o alvo do ban (fecha `DS-08`):** o banido replica o registro do próprio
 ban antes de perder acesso — porque quem o baniu só fecha o canal **depois** de appendar, e
