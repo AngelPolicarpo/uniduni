@@ -1,7 +1,7 @@
 # Plano: comunidade sem host único
 
-**Proposta de 2026-12-25, à espera de aprovação. Não é normativa.** Enquanto não for aprovada, vale
-`backend-v2.md`, com a limitação L-31. Se for, ela vira ADR nova, substitui A01 e revê A06, A12,
+**Proposta de 2026-12-25. A fase 0 foi feita no mesmo dia (seção 7); a fase 1 espera aprovação. Não
+é normativa.** Enquanto não for aprovada, vale `backend-v2.md`, com a limitação L-31. Se for, ela vira ADR nova, substitui A01 e revê A06, A12,
 A17 e A22. O app não foi lançado: não há migração, e o formato antigo pode ser descartado.
 
 ## 1. O objetivo
@@ -74,22 +74,34 @@ refaz: escrita, banco local, entrada, conexões e mídia da comunidade.
 
 1. **Ações ao mesmo tempo.** Dois administradores se banem, ou um cargo é retirado enquanto é
    usado. A ordem comum dá sempre o mesmo resultado a todos, mas um efeito provisório pode ser
-   desfeito. Proposta: na dúvida, vale a ação que restringe, e a tela só mostra como feito o que foi
-   confirmado em banimento, cargo e canal apagado.
+   desfeito. O protótipo confirmou os dois lados: todos concordam, mas um cargo dado por quem estava
+   sendo rebaixado naquele instante às vezes fica. Proposta: na dúvida, vale a ação que restringe,
+   e a tela só mostra como feito o que foi confirmado em banimento, cargo e canal apagado.
 2. **Sem relógio confiável.** Hoje o host carimba a hora, e dela dependem silenciamento e validade
-   de convite. Proposta: hora das regras tirada dos guardiões, para uma pessoa com relógio errado
-   não escapar.
+   de convite. Proposta: a hora do meio entre as declaradas pelos guardiões, que nunca anda para
+   trás. No protótipo, com três guardiões, um dez anos adiantado e outro dez atrasado, ela continuou
+   certa. Se a maioria errar para o mesmo lado, a hora erra junto: a especificação precisa limitar
+   o salto.
 3. **Limite de usos do convite.** Duas pessoas podem usar a última vaga ao mesmo tempo. A ordem
    decide, e uma delas pode ser retirada logo depois de entrar.
 4. **Maioria dos guardiões perdida de vez.** A conversa segue, mas nada mais é confirmado. O app
    precisa evitar chegar lá: até 5 guardiões, escolhidos entre quem mais aparece, e troca de quem
-   sumiu **enquanto ainda há maioria**.
+   sumiu **enquanto ainda há maioria**. O protótipo mostrou que isso não basta em grupo pequeno: é
+   preciso também um **recomeço**, em que os presentes formam uma lista nova depois de um prazo.
 5. **Guardiões combinados entre si.** A maioria poderia atrasar ou reordenar mensagens. Não
    falsifica nem altera nenhuma. É menos poder do que o host tem hoje.
 6. **Endereço de rede.** Membros conectados entre si veem o endereço de internet uns dos outros,
    como já acontece em chamada. O app precisa dizer isso ao entrar.
 7. **Backup.** Restaurar em dois computadores faz a mesma pessoa escrever em dois lugares. As regras
-   de §31.13 para a conversa direta passam a valer aqui.
+   de §31.13 para a conversa direta passam a valer aqui, e o app busca nos outros o próprio registro
+   antes de escrever: sem isso, a mensagem nova some sem aviso.
+8. **App modificado.** Um membro pode gravar duas versões do mesmo registro e deixar o grupo
+   dividido em dois lados. Bani-lo não junta. Dá para detectar, e o conserto foi ensaiado: isolar
+   quem duplicou, reabrir a comunidade em quem está na maioria e refazer a cópia da minoria, que
+   reenvia o que era dela. Falta o app reconhecer sozinho de que lado está.
+9. **Defeitos do Autobase.** O protótipo achou quatro. Dois dividem o grupo sem erro nenhum, um
+   depois de queda e outro na troca de guardiões; o terceiro só para a confirmação; o quarto quebra
+   o recomeço. Os quatro têm conserto, que o app terá de carregar. Detalhes em `poc/poc-15-g15/REPORT.md`, seção 4.
 
 ## 6. As fases
 
@@ -105,19 +117,29 @@ Cada fase só começa com a anterior aprovada, e o app continua funcionando no m
 | **5. Tela e karaokê** | Coordenador da chamada, com troca | Quem coordena sai e a chamada não cai |
 | **6. Acabamento** | Textos, avisos, ordem provisória na tela, backup | Teste em dois computadores, pela internet |
 
-## 7. O que o protótipo precisa provar
+## 7. O que o protótipo provou
 
-| # | Critério | Se falhar |
+Fase 0 feita em 2026-12-25, em `poc/poc-15-g15`, com as regras reais e tudo num computador só. Números,
+defeitos e limites em `REPORT.md`, na mesma pasta.
+
+| # | Critério | Resultado |
 |---|---|---|
-| 1 | Mesmo estado final em todos, com ordens de chegada sorteadas, em 1.000 rodadas | Para. É a base de tudo |
-| 2 | Nenhuma mensagem gravada se perde, com quedas de energia e de rede | Para |
-| 3 | Banido não escreve nem entra; nenhum cargo é obtido por ações simultâneas | Rever as regras do item 5.1 |
-| 4 | Com 50 pessoas em uso normal, mensagem na tela dos outros em até 1 s na rede local | Medir o teto e declará-lo |
-| 5 | 100 mil mensagens: abrir em até 3 s, e refazer a parte provisória sem travar a tela | Rever o banco local |
-| 6 | Guardiões entram e saem sozinhos por 30 dias simulados sem perder a maioria | Rever a escolha |
+| 1 | Mesmo estado final em todos, com ordens de chegada sorteadas, em 1.000 rodadas | **Passa** |
+| 2 | Nenhuma mensagem gravada se perde, com quedas de energia e de rede | **Passa** matando o processo no meio da escrita, com uma falha isolada sem explicação. Queda de energia não foi medida |
+| 3 | Banido não escreve nem entra; nenhum cargo é obtido por ações simultâneas | **Passa com ressalva.** Banido não volta. Cargo dado por quem estava sendo rebaixado no mesmo instante às vezes fica (item 5.1) |
+| 4 | Com 50 pessoas em uso normal, mensagem na tela dos outros em até 1 s na rede local | **No limite.** Com 1 mensagem por segundo, 95% em 0,8 s e a pior perto de 1 s; com 2 por segundo, 95% em 1,4 s. Um computador só fez o papel dos 50, então o número real pode ser melhor |
+| 5 | 100 mil mensagens: abrir em até 3 s, e refazer a parte provisória sem travar a tela | **Passa se** o app salvar o estado já calculado e trocar o mapa de mensagens |
+| 6 | Guardiões entram e saem sozinhos por 30 dias simulados sem perder a maioria | **Não passa** só com a troca automática. Precisa do recomeço (item 5.4) |
 
-**Se 1 ou 2 falharem**, sobra a alternativa menor: manter o host e aceitar que os membros troquem
-entre si o que já têm, com escrita só quando ele estiver presente.
+O que a fase 1 precisa resolver no texto, além do que já estava aqui:
+
+- o recomeço: prazo, quem pode começar, e o aviso de que a ordem pode mudar;
+- a regra "na dúvida, vale a ação que restringe" (item 5.1), que o protótipo não implementou;
+- como o app reconhece e desfaz a divisão causada por um app modificado (item 5.8);
+- um limite para quem grava registros sem parar, e outro para o salto da hora oficial;
+- quando salvar o estado calculado, e o que descartar dele.
+
+E o que só se mede fora daqui: internet real, queda de energia, Windows e semanas de uso.
 
 ## 8. O que precisa da sua decisão
 
@@ -126,4 +148,6 @@ entre si o que já têm, com escrita só quando ele estiver presente.
 2. **Mostrar que a ordem é provisória?** Recomendado: só quando uma mensagem antiga entrar no meio
    da conversa.
 3. **Endereço visível entre membros?** É consequência do plano. Recomendado: aceitar e avisar.
-4. **Começar pela fase 0?** Ela não mexe no app.
+4. **Recomeço depois de quantos dias?** Recomendado: 7, automático. Menos dias deixam o grupo menos
+   tempo sem confirmar, mas aumentam a chance de trocar quem só viajou.
+5. **Começar pela fase 1?** Ela é só texto. Não mexe no app.

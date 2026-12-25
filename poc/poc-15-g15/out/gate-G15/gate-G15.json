@@ -1,0 +1,915 @@
+{
+  "gate": "G15",
+  "data": "2026-12-25",
+  "node": "v26.15.1",
+  "sistema": "linux 7.4.0-2-cachyos",
+  "processadores": 16,
+  "problemas": [],
+  "criterios": {
+    "c1": {
+      "conta": {
+        "ações": 28252,
+        "cortes": 5735,
+        "mudou depois de igual": 1041,
+        "convergência máx. ms": 2937,
+        "registros na ordem": 39772,
+        "banidos": 185,
+        "de saída": 758,
+        "guardiões no fim": 3681,
+        "avanços rápidos": 0,
+        "empurrões": 5177,
+        "reinterpretações": 476438,
+        "rodadas": 1008,
+        "segundos somados": 2843.9,
+        "rodada mais longa máx. s": 5.5,
+        "sem direito de escrever": 3426,
+        "aviso do Autobase: Node must exist for catchup": 65,
+        "ordem refeita: desistiu": 65
+      },
+      "falhas": []
+    },
+    "c2": [
+      {
+        "criterio": 2,
+        "semente": 1,
+        "quedas": 132,
+        "gravadas": 4157,
+        "append voltou antes de gravar": 0,
+        "encolheu": [],
+        "ordem refeita na abertura": {
+          "sobravam": 3
+        },
+        "mensagens": 4163,
+        "maiorVoltaMs": 406,
+        "falhas": [],
+        "totalFalhas": 0
+      },
+      {
+        "criterio": 2,
+        "semente": 2,
+        "quedas": 132,
+        "gravadas": 4289,
+        "append voltou antes de gravar": 0,
+        "encolheu": [],
+        "ordem refeita na abertura": {
+          "sobravam": 7
+        },
+        "mensagens": 4295,
+        "maiorVoltaMs": 363,
+        "falhas": [],
+        "totalFalhas": 0
+      },
+      {
+        "criterio": 2,
+        "semente": 3,
+        "quedas": 130,
+        "gravadas": 2719,
+        "append voltou antes de gravar": 0,
+        "encolheu": [],
+        "ordem refeita na abertura": {
+          "sobravam": 75
+        },
+        "mensagens": 2762,
+        "maiorVoltaMs": 401,
+        "falhas": [],
+        "totalFalhas": 0
+      },
+      {
+        "criterio": 2,
+        "semente": 4,
+        "quedas": 128,
+        "gravadas": 2640,
+        "append voltou antes de gravar": 0,
+        "encolheu": [],
+        "ordem refeita na abertura": {
+          "sobravam": 57
+        },
+        "mensagens": 2674,
+        "maiorVoltaMs": 364,
+        "falhas": [],
+        "totalFalhas": 0
+      }
+    ],
+    "c3": {
+      "cenarios": [
+        {
+          "criterio": 3,
+          "cenario": "banem-se",
+          "falhou": false,
+          "resultado": {
+            "todos concordam": "ok",
+            "um só foi banido": "ok (caio)"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "rebaixado-sem-rede",
+          "falhou": false,
+          "resultado": {
+            "rebaixamento confirmado sem ela": "ok",
+            "no computador dela parece ter dado certo": "ok",
+            "o cargo dado depois não vale": "ok",
+            "o banimento dado depois não vale": "ok",
+            "ela também vê que não valeu": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "corrida",
+          "falhou": false,
+          "resultado": {
+            "todos concordam": "ok",
+            "a confirmação precisou de mais um registro": false,
+            "tudo confirmado": "ok",
+            "o cargo dado na corrida ficou": false,
+            "ela perdeu o cargo": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "banido-volta",
+          "falhou": false,
+          "resultado": {
+            "perde a escrita": "ok",
+            "a mensagem não aparece": "ok",
+            "não entra de novo com a mesma conta": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "falsificar",
+          "falhou": false,
+          "resultado": {
+            "repassar op alheia não vale": "ok",
+            "e não atrapalha a dona da op": "ok",
+            "entrar com o registro de outra pessoa não vale": "ok",
+            "vínculo falso não vale": "ok",
+            "o pedido verdadeiro vale": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "ultima-vaga",
+          "falhou": false,
+          "resultado": {
+            "separados, os dois entram": "ok",
+            "todos concordam": "ok",
+            "fica um só": "ok (xis)",
+            "quem sobrou perde a escrita": "ok",
+            "e a mensagem dele some": "ok (1 mensagem)"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "relogio",
+          "falhou": false,
+          "resultado": {
+            "dois guardiões com 10 anos de erro não mudam a hora": "ok (3 guardiões, erro 0 s)",
+            "silenciada não escapa adiantando o relógio": "ok",
+            "mensagem com hora errada não se perde": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "guardiao-banido",
+          "falhou": false,
+          "resultado": {
+            "a confirmação continua": "ok",
+            "outra pessoa assume": "ok (3 guardiões antes, 3 depois)",
+            "o Autobase concorda": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "volta-no-tempo-e-busca",
+          "falhou": false,
+          "resultado": {
+            "registro próprio recuperado": "3 → 5",
+            "mensagens em cada um": "4 4 4 4",
+            "as quatro mensagens estão em todos": "ok",
+            "os outros seguem iguais": "ok",
+            "erros": []
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "volta-no-tempo-e-escreve",
+          "falhou": false,
+          "resultado": {
+            "quem voltou no tempo conseguiu escrever": true,
+            "mensagens nos outros": "3 3 3",
+            "e em quem voltou no tempo": 0,
+            "a quarta chegou aos outros": false,
+            "os outros seguem iguais": "ok",
+            "erros": [
+              "base: Closed"
+            ]
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "copia-da-pasta",
+          "falhou": false,
+          "resultado": {
+            "os outros continuam iguais": false,
+            "tamanhos (ordem/confirmado)": "ana 23/23, bia 23/23, duda 23/22, eva 23/22",
+            "a conversa segue para todos": true,
+            "iguais depois": false,
+            "guardiões": "ana,bia,caio",
+            "versão em cada um": "ana um@22, bia um@22, duda dois@22, eva dois@22",
+            "cópia refeita fica igual à maioria": true,
+            "iguais depois de banir": false,
+            "depois de banir (ordem/confirmado)": "ana 34/34, bia 34/34, duda 34/25, eva 34/25",
+            "erros": []
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "copia-da-pasta-conserto",
+          "falhou": false,
+          "resultado": {
+            "antes do conserto, estão divididos": "ok",
+            "duda volta a escrever": "ok (0 s)",
+            "eva volta a escrever": "ok (0 s)",
+            "todos iguais e confirmando": "ok (ana 37/37, bia 37/37, duda 37/37, eva 37/37)",
+            "o que a minoria escreveu está lá, uma vez cada": "ok (1 e 1)"
+          }
+        }
+      ],
+      "corrida": {
+        "vezes": 12,
+        "o cargo ficou": 8,
+        "sem falha": 12,
+        "a confirmação precisou de mais um registro": 0
+      }
+    },
+    "c4": [
+      {
+        "criterio": 4,
+        "pessoas": 50,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 11,
+        "mandadas": 40,
+        "medidas": 1959,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 198,
+        "p95 ms": 761,
+        "pior ms": 879,
+        "gravar a própria ms": 73,
+        "cpu por pessoa %": 1.3,
+        "interpretações por registro": 1.7,
+        "confirmado": true,
+        "confirmar tudo ms": 6049,
+        "iguais": true,
+        "guardioes": 3,
+        "memoriaMB": 31,
+        "erros": []
+      },
+      {
+        "criterio": 4,
+        "pessoas": 50,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 10.6,
+        "mandadas": 87,
+        "medidas": 4260,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 259,
+        "p95 ms": 1356,
+        "pior ms": 2307,
+        "gravar a própria ms": 142,
+        "cpu por pessoa %": 2,
+        "interpretações por registro": 2,
+        "confirmado": true,
+        "confirmar tudo ms": 19921,
+        "iguais": true,
+        "guardioes": 5,
+        "memoriaMB": 48,
+        "erros": []
+      },
+      {
+        "criterio": 4,
+        "pessoas": 15,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 1.2,
+        "mandadas": 150,
+        "medidas": 2100,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 80,
+        "p95 ms": 116,
+        "pior ms": 323,
+        "gravar a própria ms": 2,
+        "cpu por pessoa %": 1.9,
+        "interpretações por registro": 1.5,
+        "confirmado": true,
+        "confirmar tudo ms": 5823,
+        "iguais": true,
+        "guardioes": 5,
+        "memoriaMB": 27,
+        "erros": []
+      },
+      {
+        "criterio": 4,
+        "pessoas": 50,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 10.6,
+        "mandadas": 106,
+        "medidas": 4761,
+        "sobraram": 2,
+        "naoChegou": 0,
+        "aparece p50 ms": 1039,
+        "p95 ms": 3257,
+        "pior ms": 5127,
+        "gravar a própria ms": 811,
+        "cpu por pessoa %": 3.9,
+        "interpretações por registro": 3.5,
+        "confirmado": true,
+        "confirmar tudo ms": 2940,
+        "iguais": true,
+        "guardioes": 5,
+        "memoriaMB": 37,
+        "erros": []
+      }
+    ],
+    "c5": [
+      {
+        "criterio": 5,
+        "mensagens": 10000,
+        "modo": "rapido",
+        "receber: ms por mensagem, no começo": 1.318,
+        "receber: ms por mensagem, no fim": 1.704,
+        "na ordem": "10013 (10013 confirmados)",
+        "gravar uma ms": 0.984,
+        "juntou": true,
+        "juntar 200 + 200 ms": 239,
+        "maior travada ms": 55,
+        "refeitos": 200,
+        "abrir o Autobase ms": 138,
+        "reinterpretar tudo do zero ms": 849,
+        "mesmo estado": true,
+        "quem chega (seguindo cada autor): ordem pronta ms": 4377,
+        "quem chega (avanço rápido): ordem pronta ms": 62,
+        "  e baixar + interpretar ms": 2279,
+        "  saltou": 1,
+        "memória MB (7 computadores num processo)": 1543,
+        "erros": []
+      },
+      {
+        "criterio": 5,
+        "mensagens": 100000,
+        "modo": "rapido",
+        "receber: ms por mensagem, no começo": 1.542,
+        "receber: ms por mensagem, no fim": 1.742,
+        "na ordem": "100013 (100013 confirmados)",
+        "gravar uma ms": 1.291,
+        "juntou": true,
+        "juntar 200 + 200 ms": 303,
+        "maior travada ms": 51,
+        "refeitos": 200,
+        "abrir o Autobase ms": 13,
+        "reinterpretar tudo do zero ms": 9216,
+        "mesmo estado": true,
+        "quem chega (seguindo cada autor): ordem pronta ms": 85649,
+        "quem chega (avanço rápido): ordem pronta ms": 68,
+        "  e baixar + interpretar ms": 23048,
+        "  saltou": 1,
+        "memória MB (7 computadores num processo)": 6300,
+        "erros": []
+      },
+      {
+        "criterio": 5,
+        "mensagens": 10000,
+        "modo": "atual",
+        "receber: ms por mensagem, no começo": 1.826,
+        "receber: ms por mensagem, no fim": 10.181,
+        "na ordem": "10013 (10013 confirmados)",
+        "gravar uma ms": 2.049,
+        "juntou": true,
+        "juntar 200 + 200 ms": 748,
+        "maior travada ms": 309,
+        "refeitos": 200,
+        "abrir o Autobase ms": 152,
+        "reinterpretar tudo do zero ms": 3684,
+        "mesmo estado": true,
+        "quem chega (seguindo cada autor): ordem pronta ms": 21608,
+        "quem chega (avanço rápido): ordem pronta ms": 67,
+        "  e baixar + interpretar ms": 5685,
+        "  saltou": 1,
+        "memória MB (7 computadores num processo)": 5919,
+        "erros": []
+      }
+    ],
+    "c6": {
+      "regra": {
+        "criterio": 6,
+        "rodadas": 2000,
+        "saida": [
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 1,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 0.9,
+            "maior espera, mediana (h)": 42,
+            "maior espera, pior 5% (h)": 119,
+            "trocas por mês": 5.8,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 0.9,
+            "maior espera, mediana (h)": 39,
+            "maior espera, pior 5% (h)": 114,
+            "trocas por mês": 3.3,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 4,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 1.2,
+            "maior espera, mediana (h)": 39,
+            "maior espera, pior 5% (h)": 116,
+            "trocas por mês": 2.5,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": 7,
+            "presas em 30 dias (%)": 0.8,
+            "maior espera, mediana (h)": 39,
+            "maior espera, pior 5% (h)": 114,
+            "trocas por mês": 3.3,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 1,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 13.6,
+            "maior espera, mediana (h)": 78,
+            "maior espera, pior 5% (h)": 600,
+            "trocas por mês": 3.2,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 13,
+            "maior espera, mediana (h)": 87,
+            "maior espera, pior 5% (h)": 585,
+            "trocas por mês": 2.8,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 4,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 12.1,
+            "maior espera, mediana (h)": 90,
+            "maior espera, pior 5% (h)": 583,
+            "trocas por mês": 2.7,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "4 amigos",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": 7,
+            "presas em 30 dias (%)": 6,
+            "maior espera, mediana (h)": 87,
+            "maior espera, pior 5% (h)": 576,
+            "trocas por mês": 2.9,
+            "recomeços por mês": 0.09
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 1,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 1.2,
+            "maior espera, mediana (h)": 33,
+            "maior espera, pior 5% (h)": 93,
+            "trocas por mês": 15.8,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 0.7,
+            "maior espera, mediana (h)": 28,
+            "maior espera, pior 5% (h)": 92,
+            "trocas por mês": 8.4,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 4,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 1,
+            "maior espera, mediana (h)": 29,
+            "maior espera, pior 5% (h)": 91,
+            "trocas por mês": 5.6,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": 7,
+            "presas em 30 dias (%)": 0.4,
+            "maior espera, mediana (h)": 28,
+            "maior espera, pior 5% (h)": 92,
+            "trocas por mês": 8.4,
+            "recomeços por mês": 0.01
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 1,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 4.8,
+            "maior espera, mediana (h)": 47,
+            "maior espera, pior 5% (h)": 247,
+            "trocas por mês": 14.9,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 6.1,
+            "maior espera, mediana (h)": 47,
+            "maior espera, pior 5% (h)": 431,
+            "trocas por mês": 9.2,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 4,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 10.1,
+            "maior espera, mediana (h)": 48,
+            "maior espera, pior 5% (h)": 561,
+            "trocas por mês": 6.3,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": 7,
+            "presas em 30 dias (%)": 3.3,
+            "maior espera, mediana (h)": 47,
+            "maior espera, pior 5% (h)": 234,
+            "trocas por mês": 9.3,
+            "recomeços por mês": 0.03
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 1,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 0.4,
+            "maior espera, mediana (h)": 25,
+            "maior espera, pior 5% (h)": 68,
+            "trocas por mês": 14.4,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 0.4,
+            "maior espera, mediana (h)": 25,
+            "maior espera, pior 5% (h)": 69,
+            "trocas por mês": 6.9,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 4,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 0.5,
+            "maior espera, mediana (h)": 26,
+            "maior espera, pior 5% (h)": 74,
+            "trocas por mês": 5.6,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": false,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": 7,
+            "presas em 30 dias (%)": 0.1,
+            "maior espera, mediana (h)": 25,
+            "maior espera, pior 5% (h)": 69,
+            "trocas por mês": 6.9,
+            "recomeços por mês": 0.01
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 1,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 1.2,
+            "maior espera, mediana (h)": 26,
+            "maior espera, pior 5% (h)": 78,
+            "trocas por mês": 15.2,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 2.4,
+            "maior espera, mediana (h)": 27,
+            "maior espera, pior 5% (h)": 115,
+            "trocas por mês": 8,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 4,
+            "recomeça após (dias)": "nunca",
+            "presas em 30 dias (%)": 6.5,
+            "maior espera, mediana (h)": 44,
+            "maior espera, pior 5% (h)": 484,
+            "trocas por mês": 6.4,
+            "recomeços por mês": 0
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criadora some no 5º dia": true,
+            "troca após (dias)": 2,
+            "recomeça após (dias)": 7,
+            "presas em 30 dias (%)": 1,
+            "maior espera, mediana (h)": 27,
+            "maior espera, pior 5% (h)": 115,
+            "trocas por mês": 8,
+            "recomeços por mês": 0.02
+          }
+        ]
+      },
+      "recomeco": [
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "o que os antigos confirmaram à parte está em todos": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "o que os antigos confirmaram à parte está em todos": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "o que os antigos confirmaram à parte está em todos": true,
+            "erros": []
+          },
+          "motivos": []
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "três guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "quem ficou continua igual": true,
+            "os antigos voltam na mesma ordem": true,
+            "o que os antigos confirmaram à parte está em todos": true,
+            "erros": []
+          },
+          "motivos": []
+        }
+      ]
+    },
+    "defeitos": {
+      "AB-1 (queda) sem conserto": "4 de 4 com falha: não ficaram iguais: ana 2062/132 bia 2061/70 caio 2064/83 duda 2072/83 | não ficaram iguais: ana 2070/978 bia 2071/890 caio 2070/859 duda 2071/993 | não ficaram iguais: ana 2052/206 bia 2056/319 caio 2050/361 duda 2051/361 | não ficaram iguais: ana 2048/28 bia 2050/840 caio 2052/840 duda 2074/840",
+      "AB-1 com": "0 de 4 com falha",
+      "AB-2 (troca de guardiões) sem conserto": "4 de 12 divididas; o defeito ocorreu em 4",
+      "AB-2 com": "0 de 12 divididas; o defeito ocorreu em 1",
+      "AB-4 (recomeço) sem conserto": "10 de 12 com falha",
+      "AB-4 com": "0 de 12 com falha",
+      "AB-3 (confirmação parada), maioria fora e de volta": [
+        {
+          "ensaio": "vistos",
+          "presentes": 1,
+          "segundos": 5,
+          "vistos vazios sem ninguém escrever": [
+            0
+          ],
+          "na volta confirmou": true,
+          "em ms": 150,
+          "empurroes": [
+            3,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "ensaio": "vistos",
+          "presentes": 2,
+          "segundos": 5,
+          "vistos vazios sem ninguém escrever": [
+            0,
+            0
+          ],
+          "na volta confirmou": true,
+          "em ms": 212,
+          "empurroes": [
+            4,
+            4,
+            2,
+            2,
+            0
+          ]
+        },
+        {
+          "ensaio": "vistos",
+          "presentes": 3,
+          "segundos": 5,
+          "vistos vazios sem ninguém escrever": [
+            0,
+            0,
+            0
+          ],
+          "na volta confirmou": true,
+          "em ms": 0,
+          "empurroes": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  }
+}

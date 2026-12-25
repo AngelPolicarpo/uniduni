@@ -1,0 +1,24 @@
+{
+  "name": "poc-15-g15",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "POC-15 / gate G15 — comunidade sem host único: as regras reais do fold sobre a ordem do Autobase (docs/plano-comunidade-sem-host-unico.md §7). Descartável.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "regras": "node scripts/prepara-regras.ts",
+    "typecheck": "npm run regras && tsc --noEmit",
+    "gate": "npm run regras && node scripts/run-all.ts"
+  },
+  "dependencies": {
+    "autobase": "7.28.2",
+    "corestore": "^7.12.0",
+    "sodium-native": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3"
+  }
+}
