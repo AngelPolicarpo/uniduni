@@ -1509,8 +1509,8 @@ export class CoreRuntime {
   /**
    * §5.5 (emenda de 2026-12-25) — liga a conferência do log que volta dos membros
    * (`ConfirmacaoDoLog`) ao core, à projeção e à rede. Enquanto ela não termina, o host chama
-   * pela chave cada membro que ainda não ouviu: quem já estava ligado quando o host caiu só
-   * procuraria a comunidade de novo dali a dez minutos.
+   * pela chave cada membro que ainda não ouviu: até a 1.8.0, quem já estava ligado quando o host
+   * caiu só procura a comunidade de novo dali a dez minutos (§22.3).
    */
   #conferirLogRestaurado(communityId: string, core: CoreHandle, projector: Projector): () => void {
     const { manifest, swarm } = this.#deps;
@@ -3077,6 +3077,10 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       // a primeira conexão já recebe hello direto do `attachHostChannel` (§16.3).
       'host.hello': () => {
         runtime.renovarHelos();
+      },
+      // §22.1 host.search (emenda de 2026-12-25) — quem ficou sem o host continua procurando.
+      'host.search': () => {
+        runtime.transportOrNull?.procurarHosts(now());
       },
       // §17.6 — o host agrega presença em delta consolidado a cada PRESENCE_TICK_MS.
       'presence.tick': () => {

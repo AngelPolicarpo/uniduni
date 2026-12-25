@@ -156,7 +156,13 @@ export function newOutboxMetrics(): OutboxMetrics {
   };
 }
 
-function backoffMs(attempts: number, random: () => number, base: number, max: number): number {
+/** §22.3 — a curva única de reconexão: `min(1000 · 2^n, 60000) ± 20 %`. */
+export function backoffMs(
+  attempts: number,
+  random: () => number,
+  base: number = DEFAULT_BACKOFF_BASE_MS,
+  max: number = DEFAULT_BACKOFF_MAX_MS,
+): number {
   const nominal = Math.min(base * 2 ** attempts, max);
   return Math.round(nominal * (1 + (random() * 2 - 1) * BACKOFF_JITTER));
 }

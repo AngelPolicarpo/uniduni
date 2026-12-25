@@ -52,6 +52,12 @@ export interface SwarmBackendPort {
   join(topicHex: string, topic: SwarmTopic, role: { readonly server: boolean; readonly client: boolean }): void;
   leave(topicHex: string): void;
   /**
+   * §22.3 (emenda de 2026-12-25) — consulta de novo, agora, um tópico em que já se entrou. O
+   * hyperswarm desiste do par depois de quatro tentativas, cerca de 25 s, e só volta a consultar
+   * dali a dez minutos. Opcional: backend sem rede real não tem o que consultar.
+   */
+  procurar?(topicHex: string): void;
+  /**
    * §31.8 — conexão direta a uma chave de identidade, **sem tópico**. É o que a conversa
    * direta usa: por **L-24** a chave pública de identidade já é o nó na DHT, e §31.8 recusa
    * explicitamente um tópico de conversa (ele não funcionaria no primeiro contato, em que

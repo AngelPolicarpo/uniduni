@@ -272,6 +272,11 @@ export class Swarm {
     this.#backend?.leave(topicHex);
   }
 
+  /** §22.3 (emenda de 2026-12-25) — consulta de novo um tópico em que este nó já está. */
+  procurar(topicHex: string): void {
+    if (this.#topics.has(topicHex)) this.#backend?.procurar?.(topicHex);
+  }
+
   /**
    * §31.8 — passa a procurar **um par** pela chave de identidade dele, sem tópico. É a
    * descoberta da conversa direta, e ela não acrescenta peça nenhuma: por **L-24** a chave

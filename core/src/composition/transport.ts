@@ -38,6 +38,7 @@ import {
   protomuxChannelTransport,
   type ProtomuxTransport,
 } from '../l3/rpcServer/protomux.ts';
+import { backoffMs } from '../l2/outbox/index.ts';
 import type { CoreRuntime, OpenCommunity } from './boot.ts';
 
 /** Um canal de §16.1 vivo: a comunidade, o par e o cabo. */
@@ -98,6 +99,11 @@ export type CommunityTransport = {
    * hospeda já tinha escolhido ficar com ela.
    */
   religar(communityId: string): void;
+  /**
+   * §22.1 `host.search`, §22.3 (emenda de 2026-12-25) — um giro da procura: consulta de novo o
+   * tópico das comunidades de membro que estão sem canal com o host, na curva de §22.3.
+   */
+  procurarHosts(agora: number): void;
   /** Reavalia os pares vivos contra as comunidades atuais — usado quando uma nasce. */
   channelCount(): number;
   /**
@@ -121,6 +127,11 @@ export type CommunityTransport = {
   stop(): Promise<void>;
 };
 
+/** Estados em que reencontrar o host não muda nada: procurar mais seria tráfego à toa. */
+const SEM_VOLTA: ReadonlySet<string | undefined> = new Set(['ended', 'unauthorized', 'incompatible']);
+/** O teto da curva de §22.3, com os 20 %. */
+const ESPERA_MAXIMA_MS = 72_000;
+
 /**
  * Sobe a rede para as comunidades abertas no `runtime` e mantém os canais de §16.1 vivos.
  */
@@ -130,6 +141,8 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
 
   /** `topicHex` → comunidade. É o cruzamento que decide o que uma conexão serve. */
   const porTopico = new Map<string, string>();
+  /** Comunidades sem canal com o host: consultas já feitas e a hora da próxima (§22.3). */
+  const procura = new Map<string, { consultas: number; proxima: number }>();
   /** Um `Protomux` por stream (§16.1: uma conexão, um mux). */
   const muxes = new Map<object, Protomux>();
   /** `communityId` → `peerKeyHex` → canal. */
@@ -554,6 +567,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
         porTopico.delete(topicHex);
         deps.swarm.leave(topicHex);
       }
+      procura.delete(communityId);
       // O log sai também das conexões que continuam vivas (§18.4, emenda de 2026-12-25). A marca
       // de "já replica aqui" ficava, e o log reaberto na volta nunca entrava na mesma conexão.
       const c = deps.runtime.get(communityId);
@@ -572,6 +586,27 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
     religar(communityId: string): void {
       for (const conn of vivas) replicando.get(conn.stream as unknown as object)?.delete(communityId);
       for (const conn of vivas) avaliar(conn);
+    },
+    procurarHosts(agora: number): void {
+      for (const [topicHex, communityId] of porTopico) {
+        const c = deps.runtime.get(communityId);
+        const estado = deps.runtime.hostStatus?.statusOf(communityId);
+        const comCanal = [...(canais.get(communityId)?.values() ?? [])].some((canal) => !canal.transport.down);
+        if (c === undefined || c.isHost || comCanal || SEM_VOLTA.has(estado)) {
+          procura.delete(communityId);
+          continue;
+        }
+        const p = procura.get(communityId);
+        if (p === undefined) {
+          procura.set(communityId, { consultas: 0, proxima: agora + backoffMs(0, Math.random) });
+          continue;
+        }
+        // O relógio do computador pode ter voltado: uma espera acima do teto da curva não existe.
+        if (agora < p.proxima && p.proxima - agora <= ESPERA_MAXIMA_MS) continue;
+        deps.swarm.procurar(topicHex);
+        p.consultas += 1;
+        p.proxima = agora + backoffMs(p.consultas, Math.random);
+      }
     },
     ipDoPar(peerKeyHex: string): string | null {
       for (const conn of vivas) {
@@ -629,6 +664,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
       muxes.clear();
       for (const topicHex of porTopico.keys()) deps.swarm.leave(topicHex);
       porTopico.clear();
+      procura.clear();
       for (const topicHex of procurados) deps.swarm.leave(topicHex);
       procurados.clear();
       servidos = [];

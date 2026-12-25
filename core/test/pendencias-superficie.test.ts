@@ -107,6 +107,7 @@ function transporteStub(): CommunityTransport & { servidos: string[][] } {
     ipDoPar: () => null,
     leaveCommunity: () => {},
     religar: () => {},
+    procurarHosts: () => {},
     channelCount: () => 0,
     seekInviteTopic: () => {},
     releaseInviteTopic: () => {},

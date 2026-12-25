@@ -354,6 +354,14 @@ export class HyperswarmBackend implements SwarmBackendPort {
   }
 
   /**
+   * §22.3 — a consulta que reencontra o par também zera as tentativas dele, e é isso que o faz
+   * ser chamado de novo. Consulta ainda em curso não se repete: o hyperswarm devolve a mesma.
+   */
+  procurar(topicHex: string): void {
+    this.#sessions.get(topicHex)?.refresh().catch(() => {});
+  }
+
+  /**
    * §31.8 — a descoberta da conversa direta: conectar à **chave de identidade** do par, sem
    * tópico. `joinPeer` do hyperswarm mantém a tentativa viva e reconecta sozinho, que é o
    * comportamento que uma conversa quer — o par pode estar offline por horas.

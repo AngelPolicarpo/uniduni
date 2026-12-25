@@ -240,7 +240,7 @@ declare module 'hyperswarm' {
     off(event: 'topic', listener: (topic: Buffer) => void): PeerInfo;
   };
 
-  export type DiscoverySession = { flushed(): Promise<void>; destroy(): Promise<void> };
+  export type DiscoverySession = { flushed(): Promise<void>; refresh(): Promise<boolean>; destroy(): Promise<void> };
 
   export type HyperswarmOptions = {
     bootstrap?: Array<{ host: string; port: number }>;

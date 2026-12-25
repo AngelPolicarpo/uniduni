@@ -860,7 +860,8 @@ log das comunidades hospedadas: ele volta dos membros. O primeiro a responder po
 receber antes dos outros, e escrever a partir dele bifurca a comunidade (§18.9). Medido em DHT
 local: com um membro atrasado chegando primeiro, a escrita saía em menos de 1 s, e a comunidade
 bifurcava quando o membro adiantado voltava. Isso acontecia mesmo com ele **ligado** o tempo todo,
-porque quem já esgotou as tentativas só procura o host de novo em dez minutos. Fica:
+porque quem já esgotou as tentativas só procurava o host de novo em dez minutos (até a emenda da
+mesma data em §22.3). Fica:
 
 1. **Quando vale.** A comunidade hospedada aqui abriu com o log vazio. A gênese é gravada antes de
    a comunidade nova abrir, então isto só acontece ao restaurar, ou ao perder a pasta dos cores. A
@@ -8324,6 +8325,7 @@ existe conflito de escrita". Isso era verdade para o *log* e falso para o *estad
 | `outbox.reconcile` | `OUTBOX_RECONCILE_MS` (30 s), no boot e em `host.cameBack` | todo nó |
 | `replication.watchdog` | `REPLICATION_WATCH_MS` (5 s) | todo nó — §14.5 |
 | `host.hello` | `P2P_HELLO_INTERVAL_MS` (30 000) | todo nó membro — **Emenda de 2026-08-23:** a tabela não listava o produtor do `hello`, embora §14.5 defina `synced` por ele ("o par host respondeu no último `HELLO_INTERVAL_MS`") e §27.2 declare a constante para isso. É o loop que o pressupunha. Na PRIMEIRA conexão o `hello` é enviado imediatamente pelo anexo do canal (§16.3 "antes de qualquer outro método"), não na cadência |
+| `host.search` | 1 s | todo nó membro — **Emenda de 2026-12-25 (§22.3):** consulta de novo o tópico das comunidades sem canal com o host. O período é o de olhar; quem espaça as consultas é a curva de §22.3 |
 | `presence.refresh` | 15 s | todo nó |
 | `voice.liveness` | `P2P_HELLO_INTERVAL_MS` | **host** — **Emenda de 2026-08-26:** §17.4 passou a declarar que queda de conexão é saída da chamada, e o fechamento do canal cobre só o caso em que o transporte percebe a queda. Máquina desligada no meio da chamada não manda FIN nenhum: sem esta varredura o participante ficaria no roster até um `voiceJoin` novo, que pode não vir nunca. Roda na cadência do `hello`, que é a evidência que a alimenta, e derruba quem não manda pedido há `VOICE_LIVENESS_MS` (3 × `P2P_HELLO_INTERVAL_MS`). O host participa da chamada como qualquer membro e **não** tem conexão de si para si — ele é isento por construção, não por prazo |
 | `presence.tick` | `PRESENCE_TICK_MS` (2 s) | host |
@@ -8354,6 +8356,20 @@ existe conflito de escrita". Isso era verdade para o *log* e falso para o *estad
 Curva única para reconexão de swarm, RPC e outbox:
 `delay = min(1000 · 2^n, 60000) ± 20 %`. O jitter não é enfeite: sem ele, 340 membros
 reconectam em fase depois de o host voltar e produzem avalanche exatamente no pior momento.
+
+**Emenda de 2026-12-25 — o swarm não seguia esta curva.** Quem reconecta é o hyperswarm, e a regra
+dele é outra: quatro tentativas em cerca de 25 s e, depois, uma consulta ao tópico a cada dez a
+doze minutos. Medido na 1.8.0, em DHT local: com o host fora por 45 e 60 s, os membros não
+reconectaram nos 45 s seguintes à volta, e reabrir o aplicativo resolvia em 0,1 s. Fica:
+
+1. **O membro sem canal com o host consulta o tópico da comunidade de novo**, na curva acima, a
+   partir do momento em que ficou sem ele (`host.search`, §22.1). A consulta que reencontra o host
+   zera as tentativas do hyperswarm, e ele volta a chamar.
+2. **Não há fim.** No teto, é uma consulta por minuto enquanto o host estiver fora. Consulta em
+   curso não se repete.
+3. **Quem não procura:** o host, que anuncia; quem tem canal com o host; e a comunidade em `ended`,
+   `unauthorized` ou `incompatible`, em que reencontrá-lo não muda nada.
+4. **Só o membro muda.** O host de versão anterior é reencontrado do mesmo jeito.
 
 ### 22.4 GC de blobs
 

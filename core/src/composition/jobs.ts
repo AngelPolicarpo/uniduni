@@ -51,6 +51,8 @@ export const LOOP_INTERVALS = {
    * `synced` (§14.5) e é o `hello` obrigatório da primeira conexão (§16.3).
    */
   'host.hello': DEFAULT_HELLO_MS,
+  /** §22.1/§22.3 (emenda de 2026-12-25) — olha por segundo; quem espaça as consultas é a curva. */
+  'host.search': 1_000,
   /** §17.6 — o host agrega presença em delta consolidado a cada `PRESENCE_TICK_MS`. */
   'presence.tick': PRESENCE_TICK_MS,
   /** §17.6 — TTL 5 s do typing, varrido a cada segundo no host. */
