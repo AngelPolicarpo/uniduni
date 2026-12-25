@@ -377,9 +377,6 @@ function permissionDenial(
     case 'host':
       // R-17 — só o `hostKey` corrente. O código é `E_NOT_HOST`, não `E_PERMISSION_DENIED`.
       return ctx.authorHex === ctx.state.community.hostKey.toString('hex') ? null : 'E_NOT_HOST';
-    case 'successor':
-      // R-18 é regra estrutural (estágio 14): a prova é criptográfica, não uma permissão.
-      return null;
   }
 }
 

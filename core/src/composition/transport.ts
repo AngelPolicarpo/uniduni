@@ -531,8 +531,7 @@ export function startCommunityTransport(deps: CommunityTransportDeps): Community
   // ── §14.1: entra nos tópicos das comunidades abertas ────────────────────────────────
   //
   // Reenumerável: uma comunidade que nasce depois do boot (`community.create`,
-  // `invite.redeem`, continuação descoberta) é anunciada/procurada pelo gancho `onOpen`,
-  // sem reiniciar o processo.
+  // `invite.redeem`) é anunciada/procurada pelo gancho `onOpen`, sem reiniciar o processo.
   function syncTopicos(): void {
     for (const c of deps.runtime.communities()) {
       const discoveryKey = c.core.discoveryKey;

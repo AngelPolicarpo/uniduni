@@ -50,7 +50,6 @@ import {
   MAX_REACTION_EMOJIS,
   MAX_ROLES,
   MAX_ROLES_PER_MEMBER,
-  MAX_SUCCESSORS,
   QUEUE_TURN_MAX_SECONDS,
   QUEUE_TURN_MIN_SECONDS,
   RELAY_TTL_MS,
@@ -2006,9 +2005,7 @@ const modKick: Handler<'mod.kick'> = (ctx, p) => {
 
 /**
  * R-28 — **ban sem membresia**. `mod.ban` sobre quem não é membro não é referência quebrada:
- * a linha nasce direto em `banned`, sem passar por `active`. É ban preventivo, e é o
- * mecanismo pelo qual a continuação de uma sucessão carrega os bans da origem (§18.8.1) —
- * sem ele, o convite de reentrada de L-23 lavaria o ban.
+ * a linha nasce direto em `banned`, sem passar por `active`. É ban preventivo.
  *
  * O que **não** entra aqui, e por quê: `memberCount` não é recontado porque quem nunca esteve
  * `active` nunca foi contado (§8.4, população `left_at IS NULL AND banned = 0`); não há
@@ -2277,8 +2274,6 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
   c.createdAt = ctx.hostTs;
   if (p.iconEmoji !== undefined) c.iconEmoji = p.iconEmoji;
   if (p.description !== undefined) c.description = desc.value;
-  if (p.originCommunityId !== undefined) c.originCommunityId = p.originCommunityId;
-  if (p.originFinalSeq !== undefined) c.originFinalSeq = p.originFinalSeq;
 
   ctx.effects.push({
     t: 'upsert',
@@ -2299,8 +2294,6 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
       created_at: ctx.hostTs,
       member_count: 0,
       ended_at: null,
-      origin_community_id: p.originCommunityId ?? null,
-      successor_keys: JSON.stringify([]),
     },
   });
   return null;
@@ -2393,90 +2386,6 @@ const communityEnd: Handler<'community.end'> = (ctx, p) => {
   audit(ctx, AUDIT.endCommunity, ctx.draft.state.communityId, c.name, reason.value || null);
   return null;
 };
-
-const communitySetSuccessors: Handler<'community.setSuccessors'> = (ctx, p) => {
-  // §8.6 — máx. 5, sem duplicata, sem o próprio host.
-  if (p.successorKeys.length > MAX_SUCCESSORS) return VAL('successorKeys');
-  const vistos = new Set<string>();
-  const hostHex = ctx.draft.state.community.hostKey.toString('hex');
-  for (const k of p.successorKeys) {
-    if (k.length !== 32) return VAL('successorKeys');
-    const hex = k.toString('hex');
-    if (hex === hostHex || vistos.has(hex)) return VAL('successorKeys');
-    vistos.add(hex);
-  }
-
-  const c = ctx.draft.community();
-  c.successorKeys = p.successorKeys.map((k) => Buffer.from(k));
-  ctx.effects.push({
-    t: 'patch',
-    table: 'communities',
-    key: [ctx.draft.state.communityId],
-    // Ordem = prioridade (§18.8): a lista **não** é ordenada por valor.
-    fields: { successor_keys: JSON.stringify(c.successorKeys.map((k) => k.toString('hex'))) },
-  });
-  audit(ctx, AUDIT.setSuccessors, ctx.draft.state.communityId, c.name, null);
-  return null;
-};
-
-const communityEscrow: Handler<'community.escrow'> = (ctx, p) => {
-  if (p.targetKey.length !== 32) return VAL('targetKey');
-  if (p.wrappedSeed.length === 0) return VAL('wrappedSeed');
-  // §18.8: `crypto_box_seal(communitySeed, x25519(targetKey))` — só o sucessor abre. O
-  // `fold` não pode conferir o conteúdo (é opaco por construção) e não há tabela de `CS`
-  // para ele: quem precisa do escrow lê o próprio log (`succession`, L2). Sem efeito.
-  ctx.draft.touch();
-  return null;
-};
-
-const communityAssumeHost: Handler<'community.assumeHost'> = (ctx, p) => {
-  if (p.newHostKey.length !== 32) return VAL('newHostKey');
-  const origem = ctx.draft.state.community.originCommunityId;
-  const finalSeq = ctx.draft.state.community.originFinalSeq;
-  if (origem === undefined || finalSeq === undefined) return rj('E_SUCCESSION_DENIED');
-  let chaveOrigem: Buffer;
-  try {
-    chaveOrigem = Buffer.from(origem, 'hex');
-  } catch {
-    return rj('E_SUCCESSION_DENIED');
-  }
-  if (chaveOrigem.length !== 32) return rj('E_SUCCESSION_DENIED');
-
-  // R-18(a), **universal** — verificável por toda réplica sem ter a comunidade de origem:
-  // `originCommunityId` *é* a chave pública do core antigo e está na gênese desta. A prova
-  // demonstra posse da chave de escrita antiga sem exigir escrita no core antigo, que é o
-  // que evita o fork (§18.8).
-  //
-  // R-18(b) — sucessor autorizado, grace period e prioridade — é **condicional** e não é do
-  // `fold`: exige o `DS` de *outra* comunidade. Quem tem a origem replicada avalia em
-  // `succession` (L2) e, se falhar, marca a continuação como `disputed` **sem** rejeitar o
-  // registro — não há base para isso na comunidade nova.
-  const digest = blake2b256(
-    'assume/1',
-    ctx.draft.state.communityKey,
-    u64le(finalSeq),
-  );
-  if (!verifySignature(p.proof, digest, chaveOrigem)) return rj('E_SUCCESSION_DENIED');
-
-  const c = ctx.draft.community();
-  c.hostKey = Buffer.from(p.newHostKey);
-  ctx.effects.push({
-    t: 'patch',
-    table: 'communities',
-    key: [ctx.draft.state.communityId],
-    fields: { host_key: c.hostKey },
-  });
-  ctx.effects.push({ t: 'notify', topic: 'community.changed', data: { fields: ['hostKey'] } });
-  audit(ctx, AUDIT.assumeHost, ctx.draft.state.communityId, c.name, null);
-  return null;
-};
-
-/** `u64` little-endian — o mesmo layout de §7.2.1, para o material de `'assume/1'`. */
-function u64le(n: number): Buffer {
-  const b = Buffer.allocUnsafe(8);
-  b.writeBigUInt64LE(BigInt(n));
-  return b;
-}
 
 const inviteCreate: Handler<'invite.create'> = (ctx, p) => {
   // 13 — §8.6
@@ -2641,9 +2550,6 @@ const HANDLERS: Handlers = {
   'community.create': communityCreate,
   'community.update': communityUpdate,
   'community.end': communityEnd,
-  'community.setSuccessors': communitySetSuccessors,
-  'community.escrow': communityEscrow,
-  'community.assumeHost': communityAssumeHost,
   'invite.create': inviteCreate,
   'invite.revoke': inviteRevoke,
   'relay.volunteer': relayVolunteer,

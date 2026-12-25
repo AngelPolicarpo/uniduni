@@ -151,12 +151,8 @@ export function buildCorpus(): Corpus {
   b.submit('member.setRoles', g.founder, { targetKey: pick(0).publicKey, roleIds: [g.baseRoleId, modRole] });
   b.submit('role.delete', g.founder, { roleId: efemero });
 
-  // ── Comunidade e sucessão ──────────────────────────────────────────────────────────────
+  // ── Comunidade ─────────────────────────────────────────────────────────────────────────
   b.submit('community.update', g.founder, { description: 'Descrição da comunidade' });
-  b.submit('community.setSuccessors', g.founder, { successorKeys: [pick(0).publicKey, pick(1).publicKey] });
-  b.submit('community.escrow', g.founder, { targetKey: pick(0).publicKey, wrappedSeed: Buffer.from('semente-envelopada') });
-  // R-18(a): sem origem na gênese, a prova universal recusa — mas o `kind` fica coberto.
-  b.submit('community.assumeHost', g.founder, { newHostKey: pick(0).publicKey, observedHostTs: T0, proof: ZERO64 });
 
   // ── Convites e identidade ──────────────────────────────────────────────────────────────
   const convite = keypairFromSeed('convite-corpus');

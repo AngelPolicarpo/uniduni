@@ -117,7 +117,6 @@ export const ERROR_CATALOG = {
   E_CLOCK_UNREASONABLE:           { class: 'validation', http: 400, retry: 'no', message: "op.ts outside the window (R-2)" },
   E_GENESIS_MISPLACED:            { class: 'rule', http: 409, retry: 'no', message: "community.create outside seq 0" },
   E_ID_COLLISION:                 { class: 'bug', http: 500, retry: 'no', message: "deterministic id collision" },
-  E_SUCCESSION_DENIED:            { class: 'authorization', http: 403, retry: 'no', message: "host assumption is not authorized (R-18)" },
   E_IDENTITY_EXISTS:              { class: 'conflict', http: 409, retry: 'no', message: "an identity already exists" },
   E_IDENTITY_IN_OTHER_ACCOUNT:    { class: 'conflict', http: 409, retry: 'no', message: "this identity already belongs to another account of this installation" },
   E_BAD_PASSPHRASE:               { class: 'client', http: 401, retry: 'no', message: "wrong import passphrase" },

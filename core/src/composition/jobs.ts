@@ -28,7 +28,6 @@ export const JOB_INTERVALS = {
   'removed.purge': 24 * 60 * 60_000,
   'db.maintenance': 24 * 60 * 60_000,
   'log.rotate': 24 * 60 * 60_000,
-  'succession.check': 24 * 60 * 60_000,
   'blob.gc': 24 * 60 * 60_000,
 } as const;
 

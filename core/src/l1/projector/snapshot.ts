@@ -71,9 +71,6 @@ export function serializeDs(s: DecisionState): Buffer {
       description: s.community.description,
       createdAt: s.community.createdAt,
       endedAt: s.community.endedAt,
-      successorKeys: s.community.successorKeys.map(hex),
-      originCommunityId: s.community.originCommunityId,
-      originFinalSeq: s.community.originFinalSeq,
     },
     members: sortedEntries(s.members).map(([k, m]) => [
       k,
@@ -181,9 +178,6 @@ export function deserializeDs(blob: Buffer): DecisionState {
     ...(c['description'] !== undefined ? { description: c['description'] as string } : {}),
     createdAt: c['createdAt'] as number,
     ...(c['endedAt'] !== undefined ? { endedAt: c['endedAt'] as number } : {}),
-    successorKeys: (c['successorKeys'] as string[]).map(buf),
-    ...(c['originCommunityId'] !== undefined ? { originCommunityId: c['originCommunityId'] as string } : {}),
-    ...(c['originFinalSeq'] !== undefined ? { originFinalSeq: c['originFinalSeq'] as number } : {}),
   };
   for (const [k, m] of o['members'] as unknown as [string, SerMember][]) {
     const ring = m.opBudget ?? emptyRing();

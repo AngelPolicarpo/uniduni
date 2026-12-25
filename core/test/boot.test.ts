@@ -768,18 +768,6 @@ describe('§44 boot — as portas de §35.2/§37.2 no roteador de §15.4', () =>
       await rig.cleanup();
     }
   });
-
-  it('a sucessão está composta sobre os módulos reais (§35.2)', async () => {
-    const rig = await bootRig({ hosted: true });
-    try {
-      // Não-sucessor pedindo o rail: a recusa vem do serviço, não de porta faltando.
-      const r = await rig.runtime.succession.assumeHost({ communityId: rig.communityId });
-      assert.equal(r.ok, false);
-      assert.equal((r as { code: string }).code, 'E_SUCCESSION_DENIED');
-    } finally {
-      await rig.cleanup();
-    }
-  });
 });
 
 describe('§15.5 — quem hospeda só recebe o que é da chamada em que está (emenda de 2026-12-24)', () => {

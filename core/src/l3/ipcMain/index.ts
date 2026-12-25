@@ -121,13 +121,6 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
     botao: 'Excluir',
   },
   {
-    cmd: 'community.assumeHost',
-    escopo: 'communityId',
-    titulo: 'Assumir a hospedagem?',
-    detalhe: 'Cria neste computador a continuação da comunidade. Os membros precisam entrar de novo.',
-    botao: 'Assumir',
-  },
-  {
     cmd: 'core.reproject',
     escopo: 'communityId',
     titulo: 'Reprojetar o estado?',

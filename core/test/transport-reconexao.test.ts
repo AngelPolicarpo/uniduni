@@ -38,6 +38,7 @@ const SEED = Buffer.alloc(32, 31);
 const DATA_KEY = Buffer.alloc(32, 15);
 const PARES = deriveCommunityKeyPairs(SEED);
 const COMMUNITY_ID = PARES.log.publicKey.toString('hex');
+const INICIO = Date.now();
 
 type Bootstrap = ReadonlyArray<{ readonly host: string; readonly port: number }>;
 
@@ -105,7 +106,8 @@ async function no(opts: {
     epoch: 1,
     tokenVerifier: { consume: () => true },
     hostTurnSecret: () => Buffer.alloc(32, 7),
-    now: () => T0 + 5_000,
+    // Anda de verdade: parado, o backoff de uma tentativa que falhou nunca venceria.
+    now: () => T0 + 5_000 + (Date.now() - INICIO),
     schedule: () => 0,
     cancel: () => {},
     openCore: async () => core,
@@ -194,6 +196,9 @@ describe('§65 reconexão do canal de §16.1 — par cai, par volta, a fila anda
       payload: { channelId: g.channelId, content: 'sobreviveu à queda', mentions: [] },
     });
     assert.ok(enfileirada.ok, `submitQueued recusou: ${JSON.stringify(enfileirada)}`);
+    // Uma tentativa falha com o host fora: a op espera o prazo do backoff e tem de sair depois.
+    // Sob carga isso acontecia por acaso, na janela em que o membro ainda se julgava ligado.
+    await membro.runtime.get(COMMUNITY_ID)!.outbox!.flush().catch(() => {});
 
     // ── Volta: MESMO disco, MESMA identidade — e o membro intocado ────────────────────
     const host2 = await no({ rotulo: 'host-volta', bootstrap: testnet.bootstrap, identity: g.founder, hosted: true, dir: dirDoHost });

@@ -257,7 +257,7 @@ describe("Remover conta", () => {
     expect(screen.getByText("Remover esta conta deste computador?")).toBeTruthy();
     expect(
       screen.getByText(
-        "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que alguém assuma a hospedagem ou que você restaure um backup.",
+        "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que você restaure um backup.",
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fazer backup antes" }));

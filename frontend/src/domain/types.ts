@@ -489,8 +489,6 @@ export type ModerationActionType =
   | "deleteCategory"
   | "updateCommunity"
   | "endCommunity"
-  | "assumeHost"
-  | "setSuccessors"
   | "revokeInvite"
   /** `backend-v2.md` §9.6 (emenda de 2026-12-11) — o alvo é o canal ou a categoria. */
   | "setOverwrite"

@@ -51,12 +51,6 @@ export const CAIXA_POR_COMANDO: Readonly<Record<string, CaixaDeConfirmacao>> = {
     botao: 'Excluir',
     escopo: 'communityId',
   },
-  'community.assumeHost': {
-    titulo: 'Assumir a hospedagem?',
-    detalhe: 'Cria neste computador a continuação da comunidade. Os membros precisam entrar de novo.',
-    botao: 'Assumir',
-    escopo: 'communityId',
-  },
   'core.reproject': {
     titulo: 'Reprojetar o estado?',
     detalhe: 'O núcleo congela enquanto reabre o estado a partir do log. Nada é perdido.',

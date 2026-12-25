@@ -82,11 +82,9 @@ export const MAX_REACTION_EMOJIS = 20;
 export const MAX_MENTIONS = 64;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 1;
 export const MAX_LINKS_PER_MESSAGE = 8;
-export const MAX_SUCCESSORS = 5;
 
-// ─── Sucessão e relay (§27.1, R-18, R-19) ───────────────────────────────────────────────
+// ─── Relay (§27.1, R-19) ────────────────────────────────────────────────────────────────
 
-export const HOST_INACTIVITY_MS = 30 * DIA;
 export const RELAY_TTL_MS = 24 * HORA;
 
 // ─── Mídia (§17, §27.1) ─────────────────────────────────────────────────────────────────

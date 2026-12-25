@@ -36,7 +36,7 @@ v2 revogou ou reformulou.
 | **POC-07** — durabilidade da outbox e idempotência | **Mantido (G4)**, agora com `authorSeq` por `sequenceScope`, liberação por `opId` observado na própria réplica e recuperação de `sending` no boot |
 | **POC-08** — ICE por socket, fallback UDX, relay | **Substituído (G7)**: ADR-06/07 estão revogadas. O que se prova agora é STUN/TURN comunitário |
 | **POC-09** — WebCodecs, forwarding opaco, árvore | **Adiado (G13)**, fora do v1. G8 prova a estrela |
-| — | **Novos:** G11 (superfície de decodificador de anexo), G12 (sucessão) |
+| — | **Novos:** G11 (superfície de decodificador de anexo) |
 
 ---
 
@@ -59,7 +59,6 @@ começa sem o artefato do gate.
 | **G7** | NAT, STUN/TURN comunitário, relay voluntário | 6 → 7 |
 | **G8** | Voz, câmera e tela em estrela: latência, perda, CPU, segurança | 7 → 8 |
 | **G9** | Escala: throughput, memória, boot, fan-out, multicomunidade | roda em paralelo a 4–8; **obrigatório antes do release** |
-| **G12** | Sucessão de host | 9 → 10 |
 | **G13** | Árvore de multicast | fora do v1 |
 | **G14** | Conversa direta: determinismo do `dmFold` e do merge de duas vias | 10 → 11 |
 
@@ -298,22 +297,6 @@ valer por conta. As cláusulas novas, e o que as cobre:
 
 ---
 
-### POC-12 / G12 — Sucessão de host
-
-**ADR coberta:** A23.
-
-| Item | Definição |
-|---|---|
-| **Hipótese** | Um sucessor com escrow válido consegue, após o grace period, criar a comunidade de continuação, provar autorização e fazer os membros migrarem, sem fork e sem perda de estrutura, cargos ou moderação. |
-| **Construir** | Host, 3 sucessores com prioridades distintas, 10 membros. Escrow, detecção de inatividade, gênese estendida, prova de posse, migração de rail. |
-| **Não implementar** | Mensagens (só a estrutura migra), mídia, busca. |
-| **Inputs** | Grace period comprimido; host que volta **depois** da sucessão; dois sucessores assumindo em janelas próximas; sucessor com escrow corrompido; membro offline durante toda a sucessão. |
-| **Aprovação** | 100 % dos membros convergem para **a mesma** comunidade de continuação, escolhida pela prioridade; **estrutura (cargos, categorias, canais) e bans idênticos** ao estado final da comunidade antiga; **o roster converge por reentrada assistida** — todo membro que aceitar o convite publicado pelo sucessor entra com a própria chave e recupera os cargos que tinha na origem (L-23, §18.8.1), e um banido da origem que tente reentrar é recusado pelo ban migrado (R-28); a comunidade antiga fica em modo histórico legível; escrow corrompido é recusado com erro nomeado; host que volta depois não consegue "desfazer" a sucessão nem produzir divergência entre réplicas. |
-| **Reprovação** | Membros divididos entre duas continuações sem regra; perda de cargo após a reentrada, ou perda de ban; banido da origem que consegue entrar na continuação; fork do core antigo; réplicas divergentes. |
-| **Se falhar** | Cortar a sucessão do v1 e **declarar na UX** que perder a máquina do host é perder a comunidade. Não deixar meio implementado. |
-
----
-
 ### POC-13 / G13 — Árvore de multicast (fora do v1)
 
 **ADR coberta:** A20.
@@ -424,7 +407,7 @@ G0 ─┬─ G10 ──▶ fase 1
                                         └─ G5 + G11 ──▶ fase 6 ──▶ G7 ──▶ fase 7
                                                                     │
                                         ┌───────────────────────────┘
-                                        └─ G8 ──▶ fase 8 ──▶ fase 9 ──▶ G12 ──▶ fase 10 ──▶ G14 ──▶ fase 11
+                                        └─ G8 ──▶ fase 8 ──▶ fase 9 ──▶ fase 10 ──▶ G14 ──▶ fase 11
 
 G9 (benchmarks) roda em paralelo a partir da fase 4 e é OBRIGATÓRIO antes do release.
 G14 pode ser EXECUTADO a partir da fase 2 — `dmCodec` e `dmFold` são L1 puros e não

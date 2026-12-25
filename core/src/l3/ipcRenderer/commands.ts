@@ -20,7 +20,6 @@ import type {
   WriteStatePort,
 } from '../../l2/communityClient/index.ts';
 import type { SearchPartialReason, SearchService } from '../../l2/search/index.ts';
-import type { SuccessionService } from '../../l2/succession/index.ts';
 import { isShareQuality } from '../../l2/shareStar/index.ts';
 import type { MediaDispatcher } from './media.ts';
 import type { IpcServer } from './index.ts';
@@ -301,9 +300,8 @@ export type CoreCommandDeps = {
     modRemoveTimeout(a: { communityId: string; targetKey: string }): Promise<{ ok: true; seq: number } | { ok: false; code: string; field?: string }>;
   };
   /**
-   * `query.community` de §15.6, montada pela composição sobre o DS real, a replicação e a
-   * sucessão (`pendingReentry`, U-18c). Campos sem fonte em código ainda ficam ausentes.
-   * `null` é "nada local para esta comunidade" (§20.2).
+   * `query.community` de §15.6, montada pela composição sobre o DS real, e a
+   * replicação. Campos sem fonte em código ainda ficam ausentes. `null` é "nada local para esta comunidade" (§20.2).
    */
   communityQuery?: (communityId: string) => unknown;
   /**
@@ -438,13 +436,6 @@ export type CoreCommandDeps = {
      */
     publish(a: { readonly communityId: string; readonly channelId: string }): { ok: true } | { ok: false; code: string };
   };
-  /**
-   * Superfície de sucessão (§15.4 "Comunidade", §18.8). As decisões — R-17, camada b de
-   * R-18, escrow, plano da continuação — são todas do serviço em L2; aqui só a forma da
-   * fronteira e a classe de cada comando: `setSuccessors` é standard, `assumeHost` é
-   * **main-confirmed** (§15.3), porque migra a comunidade inteira para um core novo.
-   */
-  succession?: SuccessionService;
   /** §15.4 "Arquivos e diagnóstico" — anexos e download (§13). */
   attachments?: AttachmentSurfaceDeps;
   /**
@@ -1745,36 +1736,6 @@ export function registerCoreCommands(server: IpcServer, deps: CoreCommandDeps): 
     const view = communityQuery(str((rawArg ?? {}) as Arg, 'communityId'));
     if (view === null || view === undefined) refuse('E_NOT_FOUND');
     return view;
-  });
-
-  // ── Sucessão (§15.4 "Comunidade", §18.8) ─────────────────────────────────────────
-
-  server.register('community.setSuccessors', 'standard', async (rawArg) => {
-    const succession = deps.succession;
-    if (succession === undefined) refuse('E_UNKNOWN_COMMAND');
-    const arg = (rawArg ?? {}) as Arg;
-    const communityId = str(arg, 'communityId');
-    const raw = arg['successorKeys'];
-    if (!Array.isArray(raw)) refuse('E_VALIDATION');
-    const successorKeys: Buffer[] = [];
-    for (const k of raw) {
-      // A fronteira aceita hex do renderer (§15.2: JSON) e converte; forma errada é
-      // `E_VALIDATION` aqui, antes de qualquer op.
-      if (typeof k !== 'string' || !/^[0-9a-f]{64}$/i.test(k)) refuse('E_VALIDATION');
-      successorKeys.push(Buffer.from(k, 'hex'));
-    }
-    const r = await succession.setSuccessors({ communityId, successorKeys });
-    if (!r.ok) refuse(r.code);
-    return { seq: r.seq };
-  });
-
-  server.register('community.assumeHost', 'main-confirmed', async (rawArg) => {
-    const succession = deps.succession;
-    if (succession === undefined) refuse('E_UNKNOWN_COMMAND');
-    const communityId = str((rawArg ?? {}) as Arg, 'communityId');
-    const r = await succession.assumeHost({ communityId });
-    if (!r.ok) refuse(r.code);
-    return { newCommunityId: r.newCommunityId, seq: r.seq };
   });
 
   // ── Arquivos (§15.4 "Arquivos e diagnóstico", §13) ───────────────────────────────

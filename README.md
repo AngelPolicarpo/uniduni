@@ -113,7 +113,9 @@ precedência:
 5. [`docs/frontend.md`](docs/frontend.md) — UX e frontend, no que os deltas não tocam.
 6. [`docs/resolucao-arquitetural-v2.md`](docs/resolucao-arquitetural-v2.md) — a disposição dos achados das auditorias.
 
-[`docs/backlog.md`](docs/backlog.md) não é normativo: diz o que está aberto hoje. A v1 e as
+[`docs/backlog.md`](docs/backlog.md) não é normativo: diz o que está aberto hoje. O
+[plano da comunidade sem host único](docs/plano-comunidade-sem-host-unico.md) é proposta, ainda não
+aprovada. A v1 e as
 auditorias estão em [`docs/historico/`](docs/historico/), sem precedência.
 
 `core/README.md` documenta o estado módulo a módulo do núcleo.

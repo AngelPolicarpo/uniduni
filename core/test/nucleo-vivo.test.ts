@@ -516,7 +516,7 @@ describe('§54.3 jobs do núcleo vivo (§22.2)', () => {
     }
   });
 
-  it('log.rotate aplica retenção de §24.1; db.maintenance/staging.gc/succession.check rodam sem derrubar nada', async () => {
+  it('log.rotate aplica retenção de §24.1; db.maintenance/staging.gc rodam sem derrubar nada', async () => {
     const relogio = { now: T0 };
     const r = await rig('rotacao-54', relogio);
     try {
@@ -536,8 +536,7 @@ describe('§54.3 jobs do núcleo vivo (§22.2)', () => {
 
       await r.runtime.jobs!.runNow('db.maintenance');
       await r.runtime.jobs!.runNow('staging.gc');
-      await r.runtime.jobs!.runNow('succession.check');
-      assert.ok(true, 'os quatro corpos rodam no caminho de produto sem exceção');
+      assert.ok(true, 'os três corpos rodam no caminho de produto sem exceção');
     } finally {
       await r.close();
     }

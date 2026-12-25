@@ -1,7 +1,7 @@
 // `voiceCoordinator` host-side — a fila de karaokê do modo fila (§16.4, emenda de 2026-08-28).
 //
-// Estado **efêmero** de §6.16, como o roster: morre com o processo do host, morre com a
-// sessão de voz e não é reconstruído pela sucessão. A máquina é uma só por canal:
+// Estado **efêmero** de §6.16, como o roster: morre com o processo do host e com a
+// sessão de voz. A máquina é uma só por canal:
 //
 //   { aberta: bool, itens: [{keyHex, queuedAt}] ordenados, turno: {keyHex, endsAt} | null }
 //

@@ -577,7 +577,7 @@ fecha **emite**, com `reason:'handshake'`; a validação de 32 bytes do `coreKey
 `dm.partialInterpretation` são do `dmProjector`, por lote). Abriu **B72** (fechado em 2026-11-30). As duas
 lacunas de especificação do relatório fecharam por emenda; a terceira já era **B66** (fechado em 2026-11-30).
 **`074201f`** (sem fatia no sequenciamento) foi a verificação do relatório de
-fase 3 (replicação, presença e sucessão): sete defeitos corrigidos e quatro emendas
+fase 3 (replicação e presença): sete defeitos corrigidos e quatro emendas
 normativas — §14.3 (a recusa de (1) é dita, e (4) cede sob o orçamento de §12.6), §14.5 (o
 host é `synced` sem `hello`, os três motivos de `stalled`, e quem decide a causa de
 `partial`), §17.6 (`invisible` não publica typing) e §18.4 (o segundo gatilho ganhou
@@ -645,6 +645,7 @@ comportamento sem decisão seria inventá-lo, que é o que `CLAUDE.md` proíbe.
 | B91 | **Lista de threads do canal.** O botão "Threads" do cabeçalho do canal ficou inerte desde a primeira versão porque a spec não diz o que a lista mostra (ordem, não lidas, threads arquivadas, filtro). Saiu do cabeçalho em 2026-12-10 (§15: o que não funciona não aparece); as threads continuam abertas pela mensagem-raiz (§9, 2.2) | O conteúdo e a ordem da lista, e se ela é painel direito (como fixados) ou aba | `frontend.md` §9 2.1 cabeçalho, registro em `frontend.md:1734` |
 | B92 | **O teto de pedidos recebidos não chega à tela.** Com `P2P_DM_PENDING_MAX` pedidos em `pending-in`, o núcleo recusa o `dm.hello` novo com `E_LIMIT_EXCEEDED` do lado de quem recebe (`service.ts`, §31.9 regra 4), e nenhum evento de §31.16.2 nem campo de `query.dmConversations` diz isso à UI. `deltas-ux-v2.md` U-33 exige que a seção de pedidos o mostre. A faixa que havia acendia com outro teto (o de conversas, §31.18) e saiu em 2026-12-10 | A forma do sinal: um evento novo em §31.16.2 (com ou sem a chave recusada, que é dado de quem não aceitei) ou um campo no resultado da consulta, e se ele zera ao abrir vaga | `deltas-ux-v2.md` U-33 (emenda de 2026-12-10, "Os dois tetos"), `backend-v2.md` §31.9 regra 4 |
 | B93 | **Arrastar ou colar arquivo no composer não anexa.** O caminho do anexo só nasce no diálogo do sistema aberto pelo main, que emite o ticket ao núcleo (ADR A15, `backend-v2.md` §13.2); o renderer nunca vê nem envia caminho. Um arquivo solto ou colado chega ao renderer como `File` — sem caminho, ou com caminho que só o preload obtém (`webUtils.getPathForFile`) —, e a imagem colada nem tem arquivo. Hoje soltar arquivo na janela não faz nada | Se o preload pode pedir ao main um ticket para o arquivo solto (e como isso preserva a garantia de A15 contra renderer comprometido), e um `blob.stage` de bytes para a imagem colada | ADR A15, `frontend.md` §9 2.1 (emenda de 2026-12-10, item 5) |
+| B98 | **Comunidade sem host único.** Com o host fora, a comunidade para (L-31), e a sucessão saiu em 2026-12-25. O plano, com fases e critérios, está escrito | Aprovar o plano, responder às quatro perguntas da seção 8 dele e autorizar o protótipo | `plano-comunidade-sem-host-unico.md`, `backend-v2.md` §18.8 |
 
 ### Máquina, rede ou sessão que não existe aqui
 
@@ -669,7 +670,6 @@ o mesmo texto.
 
 | # | Item | Referência |
 |---|---|---|
-| B96 | **A sucessão perde a ordem das categorias.** A continuação recria as categorias por `category.create` sem dica, na ordem de criação, e sem dica o `fold` põe cada uma no topo: a comunidade continuada abre com as categorias invertidas, e a ordem escolhida por `category.move` some. Achado em 2026-12-11 | `core/src/l2/succession/continuation.ts`, `backend-v2.md` R-20 e §6.4.1 |
 | B97 | **`category.delete` com `moveChannelsTo` inverte os canais no destino.** O `fold` move cada canal sem dica, então eles vão para o topo da categoria de destino em ordem inversa. Corrigir muda o desfecho de um `kind` existente e precisa da regra de §7.4 para isso; achado em 2026-12-11 | `core/src/l1/fold/apply.ts` (`category.delete`), `backend-v2.md` §7.4 |
 
 O B83 (várias contas no mesmo computador, e as telas de backup e restauração de U-01) fechou

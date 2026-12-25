@@ -91,19 +91,12 @@ const REGISTRY: Record<string, Module> = {
   voiceCoordinator: { layer: 'l2', deps: ['communityHost', 'communityClient', 'permissions'] },
   shareStar: { layer: 'l2', deps: ['voiceCoordinator'] },
   relay: { layer: 'l2', deps: ['swarm', 'config'] },
-  // Emenda de §27 (fase 10): reconstruir o lote estendido de §18.8 exige ler estado
-  // (fold), codificar/assinar registros (opCodec), prever os ids de entidade da
-  // continuação (idgen) e recriar cargos com a numeração fechada do catálogo
-  // (permissions). Sem elas a sucessão não é implementável — registrado em
-  // `docs/sequenciamento-pos-fase-0.md` §27.
-  succession: { layer: 'l2', deps: ['corestore', 'identity', 'fold', 'opCodec', 'idgen', 'permissions'] },
   search: { layer: 'l2', deps: ['view'] },
   // §4, linha `directMessages` — o ciclo de vida da conversa direta (§31.8, §31.9, §31.13).
   // A coluna "Depende de" é transcrição literal, e as duas proibições também: **interpretar
   // registro** e **importar `rpcServer`/`rpcClient`**. Note o que a lista NÃO tem: `dmCodec`,
   // `dmFold` e `dmProjector`. Construir o `dm.hello` de gênese e montar o projetor entram por
-  // **porta injetada**, como a submissão e o escrow entraram em `succession` (§27) — o mesmo
-  // padrão, e pela mesma razão: emendar §4 para encurtar uma injeção é trocar a fronteira por
+  // **porta injetada**: emendar §4 para encurtar uma injeção é trocar a fronteira por
   // conveniência.
   directMessages: {
     layer: 'l2',

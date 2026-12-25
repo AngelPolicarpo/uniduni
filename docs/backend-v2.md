@@ -198,7 +198,7 @@ orientação:
 | **A20** | Árvore de multicast de tela **especificada e adiada** para além do v1, bloqueada por POC-09 | Adiada, **REQUIRES POC** |
 | **A21** | Relay voluntário retransmite **TURN/SRTP opaco**, com prova de posse, TTL e cota | ~~Aceita, implementada em parte; G7 `parcial`, endereço e credencial em aberto (`backlog.md` B30)~~ **Fora do v1 (2026-12-06):** o caso dela é coberto pelo relay do túnel de §17.3; a parte de protocolo implementada fica |
 | **A22** | Autorização de mídia por **ticket assinado pelo host**; ban/kick revogam tickets | Aceita |
-| **A23** | Sucessão de host por **escrow de semente + migração para core novo** | Aceita |
+| **A23** | **Retirada em 2026-12-25.** Era a troca de host por uma comunidade nova (`historico/sucessao-de-host.md`) | Retirada |
 | **A24** | Backup/exportação de identidade protegida por frase secreta | Aceita — **muda a premissa 3 da UX** |
 | **A25** | Toda operação de domínio de mensagem é **assíncrona por contrato** (outbox); estrutura/moderação é síncrona e não enfileira | Aceita — **muda o eixo otimista da UX** |
 | **A26** | Tombstone continua sendo a semântica de deleção | Aceita (herda ADR-10) |
@@ -626,7 +626,6 @@ implementação no boot. Nenhuma linha da tabela abaixo cria dependência de L2 
 L3  fronteira      ipcRenderer · ipcMain · rpcServer · rpcClient · mediaBridge
 L2  aplicação      communityHost · communityClient · outbox · invites · presence
                    voiceCoordinator · shareStar · relay · search · blobs · diagnostics
-                   succession
 L1  domínio        fold (decisionState + admission + effects) · opCodec · permissions
                    idgen · errors
 L0  infra          identity · keystore · manifest(SQLite) · view(SQLite) · corestore
@@ -660,7 +659,6 @@ L0  infra          identity · keystore · manifest(SQLite) · view(SQLite) · c
 | `voiceCoordinator` | L2 | Roster de voz, **tickets de sessão**, revogação (§17.4) | `communityHost`/`Client`, `permissions` | Ver mídia |
 | `shareStar` | L2 | Sessão de tela em estrela, autorização, qualidade por espectador (§17.5) | `voiceCoordinator` | Rodar fora do host para autorização |
 | `relay` | L2 | Voluntariado TURN: prova de posse, TTL, cota (§17.7) | `swarm`, `config` | Ligar sem consentimento persistido |
-| `succession` | L2 | Escrow, detecção de inatividade, migração de comunidade (§18.8) | `corestore`, `identity`, `fold`, `opCodec`, `idgen`, `permissions` | Assumir host sem o grace period |
 | `search` | L2 | FTS5 sobre `CS` (§23) | `view` | Consultar a rede |
 | `dmCodec` | L1 | Encode/decode de `DmOp`/`DmEnvelope` por `DM_VERSION`; forma canônica; verificação de assinatura e AEAD sobre material que ele mesmo constrói (§31.4) | — | Validar semântica |
 | `dmFold` | L1 | **A interpretação normativa da conversa direta**: `DmState`, admissão, efeitos (§31.7) | `dmCodec`, `idgen`, `errors` | Fazer I/O, ler relógio, ler configuração, lançar exceção |
@@ -743,7 +741,7 @@ testado, a fronteira foi violada. É o que torna §28.1 e §28.4 possíveis.
 | Hash de op, convite, anexo, id | BLAKE2b-256 (128 para id) | `sodium-native` |
 | Cifra simétrica em repouso | XChaCha20-Poly1305 | `sodium-native` |
 | Derivação de chave por frase secreta | Argon2id (`crypto_pwhash`, `MODERATE`) | `sodium-native` |
-| Cifra para um destinatário (escrow, chave de sessão de tela) | `crypto_box_seal` sobre X25519 convertido da Ed25519 | `sodium-native` |
+| Cifra para um destinatário (chave de sessão de tela) | `crypto_box_seal` sobre X25519 convertido da Ed25519 | `sodium-native` |
 | Transporte P2P | Noise (`hyperdht`), `remotePublicKey` verificada | `hyperdht` |
 | Mídia | DTLS-SRTP (WebRTC) — ponta a ponta entre pares | navegador |
 | Aleatoriedade | `sodium.randombytes_buf` — **nunca** `Math.random` | `sodium-native` |
@@ -771,8 +769,6 @@ contextos é bug de segurança.
 | `'turn-cred/1'` | `sessionId ‖ peerKey ‖ expiresAt` | credencial TURN de curta duração |
 | `'ns/hostturn/1'` — **emenda de 2026-08-23** | `dataKey ‖ communityId` | segredo do serviço TURN desta instalação, por comunidade hospedada (§17.3). A tabela de §15.4 exige `hostTurnSecret(communityId)` no boot e nenhum prefixo o derivava; a entrada é da composição, nunca sai do núcleo e não trafega |
 | `'share-key/1'` | (aleatório por sessão) | chave AEAD de sessão de tela (§17.8) |
-| `'escrow/1'` | `communitySeed` | payload cifrado ao sucessor (§18.8) |
-| `'assume/1'` | `newCommunityId ‖ originFinalSeq` | prova de sucessão, assinada com a chave do core de origem (§18.8) |
 | `'identity-export/1'` | `identitySeed` | payload de backup (§5.5) |
 | `'dm-conv/1'` — **emenda de 2026-09-01** | `min(pkA,pkB) ‖ max(pkA,pkB)` | `conversationId` de uma conversa direta (§31.2) |
 | `'ns/dm/1'` | `identitySeed ‖ conversationId` | semente do core de DM daquele lado (§31.3) |
@@ -807,8 +803,8 @@ manifesto na mesma transação em que a participação é registrada.
 ### 5.4 Data Key
 
 `dataKey` = 32 bytes aleatórios, gerados no primeiro boot, embrulhados por `safeStorage`
-via IPC-M e gravados em `manifest.secrets`. Protege: `identitySeed`, todo `communitySeed`,
-todo `escrowSeed`. Rotação: fora de escopo do v1 (`LIMITAÇÃO DECLARADA L-3`).
+via IPC-M e gravados em `manifest.secrets`. Protege: `identitySeed` e todo
+`communitySeed`. Rotação: fora de escopo do v1 (`LIMITAÇÃO DECLARADA L-3`).
 
 **Emenda de 2026-12-08 (§3.6) — uma Data Key por conta.** "Gerada no primeiro boot" passa a
 ser "no primeiro boot **de cada conta**": cada diretório de conta tem o próprio
@@ -943,8 +939,7 @@ por conta: `identity.wipe` leva a conta aberta a `(nenhuma)`, e o main a remove 
 | `id` | `string` | der | hex64 da chave pública do core do log |
 | `coreKey` | `bytes[32]` | der | = `id` |
 | `blobsKey` | `bytes[32]` | req | **Payload de `community.create`** — dado do log (§5.3) |
-| `hostKey` | `bytes[32]` | der | Chave pública do host **corrente**; muda por `community.assumeHost` (§18.8) |
-| `originCommunityId` | `string` | opt | Presente quando a comunidade é continuação de outra (§18.8) |
+| `hostKey` | `bytes[32]` | der | Chave pública do host: o autor da gênese (R-27) |
 | `name` | `string` | req | 2–40 code points |
 | `iconEmoji` | `string` | opt | 1–8 code points, ≤ 32 bytes |
 | `iconColor` | `enum` | req | Mesmo conjunto de `avatarColor`: `0..7` (§6.4.2) |
@@ -953,7 +948,6 @@ por conta: `identity.wipe` leva a conta aberta a `(nenhuma)`, e o main a remove 
 | `createdAt` | `ms` | host | `hostTs` do registro `seq=0` |
 | `memberCount` | `int` | der | Membros ativos não banidos |
 | `endedAt` | `ms` | der | `community.end` |
-| `successorKeys` | `bytes[32][]` | der | Ordem = prioridade (§18.8). Máx. 5 |
 | `isHostedByMe` | `bool` | local | `hostKey === identity.publicKey` |
 | `lastHostSeenAt` | `ms` | local | Alimenta "Inativa há muito tempo" |
 
@@ -966,7 +960,7 @@ por conta: `identity.wipe` leva a conta aberta a `(nenhuma)`, e o main a remove 
 - Comunidade `ended` não aceita op nenhuma; o core fica em leitura.
 
 **Operações:** `community.create`, `community.update`, `community.end`,
-`community.setSuccessors`, `community.escrow`, `community.assumeHost`, `member.leave`.
+`member.leave`.
 Não existe `kind` `community.leave` — a saída é `member.leave` (fecha `F-24`). O host não
 pode `member.leave`: `E_HOST_CANNOT_LEAVE`.
 
@@ -1008,8 +1002,7 @@ um membro novo. O backend **não** tenta heurística.
      └─mod.ban────────────────────────────────▶ banned          (R-28)
 ```
 
-A aresta direta `(não-membro) → banned` é **R-28**: ban preventivo, e o mecanismo pelo qual
-a continuação de uma sucessão carrega os bans da origem (§18.8.1). Um alvo nesse estado
+A aresta direta `(não-membro) → banned` é **R-28**: ban preventivo. Um alvo nesse estado
 nunca esteve `active`, não conta em `memberCount` e não aparece no roster.
 
 ### 6.4 Role
@@ -1219,8 +1212,6 @@ ausente não muda, vazio remove, WebP até `AVATAR_IMAGE_MAX_BYTES` define, o re
 3. **A prévia do convite não a leva** (§12.3, §12.5): 16 KiB não cabem em
    `PREMEMBER_MAX_FRAME_BYTES` (4 KiB, §12.6), e o teto é defesa de um canal aberto a
    desconhecidos. Antes de entrar, a pessoa vê o ícone como antes.
-4. **A continuação a herda** (§18.8 passo 6): o lote estendido abre com um `community.update`
-   que leva a cor e a imagem da origem, quando ela tem imagem.
 
 ### 6.5 Category
 
@@ -1427,7 +1418,7 @@ contagem regressiva é local e cosmética, e o `fold` é a verdade.
 |---|---|
 | `id` | §7.3 |
 | `seq` | Do registro |
-| `type` | Enum fechado e **único** (fecha `RT-07`): `kick · ban · revokeBan · timeout · removeTimeout · deleteMessage · createRole · updateRole · deleteRole · createChannel · updateChannel · deleteChannel · createCategory · renameCategory · deleteCategory · updateCommunity · endCommunity · assumeHost · setSuccessors · revokeInvite` (**20**). Há exatamente um valor para cada linha marcada `Aud. = sim` em §7.4 — a correspondência é 1:1 e verificável por teste. **Emenda de 2026-12-11:** mais `setOverwrite · syncPermissions` (**22**), de `overwrite.set` e `channel.syncPermissions` (§7.4.6). Nos dois, `targetId` é o canal ou a categoria, e `targetLabel` é o nome dele |
+| `type` | Enum fechado e **único** (fecha `RT-07`): `kick · ban · revokeBan · timeout · removeTimeout · deleteMessage · createRole · updateRole · deleteRole · createChannel · updateChannel · deleteChannel · createCategory · renameCategory · deleteCategory · updateCommunity · endCommunity · revokeInvite` (**18**). Há exatamente um valor para cada linha marcada `Aud. = sim` em §7.4 — a correspondência é 1:1 e verificável por teste. **Emenda de 2026-12-11:** mais `setOverwrite · syncPermissions` (**20**), de `overwrite.set` e `channel.syncPermissions` (§7.4.6). Nos dois, `targetId` é o canal ou a categoria, e `targetLabel` é o nome dele |
 | `targetId` / `targetKey` | — |
 | `targetLabel` | **Congelado no momento da aplicação** |
 | `byKey` | — |
@@ -1817,12 +1808,9 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 
 | `kind` | # | Payload | Perm. | Aud. |
 |---|---:|---|---|---|
-| `community.create` | 40 | `str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey · opt<str> originCommunityId · opt<u64> originFinalSeq` | — (gênese) | — |
+| `community.create` | 40 | `str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey` | — (gênese) | — |
 | `community.update` | 41 | `opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage` | `manage_community` | sim |
 | `community.end` | 42 | `opt<str> reason` | host | sim |
-| `community.setSuccessors` | 43 | `arr<key> successorKeys` | host | sim |
-| `community.escrow` | 44 | `key targetKey · bytes wrappedSeed` | host | — |
-| `community.assumeHost` | 45 | `key newHostKey · u64 observedHostTs · sig proof` | sucessor (§18.8) | sim |
 | `invite.create` | 50 | `key invitePublicKey · opt<u64> expiresAt · opt<u32> maxUses · opt<str> label` | `create_invite` | — |
 | `invite.revoke` | 51 | `key invitePublicKey` | autor do convite \| `manage_community` | sim |
 | `relay.volunteer` | 60 | `key relayPublicKey · u64 expiresAt · sig possession` | — | — |
@@ -1859,6 +1847,12 @@ sobrescrita **muda o desfecho** de registros de `kind`s existentes (§9.6 — o 
 ops de mensagem passa a ler o efetivo do canal). Na réplica num binário anterior isso não
 diverge em silêncio: o primeiro `overwrite.set` já liga `partialInterpretation` nela, e a
 partir dali ela não escreve mais naquela comunidade (§7.2 regra 5).
+
+**Emenda de 2026-12-25 — saem os três `kind`s da sucessão (43, 44 e 45, §18.8).** Com isso o total
+volta a **38**. O app não tinha sido lançado e nenhuma tela os escrevia; um registro com esses
+números é `kind` desconhecido, e os números não voltam a ser usados. O payload de
+`community.create` também perde os dois campos finais, que eram opcionais: bytes a mais no fim já
+são ignorados (§7.2 regra 2), então uma gênese anterior continua válida.
 
 Para os `kind`s com `Fila = sim`, `sequenceScope` é o canal referido pela operação. Os
 `kind`s sem canal usam `sequenceScope = community`; isso inclui as operações síncronas e o
@@ -1978,9 +1972,6 @@ type DecisionState = {
     blobsKey: Key
     name: string; iconEmoji?: string; iconColor: number; description?: string
     createdAt: number; endedAt?: number
-    successorKeys: Key[]
-    originCommunityId?: string
-    originFinalSeq?: number         // R-18(a) — material da prova de sucessão (fecha `H-19`)
   }
 
   members: Map<KeyHex, {
@@ -2027,7 +2018,7 @@ coluna em §10.3, mas não aparecia aqui; `displayNameCollision` era exigido por
 coluna em §10.3 e **não tinha efeito que o escrevesse** (corrigido em §8.4); `preBan` era
 exigido por R-28 para o `member.join` posterior não herdar o `joinedAt` do ban. Os três são
 derivados do log como todo o resto do `DecisionState`, e são a mesma família de `HOLE-11`
-(`communityInvalid`) e `H-19` (`originFinalSeq`): campo sem o qual uma regra declarada não é
+(`communityInvalid`): campo sem o qual uma regra declarada não é
 implementável. **Consequência do primeiro deles para o snapshot:** o que está no `DecisionState`
 e **não** é rematerializável de `view.db` precisa entrar no blob de §10.6 — `displayNameCollision`
 é função do conjunto ativo inteiro, não do registro corrente, e nenhum registro futuro o
@@ -2143,7 +2134,7 @@ configuração ou banco fora do `MessageLookup` de §8.1.
 | R-6 | `(type, name)` de canal é único entre não deletados. **O `fold` resolve a corrida pela ordem do log**: o primeiro `APPLIED` fica com o nome; o segundo é `REJECTED` | `channel.create`, `channel.update` | `E_CHANNEL_NAME_TAKEN` |
 | R-7 | A comunidade nunca fica sem canal de texto não deletado | `channel.delete`, `category.delete` | `E_LAST_CHANNEL` |
 | R-8 | `replyToId`/`threadId` existem, não estão deletados e são do mesmo canal do `channelId` da mensagem | `message.send` | `E_VALIDATION.replyToId` / `.threadId` |
-| R-9 | `member.join`: `joinProof` verifica com `invitePublicKey` sobre `BLAKE2b('invite-join/1' ‖ communityId ‖ invitePk ‖ author)`; convite existe, não revogado, não expirado (`hostTs`), `uses < maxUses`; `(invitePk, author)` ainda não usado. Incrementa `uses` **no mesmo passo**. A forma zerada fica restrita ao fundador em gênese (R-27). **Vale sem exceção também na continuação de uma sucessão**: o sucessor não reconstrói membros, eles reentram assinando o próprio join (§18.8.1, L-23) | `member.join` | `E_INVITE_INVALID` / `E_INVITE_EXHAUSTED` |
+| R-9 | `member.join`: `joinProof` verifica com `invitePublicKey` sobre `BLAKE2b('invite-join/1' ‖ communityId ‖ invitePk ‖ author)`; convite existe, não revogado, não expirado (`hostTs`), `uses < maxUses`; `(invitePk, author)` ainda não usado. Incrementa `uses` **no mesmo passo**. A forma zerada fica restrita ao fundador em gênese (R-27). | `member.join` | `E_INVITE_INVALID` / `E_INVITE_EXHAUSTED` |
 | R-10 | Ban, kick, saída ou perda de `create_invite` de um membro revogam **todos** os convites que ele criou, no mesmo registro | `mod.ban`, `mod.kick`, `member.leave`, `member.setRoles`, `role.update`, `role.delete` | — (efeito, não recusa) |
 | R-11 | O **cargo base** nunca pode conter nenhuma de: `manage_community`, `manage_channels`, `manage_roles`, `manage_messages`, `ban_members`, `kick_members`, `timeout_members`, `mention_everyone`, `view_audit_log`, `voice_mute_others`, `create_invite` | `role.update` sobre `isDefault` | `E_BASE_ROLE_RESTRICTED` |
 | R-12 | O cargo base nunca é deletado, nunca tem seu rank alterado nem tem `isDefault` removido | `role.delete`, `role.update`, `role.move` | `E_BASE_ROLE_REQUIRED` |
@@ -2151,8 +2142,8 @@ configuração ou banco fora do `MessageLookup` de §8.1.
 | R-14 | **Removida em `opVersion = 3`** (emenda de 2026-09-04, §13.8). Era a cota de anexos por membro; `member.storageUsedBytes` continua projetado como medidor de uso, sem fronteira. O número da regra não é reaproveitado | — | — |
 | R-15 | **Cotas de escrita determinísticas por autor** (fecha `HOLE-05`, define o `RingCounter` de §8.1). Seja `S` o `seq` do registro corrente e `J = {r : r.author = autor, S − QUOTA_WINDOW_SEQS < seq(r) ≤ S}` a janela **sobre `seq`, não sobre tempo**. Entram em `J` os registros do autor que **alcançaram o estágio 10**, `APPLIED` ou não — recusar num estágio posterior **não** devolve a cota, pela mesma razão de §7.5 ("uma op recusada antes do append queima o número"): sem isso, um autor inunda o log com ops que falham tarde e não paga nada. O registro corrente **conta na própria verificação**: recusa quando `|J| > QUOTA_OPS_PER_WINDOW` ou `Σ len(payload) sobre J > QUOTA_BYTES_PER_WINDOW`. `RingCounter` é **implementação** dessa função, não contrato — qualquer estrutura que compute o mesmo par (ops, bytes) sobre a mesma janela é conforme | todos exceto `member.join` | `E_QUOTA_EXCEEDED` |
 | R-16 | O Fundador original e o host corrente nunca são alvo de `mod.*`; ninguém é alvo de `mod.*` sobre si mesmo | `mod.*` | `E_FOUNDER_IMMUNE` / `E_HOST_IMMUNE` / `E_SELF_TARGET` |
-| R-17 | Só o `hostKey` corrente pode `community.end`, `community.setSuccessors`, `community.escrow` | — | `E_NOT_HOST` |
-| R-18 | `community.assumeHost` tem **duas camadas de verificação**. **(a) Universal**, feita por toda réplica sem precisar da comunidade de origem: `proof` verifica com `originCommunityId` (que é a chave pública do core antigo, e está no payload da gênese) sobre `BLAKE2b('assume/1' ‖ newCommunityId ‖ originFinalSeq)`. Falhou → `REJECTED`. **(b) Condicional**, feita só por quem tem a comunidade de origem replicada: o autor está em `successorKeys` da origem; `hostTs − lastHostTs(origem) ≥ HOST_INACTIVITY_MS`; e nenhum sucessor de prioridade maior apresentou prova válida. Falhou → o cliente **não migra** e marca a continuação como `disputed`, sem rejeitar o registro (ele não tem base para isso na comunidade nova) | `community.assumeHost` | `E_SUCCESSION_DENIED` (camada a) |
+| R-17 | Só o `hostKey` pode `community.end` | — | `E_NOT_HOST` |
+| R-18 | **Retirada em 2026-12-25** com a sucessão (§18.8). O número da regra não é reaproveitado | — | — |
 | R-19 | `relay.volunteer`: `possession` verifica sobre `BLAKE2b('relay-possession/1' ‖ relayPublicKey)` com a chave de identidade do autor (§5.2); `expiresAt ≤ hostTs + RELAY_TTL_MS` | `relay.volunteer` | `E_VALIDATION` |
 | R-20 | `role.move`, `channel.move`, `role.create`, `channel.create` e `category.create`: `rank` é recalculado pelo `fold` a partir dos vizinhos **no `DS`**, ignorando os enviados quando desatualizados (§6.4.1). **Não existe `category.move`**: a ordem de categoria é definida na criação e não é reordenável no v1. **Emenda de 2026-12-11:** existe — `category.move` (17, §7.4.2) recalcula o `rank` da categoria no escopo de categorias, sem ela mesma, pela mesma regra | ops de ordenação | — (efeito) |
 | R-21 | `readOnlyForRoleIds` precisa deixar ≥ 1 cargo não deletado de fora, e todos os ids precisam existir | `channel.create`, `channel.update` | `E_VALIDATION.readOnlyForRoleIds` |
@@ -2162,7 +2153,7 @@ configuração ou banco fora do `MessageLookup` de §8.1.
 | R-25 | `category.delete` carrega exatamente um de `moveChannelsTo`/`deleteChannels`; o destino existe e é da mesma comunidade | `category.delete` | `E_VALIDATION` |
 | R-26 | Limites de cardinalidade de §26.2 (canais, categorias, cargos, cargos por membro, convites ativos) | ops de criação | `E_LIMIT_EXCEEDED` + `limit` |
 | **R-27** | **Lote de gênese.** Os registros de `seq` 0 a 5 formam a gênese: todos precisam ser autorados **pela mesma chave** (que passa a ser `founderKey`), com `authorSeq` 1..6, e com `kind` exatamente na ordem `community.create · role.create · role.create · member.join · category.create · channel.create` (§19.1). **(a) Principal de gênese.** Enquanto `seq ≤ 5` e a comunidade não está `invalid`, o autor do lote é avaliado pelo pipeline de §8.2 como **membro ativo, não banido, sem timeout**, com `efetiva(autor)` = as 17 permissões de §9.1 e `topRank(autor) = RANK_GENESIS` — sentinela estritamente maior que qualquer `rank` atribuível a um cargo. O principal de gênese vale **só** nos `seq` 0..5, não é gravado no `DecisionState` nem em `view.db`, e `RANK_GENESIS` nunca é gravado como `rank` de cargo. **Nenhum estágio de §8.2 e nenhuma regra de §8.3 são suspensos**, exceto **R-9**, que não se aplica ao `member.join` do fundador, o qual carrega `invitePublicKey` e `joinProof` zerados. **(b) Forma dos payloads, verificada pelo `fold`.** `seq` 1 é o cargo Fundador: carrega **exatamente as 17** permissões, recebe `isFounder = true` e `rank = RANK_TOP`. `seq` 2 é o cargo base: carrega um subconjunto de `{send_messages, attach_files, add_reactions, voice_speak, pin_messages}` (R-11 vale desde a criação), recebe `isDefault = true` e `rank = RANK_BOTTOM`. `seq` 3 atribui ao autor `roleIds = {Fundador, base}`. **(d) A gênese não emite auditoria** (fecha `HOLE-17`): `role.create`, `category.create` e `channel.create` estão marcados `Aud. = sim` em §7.4, mas a coluna **não se aplica nos `seq` 0..5**. §6.13 exige `byLabel` congelado no momento da aplicação, e nos `seq` 1, 2, 4 e 5 o autor ainda não é membro — o `member.join` dele é o `seq` 3 —, então o log de auditoria de **toda** comunidade nasceria com quatro entradas cujo `byLabel` é um fragmento de chave em hexadecimal. O lote de gênese é a comunidade vindo a existir, não moderação dentro dela; quem quiser auditar a criação tem os `seq` 0..5 no próprio log. **(c) Verificação por registro, sem retroação.** Cada registro de 0..5 é conferido contra a posição que R-27 exige **dele**. Qualquer desvio — ordem errada, autor diferente, `kind` inesperado, `authorSeq` fora de 1..6, payload fora da forma de (b), `seq` 0 que não seja `community.create` — faz **aquele** registro ser `REJECTED` e marca a comunidade `invalid`; a partir daí **todo** registro do core é `REJECTED`, inclusive os `seq` restantes da gênese e todo `seq ≥ 6`. Registros de `seq` menor já `APPLIED` **não** são revogados: o `fold` interpreta um registro por vez (§8.0) e não tem retroação. A garantia é que toda réplica marca `invalid` no **mesmo** `seq` e a comunidade fica inútil — o cliente recusa abri-la e não entra no swarm dela. **Emenda de 2026-09-04:** a marca não depende de o desvio ser detectado pela verificação de forma. **Todo** registro de `seq ≤ 5` cujo desfecho seja `REJECTED` marca `invalid`, seja qual for o estágio de §8.2 que o recusou — o estágio 6 recusa `authorSeq` repetido com `E_DUPLICATE` antes de a forma ser conferida, e o estágio 14 recusa um `member.join` cujo cargo Fundador não existe, e os dois deixam a gênese incompleta exatamente como um `kind` fora de ordem deixaria. `IGNORED` fica **de fora**: versão ou `kind` desconhecido é `partialInterpretation` (§7.2 regra 5), não desvio de forma, e marcar `invalid` ali faria um binário antigo condenar toda gênese escrita por um binário novo | `seq` 0..5 | `E_GENESIS_MISPLACED` |
-| **R-28** | **Ban sem membresia** (emenda de 2026-08-22, `ACHADO-G12-01`). `mod.ban` admite alvo que **não é membro**: o `fold` cria o registro de ban e uma linha de membro em estado `banned`, sem passagem por `active` e sem contar em `memberCount`. É o que permite a continuação de uma sucessão carregar os bans da origem (§18.8.1) — sem isso, o convite de reentrada lavaria o ban —, e é também ban preventivo comum. A hierarquia de §9.3/R-16 continua valendo: alvo sem `topRank` não tem imunidade de cargo, mas Fundador original e host corrente permanecem inatingíveis; o `byLabel` da auditoria é o fragmento de chave quando não há rótulo conhecido. `mod.revokeBan` sobre esse alvo o leva a `left`, como qualquer outro — e o `member.join` que venha depois **não herda o `joinedAt` da linha de ban**: a data de adesão é a do join, porque quem nunca esteve `active` não tem adesão anterior a preservar. Vale para toda comunidade, não só para continuações — restringir à continuação exigiria uma regra condicional à origem declarada na gênese, sem ganho de segurança | `mod.ban` | — (deixa de recusar com `E_NOT_FOUND`) |
+| **R-28** | **Ban sem membresia** (emenda de 2026-08-22). `mod.ban` admite alvo que **não é membro**: o `fold` cria o registro de ban e uma linha de membro em estado `banned`, sem passagem por `active` e sem contar em `memberCount`. É ban preventivo. A hierarquia de §9.3/R-16 continua valendo: alvo sem `topRank` não tem imunidade de cargo, mas Fundador original e host corrente permanecem inatingíveis; o `byLabel` da auditoria é o fragmento de chave quando não há rótulo conhecido. `mod.revokeBan` sobre esse alvo o leva a `left`, como qualquer outro — e o `member.join` que venha depois **não herda o `joinedAt` da linha de ban**: a data de adesão é a do join, porque quem nunca esteve `active` não tem adesão anterior a preservar. | `mod.ban` | — (deixa de recusar com `E_NOT_FOUND`) |
 | **R-29** | **Modo de fala** (emenda de 2026-08-28). `speechMode`, quando presente, precisa ser `0`, `1` ou `2`, e o canal precisa ser de voz (`type = 1` na criação; alvo de voz no `update`) — ausente em `channel.create` vale `0`. `queueTurnSeconds`, quando presente, precisa ser inteiro em 30..3600 (§8.6) e o registro precisa **deixar o canal em modo fila**: `speechMode = 1` na própria op, ou `speechMode` ausente com o canal já em `1`. O campo persiste quando o modo sai de fila e volta a ter efeito quando retorna. Não há gate de permissão além de `manage_channels`, que a tabela de §7.4 já exige: o modo é configuração de canal, não moderação | `channel.create`, `channel.update` | `E_VALIDATION.speechMode` / `E_VALIDATION.queueTurnSeconds` |
 | **R-30** | **Auto-atribuição não concede o que o autor não tem** (emenda de 2026-09-04). Quando o alvo de `member.setRoles` é o **próprio autor**, nenhum cargo **acrescentado** pode carregar permissão fora de `efetiva(autor)` no momento do registro. É a quarta regra de anti-escalada de §9.3, e existe porque o estágio 12 não se aplica ao alvo que é o próprio autor: sobrava R-4, que só compara `rank`, e quem tinha `manage_roles` se atribuía qualquer cargo abaixo do próprio topo herdando `ban_members`, `manage_community` e o que mais estivesse ali — a mesma escalada que R-5 fecha na **criação** do cargo, entrando pela porta da **atribuição**. Atribuir a **outra** pessoa um cargo mais forte que o seu continua valendo: ali o estágio 12 responde, e o autor não ganha permissão nenhuma | `member.setRoles` | `E_PERMISSION_ESCALATION` |
 | **R-31** | **Limite de participantes** (emenda de 2026-12-01, B38). `maxParticipants` em `channel.create`/`channel.update` **nunca** produz recusa: é extensão de §7.2 regra 1, e um binário anterior a ela aplica o mesmo registro sem o campo. Em canal de voz, `1..65535` grava o limite e `0` — só no `update` — o remove; `0` na criação, ou o campo em canal de texto, é ignorado. O registro segue o resto das regras normalmente |
@@ -2385,7 +2376,6 @@ mesmo fora do catálogo dela: o registro foi aceito, e esconder estado aceito é
 | `Invite.expiresAt` | `hostTs+60s` | `hostTs+365d` | — | `.expiresAt` |
 | `Invite.label` | 0 | 40 code points | `trim` | `.label` |
 | `Timeout.until` | `hostTs+60s` | `hostTs+30d` | — | `.until` |
-| `successorKeys` | 0 | 5 | sem duplicata, sem o próprio host | `.successorKeys` |
 
 **Nome de anexo: rejeitar, não sanitizar.** v1 removia caracteres, o que pode fazer dois
 nomes distintos colapsarem no mesmo e esconder travessia de caminho (`T-37`). v2 rejeita na
@@ -2618,14 +2608,6 @@ registro, como já faz com `readOnlyForRoleIds` (`F-31`). Canal e categoria apag
 lista junto. No máximo uma entrada por cargo por escopo, então o teto é o de cargos (§27.1);
 não há constante nova.
 
-**Sucessão (§18.8 passo 6).** As listas fazem parte da estrutura que o lote de gênese estendido
-reconstrói, com os ids de cargo remapeados como em `readOnlyForRoleIds`: perdê-las abriria na
-continuação o que a comunidade tinha fechado. O lote manda um `overwrite.set` por entrada de
-categoria e, para cada canal com lista própria, primeiro uma entrada vazia para cada cargo que só
-a categoria tem (a cópia do primeiro `overwrite.set` não pode trazê-lo de volta) e depois as
-entradas do canal. Canal com lista própria vazia numa categoria sem lista recebe uma entrada vazia
-no cargo base, que só o dessincroniza. Entrada de cargo que não migrou cai.
-
 **Onde é cobrado.** No `fold`, o estágio 11 dos seis `kind`s de mensagem lê o efetivo do
 canal do `sequenceScope` (§7.5), e R-13 (`mention_everyone`) também. No host da voz, entrar e
 transmitir (`voice_speak`), silenciar outro (`voice_mute_others`) e compartilhar tela
@@ -2680,7 +2662,7 @@ direta ao blocker B2.
 |---|---|---|
 | `meta` | `key TEXT PK`, `value TEXT` | `manifest_schema_version`, `identity_public_key`, `wipe_state`, `install_id`, `identity_restored_key` (§5.5, emenda de 2026-12-25) |
 | `secrets` | `name TEXT PK`, `ciphertext BLOB`, `nonce BLOB` | `data_key` (embrulhada por `safeStorage`), `identity_seed` (cifrada pela Data Key) |
-| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `origin_community_id TEXT`, `leave_pending INT NOT NULL DEFAULT 0`, `forked_at INT`, `fork_kept_at INT`, `log_unconfirmed_at INT`, `join_seq INT` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera. `forked_at` e `fork_kept_at` (emenda de 2026-12-02, B70): o fork detectado e ainda sem escolha, e a escolha de quem hospeda de ficar com esta cópia (§18.9). O hypercore não lembra do conflito ao reabrir; a marca é esta. `log_unconfirmed_at` (emenda de 2026-12-25): a comunidade hospedada aqui abriu sem o log, e o que voltou dos membros ainda não foi conferido (§5.5). `join_seq` (emenda de 2026-12-25): o `seq` que o host respondeu ao último resgate desta pessoa (§12.4) |
+| `communities` | `community_id TEXT PK`, `core_key BLOB NOT NULL`, `blobs_key BLOB NOT NULL`, `community_seed_enc BLOB`, `community_seed_nonce BLOB`, `is_host INT NOT NULL`, `joined_at INT NOT NULL`, `left_at INT`, `removed_reason TEXT`, `retain_until INT`, `leave_pending INT NOT NULL DEFAULT 0`, `forked_at INT`, `fork_kept_at INT`, `log_unconfirmed_at INT`, `join_seq INT` | `community_seed_enc` só existe para comunidades hospedadas. **Esta tabela é a enumeração autoritativa de participação**. `leave_pending` (emenda de 2026-11-30, B72): a saída de §11.1 ainda não chegou ao host; o boot reabre a comunidade só para entregá-la, e voltar a entrar (`invite.redeem`) a zera. `forked_at` e `fork_kept_at` (emenda de 2026-12-02, B70): o fork detectado e ainda sem escolha, e a escolha de quem hospeda de ficar com esta cópia (§18.9). O hypercore não lembra do conflito ao reabrir; a marca é esta. `log_unconfirmed_at` (emenda de 2026-12-25): a comunidade hospedada aqui abriu sem o log, e o que voltou dos membros ainda não foi conferido (§5.5). `join_seq` (emenda de 2026-12-25): o `seq` que o host respondeu ao último resgate desta pessoa (§12.4) |
 | `member_blobs_core` | `community_id TEXT PK`, `core_key BLOB`, `secret_seed_enc BLOB` | Core de blobs local por comunidade (§13.1); `secret_seed_enc` é cifra **empacotada** `nonce‖ciphertext‖tag` — a linha não tem coluna de nonce. **Emenda de 2026-08-22:** a linha é **derivada** (§13.1) — atalho e verificação cruzada, não fonte única; o boot a recria quando falta ou não decifra. **Emenda de 2026-12-25:** volta a ser a fonte da semente; a derivação só vale para a comunidade que nasce aqui (§13.1) |
 | `local_author_seq` | `community_id TEXT`, `sequence_scope TEXT`, `next_author_seq INT NOT NULL` · **PK `(community_id, sequence_scope)`** | §7.5 |
 | `local_outbox` | §11.2 | — |
@@ -2718,7 +2700,7 @@ com as demais tabelas de `view.db`.
 
 **`fold_build_id` (fecha `H-22`).** §10.6 exige que o snapshot carregue o hash do binário do
 `fold` e seja descartado quando ele não bate; sem a coluna o requisito é inexpressável, e a
-única representação possível é esta — a mesma família de `HOLE-11` e `H-19`. `TEXT NOT NULL`
+única representação possível é esta — a mesma família de `HOLE-11`. `TEXT NOT NULL`
 porque um snapshot sem procedência **é** um snapshot inválido: quem não sabe qual `fold`
 produziu o estado não pode herdá-lo.
 
@@ -2726,7 +2708,7 @@ produziu o estado não pode herdá-lo.
 
 | Tabela | Colunas (tipo, restrição) | Índices |
 |---|---|---|
-| `communities` | `id TEXT NOT NULL` · `core_key BLOB NOT NULL` · `blobs_key BLOB NOT NULL` · `host_key BLOB NOT NULL` · `founder_key BLOB NOT NULL` · `name TEXT NOT NULL` · `icon_emoji TEXT` · `icon_color TEXT NOT NULL` · `description TEXT` · `created_at INT NOT NULL` · `member_count INT NOT NULL DEFAULT 0` · `ended_at INT` · `origin_community_id TEXT` · `successor_keys TEXT` · `icon_image_id TEXT` · `icon_image BLOB` — **PK `(community_id, id)`**. **Emenda de 2026-12-24 (§6.4.2, versão 10):** as duas últimas são o id e os bytes da imagem; só o `community.update` as escreve | — |
+| `communities` | `id TEXT NOT NULL` · `core_key BLOB NOT NULL` · `blobs_key BLOB NOT NULL` · `host_key BLOB NOT NULL` · `founder_key BLOB NOT NULL` · `name TEXT NOT NULL` · `icon_emoji TEXT` · `icon_color TEXT NOT NULL` · `description TEXT` · `created_at INT NOT NULL` · `member_count INT NOT NULL DEFAULT 0` · `ended_at INT` · `icon_image_id TEXT` · `icon_image BLOB` — **PK `(community_id, id)`**. **Emenda de 2026-12-24 (§6.4.2, versão 10):** as duas últimas são o id e os bytes da imagem; só o `community.update` as escreve. **Emenda de 2026-12-25 (versão 11):** saem `origin_community_id` e `successor_keys`, da sucessão retirada (§18.8) | — |
 | `members` | `community_id TEXT` · `identity_key BLOB` · `display_name TEXT NOT NULL` · `avatar_color TEXT NOT NULL` · `nickname TEXT` · `blobs_core_key BLOB` · `joined_at INT NOT NULL` · `left_at INT` · `banned INT NOT NULL DEFAULT 0` · `timeout_until INT` · `storage_used_bytes INT NOT NULL DEFAULT 0` · `display_name_collision INT NOT NULL DEFAULT 0` · `avatar_rgb INT` · `avatar_image_id TEXT` · `avatar_image BLOB` — **PK `(community_id, identity_key)`**. **Emenda de 2026-12-08 (§6.4.2, versão 9):** as três últimas são a cor livre, o id e os bytes da foto; só o `identity.update` as escreve, e `member.join`/ban as zeram | `idx_members_active(community_id, left_at, banned)`; `idx_members_avatar(avatar_image_id) WHERE avatar_image_id IS NOT NULL` |
 | `member_roles` | `community_id` · `identity_key` · `role_id` — PK dos três | `idx_member_roles_role(community_id, role_id)` |
 | `roles` | `community_id TEXT` · `id TEXT` · `name` · `color` · `rank TEXT NOT NULL` · `permissions TEXT NOT NULL` (JSON) · `mentionable INT` · `is_founder INT` · `is_default INT` · `member_count INT` · `deleted_at INT` · `color_rgb INT` (cor livre, §6.4.2 — emenda de 2026-12-08, versão 9) — **PK `(community_id, id)`** | `idx_roles_rank(community_id, rank DESC)` |
@@ -3764,7 +3746,7 @@ comparação com o log ainda vazio impedia de abrir o core, e anexar era recusad
 emenda de 2026-08-22 no que ela diz da fonte da semente:
 
 1. **A semente guardada em `member_blobs_core` é a fonte.** A derivação vale para a comunidade que
-   nasce aqui (`community.create` e a continuação de §18.8), cujo id é novo e cujo core ninguém
+   nasce aqui (`community.create`), cujo id é novo e cujo core ninguém
    escreveu. `invite.redeem` usa a semente guardada, se houver, ou **sorteia** uma.
 2. **Ao abrir a comunidade**, o core guardado continua em uso se tem os blocos dos anexos que o log
    mostra nele, desta pessoa. Se falta algum, ou se dois anexos diferentes ocupam o mesmo bloco (o
@@ -4596,7 +4578,7 @@ bug até prova em contrário (§20.3 regra 2).
 |---|---|---|
 | `open` | Renderer, sempre | Todas as queries, `core.status`, `core.storageCheck` (emenda de 2026-12-01, B65) |
 | `standard` | Renderer, com identidade criada | Escritas de domínio, mídia, preferências, blobs |
-| `main-confirmed` | Renderer **com `authToken`** emitido pelo main após confirmação nativa | `identity.wipe`, `identity.export`, `identity.import`, `community.end`, `core.reproject`, `blob.reveal` de `archive`, `community.assumeHost`, `dm.forget` (§31.16.1) |
+| `main-confirmed` | Renderer **com `authToken`** emitido pelo main após confirmação nativa | `identity.wipe`, `identity.export`, `identity.import`, `community.end`, `core.reproject`, `blob.reveal` de `archive`, `dm.forget` (§31.16.1) |
 
 - O `authToken` é um valor de 32 bytes, de uso único, com TTL de 60 s, emitido pelo main via
   IPC-M depois de um diálogo nativo (`dialog.showMessageBox` com botão destrutivo). O núcleo
@@ -4634,7 +4616,6 @@ renderer comprometido). As três regras que faltavam:
 | `identity.import` | — | ~~"Restaurar identidade de um backup?" / "Substitui o estado local desta instalação pelo backup escolhido."~~ **Emenda de 2026-12-08 (§3.6):** "Restaurar uma identidade de um backup?" / "A identidade do arquivo escolhido passa a ser a desta conta." |
 | `community.end` | `communityId` | "Encerrar a comunidade?" / ~~"Quem está conectado cai, e a comunidade deixa de existir para todos."~~ **Emenda de 2026-12-22:** "Ninguém mais escreve nem entra. O que cada pessoa já recebeu continua no computador dela." (U-17: o histórico não some de ninguém) |
 | `community.forget` | `communityId` | ~~"Esquecer esta comunidade?" / "A réplica local é apagada desta máquina."~~ **Emenda de 2026-12-22:** "Excluir a cópia desta comunidade?" / "A cópia guardada neste computador é apagada. Nada muda para os outros membros." |
-| `community.assumeHost` | `communityId` | "Assumir a hospedagem?" / ~~"Cria a continuação da comunidade sob esta máquina (§18.8)."~~ **Emenda de 2026-12-22:** "Cria neste computador a continuação da comunidade. Os membros precisam entrar de novo." (§18.8) |
 | `core.reproject` | `communityId` (ausente = todas) | "Reprojetar o estado?" / "O núcleo congela enquanto reabre o estado a partir do log." |
 | `blob.reveal` | `blobId` (registro de §13.2, comparado na forma canônica) | "Abrir este arquivo compactado?" / "O arquivo será aberto pelo aplicativo do sistema." |
 | `dm.forget` | `conversationId` | ~~"Esquecer esta conversa?" / "As mensagens locais desta conversa são apagadas desta máquina."~~ **Emenda de 2026-12-22:** "Apagar as mensagens desta conversa?" / "Elas são apagadas deste computador e não há como recuperá-las." A caixa serve a esquecer e a recusar um pedido (U-33), e o texto vale para os dois |
@@ -4737,8 +4718,6 @@ quem escolheu ficar invisível não precisa de um aviso a cada tecla.
 | `community.update` ⏱ | `{communityId, name?, iconEmoji?, iconColor?, description?, iconImage?: string \| null}` — `iconImage` (emenda de 2026-12-24, §6.4.2): WebP em base64 até `AVATAR_IMAGE_MAX_BYTES`; `null` ou `''` remove | standard | `{seq}` | `E_PERMISSION_DENIED`, `E_HOST_UNAVAILABLE`, `E_VALIDATION` |
 | `community.end` ⏱ | `{communityId, reason?}` | main-confirmed | `{seq, replicatedTo}` | `E_NOT_HOST`, `E_COMMUNITY_ENDED` |
 | `community.leave` | `{communityId}` | standard | `{leftLocally:true, opId, droppedQueued}` — efeito local imediato; o `kind` `member.leave` é enfileirado (exceção de §11.1, L-22) | `E_HOST_CANNOT_LEAVE` |
-| `community.setSuccessors` ⏱ | `{communityId, successorKeys[]}` | standard | `{seq}` — o núcleo appenda, **na mesma operação**, um `community.escrow` por sucessor (§18.8); sem eles a lista existe e ninguém assume | `E_NOT_HOST`, `E_VALIDATION` |
-| `community.assumeHost` ⏱ | `{communityId}` | main-confirmed | `{newCommunityId, seq}` | `E_SUCCESSION_DENIED` |
 | `community.forget` | `{communityId}` | main-confirmed | `{}` — apaga a réplica local de uma comunidade `left`/`removed` antes do `retain_until` | `E_NOT_FOUND`, `E_VALIDATION` — **emenda de 2026-08-23:** comunidade ainda participada (`left_at` e `removed_reason` nulos) não é esquecível; recusar com o erro genérico de estado evita inventar código novo para uma pré-condição da própria linha. **Emenda de 2026-12-02 (B70):** a réplica bifurcada (§18.9) também é esquecível — é o "Excluir esta cópia" do computador que não fica com a comunidade |
 | `community.keepCopy` | `{communityId}` | standard | `{}` — **emenda de 2026-12-02 (B70):** esta cópia da comunidade bifurcada fica (§18.9). Em comunidade hospedada aqui, a escolha é gravada e um conflito posterior não congela de novo; em réplica de membro, é verificar de novo. Sem fork, não faz nada | `E_NOT_FOUND` |
 
@@ -4934,7 +4913,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `core.clockSuspect` | `{communityId, skewMs}` | §11.4 — por transição: ao entrar em suspeita com o atraso, ao sair com `skewMs: 0` (emenda de 2026-12-01, B82) |
 | `core.storage` | `{state: 'ok'\|'full'\|'recovering'}` | §15.2 — por transição: ao entrar em `full` e ao passar a `recovering` (emenda de 2026-12-01, B65). A volta a `ok` é o núcleo novo, que nasce assim |
 | `community.joined` / `community.left` | `{communityId, reason?}` | — |
-| `community.changed` | `{communityId, fields[]}` | `community.update`, `assumeHost` |
+| `community.changed` | `{communityId, fields[]}` | `community.update` |
 | `community.ended` | `{communityId}` | — |
 | `community.replication` | `{communityId, state, lag, etaMs?, reason?}` | §14.5 |
 | `community.accessRevoked` | `{communityId, cause:'banned'\|'kicked'\|'unauthorized'}` | §14.3, §18.4 |
@@ -5068,7 +5047,7 @@ type CoreStatus = {
 |---|---|---|
 | `query.identity` | `{}` | `{key, displayName, handle, avatarColor, avatarRgb?, avatarImageId?, presence, createdAt} \| null` — `avatarRgb`/`avatarImageId` da emenda de 2026-12-08 (§6.4.2); a própria foto também vem por `query.avatarImage` |
 | `query.communities` | `{}` | `[{ id, name, iconEmoji?, iconColor, iconImageId?, memberCount, isHostedByMe, hostStatus: HostStatus, replication: {state, lag}, unread:{count, mentions}, notificationLevel, endedAt?, inactiveDays, partialInterpretation, clockSkewMs? }]` na ordem de entrada. **Emenda de 2026-12-01 (B82):** `clockSkewMs` é o atraso do relógio de §11.4, só em comunidade hospedada aqui e só em suspeita. **Emenda de 2026-12-24 (§6.4.2):** `iconImageId` é o id da imagem, também em `query.community`; os bytes vêm de `query.avatarImage` |
-| `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, successorKeys: Key[], pendingReentry?: UserRef[], replication, partialInterpretation }` — `pendingReentry` só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui: são os membros ativos da origem que ainda não reentraram (L-23, §18.8.1), a lista da tela de sucessão (U-18c). **Emenda de 2026-12-02 (B15):** `...community` é a ficha inteira de §6.2 — `description` e `iconEmoji` quando existem, `createdAt` e `memberCount` (membros `active`). A resposta trazia só parte: a descrição salva em Configurações voltava vazia ao formulário, e encerrar a comunidade pedia "Confirme mais uma vez: undefined pessoas perdem" |
+| `query.community` | `{communityId}` | `{ ...community, myPermissions: string[], myRoleIds: string[], myTopRank: Rank, isHost, hostRef: UserRef, replication, partialInterpretation }`. **Emenda de 2026-12-02 (B15):** `...community` é a ficha inteira de §6.2 — `description` e `iconEmoji` quando existem, `createdAt` e `memberCount` (membros `active`). A resposta trazia só parte: a descrição salva em Configurações voltava vazia ao formulário, e encerrar a comunidade pedia "Confirme mais uma vez: undefined pessoas perdem" |
 | `query.structure` | `{communityId}` | `{ categories: [{ id, name, rank, collapsed, channels: [{ id, name, type, topic?, rank, readOnly: boolean, readOnlyForRoleIds: string[], muted, unread:{count,mentions}, firstUnreadSeq?, speechMode, queueTurnSeconds, maxParticipants?, voice?: {count, first: UserRef[]} }] }] }` — `voice` fecha `RT-05`; `speechMode`/`queueTurnSeconds` são da emenda de 2026-08-28 (§6.6) e valem os defaults de §6.6 quando ausentes no log. **Emenda de 2026-12-01 (B38):** `maxParticipants` ausente = sem limite. **Emenda de 2026-12-11 (§9.6):** a categoria ganha `overwrites: [{roleId, allow: string[], deny: string[]}]`; o canal ganha `permissionsSynced: boolean`, `overwrites` (a lista própria, vazia quando sincronizado) e `myPermissions: string[]`, o efetivo de quem pergunta **naquele canal** pelos passos 1–6 de §9.6 — `readOnly` continua à parte, como antes |
 | `query.messages` | `{communityId, channelId, cursor?, limit=50, direction:'before'\|'after'}` | `{ messages: MessageDto[], nextCursor?, hasMore, replication: ReplicationState }` |
 | `query.message` | `{communityId, messageId}` | `MessageDto & { reactions: ReactionDto[], attachment?: AttachmentDto, thread?: ThreadRefDto } \| null` |
@@ -5489,8 +5468,7 @@ emenda de 2026-12-02).
 
 A fila existe **por canal de voz em `speechMode = 1` (§6.6) com sessão de voz ativa**, é
 **efêmera** (§6.16: nunca persiste, morre com o host e com a sessão de §17.4) e mora no
-mesmo nó que o roster — o host da comunidade, ou quem a suceder com a fila vazia (fila não
-é estado de decisão; a sucessão não a reconstrói). O estado é um só:
+mesmo nó que o roster — o host da comunidade. O estado é um só:
 
 ```
 { aberta: bool, itens: [{keyHex, queuedAt}] ordenados, turno: {keyHex, endsAt} | null }
@@ -7788,106 +7766,27 @@ entra em `draining` e sai do swarm. Vale tudo desta seção — o mesmo `host.ex
 modal (U-06, com o verbo da troca em vez do de fechar), a mesma barreira e o mesmo orçamento.
 A conta seguinte só abre depois de `stopped` (§10.8).
 
-### 18.8 Sucessão de host e continuidade da comunidade
+### 18.8 A comunidade sem o host
 
-Fecha `T-43` na parte de continuidade. Sem isso, a máquina do host morrer é a comunidade
-morrer, o que o ARB registrou como limitação de produto não aceita.
+**Emenda de 2026-12-25 — a sucessão saiu do produto.** Esta seção descrevia como um membro
+assumiria a comunidade depois de 30 dias, criando outra. O que era, o que se mediu e por que
+saiu estão em [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md). Nada dela
+sobrou no código, e os números que ela ocupava (R-18, `kind`s 43 a 45, L-16, L-23, U-18) não são
+reaproveitados.
 
-**Escrow.** O host designa até 5 sucessores em ordem de prioridade
-(`community.setSuccessors`). Para cada um, appenda `community.escrow{targetKey,
-wrappedSeed}` com `crypto_box_seal(communitySeed, x25519(targetKey))`. Só o sucessor
-consegue abrir. O `communitySeed` **nunca** aparece em claro no log.
+O que vale hoje, com o host fora do ar:
 
-**Assunção.** Depois de `HOST_INACTIVITY_MS` (default 30 dias) sem novo registro no log,
-o sucessor de maior prioridade pode assumir. A assunção **não** appenda no core antigo —
-isso produziria dois escritores e um fork. Em vez disso:
+- quem já recebeu o conteúdo continua lendo;
+- mensagem nova espera na outbox do autor (§11) e ninguém mais a vê; voz, entrada de gente nova e
+  moderação esperam o host;
+- os membros procuram o host sozinhos e voltam em cerca de um minuto (§22.1);
+- a comunidade volta se o host restaurar o backup da conta (§5.5) e alguém com a cópia estiver
+  ligado.
 
-```
-1. o sucessor decifra communitySeed do escrow
-2. cria uma comunidade NOVA, cujo lote de gênese é:
-     community.create{ ..., originCommunityId, originFinalSeq, blobsKey novo }
-   assinada pela identidade dele, e com o core derivado de um seed NOVO
-3. appenda community.assumeHost{ newHostKey, observedHostTs,
-     proof = Ed25519(logSecretKeyDoCoreAntigo,
-                     BLAKE2b('assume/1' ‖ newCommunityId ‖ originFinalSeq)) }
-   — no core NOVO, como seq 6 (logo após a gênese de R-27). A prova demonstra posse da
-   chave de escrita antiga, portanto autorização legítima, SEM exigir escrita no core
-   antigo — que é o que evita o fork
-4. toda réplica verifica a camada (a) de R-18 usando originCommunityId, que É a chave
-   pública do core antigo e está na gênese: verificação self-contained, sem precisar ter
-   a comunidade de origem. Quem TEM a origem replicada verifica também a camada (b)
-   (sucessor autorizado, grace period, prioridade) e, se ela falhar, marca a continuação
-   como `disputed` e NÃO migra
-5. os membros seguem o ponteiro: o cliente que tem a comunidade antiga e vê um
-   community.assumeHost válido apontando para ela migra o rail para a nova, mantendo
-   a antiga em modo histórico
-6. o estado inicial da comunidade nova é reconstruído pelo sucessor a partir do
-   log antigo, appendado como um lote de gênese estendido — **cargos, categorias,
-   canais e bans** (R-28). **Membros NÃO são reconstruídos** por este lote (L-23);
-   mensagens NÃO são migradas (L-15)
-```
-
-**Emenda de 2026-12-11:** as permissões por canal (§9.6) entram no passo 6 com as categorias e
-os canais; a forma do lote está em §9.6, "Sucessão". **Emenda de 2026-12-24:** a imagem da
-comunidade também (§6.4.2).
-
-#### 18.8.1 Membros não são reconstrutíveis — decisão de 2026-08-22 (`ACHADO-G12-01`)
-
-O passo 6 mandava, até esta emenda, reconstruir **membros** no lote estendido. Isso é
-**inalcançável** com o catálogo fechado de 38 `kind`s, e a medição do G12
-(`poc/poc-12-g12`) o confirmou: a continuação nasce com exatamente 1 membro — o sucessor,
-como fundador de R-27 —, e qualquer `member.join` adicional em forma zerada é
-`E_INVITE_INVALID`. Três fatos independentes produzem isso:
-
-1. `member.join` cria a membresia do **próprio autor** (§7.3/§8.1: autoria → `Member`);
-2. o `joinProof` de R-9 vincula `(communityId, invitePk, author)` — e o `communityId` da
-   continuação é **novo**, portanto o sucessor não tem como forjá-lo para terceiros;
-3. ninguém assina por um terceiro (§12.4, `F-06`: "o host não fabrica autoria").
-
-**Decisão: reentrada assistida.** A convergência de membros é **assíncrona**, por convites
-que o sucessor publica na continuação; cada pessoa entra com a própria chave, assinando o
-próprio `member.join`. O sucessor, que tem a origem replicada, reatribui cargos com
-`member.setRoles` conforme cada reentrada acontece. O critério "membros idênticos ao estado
-final da origem" é substituído por **convergência eventual do conjunto de membros que
-retornar** (L-23).
-
-**Alternativas descartadas.** *Desacoplar alvo da autoria* (`member.join` com `targetKey`
-na forma de sucessão): reabre `F-06`, faz o host fabricar membresia de terceiros e quebra a
-verificação **self-contained** da camada (a) de R-18 — uma réplica que não tem a origem não
-teria como conferir se o roster declarado corresponde a ela, e `joinProof` deixaria de ser
-"verificável para sempre por toda réplica" (§12.4). *Transplante dos envelopes originais*
-(replay de registros com o `communityId` antigo no core novo): exige core multi-escritor,
-que A23/L-15 já recusou pelo mesmo motivo pelo qual o histórico de mensagens não migra.
-
-**O que a decisão obriga.** Moderação **não** pode depender da reentrada: sem os bans no
-log da continuação, um banido da origem entra pela porta da frente com um convite de
-reentrada — a sucessão lavaria o ban. Por isso o lote estendido carrega os bans, e **R-28**
-passa a admitir `mod.ban` sobre alvo que não é membro.
-
-**LIMITAÇÃO DECLARADA (L-15):** a sucessão preserva estrutura, cargos e
-moderação. **O histórico de mensagens permanece na comunidade antiga**, acessível em modo
-histórico para quem já o replicou. Migrar milhões de mensagens reassinadas pelo sucessor
-falsificaria autoria; migrar os envelopes originais exigiria um core multi-escritor. Nenhum
-dos dois é aceitável. A UX precisa dizer isso na tela de sucessão (delta U-18).
-
-**LIMITAÇÃO DECLARADA (L-16):** se dois sucessores assumirem em janelas próximas, existem
-duas comunidades novas. `R-18` faz cada réplica seguir a de **maior prioridade** entre as
-que apresentarem prova válida; a outra fica órfã. Determinístico, mas visível.
-
-**LIMITAÇÃO DECLARADA (L-23):** o **roster não migra**. A continuação nasce com um único
-membro — o sucessor — e os demais reentram por convite, cada um assinando o próprio
-`member.join`; quem não reentrar não existe na continuação, e os cargos são reatribuídos
-pelo sucessor à medida que as reentradas chegam. Bans **migram** (R-28), justamente para
-que a reentrada não lave moderação. A UX precisa mostrar o conjunto pendente e dizer que a
-migração de pessoas é assíncrona (delta U-18).
-
-`REQUIRES POC` — G12.
-
-**Emenda de 2026-12-08 (§3.6, L-30) — conta inativa conta como host ausente.**
-`HOST_INACTIVITY_MS` mede registros no log, e uma conta que não está aberta não escreve nada:
-as comunidades que ela hospeda correm o prazo enquanto outra conta da mesma instalação está
-em uso. Não há pausa nem exceção — a rede não distingue conta inativa de host que sumiu. A UI
-declara isso na troca (U-35).
+**LIMITAÇÃO DECLARADA (L-31):** se o computador do host se perder e não houver backup, a
+comunidade fica só para leitura, para sempre. A proposta que remove esta limitação está em
+[`plano-comunidade-sem-host-unico.md`](plano-comunidade-sem-host-unico.md) e **não é
+normativa** enquanto não for aprovada.
 
 ### 18.9 Fork detectado
 
@@ -8191,7 +8090,6 @@ Coluna **R** = a outbox retenta.
 | `E_CLOCK_UNREASONABLE` | validação | 400 | não | `op.ts` fora da janela (R-2) |
 | `E_GENESIS_MISPLACED` | regra | 409 | não | `community.create` fora do `seq` 0 |
 | `E_ID_COLLISION` | bug | 500 | não | Colisão de id determinístico |
-| `E_SUCCESSION_DENIED` | autorização | 403 | não | Assunção de host não autorizada (R-18) |
 | `E_IDENTITY_EXISTS` | conflito | 409 | não | Já há identidade |
 | `E_IDENTITY_IN_OTHER_ACCOUNT` | conflito | 409 | não | A identidade do backup já é a de outra conta desta instalação (§5.5, emenda de 2026-12-08) |
 | `E_BAD_PASSPHRASE` | cliente | 401 | não | Frase secreta de import errada |
@@ -8213,7 +8111,7 @@ Coluna **R** = a outbox retenta.
 | `E_KEYSTORE_MODE_CHANGED` | infra | 500 | não | **Novo (2026-09-05)** — a Data Key está embrulhada em modo `secure` e o cofre atual é o inseguro (§3.2 L-2, regra 3): não há o que reembrulhar |
 | `E_CORE_LOCK_UNAVAILABLE` | infra | 500 | não | **Novo (2026-09-05)** — o lock exclusivo de §10.8(2) não pôde ser tentado (addon de `flock`/`LockFileEx` ausente); o núcleo não abre sem exclusão |
 
-**93 códigos.** O catálogo é **fonte única**: nenhum código pode aparecer em qualquer parte
+**94 códigos.** O catálogo é **fonte única**: nenhum código pode aparecer em qualquer parte
 deste documento sem estar nesta tabela (fecha `F-28`).
 
 **Emenda de 2026-08-26 (§90) — saíram `E_SESSION_FULL`, `E_VOICE_FULL` e `E_CAMERA_LIMIT`.**
@@ -8343,7 +8241,6 @@ existe conflito de escrita". Isso era verdade para o *log* e falso para o *estad
 | `outbox.expire` | 5 min | Marca `dropped/expired` **só depois de reconciliar** (§11.6) |
 | `invite.topicSweep` | 15 min | Sai do tópico DHT de convites expirados/esgotados/revogados. **Emenda de 2026-08-22:** revogar e esgotar são registro no log e já saem na reconciliação do lote projetado (§12.2 passo 3); **expirar não é registro nenhum**, e é por isso que o job existe — o relógio é o local do host, que é quem anuncia |
 | `host.inactivity` | 6 h | Atualiza `inactiveDays`; ≥ `INACTIVE_COMMUNITY_DAYS` alimenta o rótulo do rail. **Emenda de 2026-08-23:** `inactiveDays` é derivado na leitura (`⌊(agora − lastHostSeenAt)/dia⌋`) — armazená-lo criaria segunda fonte para o mesmo fato; o job reavalia o valor e, na TRAVESSIA do limiar, emite `host.statusChanged` (o único sinal da tabela fechada de §15.5 que nomeia o relacionamento com o host), que é o que alimenta o rótulo. Sem `lastHostSeenAt` não há dias para contar — e nada é inventado (precedente de §46/§50) |
-| `succession.check` | 24 h | Verifica se o grace period de §18.8 foi atingido; oferece assumir ao sucessor |
 | `blob.gc` | 24 h | §22.4 |
 | `staging.gc` | 24 h | §13.5 |
 | `removed.purge` | 24 h | Apaga réplicas de comunidades com `retain_until` vencido (§18.4) |
@@ -8722,22 +8619,20 @@ interface**, na superfície indicada.
 | **L-12** | `voice_mute_others` é **conselho** ao cliente do alvo; o enforcement é remover do roster | §17.4 | Dois controles distintos (U-08) |
 | **L-13** | Presença e digitando são **at-most-once** | §17.6 | — (comportamento, sem superfície) |
 | **L-14** | O voluntário de relay observa **metadados**: com quem, quando, quanto | §17.7 | Texto de consentimento (U-13) |
-| **L-15** | A sucessão preserva estrutura, cargos e moderação; **o histórico de mensagens não migra** | §18.8 | Tela de sucessão (U-18) |
-| **L-16** | Dois sucessores em janelas próximas produzem duas continuações; cada réplica segue a de maior prioridade | §18.8 | Tela de sucessão |
 | **L-17** | Moderação é **por comunidade**: sem reputação, sem lista compartilhada, sem federação | §18.10 | — (escopo declarado) |
 | **L-18** | `fold.rejected` por assinatura ruim é **alarme, não defesa**: não há pontuação de pares nem banimento automático de peer | §24.5 | 3.1 → Rede |
 | **L-19** | Sem canal de atualização automático, a janela de exposição depende do usuário | §25.7 | Aviso de versão nova (mitigado em 2026-09-07 via A30 / Sobre & Atualizações) |
 | **L-20** | `invisible` **não** entrega anonimato de rede: o endereço é anunciado no DHT e observável por quem participa dos mesmos tópicos. Ele entrega apenas invisibilidade **na interface** | §6.16, §25.1 | Texto no seletor de presença e em 3.1 → Rede |
 | **L-21** | Só material de chave é cifrado em repouso. `view.db`, `manifest.db` (exceto os campos de segredo) e o corestore ficam **em claro** no disco: conteúdo de mensagem, nomes e anexos são legíveis por qualquer processo do mesmo usuário e por quem tiver acesso físico ao disco | §10.1, §10.2 | Texto em 3.1 → Privacidade |
 | **L-22** | Sair de uma comunidade tem efeito **local imediato**, mas o `member.leave` depende do host para chegar aos outros. Com o host permanentemente offline, os demais continuam vendo a pessoa no roster. **Emenda de 2026-11-30 (B72):** o mesmo vale enquanto o aplicativo estiver desatualizado para aquela comunidade (§7.2 regra 5) — a saída chega depois de atualizar e abrir de novo | §11.1 | Texto na confirmação de saída (U-29) |
-| **L-23** | O **roster não migra** na sucessão: a continuação nasce só com o sucessor, os demais reentram por convite assinando o próprio `member.join`, e quem não reentrar não existe lá. Cargos são reatribuídos pelo sucessor conforme as reentradas chegam; bans migram (R-28) | §18.8.1 | Tela de sucessão (U-18): conjunto pendente e aviso de migração assíncrona |
 | **L-24** | **A chave pública de identidade é o nó na DHT**, e portanto é ao mesmo tempo o **endereço** de uma pessoa e o que denuncia que ela está online a quem já conhece o `discoveryKey` de uma comunidade dela. Não há diretório, não há busca e o rendezvous derivado de segredo compartilhado foi recusado (§31.8): para falar com alguém pela primeira vez é preciso já ter a chave dela, obtida por fora do produto. **Acrescentada em 2026-09-02 (§111): a limitação já era declarada e numerada em §14.3 desde sempre, e nunca tinha entrado nesta tabela** — a omissão tornava a regra de completude de `deltas-ux-v2.md` incapaz de detectar a falta da superfície correspondente | §14.3, §31.8 | Duas, e as duas obrigatórias: o aviso de metadado de presença (**U-27**), e a chave própria **inteira e copiável** mais o campo para colar a do outro (**U-33**, **U-34**) |
 | **L-25** | Uma **conversa direta nunca some por inteiro** do disco de quem participou dela: `dm.forget` limpa blocos e projeção, mas a linha de `dm_conversations` sobrevive com `self_high_water`, os comprimentos de esquecimento e o ponto de corte (§31.19 regra 2, emenda de 2026-11-28) — sem eles, escrever de novo produziria fork contra a cópia do par, e retomar a conversa traria de volta o que foi esquecido. Só `identity.wipe` apaga tudo | §31.19 | Texto na confirmação de "esquecer conversa" |
 | **L-26** | **A entrega de uma DM exige as duas pontas online ao mesmo tempo**, em algum momento. Não há store-and-forward, e não haverá (§25.4, A29). Escrever é sempre possível e a mensagem é final assim que escrita; o que espera é a replicação. **Exceção (2026-12-25):** depois de restaurar o backup, escrever também espera o primeiro contato (§31.13) | §31.10, §31.11 | Estado "não entregue" com o tempo desde a escrita, **sem afirmar a causa** |
 | **L-27** | **A ordem de uma conversa direta é acordo entre as duas partes.** Uma parte pode escrever um `ack` maior do que o que viu e posicionar as próprias mensagens fora da ordem causal; a outra vê isso **marcado** (`ackAhead`), não corrigido | §31.6 | Marca de "ordem provisória" na faixa afetada |
 | **L-28** | **Bloquear uma conversa direta é silencioso e indistinguível de estar offline.** O bloqueado vê o `ack` parar de avançar, e nada mais. É deliberado: avisar transformaria o bloqueio num sinal para escalar | §31.9 | Texto na confirmação de bloqueio, dizendo que o outro não é avisado |
 | **L-29** | **Retirada em 2026-12-06.** ~~Voz numa conversa direta falha mais que voz numa comunidade: não há relay voluntário, porque ele pressupõe uma comunidade com terceiros e numa dupla não há terceiro. Com nenhum dos dois lados alcançável (L-11, L-11b), a chamada não acontece~~ Cada lado serve o relay ao outro pelo `p2p-dm/1` que já está de pé (§17.3, §31.15), então a conversa direta deixou de falhar mais que a comunidade. Sem conexão entre os dois não há conversa nenhuma, nem texto nem voz | §31.15 | — |
-| **L-30** | **Só uma conta fica aberta por vez** (emenda de 2026-12-08, §3.6, A31). As outras ficam **offline**: as comunidades que hospedam ficam sem host, as conversas diretas para elas não são entregues (L-26), elas não aparecem online e o prazo de sucessão de §18.8 continua correndo. Duas contas da mesma instalação nunca estão online juntas, então uma conversa direta entre elas nunca é entregue. **Contas não são compartimentos:** usam o mesmo endereço de rede, e quem observa a DHT e conhece as duas chaves pode associá-las (L-24, L-20); quem usa o computador vê todas (L-21) | §3.6, §18.8 | Seletor de contas e aviso na troca (**U-35**) |
+| **L-30** | **Só uma conta fica aberta por vez** (emenda de 2026-12-08, §3.6, A31). As outras ficam **offline**: as comunidades que hospedam ficam sem host, as conversas diretas para elas não são entregues (L-26) e elas não aparecem online. Duas contas da mesma instalação nunca estão online juntas, então uma conversa direta entre elas nunca é entregue. **Contas não são compartimentos:** usam o mesmo endereço de rede, e quem observa a DHT e conhece as duas chaves pode associá-las (L-24, L-20); quem usa o computador vê todas (L-21) | §3.6 | Seletor de contas e aviso na troca (**U-35**) |
+| **L-31** | **A comunidade depende do computador do host.** Com ele fora, ninguém escreve, entra nem conversa por voz nela; se ele se perder sem backup, ela fica só para leitura (emenda de 2026-12-25, quando a sucessão saiu) | §18.8 | Estado "host offline" da comunidade; aviso ao remover a conta que hospeda (U-35); backup (U-01) |
 
 **Regra:** uma limitação que não está nesta lista **não é aceita** — é buraco de spec e
 deve ser levantada. Acrescentar uma linha aqui é decisão de produto e segurança, não de
@@ -8785,7 +8680,6 @@ emenda de A05 ainda precisa ser medido no código da fase 3/G9.
 | Menções por mensagem | 64 | `E_VALIDATION` |
 | Anexos por mensagem | 1 | `E_VALIDATION` |
 | Links extraídos por mensagem | 8 | — (truncado) |
-| Sucessores | 5 | `E_VALIDATION` |
 | `ATTACHMENT_MAX_BYTES` | 2^53−1 (teto de representação, não de produto — §13.8) | `E_ATTACHMENT_TOO_LARGE`, inalcançável pelo fio: o decode de `u64` recusa antes com `E_MALFORMED` |
 | `ATTACHMENT_QUOTA_PER_MEMBER` | **não existe** desde `opVersion = 3` | — |
 | `QUOTA_WINDOW_SEQS` / `QUOTA_OPS_PER_WINDOW` / `QUOTA_BYTES_PER_WINDOW` | 10 000 / 2 000 / 64 MiB | `E_QUOTA_EXCEEDED` |
@@ -8875,7 +8769,7 @@ por L2 ao mesmo tempo.
 `MAX_CHANNELS` 500 · `MAX_CATEGORIES` 50 · `MAX_ROLES` 100 ·
 `MAX_ROLES_PER_MEMBER` 24 · `MAX_ACTIVE_INVITES` 50 · `MAX_REACTION_EMOJIS` 20 ·
 `MAX_MENTIONS` 64 · `MAX_ATTACHMENTS_PER_MESSAGE` 1 · `MAX_LINKS_PER_MESSAGE` 8 ·
-`MAX_SUCCESSORS` 5 · `INVITE_SECRET_BYTES` 10 · `HOST_INACTIVITY_MS` 30 d · `RELAY_TTL_MS` 24 h ·
+`INVITE_SECRET_BYTES` 10 · `RELAY_TTL_MS` 24 h ·
 `MEDIA_TICKET_TTL_MS` 5 min · `TEXT_COUNT_UNIT` = code point (escalar Unicode; §8.6) ·
 `DM_VERSION` 1 (versão de protocolo da conversa direta, §31.4 — **independente de `opVersion`**) ·
 `OP_VERSION` 3 (o `opVersion` desta seção, com o nome que o `opCodec` exporta — emenda de
@@ -9113,7 +9007,7 @@ pública.** Cenários obrigatórios, todos vindos de risco real:
 10. Timeout aplicado durante envio → `E_TIMED_OUT`; expira e volta a passar.
 11. Host sai com `draining` → barreira de replicação cumprida ou `shutdown.forced` honesto.
 12. `opVersion` incompatível → somente-leitura, outbox drenada como `client-outdated`.
-13. Sucessão: host some por `HOST_INACTIVITY_MS` → sucessor assume, membros migram.
+13. **Retirado em 2026-12-25** com a sucessão (§18.8).
 14. Um autor enfileira mensagens em pelo menos 8 canais com atrasos independentes → todos os
     envelopes são aceitos uma vez, sem `E_DUPLICATE` para uma operação nunca observada e sem
     `E_AUTHOR_SEQ_OVERTAKEN`; cada contador é monotônico dentro de seu `sequenceScope`.
@@ -9189,7 +9083,7 @@ com hipótese, critério e consequência de falha, está em
 |---|---|---|---|
 | **0** | **Runtime** | Electron empacotado com `better-sqlite3`, `hypercore`, `sodium-native`, `udx-native` em `utilityProcess`, na matriz de plataforma fechada; lock composto; `safeStorage`; crash/restart | — |
 | **1** | **Fundação de fronteira** | IPC-R com `epoch`/`subId`/`evSeq`/ack/resync; IPC-M; classes de autorização; deep link; identidade; export/import | **G0**, **G10** |
-| **2** | **`fold` e log** | Os 38 `kind`s, `DecisionState`, pipeline de admissão, efeitos, projeção, reprojeção, snapshot, determinismo em CI | **G1** |
+| **2** | **`fold` e log** | Os `kind`s de §7.4, `DecisionState`, pipeline de admissão, efeitos, projeção, reprojeção, snapshot, determinismo em CI | **G1** |
 | **3** | **Escrita durável** | Outbox, group commit, barreira de durabilidade, reconciliação, máquina de estados, descarte nomeado | **G4** |
 | **4** | **Replicação e rede visível** | Autorização de canal, escalonador multicomunidade, estados de replicação, presença/typing agregados, não-lidas | **G2**, **G6** |
 | **5** | **Convites e entrada** | Canal de admissão, preview de 6 desfechos, resgate atômico, revogação | **G3** |
@@ -9197,7 +9091,7 @@ com hipótese, critério e consequência de falha, está em
 | **7** | **Voz e câmera** | WebRTC mesh, STUN/TURN comunitário, tickets, revogação, dispositivos | **G7** |
 | **8** | **Tela (estrela)** | Captura autorizada, estrela sem teto de audiência (§90), qualidade por espectador, saúde ao apresentador | **G8** |
 | **9** | **Relay voluntário** | TURN voluntário com prova de posse, TTL, cota, consentimento. **Fora do v1 (2026-12-06):** a parte de protocolo existe; o caminho, não. O relay do v1 é o do host pelo túnel (§17.3) | **G7** |
-| **10** | **Continuidade** | Escrow, sucessão, migração, detecção de fork | **G12** |
+| **10** | **Continuidade** | Detecção de fork (§18.9). A sucessão saiu em 2026-12-25 (§18.8) | — |
 | **11** | **Conversa direta (DM)** | §31 — par de logs de escritor único, merge determinístico, sem host e sem outbox; anexos herdam a fase 6 e mídia herda G7/G8 | **G14** |
 | **— (fora do v1)** | **Árvore de multicast** | §17.8 | **G13 / POC-09** |
 
@@ -9226,9 +9120,8 @@ executado a partir da fase 2**, e reprovar cedo é o que impede escrever as fase
 seguintes sobre um merge que não converge. O caminho de implementação foi
 `backlog.md` B54..B62, fechados em `sequenciamento-pos-fase-0.md` §100..§109.
 
-Fases 2 e 3 juntas derrubam quase todas as fixtures. **A fase 10 é cortável do v1 sem
-quebrar o produto** — sem ela, a limitação L-15 vira "não há sucessão", o que precisa ser
-dito na UX.
+Fases 2 e 3 juntas derrubam quase todas as fixtures. A sucessão, que era o centro da
+fase 10, foi cortada em 2026-12-25 (§18.8, L-31).
 
 ---
 
@@ -9249,7 +9142,7 @@ ponto de aplicação de `mention_everyone` · enum de `hostStatus` · schema de 
 queries · quem reagiu · não-lidas de thread · aba Links · preferências legíveis ·
 participantes de voz na sidebar · fala ativa · `/m/:code` · carimbo exibido · `handle` ·
 ordenação de cargos · reação idempotente · ciclo de vida do expulso/banido · revogação de
-mídia · saída do host · sucessão · detecção de fork · catálogo de erros completo ·
+mídia · saída do host · detecção de fork · catálogo de erros completo ·
 constantes de protocolo × configuração.
 
 ### 30.2 Ainda abertas, com dono e prazo

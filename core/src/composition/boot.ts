@@ -6,7 +6,7 @@
 // mesmo `EventFanout` (§38.2); a escolha entre `localMediaDispatcher` e
 // `remoteMediaDispatcher` por comunidade (§42.3, §43.3); o `startMediaRuntime` com relógio
 // de verdade (§17.4 emendado); o mapa conexão↔membro que `peerSignalRelay` consulta
-// (§43.3); e as portas de sucessão, saída e consulta (§35.2, §37.2).
+// (§43.3); e as portas de saída e consulta (§37.2).
 //
 // Nada aqui decide domínio. Toda decisão continua no `fold` (L1) ou no serviço de L2 que a
 // tabela de §4 nomeia; este arquivo escolhe implementações e as injeta.
@@ -20,7 +20,6 @@ import path from 'node:path';
 
 import {
   CHANNEL_TYPE,
-  HOST_INACTIVITY_MS,
   MEDIA_TICKET_TTL_MS,
   SPEECH_MODE,
   type DecisionState,
@@ -47,7 +46,6 @@ import { Outbox } from '../l2/outbox/index.ts';
 import { InviteManager } from '../l2/invites/index.ts';
 import { PRESENCE_TTL_MS, PRESENCE_TICK_MS, TYPING_TTL_MS, PresenceManager, type PresenceDelta, type PresenceStatus, type TypingDelta } from '../l2/presence/index.ts';
 import { SearchService } from '../l2/search/index.ts';
-import { SuccessionService } from '../l2/succession/index.ts';
 import {
   FilaKaraoké,
   filaParaOFio,
@@ -110,13 +108,11 @@ import { abrirCoreDeAnexos } from './coreDeAnexos.ts';
 import { HostStatusTracker, type HostStatusDeps } from './hostStatus.ts';
 import { intervalosDosLoops, prazoDeVivacidade, startJobs, startLoops, VOICE_OCCUPANCY_COALESCE_MS, VOICE_OCCUPANCY_FIRST_KEYS, type JobRunner, type LoopRunner } from './jobs.ts';
 import {
-  aeadSealPacked,
   createCommunity,
   endCommunity,
   forgetCommunity,
   inviteCreate,
   inviteRevoke,
-  memberBlobsKeyPairFor,
   type BootIdentityLike,
   type CreateCommunityInput,
   type InviteCreateArgs,
@@ -185,16 +181,12 @@ import {
   admissionSubmitPort,
   blobAttachmentPort,
   blobCorePorts,
-  bridgeSubmitSyncPort,
   communityLeavePort,
-  corestoreContinuationCorePort,
   envelopeTargetResolver,
   hostExitImpactPort,
   hostRecordSigner,
-  logEscrowPort,
   manifestCommunitySeedPort,
   storeCommunitySeed,
-  migrateRail,
   opCodecSignPort,
   queryCommunityPort,
   queryInvitesPort,
@@ -692,7 +684,6 @@ export class CoreRuntime {
   readonly ipc: IpcServer;
   readonly fanout: EventFanout;
   readonly client: CommunityClient;
-  readonly succession: SuccessionService;
   readonly search: SearchService;
   /** Anexos de §13 — um manager por instalação, com os cores de blobs locais por comunidade. */
   readonly blobs: BlobManager;
@@ -871,7 +862,6 @@ export class CoreRuntime {
     ipc: IpcServer;
     fanout: EventFanout;
     client: CommunityClient;
-    succession: SuccessionService;
     search: SearchService;
     blobs: BlobManager;
     router: MediaRouter;
@@ -883,7 +873,6 @@ export class CoreRuntime {
     this.ipc = a.ipc;
     this.fanout = a.fanout;
     this.client = a.client;
-    this.succession = a.succession;
     this.search = a.search;
     this.blobs = a.blobs;
     this.#router = a.router;
@@ -1190,22 +1179,6 @@ export class CoreRuntime {
         host.share.sweepAgainst(estrutural);
       },
     };
-  }
-
-  /**
-   * §18.8 passo 5 — migração de rail com a arbitragem de L-16. A DESCOBERTA da continuação
-   * é do transporte; aqui decide-se o que fazer com o core depois de descoberto.
-   */
-  migrateRail(a: { originCommunityId: string; continuation: { core: CoreHandle; projector: Projector }; ttlMs?: number }): ReturnType<typeof migrateRail> {
-    const origem = this.#open.get(a.originCommunityId);
-    if (origem === undefined) throw new Error(`origem ${a.originCommunityId} não está aberta aqui`);
-    return migrateRail({
-      client: this.client,
-      originProjector: origem.projector,
-      continuation: a.continuation,
-      ttlMs: a.ttlMs ?? HOST_INACTIVITY_MS,
-      now: this.#now,
-    });
   }
 
   get phase(): 'boot' | 'awaiting-identity' | 'opening' | 'ready' | 'draining' | 'stopped' {
@@ -1647,8 +1620,7 @@ export class CoreRuntime {
    * `host-mode`) e devolve-a **sem registrá-la** — o chamador decide (`register`).
    *
    * Era um closure dentro do `bootCore`; virou método porque uma comunidade que nasce
-   * depois do boot — por `community.create`, por `invite.redeem`, e também a continuação
-   * de §18.8 quando descoberta — precisa deste mesmo caminho sem reiniciar o processo.
+   * depois do boot — por `community.create` ou por `invite.redeem` — precisa deste mesmo caminho sem reiniciar o processo.
    */
   async openCommunity(row: CommunityRow): Promise<OpenCommunity> {
     const deps = this.#deps;
@@ -2522,7 +2494,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     recusaDeAnexo: async (escopo): Promise<string | null> =>
       (await runtime.dm?.conferirAnexos(escopo)) === false ? 'E_DM_FORKED' : null,
     // §13.4 passo 4 — `hostAvailable` é o `hostKey` corrente do log entre os pares que
-    // anunciam ter a faixa; muda por `community.assumeHost` (§18.8), então lê-se do DS.
+    // anunciam ter a faixa, lido do DS.
     hostKeyOf: (cid) => abertas.get(cid)?.projector.ds.community.hostKey ?? null,
     onEvent: (ev) => {
       // A rota viaja ao lado do evento (§15.1 regra 2); o payload é o da tabela de §15.5.
@@ -2530,85 +2502,11 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
     },
   });
 
-  // O mapa das comunidades abertas nasce antes do runtime porque a sucessão o consulta e o
-  // runtime a expõe: um dos dois tem de existir primeiro, e é o dado, não o objeto.
+  // O mapa das comunidades abertas nasce antes do runtime: as portas o consultam, e um dos dois
+  // tem de existir primeiro.
   const abertas = new Map<string, OpenCommunity>();
   const stateFor = (cid: string): DecisionState | null => abertas.get(cid)?.projector.ds ?? null;
-  const succession = new SuccessionService({
-    stateFor,
-    identity: identityOf,
-    communitySeed: manifestCommunitySeedPort(deps.manifest, deps.dataKey),
-    sealedSeedFor: async (cid) => {
-      const eu = identityOf();
-      const c = abertas.get(cid);
-      if (eu === null || c === undefined) return null;
-      return await logEscrowPort(c.core, eu.publicKey)(cid);
-    },
-    submitSync: bridgeSubmitSyncPort(client),
-    // §18.8 passos 2 e 6 — criar o core não é assumir. A continuação só existe para este
-    // processo depois da linha no manifest (§5.3 item 2), do contador de `authorSeq`
-    // fixado depois da gênese (§7.5) e da abertura no runtime (§19.1 passo 6), que é o
-    // que a faz anunciar o tópico e servir membro no mesmo tick.
-    createContinuationCore: corestoreContinuationCorePort(coresDir, {
-      antesDeCriar: (info) => {
-        storeCommunitySeed(
-          deps.manifest,
-          {
-            communityId: info.communityId,
-            coreKey: info.coreKey,
-            blobsKey: info.blobsKey,
-            communitySeed: info.communitySeed,
-            isHost: true,
-            joinedAt: now(),
-            originCommunityId: info.originCommunityId,
-          },
-          deps.dataKey,
-        );
-        // §13.1 — o atalho do core de blobs local do sucessor. A chave é a mesma que a
-        // gênese da continuação publicou em `member.join`, senão o boot recusa anexar.
-        const eu = identityOf();
-        if (eu !== null) {
-          const blobs = memberBlobsKeyPairFor(eu, info.communityId);
-          deps.manifest.setMemberBlobsCore({
-            communityId: info.communityId,
-            coreKey: blobs.publicKey,
-            secretSeedEnc: aeadSealPacked(blobs.seed, deps.dataKey),
-          });
-          blobs.seed.fill(0);
-        }
-      },
-      aoFalhar: (info) => deps.manifest.deleteCommunity(info.communityId),
-      aoCriar: async (core, info) => {
-        // O armazenamento é exclusivo: fecha o cabo da criação para o runtime reabrir o
-        // core pela chave gravada (§5.3 passo 5), pelo mesmo caminho de todo boot.
-        await core.close().catch(() => {});
-        // §7.5 — a gênese estendida consumiu os `authorSeq` do sucessor fora da ponte.
-        deps.manifest.advanceAuthorSeq(info.communityId, 'community', info.recordCount + 1);
-        runtime.register(
-          await runtime.openCommunity({
-            community_id: info.communityId,
-            core_key: info.coreKey,
-            blobs_key: info.blobsKey,
-            is_host: 1,
-            left_at: null,
-          }),
-        );
-      },
-    }),
-    memberBlobsCoreKeyFor: (communityIdHex) => {
-      const eu = identityOf();
-      if (eu === null) throw new Error('sem identidade para derivar o core de blobs');
-      return memberBlobsKeyPairFor(eu, communityIdHex).publicKey;
-    },
-    iconImageOf: (cid) => {
-      const linha = deps.view
-        .prepare('SELECT icon_image AS b FROM communities WHERE community_id = ? AND icon_image IS NOT NULL')
-        .get(cid) as { b: Uint8Array } | undefined;
-      return linha === undefined ? null : Buffer.from(linha.b);
-    },
-    now,
-  });
-  const runtime = new CoreRuntime({ deps, config, ipc, fanout, client, search, succession, blobs, router, dispatchers, open: abertas });
+  const runtime = new CoreRuntime({ deps, config, ipc, fanout, client, search, blobs, router, dispatchers, open: abertas });
   runtime.espaco = espaco;
   runtime.logger = logger;
   runtime.metricsSink = metricas;
@@ -2952,8 +2850,7 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
   // Os demais corpos têm a seção que os define: `outbox.expire` reconcilia antes de
   // descartar por idade (§11.6); `staging.gc` confere referência na `view.db` (§13.5);
   // `removed.purge` apaga a réplica vencida (§18.4); `db.maintenance` cuida dos PRAGMAs e
-  // do WAL; `log.rotate` aplica retenção/teto de §24.1; `succession.check` avalia o grace
-  // period de §18.8.
+  // do WAL; `log.rotate` aplica retenção/teto de §24.1.
   const agendar = deps.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const cancelar = deps.cancel ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
   runtime.jobs = startJobs({
@@ -3006,17 +2903,6 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
           retentionDays: config.logRetentionDays,
           maxTotalBytes: config.logMaxTotalBytes,
         });
-      },
-      'succession.check': () => {
-        for (const c of runtime.communities()) {
-          const eligible = succession.checkEligibility(c.communityId);
-          if (eligible === true) {
-            fanout.emit(
-              { topic: 'community.successionEligible', data: { communityId: c.communityId } },
-              { communityId: c.communityId },
-            );
-          }
-        }
       },
     },
   });
@@ -3678,7 +3564,6 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
             acceptInsecureKeystore: () => servicoIdentidade.acceptInsecureKeystore(),
           },
     search,
-    succession,
     media: { dispatcher: router },
     // §13 — anexos compostos aqui: o core local de cada comunidade, o resolver da
     // `view.db` e o diálogo do main injetado. O caminho de arquivo nunca cruza o IPC-R.
@@ -3905,7 +3790,6 @@ export async function bootCore(deps: BootDeps): Promise<CoreRuntime> {
       stateFor,
       selfKeyHex,
       replicationOf: (cid) => client.getState(cid) ?? { state: 'catching-up', lag: 0 },
-      pendingReentryOf: (cid) => succession.pendingReentry(cid),
     }),
     // §14.5/RT-11 — `query.search` devolve `partial: true` quando o estado de replicação
     // NÃO é `synced`, ou o host está offline, ou a comunidade está em

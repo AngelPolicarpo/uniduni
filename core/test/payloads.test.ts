@@ -61,11 +61,10 @@ function specCatalog(): Array<{ nome: string; n: number; layout: string }> {
 describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
   const spec = specCatalog();
 
-  // Emendas de 2026-12-11: 41, com `category.move` (17), `overwrite.set` (18) e
-  // `channel.syncPermissions` (19).
-  it('são os 41 que §7.4 declara', () => {
-    assert.equal(spec.length, 41, 'a tabela de §7.4 deixou de ter 41 linhas');
-    assert.equal(KIND_NAMES.length, 41);
+  // Emenda de 2026-12-25: 38, sem os três `kind`s da sucessão (43–45).
+  it('são os 38 que §7.4 declara', () => {
+    assert.equal(spec.length, 38, 'a tabela de §7.4 deixou de ter 38 linhas');
+    assert.equal(KIND_NAMES.length, 38);
   });
 
   it('nome e número batem linha a linha — o número é normativo', () => {
@@ -80,7 +79,7 @@ describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
 
   it('nenhum número repetido', () => {
     const ns = KIND_NAMES.map((k) => KINDS[k]);
-    assert.equal(new Set(ns).size, 41);
+    assert.equal(new Set(ns).size, 38);
   });
 
   it('o layout de payload bate campo a campo com §7.4', () => {
@@ -157,7 +156,7 @@ function payloadCheio(k: KindName): Record<string, unknown> {
   return Object.fromEntries(PAYLOAD_FIELDS[k].map((f) => [f.name, valorDe(f.type)]));
 }
 
-describe('round-trip dos 41 kinds', () => {
+describe('round-trip dos 38 kinds', () => {
   it('com todo campo presente, ida e volta preserva tudo', () => {
     for (const k of KIND_NAMES) {
       const v = payloadCheio(k);

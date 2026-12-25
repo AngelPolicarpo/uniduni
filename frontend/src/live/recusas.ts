@@ -40,7 +40,6 @@ const FRASES: Record<string, string> = {
   E_NOT_HOST: "Só quem hospeda a comunidade pode fazer isso.",
   E_HOST_CANNOT_LEAVE: "Quem hospeda não pode sair da própria comunidade.",
   E_COMMUNITY_ENDED: "Esta comunidade foi encerrada.",
-  E_SUCCESSION_DENIED: "A sucessão foi recusada.",
 
   // Transversais (§20.2)
   E_PERMISSION_DENIED: "Seu cargo não tem permissão para esta ação.",

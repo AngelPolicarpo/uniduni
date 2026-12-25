@@ -6,8 +6,7 @@
 // registro** e **importar `rpcServer`/`rpcClient`**.
 //
 // Note o que a lista NÃO tem: `dmCodec`, `dmFold`, `dmProjector` nem `view`. Construir o
-// `dm.hello` de gênese e montar o projetor entram por **porta injetada** — o mesmo padrão que
-// `succession` usou para a submissão e o escrow (§27), e pela mesma razão: emendar §4 para
+// `dm.hello` de gênese e montar o projetor entram por **porta injetada**: emendar §4 para
 // encurtar uma injeção é trocar a fronteira por conveniência. A consequência prática é a que
 // se quer: este módulo **nunca vê um registro decodificado** e nunca escreve em `view.db`,
 // que tem um escritor só (§21.1).

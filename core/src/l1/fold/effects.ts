@@ -51,8 +51,6 @@ export const AUDIT_TYPES = [
   'deleteCategory',
   'updateCommunity',
   'endCommunity',
-  'assumeHost',
-  'setSuccessors',
   'revokeInvite',
   // Emenda de 2026-12-11 (§6.13, §9.6).
   'setOverwrite',

@@ -1,7 +1,6 @@
 import {
   Ban,
   Clock,
-  Crown,
   FolderPlus,
   Hash,
   History,
@@ -16,7 +15,6 @@ import {
   Trash2,
   UserMinus,
   UserPlus,
-  Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { SelectOption } from "../../components/ui/Select";
@@ -59,8 +57,6 @@ export const ACOES_DO_LOG: Record<ModerationActionType, AcaoDoLog> = {
   setOverwrite: { icone: SlidersHorizontal, verbo: "mudou as permissões do canal", filtro: "Permissões de canais e categorias" },
   syncPermissions: { icone: RefreshCcw, verbo: "sincronizou o canal", depois: "com a categoria", filtro: "Permissões sincronizadas" },
   updateCommunity: { icone: Pencil, verbo: "mudou a identidade da comunidade", semAlvo: true, filtro: "Identidade da comunidade" },
-  setSuccessors: { icone: Users, verbo: "definiu quem pode assumir a hospedagem", semAlvo: true, filtro: "Sucessão da hospedagem" },
-  assumeHost: { icone: Crown, verbo: "assumiu a hospedagem da comunidade", semAlvo: true, filtro: "Trocas de hospedagem" },
   endCommunity: { icone: LogOut, verbo: "encerrou a comunidade", semAlvo: true, filtro: "Encerramento" },
 };
 

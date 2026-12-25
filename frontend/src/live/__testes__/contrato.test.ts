@@ -278,8 +278,6 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["community.end", () => api.communityEnd({ communityId: COMUNIDADE, reason: "fim" })],
   ["community.forget", () => api.communityForget(COMUNIDADE)],
   ["community.keepCopy", () => api.communityKeepCopy(COMUNIDADE)],
-  ["community.assumeHost", () => api.communityAssumeHost(COMUNIDADE)],
-  ["community.setSuccessors", () => api.communitySetSuccessors({ communityId: COMUNIDADE, successorKeys: [CHAVE] })],
   [
     "channel.create",
     () =>

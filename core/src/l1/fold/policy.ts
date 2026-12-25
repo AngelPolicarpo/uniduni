@@ -26,9 +26,7 @@ export type PermRule =
   /** `autor do convite | manage_community` — `invite.revoke`. */
   | { readonly r: 'inviteOwnerOrPerm'; readonly perm: Permission }
   /** `host` — R-17, e o código é `E_NOT_HOST`, não `E_PERMISSION_DENIED`. */
-  | { readonly r: 'host' }
-  /** `sucessor (§18.8)` — R-18, verificado como regra estrutural no estágio 14. */
-  | { readonly r: 'successor' };
+  | { readonly r: 'host' };
 
 export type KindPolicy = {
   /** Coluna `Perm.` */
@@ -111,9 +109,6 @@ export const KIND_POLICY = {
   'community.create': { perm: NENHUMA, hier: false, audit: null, fila: false },
   'community.update': { perm: P('manage_community'), hier: false, audit: 'updateCommunity', fila: false },
   'community.end': { perm: { r: 'host' }, hier: false, audit: 'endCommunity', fila: false },
-  'community.setSuccessors': { perm: { r: 'host' }, hier: false, audit: 'setSuccessors', fila: false },
-  'community.escrow': { perm: { r: 'host' }, hier: false, audit: null, fila: false },
-  'community.assumeHost': { perm: { r: 'successor' }, hier: false, audit: 'assumeHost', fila: false },
   'invite.create': { perm: P('create_invite'), hier: false, audit: null, fila: false },
   'invite.revoke': {
     perm: { r: 'inviteOwnerOrPerm', perm: 'manage_community' },

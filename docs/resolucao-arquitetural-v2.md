@@ -112,7 +112,7 @@ As outras decisões de v2 são consequências ou complementos disso.
 | 22 | "Blind relay não lê porque UDX é cifrado" (falso) | Relay encaminha **SRTP** que não decifra — verdade por construção | `T-11`, `T-14` |
 | 23 | Árvore WebCodecs+UDX no v1, 200 espectadores | **Estrela WebRTC.** Árvore especificada e adiada. O teto de 8 espectadores que acompanhava esta linha saiu em 2026-08-26 (§90) | `DS-14`, `DS-15`, `DR-43`, `F-42` |
 | 24 | Sinalização peer-a-peer sem autorização | **Ticket de mídia assinado pelo host**, com revogação | `T-15`, `T-32`, `T-41` |
-| 25 | Sem sucessão nem backup de identidade | Escrow + migração para core novo; export/import por frase secreta | `T-43` |
+| 25 | Sem backup de identidade | Export/import por frase secreta | `T-43` |
 | 26 | Só `message.send` assíncrono; resto síncrono contra UI otimista | **Todo o domínio de mensagem** assíncrono; resto confirma-depois-desenha | `F-15` |
 | 27 | Auto-save de 800 ms contra op síncrona com rate limit | **Salvamento explícito** | `F-12` |
 | 28 | Limites de validação em variáveis de ambiente | **Constantes de protocolo**, fixas no binário | `F-11` |
@@ -135,7 +135,7 @@ O mapa completo, linha a linha, está em `adr-v2.md` §1. Resumo:
 **Onze decisões novas** que v1 não tinha: vínculo criptográfico à comunidade (A07), core de
 blobs por autor (A09), ordenação fracionária (A10), reação idempotente (A11), autorização
 de replicação (A12), contrato de IPC (A14), ticket de anexo (A15), tickets de mídia (A22),
-sucessão de host (A23), backup de identidade (A24), eixo otimista único (A25).
+A23 (retirada em 2026-12-25), backup de identidade (A24), eixo otimista único (A25).
 
 ---
 
@@ -149,7 +149,7 @@ contradição entre documentos, não de restrição de arquitetura; ver `backend
 "avisar quem está online" ao sair · árvore de multicast e o teto de 200 espectadores
 (vira 8).
 
-**Escopo acrescentado (7):** backup e restauração de identidade · sucessão de host ·
+**Escopo acrescentado (6):** backup e restauração de identidade ·
 tela de membro removido/banido · consentimento de relay voluntário em 3.1 → Rede ·
 sete estados de sistema sem tela (reprojeção, reinício do núcleo, cliente desatualizado,
 swarm degradado, replicação atrasada, comunidade encerrada, fork) · seção de privacidade ·
@@ -366,7 +366,7 @@ pelos testes de determinismo e de adversário.
 | Enforcement em todos os caminhos, ou aceitar a limitação na UX | Replicação: A12 (todo par recusa, não só o host). Mídia: A22 (revogação de ticket + expiração). Voz cooperativa: **L-12 aceita e a UX distingue** (U-08) |
 | Fechar cargo base e menções | R-11 e R-13 |
 | Definir desligamento de mídia | `voice.revoked` + TTL de ticket (§17.4) |
-| Registrar decisão de recuperação/sucessão de host | **Ambas existem**: escrow + migração para core novo (A23) e backup de identidade (A24), com L-15 e L-16 declarando o que não é preservado |
+| Registrar decisão de recuperação do host | Backup de identidade (A24). A continuidade sem o host voltou a ficar **aberta** em 2026-12-25 (L-31, `backend-v2.md` §18.8) |
 | Ciclo de vida do dado do expulso/banido | §18.4 + tela nova (U-16) |
 | Revogação de convite do emissor que caiu | R-10, automática no `fold` |
 
@@ -574,7 +574,7 @@ experimental.
 | T-40 | **RD** | L-12 + A22 (o enforcement real) + U-08 |
 | T-41 | **R** | A22 (`captureToken`) |
 | T-42 | **RD** | §25.7 + L-19 |
-| T-43 | **R** | A23 (sucessão) + A24 (backup) |
+| T-43 | **RD** | A24 (backup) + L-31 (continuidade sem o host, aberta desde 2026-12-25) |
 | T-44 | **R** + **RD** | §15.6 (enforcement) + L-10 |
 | T-45 | **R** | §6.12 (timeout avaliado contra `hostTs` no `fold`) |
 | T-46 | **R** | §3.5 |
@@ -641,8 +641,6 @@ tecnicamente impossível, ou custa mais do que vale — **e o usuário é inform
 | L-12 | `voice_mute_others` é conselho | Quem controla o microfone é quem o possui. O enforcement real (remover do roster) existe |
 | L-13 | Presença e digitando são at-most-once | Dado com TTL de segundos não justifica durabilidade |
 | L-14 | Relay vê metadados | Inerente a relay |
-| L-15 | Sucessão não migra o histórico de mensagens | Migrar reassinado falsificaria autoria; migrar os envelopes exigiria core multi-escritor |
-| L-16 | Dois sucessores → duas continuações | Resolução determinística por prioridade; evitar exigiria consenso |
 | L-17 | Sem moderação em escala entre comunidades | `CLAUDE.md` já a lista como problema em aberto |
 | L-18 | Alarme de assinatura ruim não tem resposta automática | Desconectar por falso positivo tiraria o usuário da comunidade dele |
 | L-19 | Sem canal de atualização automático | Consequência direta do princípio 1 |
@@ -651,7 +649,7 @@ tecnicamente impossível, ou custa mais do que vale — **e o usuário é inform
 | L-22 | Sair com o host offline não avisa os outros até ele voltar | O aviso de saída precisa passar pelo log, e o log só aceita append do host. O efeito **local** é imediato, que é o que o usuário controla |
 
 **Quem precisa aceitar:** L-2, L-7, L-10, L-11, L-21 são de **segurança**; L-4, L-5, L-6,
-L-8, L-9, L-12, L-15, L-17, L-19, L-20 são de **produto**; as demais são operacionais. A
+L-8, L-9, L-12, L-17, L-19, L-20 são de **produto**; as demais são operacionais. A
 aceitação deve ser registrada pelos responsáveis — **ela não pode ser inferida por este
 documento**.
 
@@ -671,7 +669,6 @@ hipótese formulada, o critério de aprovação numérico e a consequência obje
 | **A14** — contrato de IPC | **G6** | Três crashes consecutivos convergem, sem escrita duplicada nem vazamento de memória | Formalizar o que faltou antes de implementar stores |
 | **A17/A21/A22** — STUN/TURN comunitário, relay, tickets | **G7** | Demux STUN/UDX funciona; ≥ 95 % de conexão na matriz típica; relay não lê payload | Escolher explicitamente: (a) aceitar STUN/TURN de terceiro como dependência declarada, com ADR nova e aviso de IP; ou (b) restringir a promessa de voz às redes em que funciona |
 | **A19** — tela em estrela | **G8** | 8 espectadores dentro de latência e CPU; qualidade por espectador funciona | Publicar o limiar medido e oferecê-lo como **teto por canal escolhido por quem administra** (`backlog.md` B38) — desde §90 não há constante de protocolo a reduzir. Abaixo de 3, reabrir A19 |
-| **A23** — sucessão de host | **G12** | Membros convergem para a mesma continuação, sem fork | Cortar a sucessão do v1 e **declarar na UX** que perder a máquina do host é perder a comunidade |
 
 **Mais um gate de segurança sem ADR própria:** **G11** (superfície de decodificador de
 anexo). Se falhar, a allowlist inline encolhe; no limite, remove-se a renderização inline.
@@ -697,7 +694,6 @@ Na ordem de execução de `plano-de-validacao-experimental-v2.md` §6:
 | 9 | POC-11 — decodificador de anexo | G11 | fase 6 |
 | 10 | POC-08 — NAT, STUN/TURN, relay | G7 | fase 7 |
 | 11 | POC-09 — tela em estrela | G8 | fase 8 |
-| 12 | POC-12 — sucessão | G12 | fase 10 |
 | — | Benchmarks B1–B8 | G9 | **release** |
 | — | POC-13 — árvore | G13 | fora do v1 |
 
@@ -730,9 +726,9 @@ esse teste à v2:
 | ...qual é o layout de bytes de um `kind`? | Não — §7.2.1 e §7.4 |
 | ...o que fazer quando o host está atrás de CGNAT? | Não — L-11 e o caminho de voluntários |
 | ...se a árvore de tela entra no v1? | Não — não entra, A20 |
-| ...o que acontece se a máquina do host morrer? | Não — A23, com L-15 declarando o limite |
+| ...o que acontece se a máquina do host morrer? | Não — L-31: a comunidade fica só para leitura até o host voltar ou restaurar o backup |
 
-**O que permanece não é blocker, é agenda:** oito gates experimentais com hipótese,
+**O que permanece não é blocker, é agenda:** os gates experimentais com hipótese,
 critério e consequência escritos, e uma decisão de capacidade com benchmark. Isso é o
 oposto do estado de v1, em que os gates existiam mas a decisão que eles testariam era
 contraditória ou inexistente.
@@ -747,7 +743,6 @@ Honestamente registrado, porque é a informação que mais falta num documento c
 | **POC-07 reprovar por primitiva** (o Hypercore 11 não oferece garantia de durabilidade após `flush`) | **Sim, temporariamente**, até a barreira alternativa ser especificada. A arquitetura sobrevive; o mecanismo muda |
 | **POC-08 reprovar** (STUN/TURN comunitário inviável) | **Não** — há duas saídas escritas, e ambas são decisões de produto, não buracos |
 | **POC-03 reprovar em 2+ alvos** | **Não** — a saída é sidecar Bare como variante, com POC próprio |
-| **POC-12 reprovar** | **Não** — a sucessão sai do v1 com declaração na UX |
 | Descobrir uma nona corrida que o `fold` não resolve | **Não** — a totalidade garante que ela vira `REJECTED` determinístico; o que muda é a regra `R-*` correspondente, com bump de `opVersion` |
 
 ---

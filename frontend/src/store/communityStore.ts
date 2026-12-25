@@ -840,9 +840,8 @@ export function selectCanModerate(
   const targetRoles = selectMemberRoleIds(state, communityId, targetId);
   const target = selectHighestRole(state, targetRoles);
   if (target?.isFounder) return false;
-  // O host CORRENTE também é imune (§9.3, R-16 — `E_HOST_IMMUNE`). Depois de uma
-  // sucessão (R-18) quem assume não carrega o cargo Fundador, então conferir só
-  // `isFounder` deixava o novo host aparecer como alvo de quem está acima dele.
+  // O host CORRENTE também é imune (§9.3, R-16 — `E_HOST_IMMUNE`), carregue ou
+  // não o cargo Fundador.
   if (selectCommunity(state, communityId)?.hostPeerId === targetId) return false;
 
   const mine = selectHighestRole(

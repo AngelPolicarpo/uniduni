@@ -39,7 +39,7 @@
 **Decisões novas, sem contraparte em v1:** A07 (vínculo criptográfico à comunidade), A09
 (core de blobs por autor), A10 (ordenação fracionária), A11 (reação idempotente), A12
 (autorização de replicação), A14 (contrato de IPC), A15 (ticket de anexo), A22 (tickets de
-mídia), A23 (sucessão de host), A24 (backup de identidade), A25 (eixo otimista único),
+mídia), A23 (retirada em 2026-12-25), A24 (backup de identidade), A25 (eixo otimista único),
 A29 (conversa direta entre identidades), A31 (várias contas por instalação, emenda de
 2026-12-08).
 
@@ -737,43 +737,14 @@ O que é enforcement é remover do roster e revogar o ticket. A UI precisa disti
 
 ---
 
-### A23 — Sucessão de host por escrow e migração para core novo
+### A23 — Retirada em 2026-12-25
 
-**Contexto.** `T-43`: sem sucessão nem recuperação, a máquina do host morrer é a comunidade
-morrer permanentemente. O ARB classificou isso como limitação de produto **não aceita**.
-
-**Decisão.**
-- O host designa até 5 sucessores em ordem de prioridade e escrowa o `communitySeed`
-  cifrado para cada um (`crypto_box_seal`). O segredo nunca aparece em claro no log.
-- Depois de 30 dias sem registro novo, o sucessor de maior prioridade **cria uma comunidade
-  nova**, cujo lote de gênese referencia a antiga e carrega uma prova de posse da chave de
-  escrita antiga.
-- Não se escreve no core antigo — isso produziria dois escritores e um fork. Membros seguem
-  o ponteiro; a comunidade antiga fica em modo histórico.
-- Estrutura (cargos, categorias, canais) e moderação são reconstruídas no lote de gênese
-  estendido. **Membros não** — ver a emenda abaixo.
-
-**L-15:** o **histórico de mensagens não migra**. Migrar reassinado falsificaria autoria;
-migrar os envelopes originais exigiria core multi-escritor. Nenhum dos dois é aceitável.
-**L-16:** dois sucessores em janelas próximas produzem duas comunidades novas; cada réplica
-segue a de maior prioridade, deterministicamente.
-
-**Emenda de 2026-08-22 — `ACHADO-G12-01`: o roster não migra.** O G12
-(`poc/poc-12-g12`) mediu que a continuação nasce com exatamente **um** membro. Reconstruir
-membros é impossível com o catálogo fechado de 38 `kind`s: `member.join` cria a membresia do
-próprio autor, o `joinProof` de R-9 vincula o `communityId` **novo** — que o sucessor não
-forja para terceiros — e ninguém assina por um terceiro (`F-06`). Decisão: **reentrada
-assistida** — o sucessor publica convites, cada pessoa entra com a própria chave e ele
-reatribui cargos conforme as reentradas chegam (**L-23**). Para que a reentrada não lave
-moderação, os bans **migram** no lote estendido, e `mod.ban` passa a admitir alvo que não é
-membro (**R-28**, §18.8.1). *Alternativas descartadas:* desacoplar alvo da autoria com um
-`targetKey` em `member.join` — reabre `F-06` e quebra a verificação self-contained da camada
-(a) de R-18, já que réplicas sem a origem não podem conferir o roster declarado; transplante
-dos envelopes originais — exige core multi-escritor, recusado por esta mesma ADR em L-15.
-
-**Status.** Aceita, emendada em 2026-08-22, implementada (fase 10). G12 saiu `parcial`;
-validada por decisão do operador (`backend-v2.md` §29). **Fecha:** `T-43` na
-parte de continuidade.
+Decidia como a comunidade continuaria sem o host: um membro escolhido por ele criaria outra
+comunidade no lugar. Saiu do código e da especificação. O que era, o que se mediu e por que saiu
+estão em [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md); a proposta que ocupa o lugar dela está em
+[`plano-comunidade-sem-host-unico.md`](plano-comunidade-sem-host-unico.md) e ainda não é
+decisão. O número não é reaproveitado. `T-43` volta a ficar aberto na parte de continuidade
+(L-31); a parte de identidade continua fechada por A24.
 
 ---
 
@@ -965,8 +936,7 @@ As nove decisões de alto custo de mudança, cada uma com a razão:
      escalonador de §14.2 faz round-robin entre elas. Conversas como comunidades colidem com
      os dois no primeiro dia de uso.
   3. **A conversa passa a pertencer a uma das duas máquinas.** Se quem hospeda desinstala, a
-     conversa morre; a sucessão de A23 exige 30 dias de carência e produz uma comunidade nova
-     com **um** membro (**L-23**) — inaplicável a uma dupla.
+     conversa morre.
   4. **Instancia e esconde o que não significa nada.** Fundador, cargo base, categoria, canal,
      `memberCount`, hierarquia e as regras R-3/R-4/R-5/R-11/R-27 rodando sobre uma estrutura
      sem sentido, mais um convite trocado para começar a conversar.
@@ -1066,7 +1036,7 @@ Texto normativo: `backend-v2.md` §3.6.
 
 **Consequências.**
 - **L-30:** contas inativas ficam offline — comunidades hospedadas sem host, DMs não
-  entregues, prazo de sucessão correndo — e contas da mesma máquina são associáveis pela
+  entregues — e contas da mesma máquina são associáveis pela
   rede. Superfície em U-35.
 - O que o núcleo já fazia por diretório (lock de §10.8, Data Key, modo de keystore, wipe
   retomável, derivações de `dataKey`) passa a valer por conta sem mudança de mecanismo. O
@@ -1157,12 +1127,13 @@ hierarquia e a anti-escalada de §9.3. Texto normativo: `backend-v2.md` §9.6 e 
 |---|---|
 | **Aceita, sem dependência experimental** | A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30**, **A31** |
 | **Aceita, gate aprovado** | A13 (G10), A14 (G6, em Node), A16 (G0) |
-| **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A22 (G7), A23 (G12), **A29 (G14)** |
+| **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A22 (G7), **A29 (G14)** |
 | **Aceita, `BENCHMARK REQUIRED`** | A27 (G9) |
 | **Adiada, fora do v1** | A20 (G13), **A21** (G7 — a parte de protocolo implementada fica; emenda de 2026-12-06) |
 | **Revogada** | A18 (registro da revogação de ADR-06 e ADR-07 de v1) |
+| **Retirada** | A23 (2026-12-25) |
 
 **Nenhuma ADR v2 está em estado `BLOCKER`.** As três com gate aprovado citam o artefato e o
-que ele não mediu. As seis com gate `parcial` foram implementadas por decisão do operador
+que ele não mediu. As demais com gate `parcial` foram implementadas por decisão do operador
 (`backend-v2.md` §29, emenda de 2026-09-04); o que o gate não mediu está no status de cada
 uma, e os artefatos em `poc/` não foram alterados.

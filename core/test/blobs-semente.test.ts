@@ -104,6 +104,25 @@ describe('§48 — o core de blobs do membro nasce derivado da identidade', () =
     }
   });
 
+  it('§5.4 — a semente da comunidade só abre com a Data Key certa, e só onde ela é hospedada', () => {
+    const dir = tempDir('semente-cifrada');
+    const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
+    try {
+      const semente = Buffer.alloc(32, 0x77);
+      const linha = { coreKey: Buffer.alloc(32, 1), blobsKey: Buffer.alloc(32, 2), communitySeed: semente, joinedAt: T0 };
+      storeCommunitySeed(manifest, { ...linha, communityId: 'minha', isHost: true }, DATA_KEY);
+      storeCommunitySeed(manifest, { ...linha, communityId: 'de-outra-pessoa', isHost: false }, DATA_KEY);
+
+      assert.ok(manifestCommunitySeedPort(manifest, DATA_KEY)('minha')?.equals(semente));
+      assert.equal(manifestCommunitySeedPort(manifest, Buffer.alloc(32, 0x12))('minha'), null, 'chave errada');
+      assert.equal(manifestCommunitySeedPort(manifest, DATA_KEY)('de-outra-pessoa'), null, 'não hospedada aqui');
+      assert.equal(manifestCommunitySeedPort(manifest, DATA_KEY)('desconhecida'), null);
+    } finally {
+      manifest.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    }
+  });
+
   it('sem a linha `member_blobs_core`, o boot reabre o core pela derivação e reescreve o atalho', async () => {
     const dir = tempDir('blobs-semente-restauro');
     const fundador = keypairFromSeed('fundador-48b');

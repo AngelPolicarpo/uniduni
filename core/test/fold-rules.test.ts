@@ -595,7 +595,7 @@ describe('R-13 — `everyone` sem `mention_everyone`', () => {
   });
 });
 
-describe('R-16, R-17 e R-18 — imunidades, host e sucessão', () => {
+describe('R-16 e R-17 — imunidades e host', () => {
   it('R-16: `mod.*` sobre si mesmo é `E_SELF_TARGET`', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
@@ -615,30 +615,11 @@ describe('R-16, R-17 e R-18 — imunidades, host e sucessão', () => {
     assert.equal(r.reason, 'E_SELF_TARGET');
   });
 
-  it('R-17: só o host corrente faz `community.end`, `setSuccessors` e `escrow`', () => {
+  it('R-17: só o host corrente faz `community.end`', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
-    for (const kind of ['community.end', 'community.setSuccessors', 'community.escrow'] as const) {
-      const payload =
-        kind === 'community.end'
-          ? {}
-          : kind === 'community.setSuccessors'
-            ? { successorKeys: [] }
-            : { targetKey: ana.publicKey, wrappedSeed: Buffer.from([1, 2, 3]) };
-      const r = g.world.submit({ kind, author: ana, hostTs: TS, payload } as never);
-      assert.equal(r.reason, 'E_NOT_HOST', kind);
-    }
-  });
-
-  it('R-18(a): sem `originCommunityId` na gênese, `assumeHost` é `E_SUCCESSION_DENIED`', () => {
-    const g = genesis();
-    const r = g.world.submit({
-      kind: 'community.assumeHost',
-      author: g.founder,
-      hostTs: TS,
-      payload: { newHostKey: g.founder.publicKey, observedHostTs: TS, proof: ZERO64 },
-    });
-    assert.equal(r.reason, 'E_SUCCESSION_DENIED');
+    const r = g.world.submit({ kind: 'community.end', author: ana, hostTs: TS, payload: {} });
+    assert.equal(r.reason, 'E_NOT_HOST');
   });
 
   it('R-19: `possession` inválida ou TTL acima de `RELAY_TTL_MS` recusa', () => {
@@ -1223,7 +1204,7 @@ describe('R-28 — ban sem membresia', () => {
     assert.equal(r.effects.filter((e) => e.t === 'audit').length, 0);
   });
 
-  it('§18.8.1 — o ban preventivo recusa a reentrada: é isso que a sucessão carrega', () => {
+  it('o ban preventivo recusa a entrada mesmo com convite válido', () => {
     const g = genesis();
     bane(g, keypairFromSeed('ana').publicKey);
     const segredo = keypairFromSeed('invite-ana');
@@ -1249,7 +1230,7 @@ describe('R-28 — ban sem membresia', () => {
         blobsCoreKey: BLOBS,
       },
     });
-    assert.equal(r.reason, 'E_BANNED', 'o convite de reentrada de L-23 não lava o ban');
+    assert.equal(r.reason, 'E_BANNED', 'convite válido não lava o ban');
   });
 
   it('`mod.revokeBan` leva o pré-banido a `left`; o join seguinte não herda o `joinedAt` do ban', () => {

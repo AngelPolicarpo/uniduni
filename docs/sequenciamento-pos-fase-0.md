@@ -478,7 +478,7 @@ documento normativo vence o código.
 
 | # | Buraco | Onde dói | O que o código faz hoje |
 |---|---|---|---|
-| **H-19** | **`DecisionState.community` não tem `originFinalSeq`.** R-18(a) manda toda réplica verificar `proof` sobre `BLAKE2b('assume/1' ‖ newCommunityId ‖ originFinalSeq)`, e §5.2 confirma o material. O valor entra no `opt<u64> originFinalSeq` da gênese (§7.4.5), mas o schema de §8.1 só declara `originCommunityId`. | **R-18 não é implementável** sem o campo: não há de onde tirar `originFinalSeq` na hora de `community.assumeHost`. | Campo acrescentado a `CommunityMeta`, gravado no `seq` 0. É derivado do log e tem **uma única origem possível**, então não há segunda leitura — é o mesmo formato de `HOLE-11` (`communityInvalid`), que foi fechado assim. Precisa entrar em §8.1. |
+| **H-19** | Retirado em 2026-12-25: era um campo da sucessão (`historico/sucessao-de-host.md`) | — | — |
 | **H-20** | **§8.4 não tem a forma inversa de `ftsRemoveScope`.** `mod.ban` tira as mensagens do alvo da FTS por escopo; `mod.revokeBan` "reexibe" (§18.1, §18.2) mas não tem como devolvê-las ao índice — reindexar exige o `content`, que o `fold` não guarda (§8.1 só tem metadado de decisão). | Depois de um ban revogado, as mensagens voltam às **listagens** e ficam fora da **busca**, para sempre. A UX de §18.2 promete reversibilidade sem ressalva. | `patchScope {hidden_by_ban: 0}` e nada de FTS. Acrescentar uma quarta forma a `Effect` é "mudança de contrato, com bump de `view_schema_version`" pelo próprio §8.4 — **não é decisão de implementação**. |
 
 ### 17.2 Ambiguidades — o código seguiu a leitura conservadora
@@ -650,7 +650,6 @@ das duas listas; o que falta para a fase 2 é G4, e G4 é medição.
 
 | # | O que o normativo passou a dizer | Onde |
 |---|---|---|
-| **H-19** | `DecisionState.community` declara `originFinalSeq?: number`, o material que R-18(a) verifica. Vem do `opt<u64>` da gênese (§7.4.5) — derivado do log, origem única, mesmo formato de `HOLE-11` | §8.1 |
 | **H-20** | §8.4 ganha **`ftsIndexScope`**, a forma inversa de `ftsRemoveScope`, e com ela `ftsRemoveScope` entra na union — a forma que o `fold` emitia sem o normativo declarar. Nenhuma das duas carrega texto: o `fold` não tem o `content`, e o projector reindexa a partir do `messages.content` que ele mesmo materializou, com o predicado que é o **complemento exato** das três remoções. Custou `view_schema_version` 1 → 2, como o próprio §8.4 exige | §8.4, §10.3 |
 | **A-03** | §19.9 reescrita, e §6.4.1 ganha a regra que faltava — ver a nota abaixo, porque não era ambiguidade | §19.9, §6.4.1 |
 | **A-04** | `threadsByRoot` vira **`rootOfThread`**, `threadId → raiz`. O nome antigo dizia o inverso do que o schema sustenta: R-8 precisa de `threadId → canal` em O(1), e R-24 já é O(1) pelo `threadId` da própria `MessageMeta` | §8.1 |
@@ -1057,59 +1056,9 @@ módulo L2 que faltava — a decisão de quem voluntaria.
 | Superfície de consentimento | tela 3.1 → Rede e texto com L-14 (voluntário vê metadados) | deltas-ux/frontend |
 | Custo real do voluntário | CPU/banda com tráfego DTLS-SRTP real em alvo dedicado | G7/G9 empacotado (`BENCHMARK REQUIRED`) |
 
-## 27. Fase 10 — sucessão de host: módulo `succession` e evidência parcial do G12 (§18.8, A23, R-17/R-18/R-19): implementação e harness 2026-08-21
+## 27. Seção retirada
 
-**Gate de entrada:** G12 sem evidência prévia. O harness `poc/poc-12-g12` produziu a
-evidência parcial que libera a implementação (mesmo padrão G7→fase 7, G8→fase 8): escrow,
-grace period, prova de posse, continuação aceita pelo fold real e arbitragem — 6/6 passos
-nos dois perfis (`out/gate-G12/gate-G12.json`, quick em `out/gate-G12-quick/`). Interpretação
-em `poc/poc-12-g12/REPORT.md`.
-
-| Entrega | Onde | Seção | Teste/evidência |
-|---|---|---|---|
-| Escrow da semente | `core/src/l2/succession/escrow.ts` (`sealSeedFor`/`openSealedSeed`, Ed25519→X25519 + sealed box) | §18.8 | `succession.test.ts` + S1 do harness — só o alvo abre; intruso/adulterado → null |
-| Relógio de inatividade | `watch.ts` (`InactivityWatch`, ttl injetado = `HOST_INACTIVITY_MS`) | §18.8, R-18b | borda do grace period |
-| Construção da continuação | `continuation.ts` (`planContinuation`: gênese com origin*, assumeHost seq 6 com prova `'assume/1'`, lote estendido de cargos/categorias/canais com previsão de ids via `entityId`) | §18.8 passos 2–6, R-27 | fold REAL aplica tudo sem rejeição; R-18(a) verifica contra a chave pública da ORIGEM |
-| Camada b + arbitragem | `follow.ts` (`evaluateLayerB`, `chooseContinuation`, `dispositionFor`) | R-18b, L-16 | prioridade da lista decide; disputed não migra; réplica sem origem segue camada a |
-| Evidência G12 | `poc/poc-12-g12` (descartável; importa fold/opCodec/succession compilados) | POC-12 | S1–S6 nos dois perfis |
-
-### 27.1 Emendas aplicadas
-
-| Emenda | Justificativa |
-|---|---|
-| §4 — dependências de `succession`: `corestore, identity` → `+ fold, opCodec, idgen, permissions` | Sem elas o módulo não existe: ler estado (fold), codificar/assinar os registros da continuação (opCodec), prever os ids de entidade novos (idgen) e recriar cargos com a numeração fechada de §9.1 (permissions). A barreira bloqueou cada importação antes da emenda — transcrição atualizada junto com o normativo |
-
-### 27.2 `ACHADO-G12-01` — buraco de spec: membros não são reconstrutíveis — **resolvido em 2026-08-22, ver §31**
-
-§18.8 passo 6 manda reconstruir membros no lote estendido, mas isso é **inalcançável** com
-o catálogo fechado de 38 kinds: a membresia criada por `member.join` é a do próprio autor
-do op (estrutura de §7.3/§8.1), a prova de R-9 vincula o communityId NOVO (que o sucessor
-não forja para terceiros) e ninguém assina por um terceiro. Medido no harness: a
-continuação nasce com exatamente 1 membro (o sucessor); qualquer zero-form adicional é
-`E_INVITE_INVALID`. Uma emenda preliminar de R-9-sucessão foi descartada durante a
-implementação porque não resolvia o caso de terceiros.
-
-Rotas avaliadas: (i) desacoplar alvo da autoria na forma de sucessão; (ii) transplante
-de lote assinado da origem; (iii) convergência assíncrona por convites publicados pelo
-sucessor. Detalhes e trade-offs em `poc/poc-12-g12/REPORT.md` §3. **A decisão normativa
-saiu em 2026-08-22 — rota (iii) mais a emenda de ban sem membresia; ver §31.**
-
-### 27.3 Decisões de implementação registradas
-
-| Decisão | Justificativa normativa |
-|---|---|
-| Comunidade encerrada (`community.end`) não tem sucessão | §18.5: end é terminal, zero ops novas, modo histórico — assumir por cima contradiz o estado |
-| Duplicatas estruturais mapeiam para as equivalentes (GERAL da gênese × GERAL da origem; canal `geral` sob R-6) | Recriar violaria R-6 nos canais e produziria ruído nas categorias; a correspondência old→new fica explícita nos mapas do plano |
-| Ids de entidade previstos com `entityId` antes de cada create | §7.3: ids são determinísticos por `(kind, coreKey, autor, authorSeq)`; prever é obrigatório para o lote referenciar cargos/categorias criados no mesmo lote |
-| `observedHostTs` do assumeHost = `lastHostTs` da origem | É o que o sucessor observou ao decidir assumir; a camada b confere o grace period contra o mesmo valor |
-
-### 27.4 Limitações que permanecem
-
-| Limitação | O que falta | Quem fecha |
-|---|---|---|
-| Convergência de membros | ~~decisão sobre ACHADO-G12-01~~ **decidida em 2026-08-22 (§31)**; falta implementar R-28 no `fold`, os bans no lote estendido de `continuation.ts` e a superfície de reentradas pendentes | fase de integração da sucessão |
-| Wiring de produto | Hypercore/swarm reais multi-nó, migração de rail, corrida "host volta durante replicação", manifest §5.3 derivando chaves da semente recuperada | fases seguintes de integração |
-| openCriteria empacotados | Electron/utilityProcess; escrow corrompido persistido de verdade; escala de referência | G12 empacotado — bloqueia release, não código |
+Retirada em 2026-12-25, junto com o que ela descrevia: [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md).
 
 ---
 
@@ -1184,8 +1133,7 @@ testes, 0 falha.
 | Limitação | O que falta | Quem fecha |
 |---|---|---|
 | ~~Modo membro de voz/tela via RPC~~ | **implementado em 2026-08-22 — §39** (com duas lacunas de §16.2 registradas lá) | — |
-| Superfícies IPC-R da sucessão (`community.setSuccessors`/`assumeHost`) | ~~ponte de submissão assinada de ops na composição~~ (fechada no §30) + criação de gênese via corestore | integração seguinte |
-| Transporte real (protomux-rpc sobre Hyperswarm, probe NAT do HyperDHT) | canais em memória cobrem o contrato de §16; sockets reais entram com os gates empacotados | G7/G8/G12 empacotados |
+| Transporte real (protomux-rpc sobre Hyperswarm, probe NAT do HyperDHT) | canais em memória cobrem o contrato de §16; sockets reais entram com os gates empacotados | G7/G8 empacotados |
 | Handlers de produto para `presencePublish`/`subscribeChannel` no rpcServer | o módulo `presence` (L2) existe; fan-out por conexão depende do transporte real | integração do transporte |
 | ~~`file.pickForAttachment`/`blob.*` e `host.exitImpact` no roteador~~ | **implementado em 2026-08-22 — §41** | — |
 
@@ -1226,80 +1174,28 @@ Barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`, 63 arquivos); suíte do 
 
 ---
 
-## 31. Decisão normativa do `ACHADO-G12-01` — o roster não migra na sucessão (2026-08-22)
+## 31. Seção retirada
 
-**Contexto.** §27.2 registrou o buraco: §18.8 passo 6 mandava reconstruir membros no lote
-de gênese estendido da continuação, e o G12 mediu que isso é inalcançável — a continuação
-nasce com exatamente 1 membro. Nenhum código de produto novo foi escrito nesta sessão; o
-que mudou foi o normativo.
-
-**Decisão: rota (iii), reentrada assistida, mais a emenda de ban sem membresia.** Os membros
-convergem de forma assíncrona por convites publicados pelo sucessor — cada pessoa entra
-assinando o próprio `member.join` —, e o sucessor reatribui cargos com `member.setRoles`
-conforme as reentradas chegam. Os **bans migram** no lote estendido.
-
-### 31.1 Por que as outras rotas foram descartadas
-
-| Rota | Por que não |
-|---|---|
-| (i) `member.join` com `targetKey` na forma de sucessão | Reabre `F-06` — §12.4 fixa que "`member.join` é assinado pelo próprio candidato; o host não fabrica autoria" — e quebra a camada (a) de R-18, que é **self-contained** por construção: uma réplica sem a comunidade de origem não tem como conferir se o roster declarado corresponde a ela, então qualquer chave poderia ser publicada como membro de uma "continuação" forjada. Também derruba a propriedade de §12.4 de que `joinProof` é verificável para sempre por toda réplica |
-| (ii) Transplante dos envelopes originais | Exige que o `fold` aceite registros com `communityId` de outro core, isto é, core multi-escritor — exatamente o que A23/L-15 já recusou ao decidir que o histórico de mensagens não migra. O argumento não muda por se tratar de membros em vez de mensagens |
-| (iii) Reentrada assistida | **Escolhida.** Nenhuma mudança no catálogo de 38 `kind`s nem no modelo de autoria; o custo é convergência eventual e uma superfície de UX para o conjunto pendente |
-
-### 31.2 O furo que a rota (iii) sozinha deixava, e como foi fechado
-
-Sem os bans no log da continuação, um banido da origem entraria pela porta da frente com um
-convite de reentrada: a sucessão **lavaria o ban**, e "perda de ban" é critério de
-reprovação do G12. Mas `mod.ban` exigia alvo já membro — `core/src/l1/fold/apply.ts` recusa
-com `E_NOT_FOUND` —, e na continuação o banido não é membro de nada.
-
-Daí a emenda **R-28**: `mod.ban` passa a admitir alvo que não é membro, criando a linha em
-estado `banned` sem passagem por `active`, sem contar em `memberCount` e sem aparecer no
-roster. A regra vale para toda comunidade (ban preventivo), não só para continuações —
-restringi-la à continuação exigiria uma regra condicional à origem declarada na gênese, sem
-ganho de segurança. A hierarquia de §9.3/R-16 continua valendo: sem `topRank` não há
-imunidade de cargo, mas Fundador original e host corrente permanecem inatingíveis.
-
-Isso é emenda de regra do `fold` dentro de `opVersion = 2`, sem bump: nada de produto foi
-publicado, e o precedente é o mesmo das emendas de §19 e §27.
-
-### 31.3 Onde a emenda foi registrada
-
-| Documento | O que mudou |
-|---|---|
-| `docs/backend-v2.md` | §18.8 passo 6 (membros saem do lote, bans entram); **§18.8.1** novo, com a decisão, as alternativas descartadas e a justificativa; **L-23** novo em §18.8 e na tabela de limitações; **L-15** deixa de dizer "membros"; **R-28** novo na tabela de regras; R-9 ganha a nota de que vale sem exceção na continuação; §6.3 ganha a aresta `(não-membro) → banned`; §8.4.1 ganha as duas linhas de alvo não-membro; §18.1 detalha o efeito do ban sem membresia |
-| `docs/adr-v2.md` | A23 ganha a emenda de 2026-08-22 e passa a citar L-23/R-28 |
-| `docs/plano-de-validacao-experimental-v2.md` | G12: hipótese, aprovação e reprovação reescritas — "membros idênticos" vira convergência por reentrada com recuperação de cargos, e "banido da origem que consegue entrar" passa a ser reprovação explícita |
-| `docs/deltas-ux-v2.md` | U-18 ganha a terceira superfície (reentradas pendentes) e o texto obrigatório passa a dizer que as pessoas precisam entrar de novo |
-| Código | Só comentários e nome de teste em `core/src/l2/succession/continuation.ts` e `core/test/succession.test.ts`, que diziam "até decisão normativa" |
-
-### 31.4 O que ficou pendente de implementação
-
-| Pendência | Onde | Quem fecha |
-|---|---|---|
-| ~~R-28 no `fold`~~ | **implementado em 2026-08-22 — §32** | — |
-| ~~Bans no lote estendido da continuação~~ | **implementado em 2026-08-22 — §33** | — |
-| Convites de reentrada e reatribuição de cargos pelo sucessor | `succession` + superfície IPC-R | mesma fase |
-| Superfície de reentradas pendentes (U-18c) | `frontend/` | fase de UI da sucessão |
+Retirada em 2026-12-25, junto com o que ela descrevia: [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md). Dela ficou a R-28 (ban
+de quem não é membro), implementada em §32.
 
 ---
 
 ## 32. R-28 no `fold` — ban sem membresia: implementação em código 2026-08-22
 
-**Gate de entrada:** nenhum gate novo — R-28 é regra de `fold`, dentro do escopo do G1. É a
-primeira das pendências de §31.4, e a única que a decisão do `ACHADO-G12-01` tornou
-**obrigatória**: até aqui o normativo dizia que `mod.ban` aceita não-membro e o código
+**Gate de entrada:** nenhum gate novo — R-28 é regra de `fold`, dentro do escopo do G1:
+até aqui o normativo dizia que `mod.ban` aceita não-membro e o código
 recusava com `E_NOT_FOUND`. Barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`, 63
 arquivos); suíte do core 683 → **692 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
-| Ban sem membresia | `core/src/l1/fold/apply.ts` (`banSemMembresia`, chamado por `modBan` quando o alvo não está no `DS`) | R-28, §18.8.1 | linha nasce em `banned` com `roleIds` vazio, `bannedAt`/`bannedBy` e `preBan`; efeitos = `upsert members` (`banned: 1`) + `upsert bans` + `notify` + `audit` |
+| Ban sem membresia | `core/src/l1/fold/apply.ts` (`banSemMembresia`, chamado por `modBan` quando o alvo não está no `DS`) | R-28 | linha nasce em `banned` com `roleIds` vazio, `bannedAt`/`bannedBy` e `preBan`; efeitos = `upsert members` (`banned: 1`) + `upsert bans` + `notify` + `audit` |
 | Marca `preBan` no `DS` | `core/src/l1/fold/state.ts` (`Member.preBan`) e `core/src/l1/projector/snapshot.ts` (serializa e desserializa) | R-28, §8.1 | round-trip de snapshot preserva a marca e o `serializeDs` é estável |
 | `joinedAt` do join posterior | `apply.ts` (`memberJoin`) | R-28, §6.3 | depois de `mod.revokeBan`, a adesão é a do `member.join`, não o instante do ban |
 | Alvo sem hierarquia | `core/src/l1/fold/targets.ts` (comentário; nenhuma mudança de comportamento) | §9.3, R-16 | imunidade de Fundador original e host corrente é resolvida **antes** da busca no `DS`, então continua valendo; alvo inexistente simplesmente não tem `topRank` |
 | Projeção | nenhuma mudança no `projector` | §8.4 | o `upsert` já materializa a linha; `member_count` é `SELECT COUNT(*)` com `left_at IS NULL AND banned=0`, então o ban preventivo não o move |
-| Testes | `test/fold-rules.test.ts` (bloco R-28, 8 casos), `test/projector.test.ts` (projeção + snapshot) | §28.1 | inclui o caso de §18.8.1: o pré-banido tenta reentrar por convite e leva `E_BANNED` |
+| Testes | `test/fold-rules.test.ts` (bloco R-28, 8 casos), `test/projector.test.ts` (projeção + snapshot) | §28.1 | inclui o pré-banido que tenta entrar por convite e leva `E_BANNED` |
 
 ### 32.1 Decisões de implementação registradas
 
@@ -1315,121 +1211,28 @@ arquivos); suíte do core 683 → **692 testes, 0 falha**.
 
 | Pendência | O que falta | Quem fecha |
 |---|---|---|
-| ~~Convites de reentrada e reatribuição de cargos~~ | **implementado em 2026-08-22 — §34** | — |
-| Superfície de reentradas pendentes (U-18c) | `frontend/`; o dado já sai de `SuccessionService.pendingReentry` | fase de UI da sucessão |
 
 ---
 
-## 33. Bans no lote estendido da continuação: implementação em código 2026-08-22
+## 33. Seção retirada
 
-**Gate de entrada:** R-28 no `fold` (§32). É o passo 2 de §31.4 e a metade que faltava da
-decisão do `ACHADO-G12-01`: o roster não migra, mas a moderação sim. Barreira inalterada
-(`§4 ok — L0:8 L1:6 L2:12 L3:4`, 63 arquivos); suíte do core 692 → **694 testes, 0 falha**.
-
-| Entrega | Onde | Seção | Teste/evidência |
-|---|---|---|---|
-| Bans da origem no lote | `core/src/l2/succession/continuation.ts` — laço final sobre `origin.members` com `state === 'banned'`, um `mod.ban` por alvo | §18.8.1, R-28 | `succession.test.ts`: o banido da origem nasce `banned` na continuação, com `preBan`, fora do roster |
-| `bannedTargets` no plano | mesmo arquivo (`ContinuationPlan`) | §18.8 passo 6 | o conjunto rebanido é exatamente o conjunto banido da origem |
-| Prova de que a reentrada não lava o ban | `succession.test.ts` | §18.8.1, L-23 | sucessor publica o convite de reentrada, o banido tenta usá-lo e o `fold` REAL recusa com `E_BANNED`; o roster continua com 1 |
-
-### 33.1 Decisões de implementação registradas
-
-| Decisão | Justificativa normativa |
-|---|---|
-| A **razão** do ban não migra | §8.1 guarda `bannedAt`/`bannedBy` no `DecisionState`; o texto vive só em `bans.reason` da projeção (§10.3), que o builder não lê. O ban chega sem motivo declarado, e é isso que a auditoria da continuação registra |
-| O sucessor nunca é alvo do lote de bans | R-16: ninguém é alvo de `mod.*` sobre si mesmo, e ele é o host corrente da continuação. Se constava banido na origem, quem decide se podia assumir é a camada (b) de R-18, não este lote |
-| Os bans entram **depois** da estrutura | Ordem sem efeito no `fold` — `mod.ban` não referencia cargo, categoria nem canal —, mas mantém o lote legível: primeiro o que a comunidade é, depois o que ela recusa |
-| `novoMembros` nos testes passou a contar só `active` | A linha em `banned` existe no `DS` por R-28 e **não** é roster: contá-la faria o teste de L-23 medir a coisa errada |
-
-### 33.2 O que continua pendente
-
-| Pendência | O que falta | Quem fecha |
-|---|---|---|
-| ~~Convites de reentrada e reatribuição de cargos~~ | **implementado em 2026-08-22 — §34** | — |
-| ~~Superfícies IPC-R da sucessão~~ | **implementadas em 2026-08-22 — §34** | — |
-| Superfície de reentradas pendentes (U-18c) | `frontend/`; o dado já sai de `SuccessionService.pendingReentry` | fase de UI da sucessão |
+Retirada em 2026-12-25, junto com o que ela descrevia: [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md).
 
 ---
 
-## 34. Sucessão ponta a ponta: serviço, superfícies IPC-R e reentrada assistida 2026-08-22
+## 34. Seção retirada
 
-**Gate de entrada:** G12 parcial (§27) mais a decisão do `ACHADO-G12-01` (§31) e as duas
-implementações que ela obrigou (§32, §33). Fecha os passos 3 e 4 de §31.4 e o item de
-sucessão de §29.2. Barreira `§4 ok — L0:8 L1:6 L2:12 L3:4` (63 → **64 arquivos**); suíte do
-core 694 → **708 testes, 0 falha**.
-
-| Entrega | Onde | Seção | Teste/evidência |
-|---|---|---|---|
-| Derivação de §5.3 em código | `core/src/l0/corestore/index.ts` (`deriveCommunityKeyPairs`) | §5.3 | `logKeyPair`/`blobsKeyPair` por `BLAKE2b('ns/log/1' ‖ seed)` e `'ns/blobs/1'`; é o que torna a comunidade recuperável pela semente do escrow |
-| Serviço de sucessão | `core/src/l2/succession/service.ts` (`SuccessionService`) | §18.8, §15.4 | designação com escrow, assunção com camada b, reentrada assistida — tudo sobre o `fold` REAL nos dois lados |
-| `community.setSuccessors` | `service.ts` + roteador | R-17, §18.8, §15.4 | appenda a lista **e um `community.escrow` por sucessor**; só o alvo abre a semente; não-host → `E_NOT_HOST` sem gastar op |
-| `community.assumeHost` | `service.ts` + roteador | R-18, §18.8 | camada b (sucessor, grace period, origem viva) → escrow aberto → par antigo derivado da semente → `planContinuation` → core novo pela porta; devolve `{newCommunityId, seq: 6}` |
-| Superfícies no IPC-R | `core/src/l3/ipcRenderer/commands.ts` | §15.3, §15.4 | `setSuccessors` standard, `assumeHost` **main-confirmed** — sem `authToken` o comando nem chega ao serviço; hex fora de forma é `E_VALIDATION` na fronteira |
-| Reentrada assistida | `service.ts` (`pendingReentry`, `restoreRolesFor`) | L-23, §18.8.1 | pendentes = ativos da origem que ainda não voltaram; quem volta recupera os cargos por nome; `query.community` ganha `pendingReentry` no normativo |
-| Testes | `core/test/succession-service.test.ts` (14 casos) | §28.1 | designação, recusas de R-17/R-18, continuação aplicada pelo `fold` real, reentrada com convite real e a fronteira IPC-R |
-
-### 34.1 Decisões de implementação registradas
-
-| Decisão | Justificativa normativa |
-|---|---|
-| Submissão ⏱, criação do core novo e leitura do escrow entram por **porta injetada** | §4 não declara `communityClient` nem `invites` como dependência de `succession`; é o mesmo padrão de `relay` e da ponte de §30. Nenhuma emenda de §4 foi necessária |
-| A porta `sealedSeedFor` lê o `wrappedSeed` do **log**, não do `DS` | §8.1 não guarda escrow: `community.escrow` é registro sem efeito no `DecisionState` (o handler do `fold` diz isso explicitamente). Quem precisa dele relê o próprio log |
-| `deriveCommunityKeyPairs` mora em `corestore` (L0), não em `succession` | §5.3 é ciclo de vida de core, e `community.create` vai reusar a mesma função quando o caminho de criação entrar. Derivar chave não é decidir o que appendar (§4) |
-| A assunção confere que a semente do escrow **reproduz** o `communityId` da origem | Escrow de outra comunidade, ou semente corrompida, produz par que não bate: recusa como `E_SUCCESSION_DENIED` antes de montar plano nenhum |
-| `setSuccessors` recusa lista com repetição, com a própria chave do host ou acima de `MAX_SUCCESSORS` | §18.8 fixa o teto de 5 e a ordem como prioridade; sucessor de si mesmo não é sucessão, e repetido desperdiça posição na lista |
-| Um escrow que falha interrompe e devolve o `code` | A lista já entrou no log: seguir em silêncio deixaria um sucessor designado e incapaz de assumir. O desfecho é parcial e **nomeado** |
-| Cargos da reentrada casam por **nome**, não por id | Ids de entidade são determinísticos por `(kind, coreKey, autor, authorSeq)` (§7.3) e mudam com o core novo. É a mesma correspondência que o lote estendido já usa para categorias e canais duplicados |
-| O cargo **Fundador não é restaurado** a quem reentra | Na continuação o fundador é o sucessor (R-27). Devolver as 17 permissões e o `RANK_TOP` a quem tinha o cargo na origem — o host antigo, tipicamente — entregaria a comunidade a quem sumiu por `HOST_INACTIVITY_MS`. Quem quiser esse poder de volta recebe por `member.setRoles` explícito do host novo |
-| Reentrada sem nada além do cargo base não vira op | R-3 já dá o base no `member.join`; uma op que só reafirma o base gastaria `authorSeq` e uma entrada de auditoria sem mudar estado |
-| Nenhum comando novo de convite | O convite de reentrada é o `invite.create` que §15.4 já define, com `maxUses` do tamanho do conjunto pendente. Inventar superfície fora da tabela seria comportamento fora da spec |
-
-### 34.2 O que continua pendente
-
-| Pendência | O que falta | Quem fecha |
-|---|---|---|
-| ~~Composição das portas de sucessão no produto~~ | **implementado em 2026-08-22 — §35** | — |
-| ~~Migração de rail e modo histórico~~ | **implementado em 2026-08-22 — §37** (a descoberta da continuação pelo transporte continua no G12 empacotado) | — |
-| ~~`query.community` com `pendingReentry`~~ | **implementado em 2026-08-22 — §37** (recorte com fonte real; campos sem subsistema ficam ausentes) | — |
-| Superfície de reentradas pendentes (U-18c) | `frontend/` | fase de UI da sucessão |
-| G12 empacotado | Electron/utilityProcess, swarm multi-nó, corrida "host volta durante replicação" | gate empacotado |
+Retirada em 2026-12-25, junto com o que ela descrevia: [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md). Dela ficou
+`deriveCommunityKeyPairs` (`core/src/l0/corestore/index.ts`, §5.3): o par de escrita do log e o
+do core de blobs saem da semente da comunidade, por chave explícita.
 
 ---
 
-## 35. Composição das portas de sucessão no produto: implementação em código 2026-08-22
+## 35. Seção retirada
 
-**Gate de entrada:** G12 parcial (§27) com a decisão do `ACHADO-G12-01` (§31) e suas
-implementações (§32–§34). Fecha o item 1 de §34.2: as quatro portas de `SuccessionDeps`
-deixam de ser implementadas pelo cabo de `succession-service.test.ts` e passam a ser
-compostas dos módulos de produto — a ponte de §30, o `corestore`, o log da origem e o
-`manifest`. Nenhum módulo novo em `src/`; barreira inalterada (`§4 ok — L0:8 L1:6 L2:12
-L3:4`, 64 arquivos); suíte do core 708 → **709 testes, 0 falha**. Harness do G12
-rebuildado e reexecutado nos dois perfis (6/6; artefatos locais regenerados).
-
-| Entrega | Onde | Seção | Teste/evidência |
-|---|---|---|---|
-| Fábricas das quatro portas sobre módulos reais | `core/test/helpers/composition.ts` — `manifestCommunitySeedPort`, `logEscrowPort`, `corestoreContinuationCorePort`, `bridgeSubmitSyncPort`; `storeCommunitySeed` semeia a linha hospedada de §5.3 | §5.3, §8.1, §11.1, §18.8 | nenhuma decisão de domínio nelas: delegação, leitura e cifra de repouso |
-| Sucessão ponta a ponta com core e view reais | `core/test/integracao.test.ts` ("as quatro portas compostas") | R-17/R-18/R-28, L-23, §18.8 | host designa pela ponte real (`outbox → rpcClient → HostAdmission → hypercore em disco`; o `seq` devolvido é o bloco do core); escrow encontrado no log real só pelo alvo; réplica só leitura interpreta os mesmos blocos; grace period aberto e fora-da-lista recusam antes de criar core; assunção cria a continuação **em disco** pelo `corestore` e o `fold` REAL a interpreta inteira via Projector próprio |
-
-### 35.1 Decisões de implementação registradas
-
-| Decisão | Justificativa normativa |
-|---|---|
-| As fábricas das portas moram no cabo de composição (`test/helpers/composition.ts`), não em módulo novo de `src/` | §4 não declara módulo de composição/boot e criá-lo seria emenda arquitetural sem necessidade agora; é o mesmo padrão das juntas da ponte de §30 (`opCodecSignPort`, `rpcHostSubmitPort`). Quando o boot do utilityProcess existir, injeta estas mesmas formas |
-| `communitySeed` lê `communities.community_seed_enc/nonce` e decifra com a Data Key (XChaCha20-Poly1305) | §5.3 passo 2 + §5.4: a semente do host mora cifrada no manifest, nunca em claro; linha ausente, sem semente ou cifra inválida → `null` (o serviço traduz para recusa nomeada) |
-| `sealedSeedFor` relê o **log** pelo `CoreHandle` (HostRecord → Envelope → Op), mais recente primeiro | §8.1 não guarda escrow no `DS`: `community.escrow` é registro sem efeito no estado, e quem precisa dele relê o próprio log; comunidade que não é este core ou alvo diferente → `null` |
-| `createContinuationCore` usa `createCore` **por chave explícita** (`<dir>/<keyHex>`) e appenda o lote inteiro numa chamada; a comunidade nova é registrada por callback | §5.3 item 5 ("cores abertos por chave explícita, nunca namespace aleatório"); §10.7.1 (um append = barreira do grupo); o registro da comunidade nova (Projector próprio, outbox, cliente) é exatamente o que o boot fará ao receber o cabo |
-| A réplica do sucessor abre o mesmo log **somente leitura pela chave pública**, depois da instância do escritor fechar | §5.3 item 5: membro abre core por `{key}`, sem par de escrita; hypercore não admite duas instâncias sobre o mesmo storage, e a cópia de arquivos esbarra na proteção `DEVICE_FILE` — a simulação do swarm fica na herança dos blocos, que é o que a réplica tem |
-| O `submitSync` do sucessor fica indisponível (`E_HOST_UNAVAILABLE`) até existir rail para a continuação | Migração de rail é o item seguinte de §34.2; inventar escrita na continuação antes dela seria superfície fora do fluxo de §11.1 |
-
-### 35.2 O que continua pendente
-
-| Pendência | O que falta | Quem fecha |
-|---|---|---|
-| ~~Migração de rail e modo histórico~~ | **implementado em 2026-08-22 — §37** (a descoberta da continuação pelo transporte continua no G12 empacotado) | — |
-| ~~`query.community` com `pendingReentry`~~ | **implementado em 2026-08-22 — §37** | — |
-| Superfície de reentradas pendentes (U-18c) | `frontend/` | fase de UI da sucessão |
-| ~~Boot do utilityProcess~~ | **implementado em 2026-08-22 — §44**: as fábricas mudaram-se para `src/composition/ports.ts` e o `bootCore` as consome | — |
-| G12 empacotado | Electron/utilityProcess, swarm multi-nó, corrida "host volta durante replicação" | gate empacotado |
+Retirada em 2026-12-25, junto com o que ela descrevia: [`historico/sucessao-de-host.md`](historico/sucessao-de-host.md). Dela ficaram
+`storeCommunitySeed` e `manifestCommunitySeedPort` (§5.3, §5.4): a semente do host mora cifrada
+no `manifest.db`, e linha ausente ou cifra inválida é `null`.
 
 ---
 
@@ -1439,8 +1242,7 @@ rebuildado e reexecutado nos dois perfis (6/6; artefatos locais regenerados).
 o eixo otimista de A25 no núcleo: as seis ops do domínio de mensagem têm comando IPC-R, e
 o desfecho chega por evento de §15.5 emitido pela reconciliação e pelas transições da
 fila. Nenhum módulo novo; barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`, 64
-arquivos); suíte do core 709 → **712 testes, 0 falha**; harness do G12 reexecutado nos
-dois perfis (6/6).
+arquivos); suíte do core 709 → **712 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -1471,18 +1273,16 @@ dois perfis (6/6).
 
 ---
 
-## 37. Saída local, consulta da comunidade e migração de rail: implementação em código 2026-08-22
+## 37. Saída local e consulta da comunidade: implementação em código 2026-08-22
 
-**Gate de entrada:** nenhum gate específico — fecha os itens restantes de §30.2 (saída),
-§34.2/§35.2 (consulta e rail) e §36.2. Barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`,
-64 arquivos); suíte do core 712 → **715 testes, 0 falha**; harness do G12 reexecutado nos
-dois perfis (6/6).
+**Gate de entrada:** nenhum gate específico — fecha os itens restantes de §30.2 (saída)
+e §36.2. Barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`,
+64 arquivos); suíte do core 712 → **715 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
 | `community.leave` pela ponte | `core/src/l3/ipcRenderer/commands.ts` + `communityLeavePort` em `test/helpers/composition.ts`; `Outbox.discardForLeave`, `ManifestDb.markCommunityLeft`, `MEMBER_LEAVE_KIND` na ponte | §15.4, exceção única de §11.1, L-22, §11.7 | `{leftLocally, opId, droppedQueued}`; host não sai (`E_HOST_CANNOT_LEAVE`); fila descartada com motivo `'left-community'` e desfecho por evento; a saída sobrevive na fila e é entregue ao host vivo — o roster a registra como `left` |
-| `query.community` com `pendingReentry` | `queryCommunityPort` + comando standard no roteador | §15.6 emendado, L-23, U-18c | recorte montado sobre o DS real; `pendingReentry` só existe para continuação **com origem replicada aqui**, e os nomes vêm do roster da ORIGEM |
-| Migração de rail e modo histórico | `migrateRail` sobre `dispositionFor` (L2, já existente) | §18.8 passo 5, L-16, S6 | antes do grace → `disputed` e nada entra no cliente; depois → a continuação entra como comunidade ativa e a origem permanece aberta e legível |
+| `query.community` | `queryCommunityPort` + comando standard no roteador | §15.6 | recorte montado sobre o DS real |
 
 ### 37.1 Decisões de implementação registradas
 
@@ -1492,18 +1292,13 @@ dois perfis (6/6).
 | O `member.leave` enfileira ANTES do descarte da fila | §11.1: "é enfileirado para que os demais membros vejam a saída" — enfileirar depois do descarte o mataria junto; a ordem é a única leitura coerente com `{opId, droppedQueued}` |
 | `discardForLeave` toca só `queued`/`failed` | Mesma finalidade de `E_ALREADY_SENT` (§11.7): não há cancelamento que o host possa cumprir sobre item já entregue; o motivo nomeado é `'left-community'`, que já estava na tabela de descartes |
 | `query.community` entrega só os campos com fonte real; os demais ficam AUSENTES | Inventar zeros para `unread`/`notificationLevel`/`hostStatus`/`inactiveDays` seria mentir à UI; cada campo ausente tem subsistema próprio pendente e está registrado abaixo |
-| `pendingReentry` é presença condicional, nunca array vazio decorativo | §15.6: "só existe quando a comunidade é continuação (`originCommunityId` presente) e a origem está replicada aqui" — a condição literal define a presença do campo |
-| `migrateRail` decide, mas não descobre | A descoberta da continuação (quem entrega o core novo à réplica) é do transporte — G12 empacotado; a porta aplica `dispositionFor` por réplica e, migrando, acrescenta a continuação ao cliente SEM soltar a origem (S6: se o host voltar, ela ainda interpreta cauda) |
-| `disputed` volta para quem detém estado de UI | §18.8 passo 4 manda a réplica marcar e NÃO migrar, sem rejeitar registro nenhum; o enum de replicação (§14.5) não ganhou valor novo — inventá-lo seria superfície fora da tabela |
 
 ### 37.2 O que continua pendente
 
 | Pendência | O que falta | Quem fecha |
 |---|---|---|
 | Campos restantes de `query.community` | `memberCount`, `unread`, `notificationLevel`, `hostStatus`, `inactiveDays`, `iconEmoji?`, `partialInterpretation` aguardam seus subsistemas (fiação de §6.15 na consulta, DR-29, preferências LS) | fases seguintes |
-| Descoberta da continuação pelo transporte | DHT/swarm multi-nó apontando réplicas para a comunidade nova | G7/G8/G12 empacotados |
-| Boot do utilityProcess | consumidor das portas desta seção (`communityLeavePort`, `queryCommunityPort`, `migrateRail`) | integração do transporte |
-| Superfície U-18c no frontend | o dado já chega via `query.community.pendingReentry` | fase de UI da sucessão |
+| Boot do utilityProcess | consumidor das portas desta seção (`communityLeavePort`, `queryCommunityPort`) | integração do transporte |
 
 ---
 
@@ -1513,8 +1308,7 @@ dois perfis (6/6).
 evento de §15.5 passa a ser do **lote projetado**, e existe um único ponto por onde
 projector e outbox entram no `IpcServer`. Um módulo novo em L3 (`ipcRenderer/fanout.ts`);
 barreira inalterada em módulos (`§4 ok — L0:8 L1:6 L2:12 L3:4`), 64 → **65 arquivos**;
-suíte do core 715 → **721 testes, 0 falha**; harness do G12 reexecutado nos dois perfis
-(6/6).
+suíte do core 715 → **721 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -1553,8 +1347,7 @@ já estavam atrás de `MediaSurfaceDeps` desde §29, mas só existia o modo host
 hospeda não tinha por onde perguntar. Agora a mesma fronteira tem dois dispatchers, e o
 roteador não sabe em qual modo está. Um módulo novo em L3 (`ipcRenderer/media.ts`);
 barreira inalterada em módulos (`§4 ok — L0:8 L1:6 L2:12 L3:4`), 65 → **66 arquivos**;
-suíte do core 721 → **727 testes, 0 falha**; harness do G12 reexecutado nos dois perfis
-(6/6).
+suíte do core 721 → **727 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -1609,7 +1402,7 @@ como recusa ou ausência de campo.
 **Gate de entrada:** nenhum gate específico — §39.2. Autorização explícita para emendar o
 normativo, com a condição de que cada mudança se sustente como decisão de engenharia.
 Barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`, 66 arquivos); suíte do core 727 →
-**729 testes, 0 falha**; harness do G12 reexecutado nos dois perfis (6/6).
+**729 testes, 0 falha**.
 
 Duas das três viraram método novo em §16.2; a terceira **não** virou campo novo — virou uma
 clarificação que tornou o campo desnecessário no fio. É a diferença que importa: só se
@@ -1660,8 +1453,7 @@ a forma que agora é implementável nos dois modos.
 **Gate de entrada:** nenhum gate específico — último item de §29.2 e o de §36.2 sobre anexo.
 As seis superfícies de arquivo de §15.4 entram no roteador, e `message.send` ganha a
 barreira de §13.7. Nenhum módulo novo; barreira inalterada (`§4 ok — L0:8 L1:6 L2:12 L3:4`,
-66 arquivos); suíte do core 729 → **741 testes, 0 falha**; harness do G12 reexecutado nos
-dois perfis (6/6).
+66 arquivos); suíte do core 729 → **741 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -1701,7 +1493,7 @@ dois perfis (6/6).
 de dono ("existe o mecanismo, falta quem o opere"); a terceira era dívida de arrumação. Um
 módulo novo em L3 (`rpcServer/media.ts`); barreira inalterada em módulos
 (`§4 ok — L0:8 L1:6 L2:12 L3:4`), 66 → **67 arquivos**; suíte do core 741 → **747 testes,
-0 falha**; harness do G12 reexecutado nos dois perfis (6/6).
+0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -1750,8 +1542,7 @@ eventos que só o host pode conhecer. Sem a direção host → membro, quem não
 receberia roster, revogação, sinalização ou estado de tela — e a sinalização, recém-decidida
 em §42, chegava ao host e parava ali. Um módulo novo em L3 (`rpcServer/media.ts` já existia;
 o runtime entrou em `ipcRenderer/media.ts`); barreira inalterada
-(`§4 ok — L0:8 L1:6 L2:12 L3:4`, 67 arquivos); suíte do core 747 → **755 testes, 0 falha**;
-harness do G12 reexecutado nos dois perfis (6/6).
+(`§4 ok — L0:8 L1:6 L2:12 L3:4`, 67 arquivos); suíte do core 747 → **755 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -1795,24 +1586,23 @@ harness do G12 reexecutado nos dois perfis (6/6).
 ## 44. O boot do `utilityProcess` — a raiz de composição 2026-08-22
 
 **Gate de entrada:** nenhum gate específico — as seis linhas de pendência que apontavam para
-o boot (§35.2, §37.2, §38.2, §39.3, §42.3, §43.3). Todas as peças existiam e estavam
+o boot (§37.2, §38.2, §39.3, §42.3, §43.3). Todas as peças existiam e estavam
 testadas; faltava o processo que as liga. Um diretório novo **fora da pilha de camadas**
 (`core/src/composition/`, 2 arquivos); barreira inalterada em módulos e com regra nova
 (`§4 ok — 69 arquivo(s), L0:8 L1:6 L2:12 L3:4 + raiz de composição (2 arquivo(s))`); suíte
-do core 755 → **765 testes, 0 falha**; harness do G12 rebuildado e reexecutado nos dois
-perfis (6/6).
+do core 755 → **765 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
 | Raiz de composição declarada e verificada | `docs/backend-v2.md` §4 (emenda); `core/scripts/check-layers.ts` | §4 | a raiz importa qualquer módulo; **módulo de camada que a importe quebra o build** com mensagem própria (verificado ligando o import e vendo a violação) |
-| As juntas de produto saíram do cabo de teste | `core/src/composition/ports.ts` — 21 exports: 20 mudadas do cabo de teste (de `opCodecSignPort` a `migrateRail`) e `hostRecordSigner`, nova | §4, §35.1, §36.1, §41 | `test/helpers/composition.ts` reexporta o arquivo e ficou só com a metade simulada (`MemoryRpcChannel`, `swarmNatProbe`, `UdpStunProbe`, `tempDir`); os 755 testes anteriores passam sem alteração |
+| As juntas de produto saíram do cabo de teste | `core/src/composition/ports.ts` — 21 exports: 20 mudadas do cabo de teste e `hostRecordSigner`, nova | §4, §35.1, §36.1, §41 | `test/helpers/composition.ts` reexporta o arquivo e ficou só com a metade simulada (`MemoryRpcChannel`, `swarmNatProbe`, `UdpStunProbe`, `tempDir`); os 755 testes anteriores passam sem alteração |
 | `bootCore` / `CoreRuntime` | `core/src/composition/boot.ts` | §3.3 fases `open`…`host-mode`, §4 | 10 testes novos em `core/test/boot.test.ts`, todos sobre as **ligações**, não sobre as peças |
 | Fan-out dos dois produtores | `Projector.onEvent = fanout.fromProjector`; `Outbox.onOutcome = fanout.fromOutbox(cid)` | §38.2, §15.5, DS-31 | append no core → `messages.appended{fromSeq,toSeq,channelId}` no renderer; `submitQueued` → flush → reconciliação → `message.accepted`, **depois** do lote |
 | Escolha do modo de mídia por comunidade | `is_host` da linha de `manifest.communities` decide entre `localMediaDispatcher` e `remoteMediaDispatcher` | §42.3, §43.3, §10.2 | quem hospeda tem `mode:'host'`, `host ≠ null` e **nenhum** canal de §16.1; quem não hospeda tem `mode:'member'`, `host === null` e `RpcClient` |
 | `startMediaRuntime` por comunidade, com relógio real | `bootCore` passa `setInterval`/`clearInterval` e `MEDIA_TICKET_TTL_MS/3` | §17.4 emendado, §26.2 | o temporizador registrado é exatamente `MEDIA_TICKET_TTL_MS/3` |
 | Mapa conexão↔membro | `CoreRuntime.attachMemberConnection` / `.detach()`; `peerSignalRelay` lê dele | §43.3, §16.3 regra 4 | dois membros no mesmo host: o SDP sai de um e chega ao outro com `peerKey` igual à origem da conexão; conexão que sai do mapa vira `E_PEER_UNREACHABLE` |
 | Push do host: roster, revogação e `share.*` | `onRosterChanged`/`onRevoked` de `VoiceHostSessions` e `onSessionEvent` de `ShareHostSessions` → `RpcServer.notify` nas conexões vivas | §16.3, §15.5, §17.5 | quem não está na chamada **não** recebe o roster |
-| Portas de sucessão, saída e consulta | `SuccessionService` composto; `communityLeavePort`, `queryCommunityPort`, `migrateRail` no roteador | §35.2, §37.2, §15.4, §15.6 | `query.community` responde sobre o DS real; `community.leave` marca `left_at` e fecha a comunidade no runtime; o host recusa com `E_HOST_CANNOT_LEAVE` |
+| Portas de saída e consulta | `communityLeavePort`, `queryCommunityPort` no roteador | §37.2, §15.4, §15.6 | `query.community` responde sobre o DS real; `community.leave` marca `left_at` e fecha a comunidade no runtime; o host recusa com `E_HOST_CANNOT_LEAVE` |
 | `projector.start()` no boot | `bootCore`, logo após `projector.boot()` | §10.5 passo 6 | sem esta linha o núcleo interpreta o log do boot e fica surdo a `append` — foi o primeiro defeito que o teste do fan-out pegou |
 | Reconciliação de boot | `outbox.recoverOnBoot()` por comunidade | §3.3 `reconcile`, §11.6 | `sending` sem desfecho volta a `queued` sem consumir tentativa |
 
@@ -1841,7 +1631,7 @@ perfis (6/6).
 
 | Pendência | O que falta | Quem fecha |
 |---|---|---|
-| ~~Transporte real~~ | **implementado em 2026-08-22 — §45**: `Hyperswarm` + `protomux` alimentando as duas costuras, com replicação do hypercore no mesmo mux. Probe NAT do HyperDHT e descoberta da continuação pela DHT continuam abertos (§45.3) | — |
+| ~~Transporte real~~ | **implementado em 2026-08-22 — §45**: `Hyperswarm` + `protomux` alimentando as duas costuras, com replicação do hypercore no mesmo mux. Probe NAT do HyperDHT continua aberto (§45.3) | — |
 | ~~Produtores de `presence.changed` / `typing.changed`~~ | ~~os tópicos estão em §16.3 e o push do host já existe para roster/revogação/tela; faltam os handlers de `presencePublish`/`subscribeChannel` no `rpcServer`~~ **implementado em 2026-08-23 — §54** | — |
 | ~~`Diagnostics`, `BlobManager` e `RelayVolunteer` chegam injetados~~ | **BlobManager saiu da lista em 2026-08-22 — §47**: construído no boot sobre o layout de §10.1, com os cores locais por comunidade. `Diagnostics` (sonda de NAT) e `RelayVolunteer` (consentimento) continuam chegando prontos | fase de mídia pela rede |
 | ~~Ciclo de vida do processo~~ | ~~lock composto de §10.8, wipe-resume de §18.6, `identity` pelo IPC-M e `draining` de §3.3 continuam no shell de `app/src/utility/index.ts`, hoje stub~~ **implementado em 2026-08-23 — §56**: o utility roda o `bootCore` de verdade sobre as duas portas cruzadas pelo main, com lock flock, retomada de wipe antes de abrir banco, Data Key por IPC-M e draining no quit | — |
@@ -1856,8 +1646,7 @@ costuras abertas (`attachHostChannel`, `attachMemberConnection`) e disse que nun
 socket; esta fase é quem abre. Um arquivo novo em L0 (`swarm/hyperswarm.ts` + `swarm/ports.ts`),
 um em L3 (`rpcServer/protomux.ts`) e um na raiz de composição (`transport.ts`); barreira
 inalterada em módulos (`§4 ok — 73 arquivo(s), L0:8 L1:6 L2:12 L3:4 + raiz de composição
-(3 arquivo(s))`); suíte do core 765 → **768 testes, 0 falha**; harness do G12 reexecutado
-nos dois perfis (6/6).
+(3 arquivo(s))`); suíte do core 765 → **768 testes, 0 falha**.
 
 Os três testes novos rodam contra uma **DHT local de verdade** (`hyperdht/testnet`), com
 sockets, `Hyperswarm`, `protomux` e replicação de `hypercore` reais — em 6 s. Nada sai da
@@ -1901,7 +1690,6 @@ máquina.
 |---|---|---|
 | ~~Protocolo `p2p-admission/1`~~ | **implementado em 2026-08-22 — §46**: `inviteResolve`/`inviteRedeem` sobre o tópico de convite de §14.1, com o canal pré-membro de §12.3 e os tetos de §12.6 | — |
 | Probe de NAT e `Diagnostics` | `diag.*` continua chegando injetado ao boot; o probe real é o `hyperdht` (§24.3) e o `MediaServer` de §17.3 sobre o mesmo socket UDX | fase de mídia pela rede |
-| Descoberta da continuação pela DHT | §18.8 passo 5 tem a arbitragem (`migrateRail`) e a porta; falta quem entrega o core novo à réplica | G12 empacotado |
 | Escalonador de §14.2 ligado | `allocateConnections` é puro e testado, e `HyperswarmBackend` aceita `maxPeers`; ninguém ainda reprioriza por comunidade ativa nem aplica `BG_ROTATION_MS` | **BENCHMARK REQUIRED — G9** |
 | ~~Core de blobs na DHT~~ | ~~tópico de convite~~ entrou em §46; **terceiro tópico implementado em 2026-08-22 — §47**: os três tópicos de §14.1 anunciados/procurados | — |
 | ~~Produtores de `presence.changed` / `typing.changed`~~ | ~~os tópicos estão em §16.3 e o push do host já funciona; faltam os handlers no `rpcServer`~~ **implementado em 2026-08-23 — §54** | — |
@@ -1917,8 +1705,7 @@ autoriza quem consulta; `protomux`; membro abre canal) ficaram intactas. Um arqu
 L2 **não** houve — o `InviteManager` existente ganhou só o papel de anúncio; dois arquivos
 novos na raiz de composição (`community.ts`, `admission.ts`); barreira:
 `§4 ok — 75 arquivo(s), L0:8 L1:6 L2:12 L3:4 + raiz de composição (5 arquivo(s))`; suíte
-768 → **769 testes, 0 falha**; harness do G12 rebuildado e reexecutado nos dois perfis
-(6/6).
+768 → **769 testes, 0 falha**.
 
 O teste que fecha a fase roda contra `hyperdht/testnet`: um nó cria a comunidade pelo
 comando IPC `community.create`, emite `invite.create`, e o outro — **sem nenhuma linha em
@@ -1989,7 +1776,7 @@ entraram em `l2/blobs` e as juntas na raiz de composição; barreira inalterada
 769 → **776 testes, 0 falha** — inclui o teste de fechamento `core/test/anexos-rede.test.ts`:
 dois nós em `hyperdht/testnet`, zero linha plantada, pick → stage → `message.send` com
 anexo → o outro nó baixa os blocos **do core do autor** pela mesma conexão da comunidade,
-com hash verificado. Harness do G12 rebuildado e reexecutado nos dois perfis (6/6).
+com hash verificado.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2051,8 +1838,7 @@ carrega `identitySeed` e a lista de comunidades, e **nunca** carregou essa semen
 propriedade prometida por §13.1 ("recuperável por ele em qualquer reinstalação a partir do
 backup de identidade") simplesmente não valia no código. Nenhum módulo novo em camada;
 barreira inalterada (`§4 ok — 75 arquivo(s), L0:8 L1:6 L2:12 L3:4 + raiz de composição
-(5 arquivo(s))`); suíte 776 → **778 testes, 0 falha**. Harness do G12 rebuildado e
-reexecutado nos dois perfis (6/6).
+(5 arquivo(s))`); suíte 776 → **778 testes, 0 falha**.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2095,8 +1881,7 @@ reexecutado nos dois perfis (6/6).
 todas de baixo custo e alto valor de superfície. Um módulo novo em camada nenhuma: entrou
 `core/src/composition/jobs.ts` na raiz de composição (§4 ok — 76 arquivo(s), L0:8 L1:6 L2:12
 L3:4 + raiz de composição (6 arquivo(s))); suíte 778 → **787 testes, 0 falha**, com
-`core/test/pendencias-superficie.test.ts` cobrindo as seis. G12 rebuildado e reexecutado nos
-dois perfis (6/6).
+`core/test/pendencias-superficie.test.ts` cobrindo as seis.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2141,7 +1926,7 @@ dois perfis (6/6).
 
 | Pendência | O que falta | Quem fecha |
 |---|---|---|
-| `staging.gc` e os demais jobs de §22.2 | `outbox.expire`, `host.inactivity`, `succession.check`, `removed.purge`, `db.maintenance`, `log.rotate`, `ds.snapshot` — o runner existe e recebe cada um como uma linha; falta o corpo de cada job e, no `staging.gc`, o `hasReference` sobre a `view.db` | fase de jobs |
+| `staging.gc` e os demais jobs de §22.2 | `outbox.expire`, `host.inactivity`, `removed.purge`, `db.maintenance`, `log.rotate`, `ds.snapshot` — o runner existe e recebe cada um como uma linha; falta o corpo de cada job e, no `staging.gc`, o `hasReference` sobre a `view.db` | fase de jobs |
 | `blob.progress` de download local | o loop só existe no caminho de rede; o caminho de busca local (rig) resolve antes de qualquer tick | irrelevante em produto; morre quando o caminho local sair |
 | `identity.import` que reabre as comunidades | herdada de §48.3, sem mudança | fase de identidade/superfícies |
 | `member.setBlobsCore` sem produtor | herdada de §48.3, sem mudança | superfícies de comunidade |
@@ -2271,8 +2056,7 @@ leitura (`query.members/member/roles/bans/timeouts/auditLog`). A regra continua 
 a `queries.ts`. Barreira `§4 ok — 80 arquivo(s), L0:8 L1:6 L2:12 L3:4 + raiz de composição
 (9 arquivo(s))`; suíte 801 → **812 testes, 0 falha**, com
 `core/test/moderacao-superficie.test.ts` no caminho de produto inteiro (comunidade por
-`community.create`, ops pela ponte ⏱, conferência sempre pela leitura de §15.6). G12
-rebuildado nos dois perfis após a mudança.
+`community.create`, ops pela ponte ⏱, conferência sempre pela leitura de §15.6).
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2331,8 +2115,7 @@ consultas (`query.outbox/communities/preferences/hostStatus/selfModeration/
 resolveMessageLink`). Módulos novos na raiz de composição: `unread.ts` (o recalcador) e
 `preferences.ts`; acessores LS em `l0/manifest`. Barreira `§4 ok — 82 arquivo(s),
 L0:8 L1:6 L2:12 L3:4 + raiz de composição (11 arquivo(s))`; suíte 812 → **822 testes,
-0 falha**, com `core/test/estado-local.test.ts` no caminho de produto inteiro. G12
-rebuildado nos dois perfis.
+0 falha**, com `core/test/estado-local.test.ts` no caminho de produto inteiro.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2407,7 +2190,7 @@ par RPC em memória, e os corpos dos jobs).
 | Loops de §22.1 | `composition/jobs.ts` (`startLoops`) + corpos no boot | §22.1 | `presence.tick` 2 s (host), `typing.expire` 1 s (host), `presence.refresh` 15 s (todo nó) |
 | `presence` em `query.members`/`query.member` | `queryReadPorts` | §15.6, §6.1 | entrada viva → `{presence}`; sem entrada → campo AUSENTE (`offline` nunca é escrito); `onlyOnline` filtra de verdade; `offlineCount = total − vivos` |
 | `query.hostStatus`/`query.communities` completos | idem | §15.6 | `status`/`lastSeenAt`/`inactiveDays`/`attempt?` com as ausências da emenda datada |
-| Corpos de §22.2 | boot (`startJobs`) | §22.2 | `outbox.expire` reconcilia antes de descartar; `staging.gc` com `hasReference` na `view.db` + fila; `removed.purge` apaga LS+CS+disco; `db.maintenance` (optimize + WAL > 64 MiB); `log.rotate` (§24.1); `succession.check` (avaliação pura); `ds.snapshot` no `draining` |
+| Corpos de §22.2 | boot (`startJobs`) | §22.2 | `outbox.expire` reconcilia antes de descartar; `staging.gc` com `hasReference` na `view.db` + fila; `removed.purge` apaga LS+CS+disco; `db.maintenance` (optimize + WAL > 64 MiB); `log.rotate` (§24.1); `ds.snapshot` no `draining` |
 
 ### 54.1 Decisões e por que são estas
 
@@ -2427,7 +2210,6 @@ par RPC em memória, e os corpos dos jobs).
 | `staging.gc` confere referência na `view.db` E na fila ativa | Uma op de `message.send` pendente referencia o blob antes de qualquer projeção; varrer o envelope bruto por `(blobsCoreKey, hash)` é conservador na direção certa (mantém em vez de apagar). Staging sem comunidade/core conhecidos é mantido — sem fonte, nenhuma poda. A faixa de blocos escrita no stage (`blob_ranges`) é o que torna o `core.clear` preciso, sem tocar anexos vivos do mesmo core | §13.5; §13.7 regra 1; §22.4 |
 | `removed.purge` esquece do runtime ANTES de purgar | Job zumbi escrevendo em banco purgado é exatamente o crash que §22.5 descreve. A ordem é: forget → sair do swarm → LS → CS (+FTS pelo mesmo comando contentless-delete do projector) → disco (core do log e core de blobs local) | §18.4 passo 6; §10.7; §22.5 |
 | `log.rotate` roda sem produtores de log | A rotação/retenção/teto de §24.1 é manutenção de arquivos existentes; os PRODUTORES de NDJSON chegam com o shell. Inventar um subsistema de log inteiro nesta fatia iria além do menor passo coerente | §24.1; §27.2 (`LOG_RETENTION_DAYS`, `LOG_MAX_TOTAL_BYTES`) |
-| `succession.check` avalia e não oferece ainda | A oferta de assumir é superfície de UI (U-18) que depende do shell; inventar tópico de evento violaria a tabela fechada de §15.5. O corpo existe: `SuccessionService.checkEligibility(cid)` é a camada b de R-18 em forma consultável, chamada pelo runner | §18.8; §22.2; U-18 |
 | `ds.snapshot` sem linha no runner | Por contagem já é do projector (§10.6, cadência `DS_SNAPSHOT_INTERVAL`); "no draining" virou o primeiro passo do `close()` do runtime. Período fixo nenhum lhe corresponde — encaixá-lo no runner seria inventar cadência | §10.6 literal; §22.2 ("por contagem e no draining") |
 
 ### 54.2 O que mudou no normativo
@@ -2447,7 +2229,6 @@ par RPC em memória, e os corpos dos jobs).
 | ~~Gatilho de assinatura de typing no membro~~ | ~~quem chama `subscribeChannel{channelId,on}` é a UI quando abre canal; a capacidade existe no serviço e no fio, falta o comando IPC-R que a dispara~~ **implementado em 2026-08-23 — §56**: `channel.subscribeTyping` (emenda datada em §15.4) | — |
 | ~~Demais loops de §22.1~~ | ~~`outbox.flush` (1 s), `outbox.reconcile` (30 s), `replication.watchdog` (5 s), `metrics.flush` (10 s) seguem disparados pelos seus gatilhos próprios/manuais~~ **implementados em 2026-08-23 — §55**, exceto `metrics.flush`, que aguarda os produtores de log (§24.3) e continua listado abaixo | — |
 | ~~Produtores de log NDJSON~~ | ~~`log.rotate` mantém o layout de §24.1; quem ESCREVE `logs/core-*.ndjson` chega com o shell~~ **implementado em 2026-08-23 — §56**: `NdjsonLogger` com allowlist estrutural de §24.2, produtores nas transições do host, desfechos da fila, watchdog e boot | — |
-| Oferta de sucessão (U-18) | `checkEligibility` avalia; o shell e `identity.*` existem desde §56 — falta a TELA de oferta (frontend fora do núcleo) | fase de UI |
 | Colisão de `displayName` (L-5) | segue `false` até o `fold` marcar | `fold` |
 | Comandos restantes de §15.4 | `community.end`/`forget`/`activate`, resto de `identity.*` | fatias seguintes |
 | Herdadas | §50.3–§53.3 sem mudança adicional além das entregas riscadas acima | ver §53.3 |
@@ -2464,8 +2245,7 @@ declarou pendente. Quatro corpos novos no `startLoops` de §54 (`outbox.flush`,
 barreira segue `§4 ok — 83 arquivo(s)`. Suíte 832 → **838 testes, 0 falha**, com
 `core/test/loops-permanentes.test.ts` montando um nó MEMBRO de verdade sobre o log de
 gênese dos helpers (`openCore` injetado devolve um cabo sobre `world.log`) — é a primeira
-vez que a suíte exercita o caminho de membro ponta a ponta sem rede. G12 rebuildado em
-quick.
+vez que a suíte exercita o caminho de membro ponta a ponta sem rede.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2500,7 +2280,7 @@ quick.
 | ~~Escolha de presença local (`identity.setPresence`)~~ | inalterado desde §54.3 — **implementado em 2026-08-23 — §56** | — |
 | ~~Gatilho de assinatura de typing no membro~~ | inalterado desde §54.3 — **implementado em 2026-08-23 — §56** (`channel.subscribeTyping`, emenda em §15.4) | — |
 | ~~Produtores de log NDJSON~~ | inalterado desde §54.3 — **implementado em 2026-08-23 — §56** | — |
-| Oferta de sucessão (U-18) / colisão L-5 / `community.end`-`forget`-`activate` | shell e `identity.*` existem desde §56; o que falta agora é superfície de UI e as ops restantes da tabela | fases seguintes |
+| Colisão L-5 / `community.end`-`forget`-`activate` | shell e `identity.*` existem desde §56; o que falta agora é superfície de UI e as ops restantes da tabela | fases seguintes |
 
 ---
 
@@ -2554,7 +2334,7 @@ automatizado sob node puro (roteiro abaixo).
 | `core.shutdown` corre o orçamento sobre sinais LOCAIS (fila vazia + réplica na cabeça) | A barreira de §18.7 passo 2 pede confirmação de PARES (`min(3, memberCount−1)` com `core.length` igual à cabeça); o transporte ainda não mede quem confirmou o quê. Inventar confirmação seria pior que declarar o limite: a resposta é honesta sobre pendentes | §18.7 passos 2–4; pendência registrada em §56.3 |
 | Métricas de §24.3 vão para um REGISTRO central consultável, não para o NDJSON | O formato de §24.1 é fechado (`ts/level/scope/msg` + opcionais) e nenhum campo carrega valor de gauge — escrever valor em `code` ou `seq` seria abuso. O módulo `diagnostics` já declarava esperar "um registro central implementado pela composição" | §24.1 formato fechado; §24.3 taxonomia; comentário contratual de `diagnostics` |
 | Allowlist de §24.2 é ESTRUTURAL no logger | Campos fora da lista de §24.1 são descartados antes de tocar o arquivo: redação por construção não depende do produtor lembrar. Teste varre TODAS as linhas produzidas num fluxo real procurando campo estranho, nome de comunidade e conteúdo de mensagem | §24.2 (fecha T-39); §24.1 lista fechada de campos |
-| UMA Data Key por instalação: `identity.create` adota a chave que a composição já tem | §5.4 diz que a mesma chave protege `identitySeed`, `communitySeed`s e `escrowSeed`s. Antes desta fatia o manager sorteava uma SEGUNDA chave para a semente de identidade — duas chaves partiriam a promessa de §5.5 (restaurar com o backup + manifest) | §5.4; §5.5; §10.2 (`manifest.secrets.data_key`) |
+| UMA Data Key por instalação: `identity.create` adota a chave que a composição já tem | §5.4 diz que a mesma chave protege `identitySeed` e `communitySeed`s. Antes desta fatia o manager sorteava uma SEGUNDA chave para a semente de identidade — duas chaves partiriam a promessa de §5.5 (restaurar com o backup + manifest) | §5.4; §5.5; §10.2 (`manifest.secrets.data_key`) |
 | Token main-confirmed nasce NO núcleo, main só pede emissão após o diálogo nativo | O roteador consome o token SINCRONAMENTE (§15.2 quadro `req`); validação assíncrona contra o main mentiria por verdadeiro (Promise é truthy). Com o store no consumidor, uso único e TTL ficam onde o token é gasto — e o renderer continua incapaz de fabricá-lo | §15.3 (valor de uso único, TTL 60 s, consumido e invalidado pelo núcleo) |
 | `hostTurnSecret(communityId)` derivado por `'ns/hostturn/1' ‖ dataKey ‖ communityId` | §15.7 exige o segredo no boot e nenhuma linha de §5.2 o derivava. Derivar da Data Key mantém o segredo dentro da máquina e recuperável sem estado extra; prefixo novo entra por EMENDA na tabela fechada, não por interpretação | §5.2 (emenda datada); §17.3; regra de lacuna (decidir + emendar) |
 | Fase vira EVENTO (`core.ready`/`core.restarted`), não polling | A tabela de §15.5 declara os dois tópicos e ninguém os emitia; `identityStatus.isLoaded` era getter passivo — o renderer teria que adivinhar quando as escritas abrem. Eventos não são replay: quem assina depois lê `core.status` (open) | §15.5; §3.3; §15.6 `CoreStatus.phase` |
@@ -2598,7 +2378,6 @@ gnome-keyring ativo e addons rebuildados para a ABI do Electron:**
 | Smoke manual do Electron | roteiro acima; exige gnome-keyring ativo, addons rebuildados para a ABI do Electron e display — nada disto no ambiente automatizado | ambiente de release |
 | Empacotamento (`electron-builder`) e rebuild de addons nativos por versão do Electron, respeitando piso glibc ≥ 2.31 | `npm run pack` da app nunca foi executado nesta árvore | fase de release (G0/G10 regem os nativos) |
 | ~~Renderer real~~ | ~~o mock de `frontend/` continua fora do produto; ligá-lo à IPC-R real é fatia própria~~ — **entregue em §58** (transporte, stores e telas mínimas sobre a IPC-R real) | — |
-| ~~Oferta de sucessão (U-18)~~ | ~~tela de oferta; `checkEligibility` e o shell existem~~ — **entregue em §58** (U-18c: oferta e reentradas pendentes) | — |
 | Colisão de `displayName` (L-5) | segue `false` até o `fold` marcar | `fold` |
 | Comandos restantes de §15.4 | `community.end`/`forget`/`activate`; superfícies `dev.*` fora do escopo | fatias seguintes |
 | Herdadas | §50.3–§55.3 sem mudança adicional além das entregas riscadas acima | ver §55.3 |
@@ -2615,7 +2394,7 @@ comunidade extraída do job `removed.purge` para reuso fora da cadência, a marc
 `IpcClient.request` (§39.3/§44.3). Barreira inalterada em módulos
 (`§4 ok — 86 arquivo(s)`); suíte 851 → **858 testes, 0 falha**, com
 `core/test/ciclo-comunidade.test.ts` cobrindo os três comandos sobre rigs reais (hospedeiro
-e membro sobre log de gênese) e a L-5 no fold puro com reprojeção. G12 rebuildado em quick.
+e membro sobre log de gênese) e a L-5 no fold puro com reprojeção.
 
 | Entrega | Onde | Seção | Teste/evidência |
 |---|---|---|---|
@@ -2647,7 +2426,7 @@ e membro sobre log de gênese) e a L-5 no fold puro com reprojeção. G12 rebuil
 |---|---|---|
 | Barreira de replicação por confirmação de PARES (§18.7) | inalterada desde §56.3 | fase de transporte/mídia real |
 | Residência `light` efetiva no projector | a escolha de `community.activate` é persistida e consultável; carregar `messages` sob demanda conforme §8.1 é trabalho do projector (a medir em G9) | fase de escala/G9 |
-| ~~Oferta de sucessão U-18 (tela), renderer real~~, empacotamento e sondas NAT/STUN | ~~oferta e renderer~~ **entregues em §58**; empacotamento e sondas inalterados desde §56.3 | fase de release |
+| ~~Renderer real~~, empacotamento e sondas NAT/STUN | ~~renderer~~ **entregue em §58**; empacotamento e sondas inalterados desde §56.3 | fase de release |
 | Superfícies `dev.*` | seguem fora do escopo do v1 | decisão de produto |
 | Herdadas | §50.3–§56.3 sem mudança adicional além das entregas riscadas | ver §56.3 |
 
@@ -2662,7 +2441,7 @@ o smoke do Electron nunca rodou (pendência declarada desde §56.3) — e os tr�
 para o passo 3 de §15.1 e para o passo 2 de §15.2. Estão corrigidos aqui.
 
 Núcleo inalterado em superfície: barreira `§4 ok — 86 arquivo(s)`, suíte em **858 testes**.
-G12 rebuildado em quick. `frontend/`: `npm run build` e `npm run lint` verdes (não há test
+`frontend/`: `npm run build` e `npm run lint` verdes (não há test
 runner ali — §29/`CLAUDE.md`); `app/`: `npm run typecheck` verde.
 
 | Entrega | Onde | Seção | Evidência |
@@ -2675,7 +2454,6 @@ runner ali — §29/`CLAUDE.md`); `app/`: `npm run typecheck` verde.
 | Rail, estrutura e canal | `live/comunidades.ts`, `live/canal.ts`, `live/telas/*` | §15.5, §15.6 | eventos como sinal para reconsultar; `hostStatus` pelo enum fechado de nove valores; `inactiveDays` ausente não vira zero |
 | Fila honesta de envio | `live/canal.ts` + `telas/Canal.tsx` | §11.1, §11.6, §15.2 | `message.send` responde `{opId, state}` e a mensagem fica NA FILA até `messages.appended`; `accepted`/`failed`/`dropped` são o desfecho; nada é reenviado sozinho, e `query.outbox.preview` redesenha a fila ao reabrir (F-16) |
 | Gatilho de typing na UI | `live/canal.ts` | §17.6 + emenda de §15.4 | abrir canal chama `channel.subscribeTyping{on:true}`, sair chama `{on:false}`, e o resync refaz a assinatura |
-| Oferta de sucessão U-18c | `live/telas/Sucessao.tsx` | §18.8, §18.8.1, U-18 | oferta só com `successorKeys` ∋ eu **e** `inactiveDays ≥ 30`; `community.assumeHost` main-confirmed; `pendingReentry` ausente ≠ lista vazia; texto obrigatório literal |
 | Deep link ponta a ponta | `live/deeplink.ts`, `telas/DeepLinks.tsx` | §3.5, §12.3, §15.6 | `join` → `invite.resolve` + `invite.redeem`; `m/` → `query.resolveMessageLink`, cujos cinco desfechos são estados de tela |
 | Base relativa no bundle | `frontend/vite.config.ts` | §3.1 | o renderer é carregado por `loadFile`; em `file://` a base absoluta do default apontaria para a raiz do disco |
 
@@ -2987,8 +2765,7 @@ núcleo saudável. Quatro defeitos do caminho real saíram disso; nenhum dos qua
 alcançável pelas suítes.
 
 Estado ao fim da fatia: núcleo `§4 ok — 86 arquivo(s)`, **866 testes** (+3 de cofre, +3 de
-derivação TURN, forma do `replication` emendada no teste que a codificava errado); G12 quick
-S1–S6 ok; `frontend/`: build, lint e **144 testes** (+2) verdes; `app/`: typecheck verde.
+derivação TURN, forma do `replication` emendada no teste que a codificava errado); `frontend/`: build, lint e **144 testes** (+2) verdes; `app/`: typecheck verde.
 Smoke executado de ponta a ponta: sair de `conectando`; gate do cofre inseguro (§58.10) com
 aceite; identidade criada; comunidade criada; mensagem vista NA FILA antes de subir;
 `kill -9` no núcleo → epoch+1, porta nova, assinaturas refeitas **sem recarregar a janela**
@@ -3094,8 +2871,8 @@ que transforma uma tarde de depuração em duas.
 
 ## 60. As escritas acordam: mensagem pela outbox real, e o onboarding de volta ao núcleo — 2026-08-24
 
-**Gate de entrada:** nenhum gate específico para a fatia; G12 quick e G4 quick
-rebuildados DEPOIS da mudança no núcleo (S1–S6 ok; matriz A2–A8 ok, veredito CONFIRMADO —
+**Gate de entrada:** nenhum gate específico para a fatia; G4 quick
+rebuildado DEPOIS da mudança no núcleo (matriz A2–A8 ok, veredito CONFIRMADO —
 o gancho novo não toca a máquina de estados de §11.3, só a cadência da observação).
 
 Estado ao fim da fatia: núcleo `§4 ok — 86 arquivo(s)`, **866 testes, 0 falha**; `frontend/`:
@@ -6410,7 +6187,7 @@ número num lado só, ele fica vermelho.
 ### 100.3 O que a spec não carregava — B66 e B67
 
 Três lacunas apareceram na implementação. Duas não têm segunda leitura possível e foram
-fechadas no ponto, como `communityInvalid` e `originFinalSeq` já haviam sido em §17 e §27; a
+fechadas no ponto, como `communityInvalid` já havia sido em §17; a
 terceira é decisão normativa e **não** foi decidida aqui.
 
 **(a) RD-1 não é implementável com o `DmContext` de §31.7.1.** A regra manda verificar o
@@ -6485,8 +6262,7 @@ diante.
 Duas metades, e a linha entre elas é o que separa um gate de uma tautologia.
 
 **O que o gate mede é do produto.** `dmFold`, o merge de §31.6, o pipeline de 13 estágios,
-`dmCodec` — tudo importado de `core/dist/src/l1/`, pelo mesmo padrão de ponte que o
-`poc-12-g12` usa. Um segundo `dmFold` dentro do `poc/` mediria o harness. O cabo que
+`dmCodec` — tudo importado de `core/dist/src/l1/`, sem cópia. Um segundo `dmFold` dentro do `poc/` mediria o harness. O cabo que
 **escreve** o registro é `core/dist/test/helpers/dm.js`, o mesmo do ensaio de unidade, para
 que o corpus do gate e o da suíte falem do mesmo material.
 
@@ -6499,7 +6275,7 @@ o que medir; construí-los como código de produto antes do veredito inverteria 
 ### 101.2 Os cinco critérios, e o que cada um deu
 
 Todos **aprovados** no escopo medido; o gate sai **parcial** pelos `openCriteria`, no padrão
-de G7/G8/G12.
+de G7/G8.
 
 1. **Determinismo do merge.** O par de logs do roteiro — escrita concorrente, `ack` mentiroso
    (L-27), `ts` retroativo, referência quebrada e quatro registros hostis **dentro** dos
@@ -6790,7 +6566,7 @@ porta de RPC de `rpcServer`/`rpcClient`, e duas proibições: **interpretar regi
 nem `view` — e o módulo precisa, ainda assim, construir o `dm.hello` de gênese e montar o
 projetor.
 
-A saída foi a de §27, não uma emenda: as duas coisas entram por **porta injetada**, e quem as
+A saída não foi uma emenda: as duas coisas entram por **porta injetada**, e quem as
 liga é a raiz de composição. `DmCriptoPort` traz `conversationKey(peerKey)` e
 `hello({conversationKey, peerKey, selfCoreKey})`; `DmProjetorPort` traz `montar`/`limpar`;
 `DmCorePort` traz `abrirProprio`, `abrirDoPar`, `recompor` e `limpar`. A consequência prática
@@ -6813,7 +6589,7 @@ Duas coisas caem fora da regra e são declaradas:
 | `dmContentKey` | `dmCodec.dmContentKey` (L1) | É material de **AEAD**: os únicos consumidores são `sealDmPayload`/`openDmPayload` e o `DmContext`. Mesmo argumento que já pôs `verifyDmSignature` e `dmNonce` ali, com "Depende de" vazio |
 
 `dmShared` é zerado antes do retorno (§31.3 regra 5). `crypto_scalarmult` entrou em
-`types/vendor.d.ts` ao lado das conversões Ed25519 → X25519 que o escrow de §18.8 já usava.
+`types/vendor.d.ts` ao lado das conversões Ed25519 → X25519.
 
 ### 103.4 O cabo de teste de `helpers/dm.ts` mudou, e isso não é silencioso
 
@@ -7807,7 +7583,7 @@ silêncio, que é o que §17.2 já teve de emendar em 2026-08-25 por essa mesma 
 ### 111.2 O achado que a pergunta destravou: L-24 nunca entrou em §25.8
 
 Ao procurar a superfície obrigatória de L-24 para escrever U-34, a linha não existia: a
-tabela de §25.8 pula de **L-23** para **L-25**.
+tabela de §25.8 não tinha **L-24**.
 
 L-24 é declarada e numerada em §14.3 desde sempre ("**LIMITAÇÃO DECLARADA (L-24):** a chave
 pública de identidade é, portanto, o nó na DHT"), e §31.8 a cita como fundamento da descoberta
@@ -9025,7 +8801,7 @@ exatamente a que §72.3 vinha dizendo que faltava desde que o pacote passou a ex
 | **Fase 3** — escrita durável | A build distribuída escreveu, replicou e sobreviveu a fechamento e reabertura em uso de terceiros. O rerun multicanal de `opVersion` que §29 pedia deixa de ser condição de release por decisão do operador | Uso real, sem instrumentação |
 | **Fase 7** — voz e câmera | Chamada entre usuários diferentes, em máquinas diferentes, nas duas plataformas. Soma-se a §82 (voz entre provedores) e §88 (9 ms medidos em uso real) | Uso real, com terceiros |
 | **Fase 8** — tela em estrela | Transmissão exercitada com espectadores reais, sobre a mesma malha da fase 7. Soma-se a §85.1 e §88 | Uso real, com terceiros |
-| **Fase 10** — continuidade | O caminho de sucessão foi exercitado na build empacotada, além do harness parcial de §27 | Uso real |
+| **Fase 10** — continuidade | Retirada em 2026-12-25 (`backend-v2.md` §18.8) | — |
 | **B1** — piso de glibc | Os addons carregaram nas máquinas Linux dos usuários que receberam a build | **Empírico, não reproduzível** — ver §123.2 |
 | **B2** — prebuilds fora da matriz | O instalador com os `.node` extras rodou nos dois alvos sem falha | Empírico; era higiene de empacotamento, nunca impediu executar |
 | **B4** — vereditos `parcial` de G7/G8 | A metade "Electron empacotado" dos `openCriteria` está atendida: o produto rodou empacotado, nos dois sistemas, com gente de verdade | **Parcial** — ver §123.2 |
@@ -9833,9 +9609,8 @@ tela já tinha:
   acima do autor e o **cargo base**, que é o piso sentinela de §6.4.1 e não se move.
 - **"Remover" na aba Membros** do editor não conferia nada: Fundador, host e alguém de
   hierarquia superior tinham o botão.
-- **`selectCanModerate` não conferia o host corrente.** Só `isFounder`. Depois de uma sucessão
-  (R-18), quem assume não carrega o cargo Fundador original: administradores acima dele viam
-  Expulsar e Banir contra o próprio host (`E_HOST_IMMUNE`).
+- **`selectCanModerate` não conferia o host corrente.** Só `isFounder`: um
+  administrador podia ver Expulsar e Banir contra o próprio host (`E_HOST_IMMUNE`).
 
 A correção não é uma checagem espalhada por componente: são dois seletores no
 `communityStore` — `selectLocalTopPosition` (o `topRank(autor)` de §9.3) e
@@ -9922,7 +9697,7 @@ comunidade", e o painel de membros era a única superfície de gente sem o gatil
   `timeouts`, com cargos reais do `fold` e a membresia encenada na porta de leitura, mesmo
   recorte da `intrusa` que já existia ali), mais a asserção de `roleIds` no roster.
 - `frontend`: `npm run lint`, `npm run build`, `npm test` — **596** testes. Doze novos:
-  `src/store/__testes__/hierarquia.test.ts` (imunidade do host pós-sucessão, união de §9.2,
+  `src/store/__testes__/hierarquia.test.ts` (imunidade do host, união de §9.2,
   R-4 no limite do "estritamente menor", Fundador imutável),
   `src/live/__testes__/roster.test.ts` (todos os cargos no membro, o fallback para host
   antigo, o cursor seguido até o fim, a falha no meio que não deixa meia lista) e três casos
@@ -9932,7 +9707,7 @@ comunidade", e o painel de membros era a única superfície de gente sem o gatil
   Foi rodado porque a correção do roster encosta em `live/sincronizacao.ts`, que é gatilho
   declarado do smoke no `CLAUDE.md`, ainda que o caminho de mídia não tenha sido tocado.
 - Uma correção foi verificada por **mutação** (remover a conferência de `hostPeerId` derruba o
-  caso da sucessão em `hierarquia.test.ts`).
+  caso do host em `hierarquia.test.ts`).
 
 ### 131.7 O que não foi medido
 

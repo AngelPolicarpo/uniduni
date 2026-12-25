@@ -10,7 +10,7 @@ import type { ContaNoComputador, PonteDeContas } from "../../ipc/bridge";
 
 /** L-30 — a consequência; que só uma abre por vez a seção já diz, sempre à vista. */
 export const TEXTO_CONTAS_FECHADAS =
-  "As comunidades que elas hospedam ficam sem host, e o prazo de sucessão continua correndo. As mensagens diretas para elas só chegam com a conta aberta.";
+  "As comunidades que elas hospedam ficam sem host. As mensagens diretas para elas só chegam com a conta aberta.";
 
 export const TEXTO_MESMO_ENDERECO =
   "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são do mesmo computador.";
@@ -18,8 +18,8 @@ export const TEXTO_MESMO_ENDERECO =
 /** U-35 — a remoção de uma conta que hospeda. */
 export function textoDaRemocaoQueHospeda(n: number): string {
   return n === 1
-    ? "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que alguém assuma a hospedagem ou que você restaure um backup."
-    : `As ${n} comunidades que esta conta hospeda deixam de existir para todos, a não ser que alguém assuma a hospedagem ou que você restaure um backup.`;
+    ? "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que você restaure um backup."
+    : `As ${n} comunidades que esta conta hospeda deixam de existir para todos, a não ser que você restaure um backup.`;
 }
 
 export function ponteDeContas(): PonteDeContas | null {

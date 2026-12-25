@@ -279,10 +279,6 @@ export const api = {
   communityLeave: (communityId: string) =>
     req<{ leftLocally: true; opId: string; droppedQueued: number }>("community.leave", { communityId }),
 
-  /** ⏱ e main-confirmed — U-18c. */
-  communityAssumeHost: (communityId: string) =>
-    reqConfirmado<{ newCommunityId: string; seq: number }>("community.assumeHost", { communityId }, TIMEOUT_HOST_MS),
-
   /* ── Voz (§15.4 "Mídia", §17.2–§17.4) ─────────────────────────────────────── */
 
   /**
@@ -593,9 +589,6 @@ export const api = {
       | { communityId: string; categoryId: string; moveChannelsTo?: string }
       | { communityId: string; categoryId: string; deleteChannels: true },
   ) => req<{ seq: number; movedChannels: number; deletedChannels: number }>("category.delete", arg, TIMEOUT_HOST_MS),
-
-  communitySetSuccessors: (arg: { communityId: string; successorKeys: string[] }) =>
-    req<{ seq: number }>("community.setSuccessors", arg, TIMEOUT_HOST_MS),
 
   /* ── Convites (§12, §15.4) ────────────────────────────────────────────────── */
 

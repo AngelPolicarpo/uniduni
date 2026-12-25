@@ -30,3 +30,4 @@ pelo nome, sem pasta, e por número de linha da época:
 | [`rastreabilidade-ux-backend.md`](rastreabilidade-ux-backend.md) | Matriz UX ↔ backend da v1, resolvida por `../deltas-ux-v2.md` §2 | `RT-01`..`RT-15` |
 | [`relatorio-auditoria-adr.md`](relatorio-auditoria-adr.md) | Auditoria das decisões tecnológicas (ADR-01..ADR-20 da v1) | as seções citadas por `../adr-v2.md` |
 | [`auditoria-experimental-de-decisões-arquiteturais.md`](auditoria-experimental-de-decisões-arquiteturais.md) | Que decisões pediam evidência experimental, e de que tipo | — |
+| [`sucessao-de-host.md`](sucessao-de-host.md) | A sucessão de host: o que era, o que se mediu e por que saiu em 2026-12-25. É o único destes arquivos que trata da v2 | os números que ela ocupava |

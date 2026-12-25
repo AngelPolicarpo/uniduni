@@ -13,7 +13,7 @@
 > `MISSING` sem delta correspondente. Este documento tem **30 deltas** e cobre todas. Os
 deltas acrescentados depois, por emenda, seguem numerados (até **U-37**, de 2026-12-24).
 >
-> **Regra de completude:** toda limitação declarada em `backend-v2.md` §25.8 (L-1 a L-30)
+> **Regra de completude:** toda limitação declarada em `backend-v2.md` §25.8 (L-1 a L-31)
 > tem uma superfície de UI obrigatória. Um delta que some daqui sem que a limitação
 > correspondente saia de §25.8 é regressão.
 
@@ -254,14 +254,8 @@ que faz o arquivo, onde a frase secreta é escolhida.
 
 ---
 
-**U-18 — Sucessão de host é uma tela nova, com limitação declarada**
-
-| | |
-|---|---|
-| **Onde** | `frontend.md` §10 (3.1b, novo bloco) |
-| **Muda para** | Três superfícies: (a) o host designa até 5 sucessores em ordem de prioridade; (b) o sucessor, após 30 dias de inatividade do host, recebe a oferta de assumir; (c) depois de assumir, uma lista de **reentradas pendentes** — quem da comunidade original ainda não entrou na continuação —, com o convite a distribuir e o estado de cada pessoa. |
-| **Texto obrigatório** | "Assumir cria uma continuação da comunidade: canais, cargos e moderação são preservados. **As pessoas precisam entrar de novo** — cada uma entra com a própria chave, por convite, e recebe os cargos que tinha. **O histórico de mensagens permanece na comunidade original** e continua acessível para quem já o tem." |
-| **Por quê** | `T-43` na parte de continuidade. `adr-v2.md` A23 e a emenda de 2026-08-22 (`ACHADO-G12-01`), L-15, L-23, `backend-v2.md` §18.8.1. |
+**U-18 — Retirado em 2026-12-25** (`backend-v2.md` §18.8, `historico/sucessao-de-host.md`). O número não é
+reaproveitado.
 
 ---
 
@@ -678,7 +672,7 @@ a conversa dela (§31.2 regra 1) —, e nenhuma superfície de pessoa oferecia f
 | **Hoje** | Uma identidade por instalação. A saída de 3.1, "Sair desta identidade", é `identity.wipe`: apaga tudo, e era a única forma de ter outra conta. |
 | **Muda para** | **"Contas neste computador"**, no topo de 3.1 → Minha conta: a lista das contas (cor, nome, `handle`, marca da conta aberta), "Trocar" em cada conta que não está aberta e "Adicionar conta". A barra de usuário e o popover de perfil ganham a entrada **"Trocar de conta"**, que abre essa seção — sem ícone novo na barra. **Adicionar** abre a 0.1 numa conta vazia, com três portas: criar, restaurar a partir de um backup (U-01) e "Voltar para <conta>". **Trocar** passa pelo modal de saída de U-06 quando a conta aberta hospeda alguma comunidade, com o título e o botão da troca; enquanto o núcleo da outra conta abre, a tela de conexão diz "Abrindo a conta de <nome>…". **Remover** substitui "Sair desta identidade" na zona de perigo: "Remover esta conta deste computador", com o impacto do que ela hospeda e um atalho para o backup antes. |
 | **Preferências** | São **da máquina** e valem em todas as contas: dispositivos de entrada e saída, volumes, processamento de voz, sensibilidade, push-to-talk, mudo, ensurdecer e as do Modo Música. São **da conta**: notificações (globais, por comunidade e por conversa), o nome local e o silêncio de cada conversa direta, as decisões de repasse por comunidade e todo o estado de navegação e de leitura. A chave do STUN de terceiro (§17.2) é da conta, e a conta nova **herda** a da conta aberta quando foi adicionada: quem a desligou por privacidade não a encontra ligada. |
-| **Texto obrigatório** | Na seção de contas, o da L-30: "Só uma conta fica aberta por vez. As outras ficam offline: as comunidades que elas hospedam ficam sem host, as mensagens diretas para elas não são entregues enquanto estiverem fechadas, e o prazo de sucessão das comunidades delas continua correndo." E: "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são do mesmo computador." Na remoção de uma conta que hospeda: "As N comunidades que esta conta hospeda deixam de existir para todos, a não ser que alguém assuma por sucessão ou que você restaure um backup." **Redação de 2026-12-24:** a seção diz “Só uma fica aberta por vez, e as outras ficam offline.”, e o recolhido “O que acontece com as contas fechadas” diz “As comunidades que elas hospedam ficam sem host, e o prazo de sucessão continua correndo. As mensagens diretas para elas só chegam com a conta aberta.” O do endereço de rede não muda. Na remoção, “… a não ser que alguém assuma a hospedagem ou que você restaure um backup.” |
+| **Texto obrigatório** | Na seção de contas, o da L-30: "Só uma conta fica aberta por vez. As outras ficam offline: as comunidades que elas hospedam ficam sem host, e as mensagens diretas para elas não são entregues enquanto estiverem fechadas." E: "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são do mesmo computador." Na remoção de uma conta que hospeda: "As N comunidades que esta conta hospeda deixam de existir para todos, a não ser que você restaure um backup." **Redação de 2026-12-24:** a seção diz “Só uma fica aberta por vez, e as outras ficam offline.”, e o recolhido “O que acontece com as contas fechadas” diz “As comunidades que elas hospedam ficam sem host. As mensagens diretas para elas só chegam com a conta aberta.” O do endereço de rede não muda. Na remoção, “… a não ser que você restaure um backup.” |
 | **O que a UI não pode fazer** | Mostrar contagem de não lidas, menção ou notificação de conta que não está aberta — ela está offline e não há dado (§3.6). Sugerir que contas são anônimas entre si ou compartimentos de privacidade. Remover uma conta que não está aberta (§3.6). |
 | **Por quê** | A31: a mesma pessoa pode querer mais de uma identidade — L-8 já aceitava isso —, e a única forma de ter outra era destruir a primeira. |
 
@@ -847,7 +841,7 @@ mudou de conteúdo — mudou de quem o executa.
 | Tipo do frontend | Contrato v2 | Mudança |
 |---|---|---|
 | `Identity` | `query.identity` | `handle` derivado da chave |
-| `Community` | `query.communities` / `query.community` | `+ hostStatus`, `+ replication`, `+ partialInterpretation`, `+ notificationLevel`, `+ successorKeys` |
+| `Community` | `query.communities` / `query.community` | `+ hostStatus`, `+ replication`, `+ partialInterpretation`, `+ notificationLevel` |
 | `Category` | `query.structure` | `position` → `rank` |
 | `Channel` | `query.structure` | `position` → `rank`; `voiceParticipantIds` → `voice{count, first[]}` |
 | `Role` | `query.roles` | `position` → `rank` |
@@ -875,7 +869,7 @@ nenhum" — e porque é informação necessária para a decisão de produto.
 | Formulários com auto-save → salvamento explícito | **Médio** | 3.1b, 3.2, 3.4 — muda o padrão de interação, não os componentes |
 | Eixo otimista de reação/edição/pin/thread | **Médio** | `messageStore` ganha o mesmo ciclo de entrega que `send` já tem |
 | `handle`, código de convite, timestamp, `rank` | **Médio** | Toca `types.ts`, fixtures e ~206 checagens de verificação |
-| Telas novas (backup, sucessão, removido, relay, estados de sistema) | **Alto** | 7 superfícies novas |
+| Telas novas (backup, removido, relay, estados de sistema) | **Alto** | 6 superfícies novas |
 | Queries de leitura substituindo fixtures | **Baixo por tela, alto no total** | É o trabalho já previsto; agora com schema, então é mecânico |
 | Cortes (código de terceiros, múltiplos shares, aviso de saída, árvore) | **Negativo** (remove trabalho) | — |
 

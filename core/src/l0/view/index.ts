@@ -61,8 +61,10 @@ import {
  * sentido; quem ganha é a projeção dos novos.
  * `10` — imagem da comunidade (emenda de 2026-12-24, §6.4.2): `communities` ganha
  * `icon_image_id` e `icon_image`.
+ * `11` — `communities` perde `origin_community_id` e `successor_keys` (emenda de 2026-12-25,
+ * §18.8): a sucessão saiu do produto.
  */
-export const VIEW_SCHEMA_VERSION = '10';
+export const VIEW_SCHEMA_VERSION = '11';
 
 /** O PRAGMA `synchronous` é por conexão, não por tabela — é a razão de dois bancos (§10.4). */
 const PRAGMAS = [

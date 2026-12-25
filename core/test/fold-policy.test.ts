@@ -81,16 +81,15 @@ function permsCitadas(texto: string): string[] {
 }
 
 describe('§7.4 — a leitura da spec bate com o catálogo do código', () => {
-  // Emendas de 2026-12-11: 41, com `category.move` (17), `overwrite.set` (18) e
-  // `channel.syncPermissions` (19).
-  it('a tabela tem exatamente os 41 `kind`s', () => {
-    assert.equal(CATALOGO.size, 41);
-    assert.equal(Object.keys(KINDS).length, 41);
+  // Emenda de 2026-12-25: 38, sem os três `kind`s da sucessão (43–45).
+  it('a tabela tem exatamente os 38 `kind`s', () => {
+    assert.equal(CATALOGO.size, 38);
+    assert.equal(Object.keys(KINDS).length, 38);
     assert.deepEqual([...CATALOGO.keys()].sort(), Object.keys(KINDS).sort());
   });
 
   it('§7.4 declara o total, e o número é normativo', () => {
-    assert.match(SPEC, /total\s+passa a \*\*41\*\*/);
+    assert.match(SPEC, /o total\s+volta a \*\*38\*\*/);
   });
 });
 
@@ -106,10 +105,6 @@ describe('§9.4 — coluna `Perm.`', () => {
       }
       if (linha.perm === 'host') {
         assert.equal(p.r, 'host');
-        return;
-      }
-      if (linha.perm.startsWith('sucessor')) {
-        assert.equal(p.r, 'successor');
         return;
       }
       if (linha.perm === 'própria') {
@@ -165,11 +160,11 @@ describe('§9.4 — colunas `Hier.`, `Aud.` e `Fila`', () => {
   });
 });
 
-// Emenda de 2026-12-11: 22, com `setOverwrite` e `syncPermissions` (§9.6).
-describe('§6.13 — os 22 tipos de auditoria, 1:1 com `Aud. = sim`', () => {
-  it('o enum tem 22 valores, e §6.13 declara 22', () => {
-    assert.equal(AUDIT_TYPES.length, 22);
-    assert.match(SPEC, /\(\*\*22\*\*\)/);
+// Emenda de 2026-12-25: 20, sem os dois tipos da sucessão.
+describe('§6.13 — os 20 tipos de auditoria, 1:1 com `Aud. = sim`', () => {
+  it('o enum tem 20 valores, e §6.13 declara 20', () => {
+    assert.equal(AUDIT_TYPES.length, 20);
+    assert.match(SPEC, /\(\*\*20\*\*\)/);
   });
 
   it('cada valor está na lista de §6.13, e a lista não tem valor a mais', () => {

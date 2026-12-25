@@ -459,8 +459,7 @@ export async function openWritableCore(
 /**
  * §5.3 — namespaces determinísticos. As duas chaves de uma comunidade saem do
  * `communitySeed` por domínio separado, e é isso que torna a comunidade **recuperável**:
- * quem tem a semente (o host no `manifest`, o sucessor pelo escrow de §18.8) reconstrói o
- * par de escrita do log sem depender de estado local nenhum.
+ * quem tem a semente (o host, no `manifest`) reconstrói o par de escrita do log sem depender de estado local nenhum.
  *
  *   logKeyPair   = keyPairFromSeed(BLAKE2b('ns/log/1'   ‖ communitySeed))
  *   blobsKeyPair = keyPairFromSeed(BLAKE2b('ns/blobs/1' ‖ communitySeed))

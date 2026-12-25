@@ -17,7 +17,6 @@ import {
   KINDS,
   PAYLOAD_LAYOUT,
   decodeEnvelope,
-  decodeHostRecord,
   decodeOp,
   decodePayload,
   encodeEnvelope,
@@ -42,7 +41,6 @@ import {
   createCore,
   openCore,
   type CoreHandle,
-  type WritableCoreHandle,
 } from '../l0/corestore/index.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
@@ -59,14 +57,6 @@ import {
   type SubmissionLimits,
 } from '../l2/communityClient/index.ts';
 import type { Outbox, SubmitPort, SubmitResult } from '../l2/outbox/index.ts';
-import type { Projector } from '../l1/projector/index.ts';
-import {
-  dispositionFor,
-  type CreateContinuationCorePort,
-  type LayerBRefusal,
-  type OriginFacts,
-  type SubmitSyncPort,
-} from '../l2/succession/index.ts';
 import type { DiagnosticsMetricsPort, MetricsSnapshot, NatType } from '../l2/diagnostics/index.ts';
 import type { RelayConsentPort } from '../l2/relay/index.ts';
 import type { PresenceManager, PresenceStatus } from '../l2/presence/index.ts';
@@ -805,13 +795,7 @@ export function voiceStateOf(state: DecisionState): VoiceStatePort {
   };
 }
 
-// ─── Composição das portas de sucessão sobre módulos reais (§34.2 item 1, §18.8) ────────
-//
-// As quatro portas de `SuccessionDeps` compostas dos módulos de produto — a ponte de §30,
-// o `corestore`, o log da origem e o `manifest` — no mesmo padrão das juntas da ponte de
-// submissão acima (`opCodecSignPort`, `rpcHostSubmitPort`): nenhuma decisão de domínio
-// aqui dentro; quem decide continua sendo o serviço (L2) e o `fold`. Quando o boot do
-// utilityProcess existir, são estas formas que ele injeta.
+// ─── A semente da comunidade hospedada (§5.3) ────────────────────────────────────────────
 
 // Cifra de repouso de §5.1/§5.4 (XChaCha20-Poly1305) com o particionamento do schema de
 // §10.2: `community_seed_nonce` é a coluna separada do nonce e `_enc` é ciphertext‖tag.
@@ -844,7 +828,6 @@ export function storeCommunitySeed(manifest: ManifestDb, row: {
   communitySeed: Buffer;
   isHost: boolean;
   joinedAt: number;
-  originCommunityId?: string | null;
 }, dataKey: Buffer): void {
   const { enc, nonce } = aeadSealSeed(row.communitySeed, dataKey);
   manifest.upsertCommunity({
@@ -855,7 +838,6 @@ export function storeCommunitySeed(manifest: ManifestDb, row: {
     communitySeedNonce: nonce,
     isHost: row.isHost,
     joinedAt: row.joinedAt,
-    ...(row.originCommunityId !== undefined ? { originCommunityId: row.originCommunityId } : {}),
   });
 }
 
@@ -880,105 +862,7 @@ export function manifestCommunitySeedPort(manifest: ManifestDb, dataKey: Buffer)
   };
 }
 
-/**
- * Porta `sealedSeedFor`: relê o log da origem pelo `CoreHandle` — o `DS` não guarda escrow
- * (§8.1) — decodificando HostRecord → Envelope → Op até achar o `community.escrow`
- * endereçado à identidade local; mais recente primeiro. Comunidade que não é este core,
- * bloco ilegível ou escrow ausente → `null`.
- */
-export function logEscrowPort(core: CoreHandle, selfPublicKey: Buffer): (communityId: string) => Promise<Buffer | null> {
-  return async (communityId) => {
-    if (communityId !== core.key.toString('hex')) return null;
-    for (let seq = core.length - 1; seq >= 0; seq--) {
-      const block = await core.get(seq);
-      if (block === null) continue;
-      const hostRecord = decodeHostRecord(Buffer.from(block));
-      const envelope = hostRecord === null ? null : decodeEnvelope(hostRecord.envelope);
-      const op = envelope === null ? null : decodeOp(envelope.op);
-      if (op === null || op.kind !== KINDS['community.escrow']) continue;
-      const p = decodePayload('community.escrow', op.payload);
-      if (p !== null && p.targetKey.equals(selfPublicKey)) return Buffer.from(p.wrappedSeed);
-    }
-    return null;
-  };
-}
-
-/** O que a composição precisa saber para registrar a continuação (§18.8, §5.3, §19.1). */
-export type ContinuationInfo = {
-  readonly communityId: string;
-  readonly coreKey: Buffer;
-  readonly blobsKey: Buffer;
-  readonly communitySeed: Buffer;
-  readonly originCommunityId: string;
-  /** Tamanho do lote appendado — a gênese estendida, para fixar o `authorSeq` de §7.5. */
-  readonly recordCount: number;
-};
-
-/**
- * Porta `createContinuationCore` sobre o `corestore` real: cria o core com o par do plano
- * em `<rootDir>/<keyHex>` (§5.3 — aberto por chave explícita, nunca namespace aleatório),
- * appenda o lote inteiro numa chamada (§10.7.1) e chama os ganchos da ativação.
- *
- * A ordem é a de §19.1/§5.3 e não é decorativa: `antesDeCriar` grava a linha do manifest
- * com a semente cifrada **antes** de existir core algum, `aoCriar` recebe o cabo já com o
- * lote dentro, e `aoFalhar` desfaz a linha quando o append não passa. Criar o core sem
- * nenhum deles — como a raiz fazia — deixava a continuação no disco e fora do processo:
- * não entrava no manifest, não abria no runtime, não anunciava tópico, e sumia no
- * reinício seguinte.
- */
-export function corestoreContinuationCorePort(
-  rootDir: string,
-  hooks?: {
-    readonly antesDeCriar?: (info: ContinuationInfo) => void | Promise<void>;
-    readonly aoCriar?: (core: WritableCoreHandle, info: ContinuationInfo) => void | Promise<void>;
-    readonly aoFalhar?: (info: ContinuationInfo) => void;
-  },
-): CreateContinuationCorePort & { readonly created: WritableCoreHandle[]; close(): Promise<void> } {
-  const created: WritableCoreHandle[] = [];
-  const port = async ({ keyPair, records, communitySeed, blobsKey, originCommunityId }: {
-    readonly keyPair: { readonly publicKey: Buffer; readonly secretKey: Buffer };
-    readonly records: readonly Buffer[];
-    readonly communitySeed: Buffer;
-    readonly blobsKey: Buffer;
-    readonly originCommunityId: string;
-  }): Promise<void> => {
-    const info: ContinuationInfo = {
-      communityId: keyPair.publicKey.toString('hex'),
-      coreKey: keyPair.publicKey,
-      blobsKey,
-      communitySeed,
-      originCommunityId,
-      recordCount: records.length,
-    };
-    await hooks?.antesDeCriar?.(info);
-    let core: WritableCoreHandle | null = null;
-    try {
-      core = await createCore(path.join(rootDir, info.communityId), keyPair);
-      await core.append(records.map((r) => Buffer.from(r)));
-    } catch (e) {
-      if (core !== null) await core.close().catch(() => {});
-      hooks?.aoFalhar?.(info);
-      throw e;
-    }
-    created.push(core);
-    await hooks?.aoCriar?.(core, info);
-  };
-  return Object.assign(port, {
-    created,
-    // `aoCriar` pode ter fechado o cabo para o runtime reabrir o core em exclusividade
-    // (§5.3 passo 5); fechar duas vezes não é erro que valha derrubar o desligamento.
-    close: async () => {
-      for (const core of created) await core.close().catch(() => {});
-    },
-  });
-}
-
-/** Porta `submitSync` ligada à ponte de §30 — delegação direta ao `CommunityClient`. */
-export function bridgeSubmitSyncPort(client: CommunityClient): SubmitSyncPort {
-  return (communityId, input) => client.submitSync(communityId, input);
-}
-
-// ─── Ciclo de vida da comunidade e consulta; rail de sucessão (§11.1, §15.6, L-16/L-22) ─
+// ─── Ciclo de vida da comunidade e consulta (§11.1, §15.6, L-22) ────────────────────────
 
 /**
  * Orquestração de `community.leave` (§15.4, exceção única de §11.1). Efeito local
@@ -1081,27 +965,22 @@ export interface QueryCommunityView {
   /** §6.2 — membros ativos não banidos. */
   readonly memberCount: number;
   readonly endedAt?: number;
-  readonly originCommunityId?: string;
   readonly isHost: boolean;
   readonly hostRef: QueryUserRef;
-  readonly successorKeys: readonly string[];
   readonly myRoleIds: readonly string[];
   readonly myPermissions: readonly string[];
   readonly myTopRank: string;
   readonly replication: { readonly state: string; readonly lag: number };
-  readonly pendingReentry?: readonly QueryUserRef[];
 }
 
 /**
  * Monta `query.community` sobre o DS REAL (nomes, cargos, ranks — o recorte da ponte não
- * basta), a replicação e a sucessão. `pendingReentry` só existe quando a comunidade é
- * continuação E a origem está replicada aqui — exatamente a condição de §15.6/L-23.
+ * basta) e a replicação.
  */
 export function queryCommunityPort(opts: {
   stateFor(communityId: string): DecisionState | null;
   selfKeyHex(): string | null;
   replicationOf(communityId: string): ReplicationInfo;
-  pendingReentryOf?(communityId: string): readonly Buffer[];
 }): (communityId: string) => QueryCommunityView | null {
   const refDe = queryUserRef;
   return (communityId) => {
@@ -1124,20 +1003,6 @@ export function queryCommunityPort(opts: {
       if (teto === null || role.rank > teto) teto = role.rank;
     }
     const hostHex = ds.community.hostKey.toString('hex');
-    // pendingReentry só existe quando a comunidade é continuação E a origem está
-    // replicada aqui — a condição literal de §15.6; os nomes vêm do roster da ORIGEM.
-    const originId = ds.community.originCommunityId;
-    let pendentes: QueryUserRef[] | undefined;
-    if (originId !== undefined && opts.pendingReentryOf !== undefined) {
-      const origem = opts.stateFor(originId);
-      if (origem !== null && origem.community.exists) {
-        pendentes = opts.pendingReentryOf(communityId).map((k) => {
-          const hex = k.toString('hex');
-          return refDe(hex, origem.members.get(hex));
-        });
-      }
-    }
-
     const view: QueryCommunityView = {
       id: ds.communityId,
       name: ds.community.name,
@@ -1153,15 +1018,12 @@ export function queryCommunityPort(opts: {
       // undefined pessoas perdem".
       memberCount: [...ds.members.values()].filter((m) => m.state === 'active').length,
       ...(ds.community.endedAt !== undefined ? { endedAt: ds.community.endedAt } : {}),
-      ...(originId !== undefined ? { originCommunityId: originId } : {}),
       isHost: hostHex === selfKeyHex,
       hostRef: refDe(hostHex, ds.members.get(hostHex)),
-      successorKeys: ds.community.successorKeys.map((k) => k.toString('hex')),
       myRoleIds,
       myPermissions: [...permissoes].map((n) => PERMISSION_BY_NUMBER[n] ?? String(n)),
       myTopRank: teto ?? '',
       replication: opts.replicationOf(communityId),
-      ...(pendentes !== undefined ? { pendingReentry: pendentes } : {}),
     };
     return view;
   };
@@ -1230,54 +1092,6 @@ export function queryInvitesPort(opts: {
     }
     return { items };
   };
-}
-
-/**
- * Migração de rail de §18.8 passo 5 com arbitragem de L-16: `dispositionFor` decide por
- * réplica — camada b quando a origem está aqui, camada a quando não está. Migrar é
- * acrescentar a continuação ao cliente como comunidade ativa; a origem permanece aberta
- * e legível em modo histórico (S6: se o host voltar, ela ainda interpreta cauda).
- * Recusado → `disputed` para quem detém estado de UI; nada é adicionado ao cliente.
- * A DESCOBERTA da continuação (quem dá o core novo à réplica) é do transporte — G12
- * empacotado; esta porta decide o que fazer com ele depois de descoberto.
- */
-export function migrateRail(args: {
-  client: CommunityClient;
-  originProjector: Projector;
-  continuation: { core: CoreHandle; projector: Projector };
-  ttlMs: number;
-  now(): number;
-}): { migrated: true } | { migrated: false; disputed: true; reason: LayerBRefusal } {
-  const contDs = args.continuation.projector.ds;
-  const originId = contDs.community.originCommunityId;
-  if (!contDs.community.exists || originId === undefined) {
-    throw new Error('migração de rail exige uma continuação interpretada aqui');
-  }
-  const origemDs = args.originProjector.ds;
-  const claim = {
-    communityIdHex: args.continuation.core.key.toString('hex'),
-    originCommunityIdHex: originId,
-    originFinalSeq: contDs.community.originFinalSeq ?? 0,
-    assumedByHex: contDs.community.hostKey.toString('hex'),
-  };
-  // Só quem TEM a origem replicada confere a camada b; origem de outro id aqui não conta.
-  const facts: OriginFacts | null =
-    origemDs.communityId === originId
-      ? {
-          communityIdHex: origemDs.communityId,
-          successorKeysHex: origemDs.community.successorKeys.map((k) => k.toString('hex')),
-          lastHostTs: origemDs.lastHostTs,
-          ...(origemDs.community.endedAt !== undefined ? { endedAt: origemDs.community.endedAt } : {}),
-        }
-      : null;
-  const d = dispositionFor({ claim, origin: facts, ttlMs: args.ttlMs, now: args.now() });
-  if (!d.migrate) return { migrated: false, disputed: true, reason: d.reason };
-  args.client.addCommunity({
-    communityId: claim.communityIdHex,
-    core: args.continuation.core,
-    projector: args.continuation.projector,
-  });
-  return { migrated: true };
 }
 
 // ─── Assinatura do HostRecord (§7.1, §11.4) ─────────────────────────────────────────────

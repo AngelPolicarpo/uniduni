@@ -133,9 +133,6 @@ export interface CommunityDetail extends CommunityListItem {
   myTopRank: Rank;
   isHost: boolean;
   hostRef: UserRef;
-  successorKeys: Key[];
-  /** U-18c — só existe em continuação com a origem replicada aqui (L-23, §18.8.1). */
-  pendingReentry?: UserRef[];
   /** §6.2 — ausente quando a comunidade nunca teve descrição. */
   description?: string;
   /** §6.2 — `hostTs` do registro `seq=0`. */

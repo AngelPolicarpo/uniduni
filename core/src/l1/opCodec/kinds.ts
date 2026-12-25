@@ -57,9 +57,6 @@ export const KINDS = {
   'community.create': 40,
   'community.update': 41,
   'community.end': 42,
-  'community.setSuccessors': 43,
-  'community.escrow': 44,
-  'community.assumeHost': 45,
   'invite.create': 50,
   'invite.revoke': 51,
   'relay.volunteer': 60,
@@ -122,13 +119,10 @@ export const PAYLOAD_LAYOUT = {
   'mod.removeTimeout': 'key targetKey',
 
   'community.create':
-    'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey · opt<str> originCommunityId · opt<u64> originFinalSeq',
+    'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey',
   'community.update':
     'opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage',
   'community.end': 'opt<str> reason',
-  'community.setSuccessors': 'arr<key> successorKeys',
-  'community.escrow': 'key targetKey · bytes wrappedSeed',
-  'community.assumeHost': 'key newHostKey · u64 observedHostTs · sig proof',
   'invite.create':
     'key invitePublicKey · opt<u64> expiresAt · opt<u32> maxUses · opt<str> label',
   'invite.revoke': 'key invitePublicKey',

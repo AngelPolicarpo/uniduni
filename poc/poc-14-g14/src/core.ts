@@ -1,4 +1,4 @@
-// Ponte para o núcleo REAL (`@comunidade/core`) — mesmo padrão do `poc-12-g12/src/core.ts`.
+// Ponte para o núcleo REAL (`@comunidade/core`).
 //
 // **É a regra do gate.** §31.26 mede o `dmFold` e o merge do PRODUTO; um segundo `dmFold`
 // dentro do `poc/` mediria o harness. Tudo o que interpreta registro aqui vem de

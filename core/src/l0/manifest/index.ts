@@ -191,7 +191,6 @@ CREATE TABLE IF NOT EXISTS communities (
   left_at INTEGER,
   removed_reason TEXT,
   retain_until INTEGER,
-  origin_community_id TEXT,
   leave_pending INTEGER NOT NULL DEFAULT 0,
   forked_at INTEGER,
   fork_kept_at INTEGER,
@@ -746,12 +745,11 @@ export class ManifestDb {
     leftAt?: number | null;
     removedReason?: string | null;
     retainUntil?: number | null;
-    originCommunityId?: string | null;
   }): void {
     this.#db
       .prepare(
-        'INSERT INTO communities(community_id, core_key, blobs_key, community_seed_enc, community_seed_nonce, is_host, joined_at, left_at, removed_reason, retain_until, origin_community_id, join_seq) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(community_id) DO UPDATE SET core_key = excluded.core_key, blobs_key = excluded.blobs_key, community_seed_enc = excluded.community_seed_enc, community_seed_nonce = excluded.community_seed_nonce, is_host = excluded.is_host, joined_at = excluded.joined_at, left_at = excluded.left_at, removed_reason = excluded.removed_reason, retain_until = excluded.retain_until, origin_community_id = excluded.origin_community_id, join_seq = excluded.join_seq, leave_pending = 0',
+        'INSERT INTO communities(community_id, core_key, blobs_key, community_seed_enc, community_seed_nonce, is_host, joined_at, left_at, removed_reason, retain_until, join_seq) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(community_id) DO UPDATE SET core_key = excluded.core_key, blobs_key = excluded.blobs_key, community_seed_enc = excluded.community_seed_enc, community_seed_nonce = excluded.community_seed_nonce, is_host = excluded.is_host, joined_at = excluded.joined_at, left_at = excluded.left_at, removed_reason = excluded.removed_reason, retain_until = excluded.retain_until, join_seq = excluded.join_seq, leave_pending = 0',
       )
       .run(
         row.communityId,
@@ -764,7 +762,6 @@ export class ManifestDb {
         row.leftAt ?? null,
         row.removedReason ?? null,
         row.retainUntil ?? null,
-        row.originCommunityId ?? null,
         row.joinSeq ?? null,
       );
   }

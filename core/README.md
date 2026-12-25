@@ -71,7 +71,7 @@ criar qualquer diretório novo sob `src/`: módulo fora da tabela é violação,
 | `idgen` | L1 | **pronto** — §7.3 escopado, com determinismo por canal |
 | `permissions` | L1 | **pronto** — §9.1 a §9.3, incluindo a ordem de HOLE-16 e R-5/R-11/R-22 |
 | `opCodec` | L1 | **pronto** — §7.1, §7.2.1, forma canônica, hashes de §5.2 e os **38 `kind`s** de §7.4 com o registry de payload |
-| `fold` | L1 | **pronto** — §8 inteiro: `DecisionState` (§8.1), os 16 estágios de §8.2, as 29 regras `R-*` vigentes (R-14 saiu em `opVersion = 3`), os efeitos de §8.4 e os **38 `kind`s** |
+| `fold` | L1 | **pronto** — §8 inteiro: `DecisionState` (§8.1), os 16 estágios de §8.2, as 29 regras `R-*` vigentes (R-14 saiu em `opVersion = 3` e R-18 em 2026-12-25), os efeitos de §8.4 e os **38 `kind`s** |
 | `dmCodec` | L1 | **implementado na fase 11** — encode/decode de `DmOp`/`DmEnvelope` por `DM_VERSION`, forma canônica, assinatura e AEAD sobre o material que ele mesmo constrói (§31.4) |
 | `dmFold` | L1 | **implementado na fase 11** — a interpretação normativa da conversa direta, pura e total (§31.7) |
 | `dmProjector` | L1→L0 | **implementado na fase 11** — persistência, reinterpretação e eventos da DM; irmão do `projector`, não extensão dele (§31.12, §31.13, §31.16.2) |
@@ -89,7 +89,6 @@ criar qualquer diretório novo sob `src/`: módulo fora da tabela é violação,
 | `voiceCoordinator` | L2 | **implementado na fase 7** — roster de voz, tickets de sessão e revogação (§17.4, A22) |
 | `shareStar` | L2 | **implementado na fase 8** — sessão de tela em estrela, autorização, qualidade por espectador e saúde (§17.5, A19) |
 | `relay` | L2 | **implementado em parte na fase 9** — consentimento, chave derivada, prova de posse, TTL e cota do voluntário TURN (§17.7, A21); endereço e credencial seguem em aberto (`docs/backlog.md` B30) |
-| `succession` | L2 | **implementado na fase 10** — escrow da semente, detecção de inatividade e migração de comunidade (§18.8, A23) |
 | `directMessages` | L2 | **implementado na fase 11** — o serviço da conversa direta (§31) |
 | `diagnostics` | L2 | **implementado** — NAT, peers e snapshot de métricas servidos por `diag.*` (§15.4) |
 | `composition` | — | raiz de composição (§4, emenda de 2026-08-22): monta o grafo, injeta as portas e liga os ciclos de vida; abriga também `logger`/`metrics` (§4, emenda de 2026-11-28) e o `foldBuildId` de §10.6 |

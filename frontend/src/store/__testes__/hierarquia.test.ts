@@ -2,8 +2,7 @@
  * A hierarquia de §9.3 no espelho do renderer — o que a tela pode oferecer.
  *
  * O que se afirma: o host CORRENTE é imune mesmo sem o cargo Fundador (R-16,
- * `E_HOST_IMMUNE`), que é o caso que aparece depois de uma sucessão (R-18), quando quem
- * assumiu não carrega o cargo original; a permissão efetiva é a UNIÃO dos cargos (§9.2), e
+ * `E_HOST_IMMUNE`); a permissão efetiva é a UNIÃO dos cargos (§9.2), e
  * não a do cargo de maior rank; e nenhum cargo com `rank ≥` o topo do autor é editável,
  * movível ou atribuível por ele (R-4), com o cargo Fundador fora antes disso
  * (`E_FOUNDER_IMMUTABLE`).
@@ -11,7 +10,7 @@
  * Isto é affordance, não autorização: quem decide é o `fold` (§20.3, regras 8 e 9). O que
  * estes casos protegem é o produto não prometer uma ação que já sabe que será recusada.
  *
- * Verificado por mutação: tirar a conferência de `hostPeerId` derruba o caso da sucessão;
+ * Verificado por mutação: tirar a conferência de `hostPeerId` derruba o caso do host;
  * trocar a união por "cargo de maior rank" derruba o caso do Veterano sem permissão; trocar
  * `>` por `>=` em `selectCanActOnRole` derruba o caso do cargo de nível igual.
  */
@@ -95,8 +94,8 @@ beforeEach(() => {
 });
 
 describe("§9.3 no espelho do renderer", () => {
-  it("o host corrente é imune mesmo sem o cargo Fundador (sucessão, R-18)", () => {
-    // Quem assumiu o host mantém os cargos originais, abaixo do Admin que está moderando.
+  it("o host corrente é imune mesmo sem o cargo Fundador (R-16)", () => {
+    // Cargos abaixo do Admin que está moderando: quem protege é ser o host, não o nível.
     const s = montar(["admin", "base"], "novoHost", [membro("novoHost", ["veterano", "base"])]);
     expect(selectCanModerate(s, COM, "novoHost")).toBe(false);
   });

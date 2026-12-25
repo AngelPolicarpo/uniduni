@@ -115,9 +115,7 @@ export type Member = {
   bannedAt?: number;
   bannedBy?: Buffer;
   /**
-   * R-28 — a linha nasceu de um `mod.ban` sobre quem **não era membro** (ban preventivo, e o
-   * mecanismo pelo qual a continuação de uma sucessão carrega os bans da origem, §18.8.1).
-   * Quem tem essa marca nunca esteve `active`: ela existe para o `member.join` posterior não
+   * R-28 — a linha nasceu de um `mod.ban` sobre quem **não era membro** (ban preventivo). Quem tem essa marca nunca esteve `active`: ela existe para o `member.join` posterior não
    * herdar um `joinedAt` que é o instante do ban, e não a data em que a pessoa entrou.
    */
   preBan?: true;
@@ -238,20 +236,6 @@ export type CommunityMeta = {
   description?: string;
   createdAt: number;
   endedAt?: number;
-  successorKeys: Buffer[];
-  originCommunityId?: string;
-  /**
-   * **Fora do schema de §8.1, e necessário.** R-18(a) manda toda réplica verificar `proof`
-   * sobre `BLAKE2b('assume/1' ‖ newCommunityId ‖ originFinalSeq)`, e §5.2 confirma o
-   * material. O valor entra no `opt<u64> originFinalSeq` da gênese (§7.4.5) — logo é
-   * derivado do log e tem uma única origem possível —, mas `DecisionState.community` de §8.1
-   * só declara `originCommunityId`. Sem este campo **R-18 não é implementável**.
-   *
-   * É o mesmo formato de `HOLE-11` (`communityInvalid`, exigido por R-27 e ausente de §8.1),
-   * que foi fechado acrescentando o campo. Levantado em `docs/sequenciamento-pos-fase-0.md`
-   * §17; não é decisão normativa, porque não há segunda leitura possível do valor.
-   */
-  originFinalSeq?: number;
 };
 
 export type DecisionState = {
@@ -320,7 +304,6 @@ export function emptyState(communityKey: Buffer, communityId?: string): Decision
       name: '',
       iconColor: 0,
       createdAt: 0,
-      successorKeys: [],
     },
     members: new Map(),
     roles: new Map(),
@@ -448,7 +431,6 @@ export class Draft {
     if (!this.#cloned.has('community')) {
       this.#s.community = {
         ...this.#s.community,
-        successorKeys: [...this.#s.community.successorKeys],
       };
       this.#cloned.add('community');
       this.#dirty = true;
