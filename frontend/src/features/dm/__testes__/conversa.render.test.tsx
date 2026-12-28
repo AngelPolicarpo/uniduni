@@ -40,7 +40,7 @@ function mostrar(extra: Partial<DmConversationItem> = {}) {
   return render(<DmConversationView conversa={c} onBack={() => {}} />);
 }
 const comPagina = (mensagens: never[] = []) =>
-  useDmStore.setState({ porConversa: { [CONVERSA]: { mensagens, temMais: false, recarregando: false } } });
+  useDmStore.setState({ porConversa: { [CONVERSA]: { mensagens, temMais: false } } });
 
 const inicial = useDmStore.getState();
 beforeEach(() => {
@@ -69,7 +69,7 @@ describe("sem mensagens na tela", () => {
 
   it("a releitura que falha não apaga a página que já está na tela", () => {
     comPagina([
-      { id: "m1", ordSum: 1, conversationId: CONVERSA, author: bia, content: "já li isto", ts: 1, deleted: false } as never,
+      { id: "m1", ordSum: 1, conversationId: CONVERSA, author: bia, content: "já li isto", ts: 1, reactions: [], deleted: false } as never,
     ]);
     useDmStore.setState({ falhouAoCarregar: { [CONVERSA]: true } });
     mostrar();

@@ -1,38 +1,31 @@
-// `rpcServer` — L3. Lado host do transporte RPC P2P (§16, §4: "Transporte e tradução de erro").
+// `rpcServer` — L3. O lado que responde no transporte RPC P2P (§16, §4: "Transporte e tradução de erro").
 //
-// §4: L3, depende de L2; não contém regra de negócio — cada método é um handler registrado
-// pela composição, que aponta para os módulos de L2 (`communityHost`, `voiceCoordinator`,
-// `shareStar`, `presence`). A socket real (protomux-rpc sobre Hyperswarm, §16.1) entra pela
-// porta `RpcTransportPort` injetada no boot; este módulo nunca importa transporte.
+// §4: L3, depende de L2; não contém regra de negócio — cada método é um handler registrado pela composição. O cabo real (um
+// canal `protomux` sobre o Hyperswarm, §16.1) entra pela porta `RpcTransportPort`; este módulo nunca importa transporte.
+//
+// Duas conversas passam por aqui: a de quem chega com um convite (`p2p-admission/1`) e a conversa direta (`p2p-dm/1`). Uma
+// comunidade não tem quem responda pelos outros, e por isso não tem protocolo de pedido e resposta: as ações vão pela
+// ordem (`p2p-ordem`), e o que é de agora, pela `viva`.
 //
 // Contrato de §16.1 aplicado aqui:
-//   - dois protocolos com tetos próprios — `p2p-community/1` (frame 64 KiB) e
-//     `p2p-admission/1` (frame 4 KiB), medidos **antes** do decode;
-//   - frame acima do teto → `E_PAYLOAD_TOO_LARGE`; bytes que não decodificam → `E_MALFORMED`;
+//   - frame acima do teto → descartado **antes** do decode;
 //   - método fora da tabela de §16.2 → `E_UNKNOWN_COMMAND`;
 //   - handler que recusa lança erro com `.code` do catálogo de §20.2 — só o código cruza a
 //     fronteira, jamais texto de domínio (§3.4 regra 2).
 
-export type RpcProtocolName = 'community' | 'admission' | 'dm';
+export type RpcProtocolName = 'admission' | 'dm';
 
 export const RPC_PROTOCOL_ID: Record<RpcProtocolName, string> = {
-  community: 'p2p-community/1',
   admission: 'p2p-admission/1',
-  // §31.8 — o **terceiro** canal `protomux` de §16.1, ao lado dos dois de sempre.
   dm: 'p2p-dm/1',
 };
 
 /**
- * Teto de frame antes do decode (§16.1): 64 KiB membro / 4 KiB pré-membro-admission.
- *
- * `dm` entra com o **teto pré-membro**, e é o default certo: §31.18 dá 4 KiB ao "par
- * desconhecido (`p2p-dm/1`)" e 64 KiB ao "par com conversa `accepted`". A coluna que se
- * aplica é escolhida por conexão, não por protocolo — quem monta o canal passa
- * `maxFrameBytes` quando a conversa já está aceita. Um default generoso seria o erro: um par
- * que nunca falou comigo não paga o teto do par aceito.
+ * Teto de frame antes do decode (§16.1): o de quem ainda é desconhecido. §31.18 dá 64 KiB ao par com conversa `accepted`,
+ * e quem monta o canal passa `maxFrameBytes` quando ela já está aceita. Um default generoso seria o erro: um par que nunca
+ * falou comigo não paga o teto do par aceito.
  */
 export const RPC_FRAME_MAX_BYTES: Record<RpcProtocolName, number> = {
-  community: 64 * 1024,
   admission: 4 * 1024,
   dm: 4 * 1024,
 };
@@ -42,31 +35,9 @@ export const RPC_FRAME_MAX_BYTES_DM_ACCEPTED = 64 * 1024;
 
 /** Métodos da tabela de §16.2, fechados por protocolo. */
 export const RPC_METHODS: Record<RpcProtocolName, ReadonlySet<string>> = {
-  community: new Set([
-    'hello',
-    'submitOp',
-    'submitOps',
-    'voiceJoin',
-    'voiceLeave',
-    'voiceState',
-    'voiceTicket',
-    'voiceMute',
-    'voiceSignal',
-    // §16.4 (emenda de 2026-08-28) — a fila de karaokê do modo fila.
-    'voiceQueueJoin',
-    'voiceQueueLeave',
-    'voiceQueueModerate',
-    'shareStart',
-    'shareJoin',
-    'shareLeave',
-    'shareQuality',
-    'shareReport',
-    'presencePublish',
-    'subscribeChannel',
-  ]),
   admission: new Set(['admissionHello', 'inviteResolve', 'inviteRedeem']),
-  // §31.8 — a tabela de `p2p-dm/1` tem **uma** linha, e é fechada como as outras duas.
-  dm: new Set(['dmHello']),
+  // §31.8 — a tabela de `p2p-dm/1`, fechada como a outra.
+  dm: new Set(['dmHello', 'dmHave']),
 };
 
 /**
@@ -97,70 +68,23 @@ type ReqFrame = { i: number; m: string; b?: string };
  * conhece: o cliente de antes lê `e` e segue sem o prazo.
  */
 type ResFrame = { i: number; ok: true; b?: string } | { i: number; ok: false; e: string; r?: number };
-/** §16.3 — notificação host → membro: sem `i`, sem resposta, sem retentativa. */
+/** §16.3 — notificação: sem `i`, sem resposta, sem retentativa. */
 type NotifyFrame = { n: string; b?: string };
 
-/**
- * §16.3 — conjunto **fechado** de notificações que o host empurra. Cada uma corresponde a um
- * evento de §15.5 de mesmo nome, que só o host pode conhecer. Igual à cópia em `rpcClient`;
- * a paridade é conferida por teste.
- */
-export const RPC_NOTIFICATIONS: ReadonlySet<string> = new Set([
-  'voice.roster',
-  'voice.revoked',
-  // §19.8 manda o host emitir `voice.failed{reason:'channel-deleted'}` a cada participante,
-  // e §15.5 declara o evento — mas a tabela de §16.3 não o listava, então em modo membro ele
-  // não tinha por onde descer e a regra 2 ("tópico fora da tabela é descartado") o comia em
-  // silêncio. Emenda de 2026-08-26.
-  'voice.failed',
-  'voice.signal',
-  'share.started',
-  'share.stopped',
-  'share.viewersChanged',
-  // §15.5 declara `share.failed{sessionId, reason}` e a tabela de §16.3 não o listava — a
-  // mesma omissão de `voice.failed`. É por ele que o espectador cuja autorização foi
-  // revogada descobre que a tela acabou PARA ELE, coisa que `share.stopped` (que é da
-  // sessão inteira) e `share.viewersChanged` (que leva só a contagem) não dizem.
-  'share.failed',
-  'share.health',
-  // §15.5/§17.6 declaram `voice.occupancyChanged` indo a **todos os membros conectados** —
-  // é o que alimenta os avatares inline da sidebar (`RT-05`) —, e a tabela desta seção não
-  // o listava. Terceira ocorrência da mesma omissão (`voice.failed`, `share.failed`), e a
-  // pior delas: sem o tópico aqui, o `notify` do host devolvia `false` e a ocupação nunca
-  // saía da máquina de quem hospeda. Quem não hospeda via a sala sempre vazia — inclusive
-  // com gente dentro —, porque `query.structure` não tem produtor de ocupação fora do host
-  // (§15.6). Emenda de 2026-08-26.
-  'voice.occupancyChanged',
-  // §16.4 (emenda de 2026-08-28) — a fila de karaokê mudou; nível, não sequência.
-  'voice.queueChanged',
-  'presence.changed',
-  'typing.changed',
-]);
-
-/**
- * §31.8 — a tabela de notificações de `p2p-dm/1`, separada da de §16.3 **de propósito**.
- *
- * Fundir as duas num conjunto só tornaria os dois errados: `dm.typing` não é evento de
- * §15.5 (é de §31.16.2) e nenhum tópico de §16.3 faz sentido numa conversa de dois, onde não
- * há host para empurrar roster, sessão ou ocupação.
- */
+/** §31.8 — o conjunto **fechado** do que um lado de uma conversa empurra ao outro. Igual à cópia em `rpcClient`. */
 export const RPC_NOTIFICATIONS_DM: ReadonlySet<string> = new Set([
   'dm.typing',
-  // §31.15, emenda de 2026-09-02 (§109) — SDP e ICE de uma chamada de dois. A justificativa
-  // que §16.3 dá para o host encaminhar ("antes de o ICE fechar não existe canal direto
-  // entre os dois membros") não vale aqui: o canal existe, é este, e o Noise já o amarrou à
-  // chave do par. Sem esta linha o `notify` devolveria `false` e a chamada não teria por
-  // onde negociar — a quarta ocorrência da omissão de `voice.failed`/`share.failed`/
-  // `voice.occupancyChanged`, e a primeira em que ela seria fatal em vez de invisível.
+  // §31.15, emenda de 2026-09-02 (§109) — SDP e ICE de uma chamada de dois. O canal é este, e
+  // o Noise já o amarrou à chave do par. Sem esta linha o `notify` devolveria `false` e a
+  // chamada não teria por onde negociar.
   'dm.signal',
-  // §31.15 — "o outro está na chamada", a notificação efêmera que substitui o roster de
-  // §17.6, e que leva junto o serviço STUN/TURN que este lado oferece (§17.3 simétrico).
+  // §31.15 — "o outro está na chamada", com o serviço STUN/TURN que este lado oferece (§17.3
+  // simétrico).
   'dm.call',
 ]);
 
 /** Por protocolo, que é como §16.3 e §31.8 declaram as suas tabelas. */
 export const RPC_NOTIFICATIONS_BY_PROTOCOL: Record<RpcProtocolName, ReadonlySet<string>> = {
-  community: RPC_NOTIFICATIONS,
   admission: new Set(),
   dm: RPC_NOTIFICATIONS_DM,
 };
@@ -186,25 +110,21 @@ export class RpcServer {
   #maxFrameBytes: number;
   readonly #transport: RpcTransportPort;
   readonly #handlers = new Map<string, RpcMethodHandler>();
-  /**
-   * §22.1 `voice.liveness` — todo pedido bem formado é prova de que o par ainda fala. É o
-   * único sinal de vivacidade que não depende do transporte perceber a queda: um par cujo
-   * `hello` de §22.1 (30 s) parou de chegar está morto para efeito de roster (§17.4).
-   */
-  readonly #onRequest: (method: string) => void;
+  readonly #aoFalhar: (erro: unknown) => void;
   #down = false;
 
   constructor(opts: {
     protocol: RpcProtocolName;
     transport: RpcTransportPort;
-    onRequest?: (method: string) => void;
     /** §31.18 — a coluna do par aceito. Só sobe o teto do protocolo, nunca o baixa em silêncio. */
     maxFrameBytes?: number;
+    /** Um erro que não é recusa nossa. A outra ponta só ouve que não deu; o porquê é daqui. */
+    aoFalhar?: (erro: unknown) => void;
   }) {
     this.#protocol = opts.protocol;
+    this.#aoFalhar = opts.aoFalhar ?? (() => {});
     this.#maxFrameBytes = opts.maxFrameBytes ?? RPC_FRAME_MAX_BYTES[opts.protocol];
     this.#transport = opts.transport;
-    this.#onRequest = opts.onRequest ?? (() => {});
     opts.transport.onFrame((raw) => void this.#handle(raw));
     opts.transport.onDown(() => {
       this.#down = true;
@@ -243,9 +163,6 @@ export class RpcServer {
     if (typeof req !== 'object' || req === null || typeof req.i !== 'number' || typeof req.m !== 'string') {
       return;
     }
-    // Simétrico do guarda do cliente: só **pedido** chega aqui, e é `m` que o identifica. A
-    // resposta do par (que carrega `i` e não `m`) já caiu no `return` acima.
-    this.#onRequest(req.m);
     const handler = this.#handlers.get(req.m);
     if (handler === undefined) {
       this.#reply({ i: req.i, ok: false, e: 'E_UNKNOWN_COMMAND' });
@@ -271,8 +188,10 @@ export class RpcServer {
       if (result.byteLength > 0) res.b = Buffer.from(result).toString('base64');
       this.#reply(res);
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      this.#reply({ i: req.i, ok: false, e: typeof code === 'string' ? code : 'E_INTERNAL' });
+      const { code } = (typeof err === 'object' && err !== null ? err : {}) as { code?: unknown };
+      const recusa = typeof code === 'string' && code.startsWith('E_') ? code : null;
+      if (recusa === null) this.#aoFalhar(err);
+      this.#reply({ i: req.i, ok: false, e: recusa ?? 'E_INTERNAL' });
     }
   }
 

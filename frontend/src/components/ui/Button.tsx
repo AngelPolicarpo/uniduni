@@ -120,10 +120,8 @@ export function Button({
       aria-busy={loading || undefined}
       className={cn(
         "relative inline-flex items-center justify-center",
-        // Rótulo nunca quebra linha: a altura do botão é fixa (h-8/h-9/h-11),
-        // então uma segunda linha não cabe — ela transbordava por cima do
-        // padding e o botão aparecia sem respiro nenhum, como no aviso de
-        // saída do host, onde "Avisar quem está online" quebrava em duas.
+        // Rótulo nunca quebra linha: a altura do botão é fixa (h-8/h-9/h-11), e uma segunda linha
+        // passaria por cima do padding.
         "whitespace-nowrap",
         "transition-[background-color,border-color,color,filter,scale] duration-(--duration-fast) ease-out motion-safe:enabled:active:scale-[0.98]",
         variant === "icon" ? ICON_SIZE_CLASS[size] : SIZE_CLASS[size],

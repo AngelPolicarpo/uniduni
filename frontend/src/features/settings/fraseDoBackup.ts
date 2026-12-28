@@ -16,7 +16,7 @@ export const TEXTO_BACKUP_SEM_RECUPERACAO =
 
 /** U-01 / L-4 — texto obrigatório no fluxo de backup e no de restauração. */
 export const TEXTO_BACKUP_DOIS_COMPUTADORES =
-  "Usar a mesma identidade em dois computadores ao mesmo tempo, hospedando a mesma comunidade, corrompe a comunidade.";
+  "Use a identidade em um computador por vez. Com os dois ligados, só um consegue escrever.";
 
 /**
  * O que a tela de backup diz sobre a frase, ou `undefined` quando ela pode seguir. A ordem é a

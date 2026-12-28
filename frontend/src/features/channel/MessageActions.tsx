@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Ban,
   Copy,
@@ -74,15 +74,9 @@ export function MessageActions({
   const deleteMessage = useMessageStore((state) => state.deleteMessage);
   const descartarEnvio = useMessageStore((state) => state.descartarEnvio);
   const createThread = useMessageStore((state) => state.createThread);
-  // §15.6.1 — reações não viajam na lista; a barra hidrata por demanda.
-  const hidratarReacoes = useMessageStore((state) => state.hidratarReacoes);
   const showToast = useToastStore((state) => state.showToast);
   const openThreadPanel = useUiStore((state) => state.openThreadPanel);
   const thread = useThreadForRoot(message.id);
-
-  useEffect(() => {
-    hidratarReacoes(message.channelId, message.id);
-  }, [hidratarReacoes, message.channelId, message.id]);
 
   // Modo histórico ou versão mais nova (B72): o núcleo recusa toda escrita, de qualquer cargo.
   // Sobra no menu só o que não escreve — copiar o link.

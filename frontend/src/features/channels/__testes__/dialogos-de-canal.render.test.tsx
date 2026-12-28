@@ -68,20 +68,20 @@ const comunidade = {
   id: C,
   name: "Clã Teste",
   iconColor: "accent",
-  isHostedByMe: true,
+  isFounder: true,
   categoryIds: ["cat1", "cat2", "vazia"],
   roleIds: ["fund", "mod", "base"],
   memberCount: 1,
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 
 /** Texto em cat1, voz em cat2 e uma categoria sem canal nenhum. */
 function montar(
   dialogo: NonNullable<ChannelDialog>,
-  { canais = [canal("geral", "cat1"), canal("avisos", "cat1"), canal("Sala", "cat2", { type: "voice" })], hostStatus = "online" } = {},
+  { canais = [canal("geral", "cat1"), canal("avisos", "cat1"), canal("Sala", "cat2", { type: "voice" })], status = "connected" } = {},
 ) {
   const de = (categoria: string) => canais.filter((c) => c.categoryId === categoria).map((c) => c.id);
-  const com = { ...comunidade, connectionHealth: { hostStatus } } as Community;
+  const com = { ...comunidade, connection: { status, peers: 1 } } as Community;
   useCommunityStore.setState({
     remote: {
       ...ESPELHO_VAZIO,
@@ -249,11 +249,15 @@ describe("criar canal", () => {
     expect(api.channelCreate.mock.calls[0]![0]).not.toHaveProperty("readOnlyForRoleIds");
   });
 
-  it("host fora do ar: o motivo está escrito, não só no botão desligado", () => {
-    montar({ kind: "create-channel" }, { hostStatus: "offline" });
+  it("com a conta em uso noutro computador, o motivo está escrito, não só no botão desligado; sem ninguém online, dá para criar", () => {
+    montar({ kind: "create-channel" }, { status: "elsewhere" });
     digitar("Nome", "regras");
     expect(botao("Criar canal").disabled).toBe(true);
-    expect(screen.getByText("A estrutura de canais só muda com o host conectado.")).toBeTruthy();
+    expect(screen.getByText("Você está usando esta conta em outro computador.")).toBeTruthy();
+    cleanup();
+    montar({ kind: "create-channel" }, { status: "alone" });
+    digitar("Nome", "regras");
+    expect(botao("Criar canal").disabled).toBe(false);
   });
 });
 

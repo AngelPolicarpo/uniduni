@@ -12,9 +12,8 @@ import {
   sincronizarMembros,
   sincronizarModeracao,
 } from "../../live/sincronizacao";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { membrosDaComunidade, useCommunityStore, selectCommunity } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { AcoesComMotivo } from "../channels/Recusa";
 import { NomeDeMembro } from "../members/NomeDeMembro";
 import { handleDaChave } from "../../lib/handle";
@@ -48,9 +47,9 @@ const ACAO: Record<
 
 /** As recusas que falam de uma pessoa; as outras são as de toda escrita (`live/recusas.ts`). */
 function motivoNaPessoa(code: string, nome: string, kind: ModerationKind): string {
-  // §8.6 — o fim do timeout sai do relógio daqui, e quem o confere é o de quem hospeda.
+  // §8.6 — o fim do timeout sai do relógio daqui.
   if (kind === "timeout" && code === "E_VALIDATION")
-    return "O relógio deste computador e o de quem hospeda não batem. Confira a hora nos dois e tente de novo.";
+    return "O relógio deste computador parece errado. Acerte a data e a hora e tente de novo.";
   if (code === "E_HIERARCHY") return `${nome} tem cargo igual ou acima do seu.`;
   if (code === "E_NOT_FOUND") return `${nome} não está mais na comunidade.`;
   return motivoDaRecusa(code);
@@ -95,8 +94,7 @@ export function ModerationDialog({
   const community = useCommunityStore((state) => selectCommunity(state, communityId));
   // De quando o diálogo abriu: aplicado o banimento, a pessoa sai da lista antes de ele fechar.
   const [jaSaiu] = useState(() => !membrosDaComunidade(communityId).some((m) => m.identityId === targetId));
-  const hostStatus = useHostStatus(community);
-  const semHost = hostStatus !== "online";
+  const parada = motivoParada(community);
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState(TIMEOUT_OPTIONS[0].value);
   const [recusa, setRecusa] = useState<string | null>(null);
@@ -221,7 +219,7 @@ export function ModerationDialog({
       <AcoesComMotivo
         className="mt-6"
         recusa={recusa}
-        motivo={semHost ? `A moderação ${dicaSemHost(hostStatus)}.` : null}
+        motivo={parada === null ? null : `${parada}.`}
       >
         <Button variant="secondary" onClick={onClose} disabled={aplicando}>
           Cancelar
@@ -230,7 +228,7 @@ export function ModerationDialog({
           variant="danger"
           onClick={() => void apply()}
           loading={aplicando}
-          disabled={semHost}
+          disabled={parada !== null}
         >
           {botao}
         </Button>

@@ -37,7 +37,7 @@ beforeEach(async () => {
     sair: vi.fn(async () => void ordem.push("sai")),
     definirMudo: (m: boolean) => void ordem.push(m ? "fecha" : "abre"),
     definirSurdo: vi.fn(),
-    definirVolume: vi.fn(),
+    definirMudoImpositivo: vi.fn(),
     definirVolumeMusica: vi.fn(),
     fluxosParaGravacao: () => [],
   } as unknown as PortaDeMalha);
@@ -82,9 +82,7 @@ describe("a música acaba, e o microfone volta", () => {
     ["sair da chamada", () => voz().leave()],
     ["trocar de canal", () => voz().join(OUTRO as never, EU)],
     ["Tentar de novo", () => voz().retryJoin()],
-    ["queda do host", () => void voz().perdeuOHost()],
-    ["encerramento com motivo", () => voz().encerradaPeloHost("O canal desta chamada foi excluído.")],
-    ["encerramento limpo", () => voz().encerradaPeloHost()],
+    ["o canal que foi excluído", () => voz().encerrada("O canal desta chamada foi excluído.")],
   ])("%s", async (_nome, acabar) => {
     await tocar();
     acabar();
@@ -105,11 +103,10 @@ describe("a música acaba, e o microfone volta", () => {
     );
   });
 
-  it("e o host não é avisado de um mudo que nunca soube", async () => {
+  it("e a sala nunca ouve que me calei: com a música tocando, sai som daqui", async () => {
     await tocar();
     await voz().toggleMusica();
-    // `muted: false` daqui desfaria o silêncio que alguém tivesse posto.
-    expect(malha.mudarSelf.mock.calls.some(([p]) => "muted" in (p as object))).toBe(false);
+    expect(malha.mudarSelf.mock.calls.some(([p]) => (p as { muted?: boolean }).muted === true)).toBe(false);
   });
 });
 

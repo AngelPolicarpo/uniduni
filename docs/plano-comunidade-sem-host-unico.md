@@ -1,7 +1,8 @@
 # Plano: comunidade sem host único
 
-**Proposta de 2026-12-25. A fase 0 foi feita no mesmo dia (seção 7); a fase 1 espera aprovação. Não
-é normativa.** Enquanto não for aprovada, vale `backend-v2.md`, com a limitação L-31. Se for, ela vira ADR nova, substitui A01 e revê A06, A12,
+**Proposta de 2026-12-25, com as decisões da seção 8. Estão feitas a fase 0 e, da 0b, a parte dos ataques
+(seção 7). O teste pela internet passa a ser com o próprio app: as etapas estão em
+[`construcao-da-versao-sem-host.md`](construcao-da-versao-sem-host.md). Não é normativa.** Até a especificação da fase 1, vale `backend-v2.md`, com a limitação L-31. Se for, ela vira ADR nova, substitui A01 e revê A06, A12,
 A17 e A22. O app não foi lançado: não há migração, e o formato antigo pode ser descartado.
 
 ## 1. O objetivo
@@ -35,6 +36,10 @@ ser trocado. É essa a diferença para a sucessão.
 A base é o **Autobase** (Holepunch, Apache-2.0, 7.28.2), dos mesmos autores do Hypercore que o
 Uniduni já usa. A01 o recusou em agosto por falta de medições. A seção 3 tem as primeiras; a fase 0
 faz as que decidem.
+
+**Em 2026-12-26 foi feita uma alternativa:** uma peça de ordem nossa, pequena, no lugar do Autobase, com
+o mesmo Hypercore, o mesmo Hyperswarm e as mesmas regras. Ela passou nos mesmos ensaios. A comparação está na seção
+7.1, e a versão do app para teste será feita com a peça própria (seção 8).
 
 ## 3. O que já foi medido
 
@@ -75,7 +80,8 @@ refaz: escrita, banco local, entrada, conexões e mídia da comunidade.
 1. **Ações ao mesmo tempo.** Dois administradores se banem, ou um cargo é retirado enquanto é
    usado. A ordem comum dá sempre o mesmo resultado a todos, mas um efeito provisório pode ser
    desfeito. O protótipo confirmou os dois lados: todos concordam, mas um cargo dado por quem estava
-   sendo rebaixado naquele instante às vezes fica. Proposta: na dúvida, vale a ação que restringe,
+   sendo rebaixado naquele instante às vezes fica (9 de 12 vezes com o Autobase). Na peça própria, a ação de quem
+   tem mais autoridade vem antes, e ele só fica se a maioria dos guardiões já o tinha confirmado (0 a 2 de 12). Proposta: na dúvida, vale a ação que restringe,
    e a tela só mostra como feito o que foi confirmado em banimento, cargo e canal apagado.
 2. **Sem relógio confiável.** Hoje o host carimba a hora, e dela dependem silenciamento e validade
    de convite. Proposta: a hora do meio entre as declaradas pelos guardiões, que nunca anda para
@@ -85,31 +91,64 @@ refaz: escrita, banco local, entrada, conexões e mídia da comunidade.
 3. **Limite de usos do convite.** Duas pessoas podem usar a última vaga ao mesmo tempo. A ordem
    decide, e uma delas pode ser retirada logo depois de entrar.
 4. **Maioria dos guardiões perdida de vez.** A conversa segue, mas nada mais é confirmado. O app
-   precisa evitar chegar lá: até 5 guardiões, escolhidos entre quem mais aparece, e troca de quem
-   sumiu **enquanto ainda há maioria**. O protótipo mostrou que isso não basta em grupo pequeno: é
-   preciso também um **recomeço**, em que os presentes formam uma lista nova depois de um prazo.
-5. **Guardiões combinados entre si.** A maioria poderia atrasar ou reordenar mensagens. Não
-   falsifica nem altera nenhuma. É menos poder do que o host tem hoje.
+   evita chegar lá com até 5 guardiões, escolhidos entre quem mais aparece, e troca de quem sumiu
+   **enquanto ainda há maioria**. Em grupo pequeno isso não basta, e entra o **recomeço**: os presentes
+   formam uma lista nova. A conversa não para enquanto isso. As regras, como ficaram no protótipo:
+   - só depois de 7 dias sem a maioria. Quem refaz a cópia por causa de um ataque não espera, porque
+     está presente e assina;
+   - precisa da assinatura da maioria dos guardiões que restam ou, se faltarem, das pessoas de
+     confiança (item 5) presentes. Uma pessoa sozinha não recomeça por um grupo que está ativo;
+   - se a maioria dos guardiões antigos assinar "não sumi", o recomeço perde o efeito, e quem o
+     seguiu volta sozinho para a ordem antiga;
+   - se dois grupos separados recomeçarem, vence o assinado por mais gente entre quem criou e os
+     quatro primeiros a entrar. O outro refaz a cópia sozinho e reenvia o que escreveu.
+5. **Guardiões combinados entre si.** A maioria poderia atrasar ou reordenar mensagens e adulterar a
+   hora oficial. Não falsifica nem altera mensagem nenhuma. É menos poder do que o host tem hoje. O
+   caminho até lá são **contas falsas** sempre ligadas, porque a escolha favorece quem mais aparece.
+   Por isso há **pessoas de confiança**: quem criou, quem tem cargo de moderação e os quatro primeiros
+   a entrar. Quem não é uma delas pode ser guardião, mas nunca na maioria. Um dos quatro que passa 14 dias
+   sem aparecer cede a vez ao próximo. O preço: num grupo de quatro amigos, a vaga de
+   quem cede pode ir para uma conta falsa (seção 7).
 6. **Endereço de rede.** Membros conectados entre si veem o endereço de internet uns dos outros,
    como já acontece em chamada. O app precisa dizer isso ao entrar.
 7. **Backup.** Restaurar em dois computadores faz a mesma pessoa escrever em dois lugares. As regras
    de §31.13 para a conversa direta passam a valer aqui, e o app busca nos outros o próprio registro
    antes de escrever: sem isso, a mensagem nova some sem aviso.
-8. **App modificado.** Um membro pode gravar duas versões do mesmo registro e deixar o grupo
-   dividido em dois lados. Bani-lo não junta. Dá para detectar, e o conserto foi ensaiado: isolar
-   quem duplicou, reabrir a comunidade em quem está na maioria e refazer a cópia da minoria, que
-   reenvia o que era dela. Falta o app reconhecer sozinho de que lado está.
-9. **Defeitos do Autobase.** O protótipo achou quatro. Dois dividem o grupo sem erro nenhum, um
-   depois de queda e outro na troca de guardiões; o terceiro só para a confirmação; o quarto quebra
-   o recomeço. Os quatro têm conserto, que o app terá de carregar. Detalhes em `poc/poc-15-g15/REPORT.md`, seção 4.
+8. **App modificado.** Não dá para impedir, só tornar inútil. Falsificar mensagem alheia, repassá-la
+   como própria e voltar depois do banimento já eram recusados. Os dois ataques que faltavam foram
+   feitos contra o protótipo e contidos:
+   - **Duas versões do mesmo registro**, para dividir o grupo. As duas levam a assinatura de quem
+     gravou, e isso é prova que ninguém forja. Quem a recebe repassa. Cada um diz, uma vez só, que
+     versão tinha; vale a da maioria dos guardiões que os dois lados reconhecem. Quem está na outra
+     refaz a cópia sozinho e reenvia o que era seu, mas só depois que um vizinho com a versão certa
+     promete não largar a dele. Isola-se o registro, não a pessoa: um backup restaurado em dois
+     computadores gera a mesma prova sem má intenção, e então um dos dois para e entrega ao outro o
+     que tinha escrito.
+   - **Enchente** de registros. Cada computador aceita de cada pessoa uma folga de 1 MB, que volta a
+     64 KB por minuto. O excesso nem é baixado. Não paga o que alguém de confiança já aceitou: senão
+     quem volta de viagem levaria horas para alcançar os outros.
+9. **Defeitos do Autobase e do Hypercore.** O protótipo achou doze no Autobase e um no Hypercore. Vários
+   dividem ou param o grupo sem erro nenhum, quase todos depois de queda, troca de guardiões ou recomeço. Todos
+   têm conserto, feito de fora, sem alterar os pacotes, e o app terá de carregá-los. É o maior custo
+   deste plano: a cada versão nova dos pacotes, os ensaios têm de passar de novo antes de atualizar.
+   Detalhes em `poc/poc-15-g15/REPORT.md`, seção 4.
+
+   Com a peça própria esse custo muda de lugar: não há consertos de fora nem versão nova para acompanhar, mas o
+   código é todo nosso. Os ensaios acharam 23 defeitos nela, todos corrigidos, e é provável que haja
+   outros. Ela precisa ser relida por outra pessoa antes de ir para o app.
 
 ## 6. As fases
+
+**Substituídas em 2026-12-26** pelas etapas de
+[`construcao-da-versao-sem-host.md`](construcao-da-versao-sem-host.md): o teste pela internet será feito com o app, e não
+antes da especificação. A tabela fica como registro.
 
 Cada fase só começa com a anterior aprovada, e o app continua funcionando no modelo atual até a 3.
 
 | Fase | O que faz | Está pronta quando |
 |---|---|---|
 | **0. Protótipo** | `poc/`, com as regras reais (`fold`), 50 pessoas simuladas, rede com falhas | Os critérios da seção 7 passam |
+| **0b. Ataques e internet** | No protótipo: as defesas dos itens 5.5 e 5.8 contra um app modificado (**feito**); depois, alguns dias em dois ou três computadores de casas diferentes | Cada ataque é tentado e contido; as conexões entre membros abrem pela internet, ou se sabe em que redes não abrem |
 | **1. Especificação** | ADR nova e emendas em `backend-v2.md`: registro, ordem, guardiões, hora, convite, conexões | Você aprova o texto |
 | **2. Mensagens** | Escrita, ordem e banco local novos | Testes do núcleo verdes; conversa sem a criadora em dois processos reais |
 | **3. Pessoas** | Entrada, saída, cargos, banimento, conexões entre membros, guardiões automáticos | Todos os cenários do protótipo passam no app; o modelo antigo é removido |
@@ -129,25 +168,89 @@ defeitos e limites em `REPORT.md`, na mesma pasta.
 | 3 | Banido não escreve nem entra; nenhum cargo é obtido por ações simultâneas | **Passa com ressalva.** Banido não volta. Cargo dado por quem estava sendo rebaixado no mesmo instante às vezes fica (item 5.1) |
 | 4 | Com 50 pessoas em uso normal, mensagem na tela dos outros em até 1 s na rede local | **No limite.** Com 1 mensagem por segundo, 95% em 0,8 s e a pior perto de 1 s; com 2 por segundo, 95% em 1,4 s. Um computador só fez o papel dos 50, então o número real pode ser melhor |
 | 5 | 100 mil mensagens: abrir em até 3 s, e refazer a parte provisória sem travar a tela | **Passa se** o app salvar o estado já calculado e trocar o mapa de mensagens |
-| 6 | Guardiões entram e saem sozinhos por 30 dias simulados sem perder a maioria | **Não passa** só com a troca automática. Precisa do recomeço (item 5.4) |
+| 6 | Guardiões entram e saem sozinhos por 30 dias simulados sem perder a maioria | **Não passa** só com a troca automática. Com o recomeço melhora sem zerar (item 5.4) |
+
+Fase 0b, a parte dos ataques, no mesmo protótipo. Cada rodada sorteia o tamanho do grupo, quem ataca,
+quem está fora e quando a conexão cai:
+
+| Ataque | Resultado |
+|---|---|
+| Duas ou três versões do mesmo registro, com gente mentindo sobre a que tinha | 300 rodadas, nenhuma falha. O grupo se junta em 1,8 s (mediana); a pior, em 7,4 s |
+| Enchente: 50 mil registros de lixo de uma vez | A mensagem dos outros aparece em 64 ms (mediana), a pior em 1,5 s. Sem o limite: 2,2 s e 6,3 s |
+| Quem volta de viagem com 10 mil mensagens acumuladas | Alcança os outros em 6,4 s; sem o limite, em 5,5 s |
+| 20 contas falsas sempre ligadas querendo ser a maioria dos guardiões, 30 dias simulados | Conseguem em 0 a 0,1% dos grupos de 12 ou 50 pessoas, e em **25 a 27% dos grupos de quatro**. Sem o limite das pessoas de confiança: 74 a 94% dos grupos de quatro |
+| Recomeço sozinho, com mentira, com prova falsa ou dois ao mesmo tempo | 372 rodadas, nenhuma falha |
+| App morto no meio de refazer a cópia, com o grupo todo | 80 rodadas, **1 travou para sempre**. A causa não foi achada |
+
+O que as defesas não fazem:
+
+- não apagam o que uma pessoa já recebeu: quem foi banido fica com a cópia que tinha;
+- num grupo de quatro, contas falsas ainda chegam à maioria em cerca de um quarto dos casos, porque há poucos
+  "primeiros". O que elas ganham é atrasar a confirmação e mexer na ordem e na hora, não falsificar mensagem.
+  Dar cargo de moderação a alguém não muda isso num grupo desse tamanho; não deixar entrar desconhecido, sim;
+- quem escreve muito sem conexão, e não é pessoa de confiança, tem as primeiras 800 mensagens entregues
+  na hora e o resto a cerca de 50 por minuto;
+- se o computador de alguém ficar sozinho numa ordem diferente da de todos, por uma falha não prevista, ele
+  refaz a própria cópia depois de 10 minutos. Se o grupo estiver dividido ao meio, não: aí ninguém sabe
+  quem está certo.
+
+### 7.1 Autobase ou peça própria
+
+Feita em 2026-12-26, em `poc/poc-16-ordem-propria`. Mesmos ensaios, no mesmo computador. Tabela completa, defeitos e
+limites em `REPORT.md`, na mesma pasta.
+
+| | Autobase | Peça própria |
+|---|---|---|
+| Mesmo estado em todos, 1.008 rodadas | Nenhuma falha; a pior espera, 3,4 s | Nenhuma falha; a pior espera, 0,5 s |
+| 50 pessoas, 2 mensagens por segundo | 95% em 1,1 s; a pior, 1,6 s | 95% em 0,24 s; a pior, 0,3 s |
+| 15 pessoas, 5 mensagens por segundo | 95% em 0,11 s | 95% em 0,15 s |
+| 100 mil mensagens | Abre em 17 ms; quem chega leva 23 s | Abre em 0,2 s; quem chega leva 17 s |
+| Duas versões do mesmo registro, 300 rodadas | Nenhuma falha; o grupo se junta em 1,8 s | Nenhuma falha; 0,5 s |
+| App de todos morto no meio de refazer a cópia, 80 rodadas | 1 travou para sempre, causa não achada | Nenhuma falha |
+| A mesma conta em dois computadores, 144 rodadas | 26 falhas: 4 com mensagem perdida e 23 com repetida (código nosso em volta dele) | Nenhuma falha, depois de dois consertos |
+| Duas versões do mesmo registro, mais 480 rodadas nunca usadas | 2 falhas: uma mensagem perdida, e um grupo que não voltou a confirmar | Nenhuma falha |
+| Cair, reconectar e escrever na hora | Em 4.357 reconexões, 2 mensagens não chegaram em 12 s | Nenhuma em 6.127 |
+| Código que passa a ser nosso | 2,9 mil linhas, e 9,7 mil do pacote | 3,8 mil linhas |
+| Uso por outras pessoas | Já é usado em outros aplicativos | Só rodou aqui |
+
+O que ela muda no texto da fase 1:
+
+- quem confirma é a pessoa, não o registro dela: trocar de registro não mexe na lista de guardiões;
+- a confirmação é uma cadeia de cortes, cada um assinado pela maioria dos guardiões, e o recomeço é um corte
+  especial. Ninguém refaz a cópia inteira;
+- cada rodada de votação tem um só dono, em rodízio: sem isso, um guardião sozinho impedia toda confirmação;
+- um corte proposto só dispensa o limite contra enchente se quem propõe é de confiança; um registro que cita pessoas que ninguém
+  conhece abre no máximo 16; e cada vizinho tem um limite de quanto pode falar;
+- com dois computadores na mesma conta, só conta como entregue o que a ordem **aceitou**, não o que entrou nela.
 
 O que a fase 1 precisa resolver no texto, além do que já estava aqui:
 
-- o recomeço: prazo, quem pode começar, e o aviso de que a ordem pode mudar;
 - a regra "na dúvida, vale a ação que restringe" (item 5.1), que o protótipo não implementou;
-- como o app reconhece e desfaz a divisão causada por um app modificado (item 5.8);
-- um limite para quem grava registros sem parar, e outro para o salto da hora oficial;
-- quando salvar o estado calculado, e o que descartar dele.
+- um limite para o salto da hora oficial;
+- quando salvar o estado calculado, e o que descartar dele;
+- o que a tela mostra enquanto a cópia é refeita, e quando a conta para por estar em dois computadores.
 
 E o que só se mede fora daqui: internet real, queda de energia, Windows e semanas de uso.
 
-## 8. O que precisa da sua decisão
+## 8. Decisões
 
-1. **Guardiões automáticos ou escolhidos?** Recomendado: automáticos, com quem criou sempre dentro
-   enquanto aparecer. Ninguém precisa entender o conceito para usar.
-2. **Mostrar que a ordem é provisória?** Recomendado: só quando uma mensagem antiga entrar no meio
-   da conversa.
-3. **Endereço visível entre membros?** É consequência do plano. Recomendado: aceitar e avisar.
-4. **Recomeço depois de quantos dias?** Recomendado: 7, automático. Menos dias deixam o grupo menos
-   tempo sem confirmar, mas aumentam a chance de trocar quem só viajou.
-5. **Começar pela fase 1?** Ela é só texto. Não mexe no app.
+Aprovadas em 2026-12-25:
+
+1. **Guardiões automáticos**, com quem criou sempre dentro enquanto aparecer.
+2. **Aviso de ordem provisória** só quando uma mensagem antiga entrar no meio da conversa.
+3. **Endereço de internet visível entre membros**, com aviso ao entrar.
+4. **Recomeço depois de 7 dias** sem a maioria dos guardiões, automático. Menos dias trocariam quem só
+   viajou, e na volta algumas mensagens poderiam mudar de posição; mais dias deixariam o grupo mais
+   tempo sem confirmar.
+5. **Fase 0b antes da especificação**: as defesas contra app modificado e o teste pela internet.
+
+Aprovado em 2026-12-26: construir a peça própria **só no protótipo**, para comparar. Hypercore e
+Hyperswarm ficam.
+
+Decidido em 2026-12-26: o teste pela internet é feito com **o próprio Uniduni usando a peça própria**, e não com o programa de
+linha de comando. Isso muda a decisão 5: a especificação e a construção vêm antes do teste.
+
+**Em aberto:** a adoção definitiva da peça própria. A recomendação é adotá-la, com duas condições antes de qualquer lançamento:
+o teste entre casas e a releitura por outra pessoa. A versão com Autobase fica guardada como plano B.
+
+Falta, para o teste: o app de teste pronto, e dois ou três computadores em casas diferentes.

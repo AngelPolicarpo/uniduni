@@ -36,11 +36,11 @@ const comunidade = {
   id: C,
   name: "Clã Teste",
   iconColor: "accent",
-  isHostedByMe: false,
+  isFounder: false,
   categoryIds: ["cat1", "cat2"],
   roleIds: [],
   memberCount: 1,
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 
 function canal(id: string, categoryId: string): Channel {

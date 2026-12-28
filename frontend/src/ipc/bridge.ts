@@ -79,13 +79,6 @@ export interface PonteElectron {
    */
   contaAtiva?: string | null;
   contas?: PonteDeContas;
-  /** U-06 — o impacto de sair já foi mostrado e a pessoa confirmou; a janela pode fechar. */
-  confirmExit(): Promise<void>;
-  /**
-   * U-06 — a pessoa desistiu. Opcional porque a ponte pode ser de um shell anterior; sem
-   * ela o pior caso é o comportamento antigo (o prazo fecha a janela), nunca um erro.
-   */
-  cancelExit?(): Promise<void>;
   /** §17.2 — Previne a suspensão de energia pelo SO durante chamada ativa. */
   setVoiceActive?(active: boolean): Promise<void>;
   requestAuthToken(cmd: string, arg?: unknown): Promise<{ ok: boolean; token?: string; code?: string }>;
@@ -275,30 +268,6 @@ export async function conectar(cliente: IpcClient, timeoutMs = 30_000): Promise<
     console.log(`[ponte] falha no hello: ${(e as Error).message}`);
     throw e;
   }
-}
-
-/**
- * U-06/§18.7 — o main segura o primeiro fechamento da janela e avisa aqui, para que a tela
- * diga quantas pessoas caem e quantas operações ainda não replicaram. Devolve o cancelador.
- */
-export function ouvirPedidoDeSaida(handler: () => void): () => void {
-  const ponte = window.electron;
-  if (ponte === undefined) return () => undefined;
-  ponte.on("exit-impact", handler);
-  return () => ponte.off("exit-impact", handler);
-}
-
-export async function confirmarSaida(): Promise<void> {
-  await window.electron?.confirmExit();
-}
-
-/**
- * U-06 — a pessoa viu o impacto e desistiu. Sem isto, o main mantinha o prazo de 10 s e a
- * janela fechava sozinha depois de "Cancelar"; e o guarda ficava gasto, deixando o
- * fechamento seguinte passar sem mostrar impacto nenhum.
- */
-export async function cancelarSaida(): Promise<void> {
-  await window.electron?.cancelExit?.();
 }
 
 /**

@@ -34,13 +34,14 @@ import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { motivoDaRecusa } from "../../live/recusas";
 import { useSessao } from "../../live/sessao";
+import { ehHistorica, soEu } from "../../components/shell/estadoDaComunidade";
 import type { AvatarColor, Identity, PresenceStatus } from "../../domain/types";
 import { TEXTO_PRESENCA_INVISIVEL } from "./avisosDeRede";
 import { NOME_AVISO_EM, NOME_MAX, validarNomeDeExibicao } from "../../lib/nomeDeExibicao";
 import { BackupDaIdentidadeModal } from "./BackupDaIdentidadeModal";
 import { useChegarNaSecao } from "./useChegarNaSecao";
 import { ContasNesteComputador } from "../contas/ContasNesteComputador";
-import { ponteDeContas, textoDaRemocaoQueHospeda } from "../contas/contasDoComputador";
+import { ponteDeContas, textoDasComunidadesSoMinhas } from "../contas/contasDoComputador";
 import { DmContactPolicySection } from "../dm/DmContactPolicySection";
 import { contaDoDocumento, esquecerConta } from "../../store/persistenciaPorConta";
 
@@ -300,10 +301,8 @@ function ChavePublica({ chave }: { chave: string | null }) {
 }
 
 /**
- * U-01 — o backup, com o que se sabe dele. O arquivo leva as comunidades do momento em que foi
- * feito: as que vieram depois só voltam com outro, e perder a semente de uma que você hospeda
- * é perdê-la para todos. Quem fez um antes desta versão cai no convite, que não afirma nada
- * sobre o passado.
+ * U-01 — o backup, com o que se sabe dele. O arquivo leva a identidade e a lista das comunidades do
+ * momento em que foi feito; as que vieram depois só voltam com outro.
  */
 function SecaoDoBackup({ onFazer }: { onFazer: () => void }) {
   const ultimo = useSettingsStore((s) => s.ultimoBackup);
@@ -336,7 +335,7 @@ function SecaoDoBackup({ onFazer }: { onFazer: () => void }) {
         }
       >
         {ultimo === null
-          ? "Se este computador falhar, só o backup traz sua identidade e suas comunidades de volta."
+          ? "Se este computador falhar, só o backup traz sua identidade e suas comunidades de volta. As mensagens vêm dos outros membros."
           : deFora === 0
             ? "Inclui todas as suas comunidades. Guarde o arquivo fora deste computador."
             : deFora === 1
@@ -362,9 +361,9 @@ function RemoverConta({
   const resetMessages = useMessageStore((state) => state.reset);
   const leaveVoice = useVoiceStore((state) => state.leave);
   const clearPendingInvite = usePendingInviteStore((state) => state.clearPendingInvite);
-  // U-35 — quantas comunidades deixam de existir para todos se esta conta sair.
-  const hospedadas = useCommunityStore(
-    (s) => selectJoinedCommunities(s).filter((c) => c.isHostedByMe && c.endedAt === undefined).length,
+  // U-35 — quantas comunidades deixam de existir se esta conta sair.
+  const soMinhas = useCommunityStore(
+    (s) => selectJoinedCommunities(s).filter((c) => soEu(c) && !ehHistorica(c)).length,
   );
   const [removendo, setRemovendo] = useState(false);
   const [recusa, setRecusa] = useState<string | undefined>();
@@ -408,9 +407,9 @@ function RemoverConta({
           A identidade, as comunidades e as mensagens de {nome} serão apagadas deste computador. Sem
           um backup, não há como recuperá-las.
         </p>
-        {hospedadas > 0 && (
+        {soMinhas > 0 && (
           <p role="alert" className="text-body text-feedback-danger">
-            {textoDaRemocaoQueHospeda(hospedadas)}
+            {textoDasComunidadesSoMinhas(soMinhas)}
           </p>
         )}
         {recusa !== undefined && (

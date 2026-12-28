@@ -52,12 +52,11 @@ function comunidades(...lista: Array<Partial<Community> & { id: string }>) {
           {
             name: c.id,
             iconColor: "accent",
-            hostPeerId: "outra",
-            isHostedByMe: false,
+            isFounder: false,
             memberCount: 3,
             categoryIds: [],
             roleIds: [],
-            connectionHealth: { hostStatus: "online" },
+            connection: { status: "connected", peers: 2 },
             ...c,
           } as Community,
         ]),
@@ -232,7 +231,7 @@ describe("remover a conta", () => {
   });
 
   it("comunidade hospedada que já foi encerrada não entra na conta do que se perde", () => {
-    comunidades({ id: "c1", isHostedByMe: true, endedAt: 1 });
+    comunidades({ id: "c1", isFounder: true, endedAt: 1 });
     render(<AccountIdentityTab identity={EU} />);
     fireEvent.click(screen.getByRole("button", { name: "Remover conta" }));
     expect(screen.queryByRole("alert")).toBeNull();

@@ -1,42 +1,41 @@
 // @vitest-environment jsdom
 /**
- * O estado da comunidade na lista de canais e no rail. A lista só sabia dizer "Host online": nos
- * outros oito estados a linha sumia, e quem abria uma comunidade encerrada ou com o host fora
- * via o mesmo cabeçalho mudo. O rail só conhecia "host offline".
+ * O estado da comunidade na lista de canais e no rail: a linha sob o nome diz sempre como ela
+ * está, e o ícone diz o que dura e a pessoa precisa saber.
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../../../testes/dialogoJsdom";
 
-import type { Channel, Community, HostStatus } from "../../../domain/types";
+import type { Channel, Community } from "../../../domain/types";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
-import { useConnectionStore } from "../../../store/connectionStore";
 import { useSettingsStore } from "../../../store/settingsStore";
 import { ChannelList } from "../ChannelList";
 import { ChannelListItem } from "../ChannelListItem";
 import { CommunityIcon } from "../CommunityIcon";
 
+type Ligacao = Community["connection"];
 const C = "c1";
 const texto = { id: "t1", communityId: C, categoryId: "k1", type: "text", name: "geral", unreadCount: 0, pendingMentions: 0 } as unknown as Channel;
 const sala = { ...texto, id: "v1", type: "voice", name: "Sala" } as Channel;
 
 const inicial = {
   comunidade: useCommunityStore.getState(),
-  conexao: useConnectionStore.getState(),
   ajustes: useSettingsStore.getState(),
 };
 const nada = () => undefined;
 
-function montar(patch: Partial<Community>, status: HostStatus, canal: Partial<Channel> = {}): Community {
+function montar(patch: Partial<Community>, connection: Ligacao, canal: Partial<Channel> = {}): Community {
   const c = {
     id: C,
     name: "Clã Teste",
     iconColor: "accent",
-    hostPeerId: "chave-do-host",
-    isHostedByMe: false,
+    founderId: "ff",
+    isFounder: false,
+    memberCount: 3,
     categoryIds: ["k1"],
     roleIds: [],
-    connectionHealth: { hostStatus: status },
+    connection,
     ...patch,
   } as unknown as Community;
   useCommunityStore.setState({
@@ -60,27 +59,32 @@ function icone(c: Community): HTMLElement {
 
 beforeEach(() => {
   useCommunityStore.setState(inicial.comunidade, true);
-  useConnectionStore.setState(inicial.conexao, true);
   useSettingsStore.setState(inicial.ajustes, true);
 });
 afterEach(cleanup);
 
 const ENCERRADA = { endedAt: Date.UTC(2026, 11, 1) };
-const CASOS: [string, Partial<Community>, HostStatus, string][] = [
-  ["Host online", {}, "online", "Clã Teste"],
-  ["Você é o host", { isHostedByMe: true }, "online", "Clã Teste"],
-  ["Host offline", {}, "offline", "Clã Teste, host offline"],
-  ["Conectando…", {}, "connecting", "Clã Teste, conectando"],
-  ["Reconectando…", {}, "reconnecting", "Clã Teste, reconectando"],
-  ["Versões diferentes", {}, "incompatible", "Clã Teste, versões diferentes"],
-  ["Cópias divergentes", {}, "forked", "Clã Teste, cópias divergentes"],
-  ["Encerrada", ENCERRADA, "offline", "Clã Teste, encerrada"],
-  ["Somente leitura", { removedReason: "banned" }, "offline", "Clã Teste, somente leitura"],
+const com = (peers: number): Ligacao => ({ status: "connected", peers });
+const so = (status: Ligacao["status"]): Ligacao => ({ status, peers: 0 });
+const CASOS: [string, Partial<Community>, Ligacao, string][] = [
+  ["Conectado a 1 pessoa", {}, com(1), "Clã Teste"],
+  ["Conectado a 2 pessoas", { isFounder: true }, com(2), "Clã Teste"],
+  ["Atualizando…", {}, { ...com(2), syncing: { done: 1, total: 9 } }, "Clã Teste, atualizando"],
+  ["Entrando…", {}, so("joining"), "Clã Teste, entrando"],
+  ["Abrindo…", {}, so("opening"), "Clã Teste, abrindo"],
+  ["Procurando pessoas…", {}, so("searching"), "Clã Teste, procurando pessoas"],
+  ["Ninguém mais online", {}, so("alone"), "Clã Teste, ninguém mais online"],
+  ["Só você por aqui", { memberCount: 1 }, so("alone"), "Clã Teste"],
+  ["Em uso em outro computador", {}, so("elsewhere"), "Clã Teste, em uso em outro computador"],
+  ["Precisa de atualização", {}, so("incompatible"), "Clã Teste, precisa de atualização"],
+  ["Não abriu", {}, so("failed"), "Clã Teste, não abriu"],
+  ["Encerrada", ENCERRADA, so("ended"), "Clã Teste"],
+  ["Somente leitura", { removedReason: "banned" }, so("removed"), "Clã Teste"],
 ];
 
 describe("o estado aparece sob o nome e no ícone do rail", () => {
-  it.each(CASOS)("%s", (linha, patch, status, nome) => {
-    const c = montar(patch, status);
+  it.each(CASOS)("%s", (linha, patch, ligacao, nome) => {
+    const c = montar(patch, ligacao);
     render(<ChannelList community={c} activeChannelId={undefined} onSelectChannel={nada} onJoinVoice={nada} />);
     expect(screen.getByRole("heading", { name: "Clã Teste" }).parentElement?.textContent).toBe(`Clã Teste${linha}`);
     cleanup();
@@ -88,28 +92,38 @@ describe("o estado aparece sob o nome e no ícone do rail", () => {
   });
 });
 
-it("a encerrada fica em tons de cinza; a de host fora do ar conserva parte da cor", () => {
-  expect(icone(montar(ENCERRADA, "offline")).className).toMatch(/(^| )grayscale( |$)/);
-  expect(screen.getByRole("button").className).not.toContain("grayscale-[35%]");
+it("a encerrada fica em tons de cinza; sem ninguém online, a comunidade continua inteira, com um ponto", () => {
+  expect(icone(montar(ENCERRADA, so("ended"))).className).toMatch(/(^| )grayscale( |$)/);
   cleanup();
-  expect(icone(montar({}, "offline")).className).toContain("grayscale-[35%]");
+  const sozinha = icone(montar({}, so("alone")));
+  expect(sozinha.className).not.toContain("grayscale");
+  expect(sozinha.querySelector(".bg-conn-offline")).not.toBeNull();
+  cleanup();
+  expect(icone(montar({}, com(1))).querySelector('[class*="bg-conn-"]')).toBeNull();
 });
 
 describe("a sala de voz diz o motivo verdadeiro", () => {
   it.each([
     ["encerrada", ENCERRADA, "Esta comunidade foi encerrada"],
     ["de que saí", { removedReason: "left" as const }, "Você não faz mais parte desta comunidade"],
-    ["com o host fora", {}, "Voz precisa do host conectado"],
+    ["em uso noutro computador", { connection: so("elsewhere") }, "Você está usando esta conta em outro computador"],
   ])("%s", (_nome, patch, motivo) => {
-    montar(patch, "offline");
+    montar(patch, so("alone"));
     render(<ul><ChannelListItem channel={sala} active={false} onJoinVoice={nada} /></ul>);
     expect(screen.getByRole("button", { name: `Sala, ${motivo}` })).toBeTruthy();
+  });
+
+  it("sem ninguém online, dá para entrar e esperar", () => {
+    montar({}, so("alone"));
+    render(<ul><ChannelListItem channel={sala} active={false} onJoinVoice={nada} /></ul>);
+    expect(screen.getByRole("button", { name: /^Sala/ }).getAttribute("aria-disabled")).not.toBe("true");
+    expect(screen.queryByRole("button", { name: /^Sala, (Você|Esta)/ })).toBeNull();
   });
 });
 
 describe("§8 1.1 — a comunidade em \"Não notificar\"", () => {
   it("não mostra traço nem número, e o nome não anuncia o que chegou", () => {
-    const c = montar({}, "online", { unreadCount: 4, pendingMentions: 2 });
+    const c = montar({}, com(2), { unreadCount: 4, pendingMentions: 2 });
     expect(icone(c).getAttribute("aria-label")).toBe("Clã Teste, 2 menções pendentes");
     cleanup();
     useSettingsStore.setState({ notificationsEnabled: true, notificationByCommunity: { [C]: "none" } });
@@ -123,7 +137,7 @@ describe("§8 1.1 — a comunidade em \"Não notificar\"", () => {
     useSettingsStore.setState({ notificationsEnabled: true, notificationByCommunity: { [C]: "mentions" } });
     const desenhar = (naoLidas: { unreadCount: number; pendingMentions: number }) => {
       cleanup();
-      const c = montar({}, "online", naoLidas);
+      const c = montar({}, com(2), naoLidas);
       const { container } = render(<CommunityIcon community={c} active={false} onSelect={nada} />);
       return { nome: screen.getByRole("button").getAttribute("aria-label"), traco: container.querySelector(".h-2") };
     };

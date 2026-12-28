@@ -17,10 +17,8 @@ import type { ErrorCode } from '../errors/index.ts';
 import {
   KINDS,
   decodeEnvelope,
-  decodeHostRecord,
   decodeOp,
   decodePayload,
-  hostRecordSigningHash,
   isKnownKind,
   isSupportedVersion,
   kindName,
@@ -44,14 +42,13 @@ import {
 } from '../permissions/index.ts';
 import { applyKind, type KindCtx, type Rejection } from './apply.ts';
 import {
-  CLOCK_ACCEPT_MS,
   GENESIS_LAST_SEQ,
   MAX_ENVELOPE_BYTES,
   MAX_ENVELOPE_BYTES_ATTACHMENT,
 } from './constants.ts';
 import type { Effect } from './effects.ts';
 import { policyOf, type KindPolicy, type PermRule } from './policy.ts';
-import { Draft, ringAdd, ringWouldExceed, type DecisionState } from './state.ts';
+import { Draft, type DecisionState } from './state.ts';
 import { hierarchyTargetOf } from './targets.ts';
 import { effectiveInChannel, roleLookupOf } from './channelPerms.ts';
 
@@ -59,6 +56,7 @@ export * from './constants.ts';
 export * from './effects.ts';
 export * from './limits.ts';
 export * from './links.ts';
+export * from './mapa.ts';
 export * from './policy.ts';
 export * from './rank.ts';
 export * from './state.ts';
@@ -88,6 +86,10 @@ export type FoldResult = {
   readonly kind?: number;
   /** §8.0 — `op.author`, presente a partir do decode do `Op` (estágio 2). */
   readonly author?: Buffer;
+  /** O registro passou pelo estágio 4: a assinatura destes bytes é do `author`. */
+  readonly assinada?: boolean;
+  /** §8.5 — o que o `fold` lançou. Defeito nosso: quem chama anota, e nunca decide por isto. */
+  readonly panico?: string;
   /** Metadados da operação aceita, para índices derivados como `observed_ops` (§11.6). */
   readonly opId?: string;
   readonly authorSeq?: number;
@@ -100,15 +102,25 @@ export type FoldResult = {
  * (§8.5), que é a única forma de `fold.panic{seq, kind}` ter o `kind`: quem lança pode ter
  * lançado depois do decode, e o `projector` não decodifica registro (§4).
  */
-type OpProbe = { kind?: number; author?: Buffer };
+type OpProbe = { kind?: number; author?: Buffer; assinada?: boolean };
 
 function withProbe(r: FoldResult, probe: OpProbe): FoldResult {
   if (probe.kind === undefined || probe.author === undefined) return r;
-  return { ...r, kind: probe.kind, author: probe.author };
+  return { ...r, kind: probe.kind, author: probe.author, assinada: probe.assinada === true };
 }
 
-/** Os bytes de um registro do core, como o Hypercore os devolve. */
-export type RawRecord = Uint8Array;
+/**
+ * Um registro no lugar que a ordem comum lhe deu (`l1/ordem`).
+ *
+ * `hostTs` é a **hora oficial**: a da ordem, igual em todos os computadores e que nunca anda para
+ * trás. A hora que o autor declarou é `op.ts`, e só serve para mostrar.
+ */
+export type RawRecord = {
+  readonly envelope: Uint8Array;
+  readonly hostTs: number;
+  /** A assinatura destes mesmos bytes já foi conferida numa interpretação anterior. */
+  readonly conferida?: boolean;
+};
 
 /** Contadores de §8.5 e §24.3. Métrica de bug, **nunca** fluxo de controle. */
 export type FoldMetrics = {
@@ -161,26 +173,14 @@ type Bookkeeping = {
   readonly stage6: { readonly authorHex: string; readonly scopeKey: string; readonly authorSeq: number } | null;
   /** `hostTs` já clampado, ou `null` quando o registro nem decodificou. */
   readonly hostTs: number | null;
-  /**
-   * §7.2 regra 5 — o registro é `IGNORED` por versão ou `kind` desconhecido: liga
-   * `partialInterpretation` e entra na lista correspondente (emenda de 2026-11-30, B72).
-   * `null` em todo outro desfecho, inclusive `E_MALFORMED`, que não é versão nova.
-   */
-  readonly unknown: { readonly qual: 'unknownKinds' | 'unknownVersions'; readonly n: number } | null;
   readonly opVersion: number | null;
-  /**
-   * R-15 — `null` quando o registro não chegou ao estágio 10. Quando chegou, a janela do
-   * autor é consumida **mesmo que a recusa venha depois**.
-   */
-  readonly quota: { readonly authorHex: string; readonly bytes: number } | null;
   /**
    * R-27(c) — o registro é da gênese (`seq ≤ 5`) e foi `REJECTED`, por **qualquer** motivo.
    * A garantia que R-27 dá é "toda réplica marca `invalid` no mesmo `seq` e a comunidade fica
    * inútil"; um `seq ≤ 5` recusado deixa a gênese incompleta seja qual for o estágio que o
    * recusou, e sem a marca o cliente abre e entra no swarm de uma comunidade quebrada.
-   * `IGNORED` fica de fora de propósito: versão ou `kind` desconhecido é `partialInterpretation`
-   * (§7.2 regra 5), não desvio de forma — marcar `invalid` ali tornaria toda gênese futura
-   * inválida para um binário antigo.
+   * `IGNORED` fica de fora de propósito: versão ou `kind` desconhecido não é desvio de forma —
+   * marcar `invalid` ali tornaria toda gênese futura inválida para um binário antigo.
    */
   readonly genesisInvalid: boolean;
 };
@@ -199,10 +199,6 @@ function bookkeep(prev: DecisionState, b: Bookkeeping): DecisionState {
   d.setScalar('interpretedSeq', b.seq);
   if (b.genesisInvalid) d.setScalar('communityInvalid', true); // R-27(c), absorvente
   if (b.hostTs !== null && b.hostTs > prev.lastHostTs) d.setScalar('lastHostTs', b.hostTs);
-  if (b.unknown !== null) {
-    d.setScalar('partialInterpretation', true);
-    d.addUnknown(b.unknown.qual, b.unknown.n);
-  }
   if (b.opVersion !== null && b.opVersion > prev.opVersionSeen) {
     d.setScalar('opVersionSeen', b.opVersion);
   }
@@ -211,15 +207,6 @@ function bookkeep(prev: DecisionState, b: Bookkeeping): DecisionState {
     const atual = prev.lastAuthorSeq.get(chave) ?? 0;
     if (b.stage6.authorSeq > atual) {
       d.lastAuthorSeq().set(chave, b.stage6.authorSeq);
-    }
-  }
-  if (b.quota !== null) {
-    const m = d.mutMember(b.quota.authorHex);
-    if (m !== undefined) {
-      // §8.1 declara dois `RingCounter` e R-15 descreve **uma** janela com dois tetos: um
-      // contador só já carrega ops e bytes, então os dois campos apontam para a mesma janela.
-      m.opBudget = ringAdd(m.opBudget, b.seq, b.quota.bytes);
-      m.byteBudget = m.opBudget;
     }
   }
   d.touch();
@@ -374,18 +361,17 @@ function permissionDenial(
       if (inv !== undefined && inv.createdBy.toString('hex') === ctx.authorHex) return null;
       return ctx.eff.has(regra.perm) ? null : 'E_PERMISSION_DENIED';
     }
-    case 'host':
-      // R-17 — só o `hostKey` corrente. O código é `E_NOT_HOST`, não `E_PERMISSION_DENIED`.
-      return ctx.authorHex === ctx.state.community.hostKey.toString('hex') ? null : 'E_NOT_HOST';
+    case 'founder':
+      // R-17 — só quem criou. O código é `E_NOT_FOUNDER`, não `E_PERMISSION_DENIED`.
+      return ctx.authorHex === ctx.state.community.founderKey.toString('hex') ? null : 'E_NOT_FOUNDER';
   }
 }
 
 function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe: OpProbe): FoldResult {
   // ── Estágio 0 — teto de bytes, ANTES de qualquer decode ou Ed25519 (fecha `HOLE-04`) ──
-  // §14.4 impõe teto no **transporte**, e o host adversário de §1.4 não passa pelo
-  // transporte: ele appenda direto. Custo O(1), e impede que um prefixo de tamanho hostil
-  // faça o decodificador alocar antes de concluir que a entrada é malformada.
-  if (rec.length > MAX_ENVELOPE_BYTES_ATTACHMENT) {
+  // Um app modificado grava o que quiser no próprio registro. Custo O(1), e impede que um prefixo
+  // de tamanho hostil faça o decodificador alocar antes de concluir que a entrada é malformada.
+  if (rec.envelope.length > MAX_ENVELOPE_BYTES_ATTACHMENT) {
     return {
       decision: 'REJECTED',
       reason: 'E_PAYLOAD_TOO_LARGE',
@@ -394,19 +380,13 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
         seq,
         stage6: null,
         hostTs: null,
-        unknown: null,
         opVersion: null,
-        quota: null,
         genesisInvalid: seq <= GENESIS_LAST_SEQ,
       }),
     };
   }
 
-  const ignorado = (
-    reason: ErrorCode,
-    unknown: Bookkeeping['unknown'],
-    hostTs: number | null,
-  ): FoldResult => ({
+  const ignorado = (reason: ErrorCode, hostTs: number | null): FoldResult => ({
     decision: 'IGNORED',
     reason,
     effects: SEM_EFEITOS,
@@ -414,53 +394,36 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
       seq,
       stage6: null,
       hostTs: hostTs === null ? null : Math.max(hostTs, prev.lastHostTs),
-      unknown,
       opVersion: null,
-      quota: null,
       genesisInvalid: false, // `IGNORED` não é desvio de forma — ver `Bookkeeping.genesisInvalid`
     }),
   });
 
-  // ── Estágio 1 — `HostRecord` decodifica; `hostSig` válida sobre a chave do core ───────
-  const hr = decodeHostRecord(rec);
-  if (hr === null) return ignorado('E_BAD_HOST_SIGNATURE', null, null);
-  const digestHost = hostRecordSigningHash(hr.envelope, hr.hostTs, hr.flags);
-  if (!verifySignature(hr.hostSig, digestHost, prev.communityKey)) {
-    return ignorado('E_BAD_HOST_SIGNATURE', null, null);
-  }
-
   // ── Estágio 2 — `Envelope`/`Op` decodificam; `v` e `kind` conhecidos; payload casa §7.4 ─
-  const env = decodeEnvelope(hr.envelope);
-  if (env === null) return ignorado('E_MALFORMED', null, hr.hostTs);
+  const env = decodeEnvelope(rec.envelope);
+  if (env === null) return ignorado('E_MALFORMED', rec.hostTs);
   const op = decodeOp(env.op);
-  if (op === null) return ignorado('E_MALFORMED', null, hr.hostTs);
+  if (op === null) return ignorado('E_MALFORMED', rec.hostTs);
   // §8.0/§8.2 — a fronteira de diagnóstico. Daqui em diante **todo** desfecho carrega `kind` e
   // `author`; antes daqui ninguém tem como saber quais são, e é por isso que
   // `rejected_records.kind`/`.author_key` são anuláveis (§10.3). O `kind` é gravado mesmo
   // quando desconhecido deste binário: é o que permite diagnosticar de qual versão ele veio.
   probe.kind = op.kind;
   probe.author = op.author;
-  // §7.2 regra 5: versão desconhecida liga `partialInterpretation`, que bloqueia escrita
-  // local com `E_VERSION_UNSUPPORTED` — mas **não** para a projeção.
-  if (!isSupportedVersion(op.v)) return ignorado('E_VERSION_UNSUPPORTED', { qual: 'unknownVersions', n: op.v }, hr.hostTs);
-  if (!isKnownKind(op.kind)) return ignorado('E_UNKNOWN_KIND', { qual: 'unknownKinds', n: op.kind }, hr.hostTs);
+  // Versão ou `kind` desconhecido é lixo, e não aviso de versão nova: qualquer membro grava o que
+  // quiser no próprio registro, e um só deles poderia bloquear a escrita de todos. Quem usa outra
+  // versão das regras é reconhecido na conexão (`l2/consenso`), antes de trocar qualquer registro.
+  if (!isSupportedVersion(op.v)) return ignorado('E_VERSION_UNSUPPORTED', rec.hostTs);
+  if (!isKnownKind(op.kind)) return ignorado('E_UNKNOWN_KIND', rec.hostTs);
   const nome = kindName(op.kind);
-  if (nome === null) return ignorado('E_UNKNOWN_KIND', { qual: 'unknownKinds', n: op.kind }, hr.hostTs);
+  if (nome === null) return ignorado('E_UNKNOWN_KIND', rec.hostTs);
   const payload = decodePayload(nome, op.payload) as Readonly<Record<string, unknown>> | null;
-  if (payload === null) return ignorado('E_MALFORMED', null, hr.hostTs);
+  if (payload === null) return ignorado('E_MALFORMED', rec.hostTs);
 
   // A partir daqui o registro é interpretável, e o clamp de R-1 vale para o resto.
-  const hostTs = Math.max(hr.hostTs, prev.lastHostTs);
-  const clamped = hr.hostTs < prev.lastHostTs;
+  const hostTs = Math.max(rec.hostTs, prev.lastHostTs);
+  const clamped = rec.hostTs < prev.lastHostTs;
   const authorHex = op.author.toString('hex');
-
-  /**
-   * R-15 — passa a `true` quando o registro **atravessa** o estágio 10. A partir daí a
-   * janela do autor é consumida em qualquer desfecho: recusar num estágio posterior não
-   * devolve a cota, pela mesma razão de §7.5 ("uma op recusada antes do append queima o
-   * número"). Sem isso, um autor inunda o log com ops que falham tarde e não paga nada.
-   */
-  let consumiuCota = false;
 
   const recusa = (code: ErrorCode, extra?: { field?: string; limit?: number }, stage6 = false): FoldResult => {
     const r: {
@@ -482,9 +445,7 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
           ? { authorHex, scopeKey: sequenceScopeKey(op.sequenceScope), authorSeq: op.authorSeq }
           : null,
         hostTs,
-        unknown: null,
         opVersion: op.v,
-        quota: consumiuCota ? { authorHex, bytes: op.payload.length } : null,
         // R-27(c) — recusa em `seq ≤ 5` é gênese fora da forma, venha do estágio que vier.
         genesisInvalid: seq <= GENESIS_LAST_SEQ,
       }),
@@ -498,7 +459,8 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
   if (!op.communityId.equals(prev.communityKey)) return recusa('E_WRONG_COMMUNITY');
 
   // ── Estágio 4 — `sig` válida sobre `BLAKE2b('op/1' ‖ op)` com `op.author` ─────────────
-  if (!verifySignature(env.sig, opSigningHash(env.op), op.author)) return recusa('E_BAD_SIGNATURE');
+  if (rec.conferida !== true && !verifySignature(env.sig, opSigningHash(env.op), op.author)) return recusa('E_BAD_SIGNATURE');
+  probe.assinada = true;
 
   // ── Estágio 5 — clamp de `hostTs` (acima) e comunidade não `ended` ────────────────────
   if (prev.community.endedAt !== undefined && op.kind !== KINDS['community.end']) {
@@ -514,8 +476,9 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
   const authorScopeKey = authorSequenceKey(authorHex, scopeKey);
   if (op.authorSeq <= (prev.lastAuthorSeq.get(authorScopeKey) ?? 0)) return recusa('E_DUPLICATE');
 
-  // ── Estágio 7 — `|op.ts − hostTs| ≤ CLOCK_ACCEPT_MS` (R-2, sobre o `hostTs` efetivo) ──
-  if (Math.abs(op.ts - hostTs) > CLOCK_ACCEPT_MS) return recusa('E_CLOCK_UNREASONABLE', undefined, true);
+  // ── Estágio 7 — vago. A diferença entre `op.ts` e a hora oficial **não recusa nada**: uma
+  // mensagem escrita sem internet entra na ordem horas ou dias depois, e é legítima. Quem lê a
+  // vê marcada (`clock_skewed`, §6.7), e nenhuma regra usa `op.ts`.
 
   // ── R-27 — forma do lote de gênese ────────────────────────────────────────────────────
   // Avaliada aqui porque é o que decide se o **principal de gênese** de R-27(a) está em vigor,
@@ -567,20 +530,10 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
     }
   }
 
-  // ── Estágio 10 — cotas determinísticas do autor (R-14, R-15) ──────────────────────────
-  if (member !== undefined && op.kind !== KINDS['member.join']) {
-    // R-15 vale para todos exceto `member.join`.
-    if (ringWouldExceed(member.opBudget, seq, op.payload.length) !== null) {
-      return recusa('E_QUOTA_EXCEEDED', undefined, true);
-    }
-    // R-14 (cota de anexo por membro) **não existe mais** desde `opVersion = 3` — §13.8,
-    // emenda de 2026-09-04. Este estágio ficou só com R-15, que é a defesa por volume de
-    // registro; o tamanho do anexo segue sendo conferido no estágio 13, contra o teto de
-    // representação de `ATTACHMENT_MAX_BYTES`. `member.storageUsedBytes` continua acumulando
-    // em `apply` porque virou medidor de uso exibido em `query.member`, não fronteira.
-    // O registro atravessou o estágio 10: daqui em diante a cota é dele, com ou sem recusa.
-    consumiuCota = true;
-  }
+  // ── Estágio 10 — vago. Aqui moravam as cotas por autor (R-14 e R-15). R-15 contava 2.000
+  // registros por autor numa janela de 10.000 da comunidade: num grupo pequeno, cada pessoa
+  // parava de poder escrever depois de 2.000 mensagens, e a janela nunca andava. Quem protege
+  // contra enchente é cada computador, antes de baixar (`l2/consenso/cota.ts`).
 
   const roles = roleLookupOf(prev);
   // R-27(a): na gênese o principal carrega as 17 permissões e o topo sentinela. `RANK_GENESIS`
@@ -630,7 +583,7 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
   // O estágio 0 aplicou o teto **absoluto** (64 KiB). Só aqui se sabe se há anexo, e um
   // registro sem anexo tem teto de 32 KiB.
   const temAnexo = op.kind === KINDS['message.send'] && payload['attachment'] !== undefined;
-  if (!temAnexo && rec.length > MAX_ENVELOPE_BYTES) {
+  if (!temAnexo && rec.envelope.length > MAX_ENVELOPE_BYTES) {
     return recusa('E_PAYLOAD_TOO_LARGE', undefined, true);
   }
 
@@ -665,15 +618,6 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
   const atual = draft.state.lastAuthorSeq.get(authorScopeKey) ?? 0;
   if (op.authorSeq > atual) draft.lastAuthorSeq().set(authorScopeKey, op.authorSeq);
 
-  // R-15 — o registro admitido consome a janela do autor. `member.join` fica de fora, e é o
-  // caminho pelo qual `consumiuCota` chega aqui em `false`.
-  if (consumiuCota) {
-    const m = draft.mutMember(authorHex);
-    if (m !== undefined) {
-      m.opBudget = ringAdd(m.opBudget, seq, op.payload.length);
-      m.byteBudget = m.opBudget;
-    }
-  }
   draft.touch();
 
   return {
@@ -681,7 +625,7 @@ function foldRecordInner(prev: DecisionState, rec: RawRecord, seq: number, probe
     hostTsClamped: clamped,
     effects,
     next: draft.finish(),
-    opId: opId(hr.envelope),
+    opId: opId(rec.envelope),
     authorSeq: op.authorSeq,
     sequenceScope: op.sequenceScope,
   };
@@ -708,7 +652,7 @@ export function foldRecord(
     if (metrics !== undefined) countResult(metrics, r);
     return r;
   } catch (err) {
-    lastPanic = { seq, err: err instanceof Error ? (err.stack ?? err.message) : String(err) };
+    const panico = err instanceof Error ? (err.stack ?? err.message) : String(err);
     if (metrics !== undefined) {
       metrics.panic++;
       metrics.ignored++;
@@ -720,25 +664,18 @@ export function foldRecord(
         decision: 'IGNORED',
         reason: 'E_MALFORMED',
         effects: SEM_EFEITOS,
+        panico,
         next: bookkeep(prev, {
           seq,
           stage6: null,
           hostTs: null,
-          unknown: null,
           opVersion: null,
-          quota: null,
           genesisInvalid: false, // pânico é `IGNORED`, não desvio de forma
         }),
       },
       probe,
     );
   }
-}
-
-export let lastPanic: { seq: number; err: string } | null = null;
-
-export function clearPanic(): void {
-  lastPanic = null;
 }
 
 export { effectiveInChannel, effectiveWith, overwritesOfChannel, roleLookupOf } from './channelPerms.ts';

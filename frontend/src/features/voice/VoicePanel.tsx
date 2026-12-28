@@ -41,25 +41,22 @@ interface WideButtonProps {
   rotuloDizOEstado?: boolean;
   /** Identifica a captura enquanto o rótulo curto diz "Ligando…". */
   pendente?: string;
-  indisponivel?: string;
 }
 
 const ESTILO_DA_ACAO = {
   disponivel: "text-text-secondary hover:bg-surface-elevated hover:text-text-primary active:bg-border-default",
   ligada: "bg-accent-muted-bg text-text-primary hover:bg-accent-default/25 active:bg-accent-default/30",
   pendente: "cursor-wait text-text-secondary",
-  indisponivel: "cursor-not-allowed text-text-disabled",
 };
 
 /** Ação larga da chamada: o rótulo embaixo do ícone, que ao lado não cabe; todas da mesma largura. */
 function WideButton({
-  label, dica, icon: Icone, onClick, ligado, rotuloDizOEstado, pendente, indisponivel,
+  label, dica, icon: Icone, onClick, ligado, rotuloDizOEstado, pendente,
 }: WideButtonProps) {
-  const bloqueio = indisponivel ?? pendente;
-  const estado = indisponivel ? "indisponivel" : pendente ? "pendente" : ligado ? "ligada" : "disponivel";
+  const estado = pendente ? "pendente" : ligado ? "ligada" : "disponivel";
   return (
     <Tooltip
-      label={bloqueio ?? dica}
+      label={pendente ?? dica}
       side="top"
       className={cn(
         "min-w-0 flex-1",
@@ -68,16 +65,16 @@ function WideButton({
     >
       <button
         type="button"
-        onClick={bloqueio ? undefined : onClick}
+        onClick={pendente ? undefined : onClick}
         aria-pressed={rotuloDizOEstado ? undefined : ligado}
-        aria-busy={estado === "pendente" || undefined}
-        aria-disabled={Boolean(bloqueio) || undefined}
-        aria-description={bloqueio}
+        aria-busy={Boolean(pendente) || undefined}
+        aria-disabled={Boolean(pendente) || undefined}
+        aria-description={pendente}
         className={cn(
           "flex h-11 w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-sm px-1",
           "text-meta font-medium transition-[background-color,color,scale] duration-(--duration-fast) ease-out",
           ESTILO_DA_ACAO[estado],
-          !bloqueio && "motion-safe:active:scale-[0.98]",
+          !pendente && "motion-safe:active:scale-[0.98]",
         )}
       >
         <Icone
@@ -198,17 +195,13 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const situacao =
     stage === "connecting"
       ? "Conectando…"
-      : stage === "reconnecting"
-        ? "Reconectando…"
-        : stage === "failed"
-          ? (motivoDaFalha ?? "Não foi possível conectar à chamada de voz.")
-          : null;
+      : stage === "failed"
+        ? (motivoDaFalha ?? "Não foi possível conectar à chamada de voz.")
+        : null;
   const falhou = stage === "failed";
   // O vermelho é do que quebrou, como na grade: a recusa e o fim da chamada não são defeito.
   const tom = haChamada || semChamada.por === "falha" ? "text-conn-failed" : "text-text-secondary";
   const IconeDaChamada = falhou ? CircleAlert : situacao ? RefreshCw : Volume2;
-  // Sem sessão no host não há a quem mandar imagem nem som.
-  const indisponivel = stage === "reconnecting" ? "Disponível quando a chamada voltar" : undefined;
   // §16.4 — a vez abre o microfone sozinha, e com a grade recolhida só este painel pode dizer.
   const noKaraoke = haChamada && channel.speechMode === "queue";
   const minha = noKaraoke ? minhaVez(fila, localId, Boolean(local?.muted) && !musicaAtiva) : null;
@@ -315,7 +308,6 @@ export function VoicePanel({ className }: VoicePanelProps) {
                   label="Música"
                   dica={musicaAtiva ? "Desligar Modo Música" : "Modo Música (áudio do computador)"}
                   pendente={musicaPendente ? "Ligando Modo Música…" : undefined}
-                  indisponivel={indisponivel}
                   ligado={musicaAtiva}
                   onClick={() => void toggleMusica()}
                   icon={musicaAtiva ? AudioLines : Music}
@@ -325,7 +317,6 @@ export function VoicePanel({ className }: VoicePanelProps) {
                 label="Câmera"
                 dica={local?.cameraOn ? "Desligar câmera" : "Ligar câmera"}
                 pendente={cameraPendente ? "Ligando câmera…" : undefined}
-                indisponivel={indisponivel}
                 ligado={Boolean(local?.cameraOn)}
                 onClick={toggleCamera}
                 icon={local?.cameraOn ? Video : VideoOff}
@@ -334,7 +325,6 @@ export function VoicePanel({ className }: VoicePanelProps) {
                 <WideButton
                   label={sharing ? "Parar tela" : "Tela"}
                   dica={sharing ? "Parar compartilhamento" : "Compartilhar tela"}
-                  indisponivel={indisponivel}
                   ligado={sharing}
                   rotuloDizOEstado
                   onClick={() => (sharing ? stopShare() : setChoosingSource(true))}

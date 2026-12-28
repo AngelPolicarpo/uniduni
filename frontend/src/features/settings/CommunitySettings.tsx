@@ -17,7 +17,6 @@ import {
   type RascunhosDeCargo,
 } from "./rascunhosDaComunidade";
 import { useHasPermission, useRoles } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import type { Community } from "../../domain/types";
 
 export interface CommunitySettingsProps {
@@ -48,8 +47,6 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
   const canModerationTab = canViewAudit || canBan || canTimeout;
 
   const [tab, setTab] = useState("general");
-  const hostStatus = useHostStatus(community);
-  const semHost = hostStatus !== "online";
 
   // O que está por salvar mora aqui, e não nas abas: trocar de aba desmonta o formulário.
   const roles = useRoles(community.id);
@@ -119,7 +116,6 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
             {canManageCommunity && (
               <CommunityIdentitySection
                 community={community}
-                semHost={semHost}
                 rascunho={identidade}
                 onRascunho={setIdentidade}
                 acompanhar={acompanhar}
@@ -128,11 +124,7 @@ export function CommunitySettings({ community, onClose }: CommunitySettingsProps
             {canInvite && (
               <CommunityInvitesSection community={community} />
             )}
-            <CommunityDangerZone
-              community={community}
-              semHost={semHost}
-              onClose={onClose}
-            />
+            <CommunityDangerZone community={community} onClose={onClose} />
           </>
         )}
 

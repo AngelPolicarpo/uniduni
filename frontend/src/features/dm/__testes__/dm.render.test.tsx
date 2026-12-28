@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * B20 — render das telas de conversa direta que §129.6 declarou "cálculo coberto,
- * renderização não": o divisor de "Novas mensagens", o painel de chamada, o cartão de anexo e
+ * renderização não": o divisor de "Novas mensagens", o painel de chamada, o anexo da mensagem e
  * o trecho da lista. O que se prende aqui é a LIGAÇÃO entre a regra pura (`dmRegras.ts`, já
  * testada) e o controle — um `disabled` ou um `&&` esquecido passa por toda a suíte de regra.
  */
@@ -11,7 +11,7 @@ import "../../../testes/dialogoJsdom";
 
 import type { DmConversationItem, DmMessageDto, DmPeerRef } from "../../../ipc/dto";
 import { useDmCallStore } from "../../../store/dmCallStore";
-import { useDmStore, type DmAnexo } from "../../../store/dmStore";
+import { useDmStore } from "../../../store/dmStore";
 import { useDownloadStore } from "../../../store/downloadStore";
 import { useIdentityStore } from "../../../store/identityStore";
 import { useSettingsStore } from "../../../store/settingsStore";
@@ -26,7 +26,6 @@ vi.mock("../../../live/dm", async (original) => ({
   abrirConversa: vi.fn(async () => undefined),
   aceitarConversa: vi.fn(async () => undefined),
   esquecerConversa: vi.fn(async () => undefined),
-  carregarAnexo: vi.fn(async () => undefined),
   apagarMensagem: vi.fn(async () => undefined),
 }));
 vi.mock("../../../live/dmVoz", async (original) => ({
@@ -38,9 +37,8 @@ vi.mock("../../../live/dmVoz", async (original) => ({
 
 import { RascunhosDaConta } from "../../../components/shell/RascunhosDaConta";
 import { DmComposer } from "../DmComposer";
-import { enviarMensagem, abrirConversa, aceitarConversa, apagarMensagem, carregarAnexo, esquecerConversa } from "../../../live/dm";
+import { enviarMensagem, abrirConversa, aceitarConversa, apagarMensagem, esquecerConversa } from "../../../live/dm";
 import { desligar, iniciarTela, pararTela } from "../../../live/dmVoz";
-import { DmAttachmentCard } from "../DmAttachmentCard";
 import { DmCallPanel } from "../DmCallPanel";
 import { DmConversationView } from "../DmConversationView";
 import { DmList } from "../DmList";
@@ -67,15 +65,16 @@ function mensagem(id: string, ordSum: number, autor: DmPeerRef, content: string)
   return {
     id,
     ordSum,
+    authorSeq: ordSum,
     conversationId: CONVERSA,
     author: autor,
     content,
     ts: 1_700_000_000_000 + ordSum * 60_000,
     clockSkewed: false,
     ackAhead: false,
-    hasAttachment: false,
+    reactions: [],
     deleted: false,
-  } as DmMessageDto;
+  };
 }
 
 const estadoInicial = {
@@ -104,7 +103,6 @@ beforeEach(() => {
       presence: "online",
     } as never,
   });
-  vi.mocked(carregarAnexo).mockClear();
   vi.mocked(abrirConversa).mockClear();
   vi.mocked(aceitarConversa).mockClear();
   vi.mocked(esquecerConversa).mockClear();
@@ -113,7 +111,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("divisor de \"Novas mensagens\" (U-33)", () => {
-  function abrirCom(corte: { ordSum: number; authorKey: string } | undefined) {
+  function abrirCom(leuAte: number | undefined) {
     const mensagens = [
       mensagem("m1", 1, par, "primeira, já lida"),
       mensagem("m2", 2, eu, "minha resposta"),
@@ -123,14 +121,14 @@ describe("divisor de \"Novas mensagens\" (U-33)", () => {
     useDmStore.setState({
       conversas: [conversa()],
       ativa: CONVERSA,
-      porConversa: { [CONVERSA]: { mensagens, temMais: false, recarregando: false } },
-      cortes: corte === undefined ? {} : { [CONVERSA]: corte },
+      porConversa: { [CONVERSA]: { mensagens, temMais: false } },
+      leuAte: leuAte === undefined ? {} : { [CONVERSA]: leuAte },
     });
     return render(<DmConversationView conversa={conversa()} onBack={() => {}} />);
   }
 
-  it("aparece uma vez, logo antes da primeira mensagem do par depois do corte", () => {
-    const { container } = abrirCom({ ordSum: 2, authorKey: EU });
+  it("aparece uma vez, logo antes da primeira mensagem da outra pessoa que não se leu", () => {
+    const { container } = abrirCom(1);
     const divisores = screen.getAllByRole("separator").filter((s) => s.textContent?.includes("Novas mensagens"));
     expect(divisores).toHaveLength(1);
     const texto = container.textContent ?? "";
@@ -139,7 +137,9 @@ describe("divisor de \"Novas mensagens\" (U-33)", () => {
     expect(posDivisor).toBeLessThan(texto.indexOf("esta é nova"));
   });
 
-  it("sem corte (nada não lido na abertura), não aparece", () => {
+  it("com tudo lido, ou sem marca de leitura ainda, não aparece", () => {
+    abrirCom(4).unmount();
+    expect(screen.queryByText("Novas mensagens")).toBeNull();
     abrirCom(undefined);
     expect(screen.queryByText("Novas mensagens")).toBeNull();
   });
@@ -247,11 +247,12 @@ describe("painel de chamada fora da conversa (§31.15, U-33)", () => {
   });
 });
 
-describe("cartão de anexo da conversa direta é o cartão de §13 (§129.1)", () => {
+describe("o arquivo da conversa direta vem na mensagem, no cartão de §13", () => {
   const HASH = "ab".repeat(32);
   const BLOB = HASH.slice(0, 32);
-  function anexo(extra: Partial<DmAnexo> = {}): DmAnexo {
-    return {
+  const comArquivo = (extra: Partial<NonNullable<DmMessageDto["attachment"]>> = {}): DmMessageDto => ({
+    ...mensagem("m1", 1, par, "olha"),
+    attachment: {
       blobsCoreKey: "dd".repeat(32),
       blobId: { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 2048 },
       name: "foto.png",
@@ -260,43 +261,38 @@ describe("cartão de anexo da conversa direta é o cartão de §13 (§129.1)", (
       hash: HASH,
       state: "remote",
       progress: 0,
-      availablePeers: 1,
-      hostAvailable: true,
       revealMode: "open",
       ownerKey: PAR,
       ...extra,
-    } as DmAnexo;
-  }
+    },
+  });
+  const linha = (m: DmMessageDto) => <DmMessageRow agora={m.ts} mensagem={m} agrupada={false} />;
 
-  it("o progresso do `downloadStore` chega ao cartão, e concluir oferece abrir e mostrar na pasta", () => {
-    useDmStore.setState({ anexos: { m1: anexo() } });
-    const { rerender } = render(<DmAttachmentCard conversationId={CONVERSA} messageId="m1" />);
+  it("o progresso chega ao cartão, e concluir oferece abrir e mostrar na pasta", () => {
+    const { rerender } = render(linha(comArquivo()));
     expect(screen.getByRole("button", { name: "Baixar" })).toBeTruthy();
 
     useDownloadStore.setState({ emCursoById: { [BLOB]: true }, progressById: { [BLOB]: 40 } });
-    rerender(<DmAttachmentCard conversationId={CONVERSA} messageId="m1" />);
+    rerender(linha(comArquivo()));
     expect(screen.getByRole("progressbar", { name: "Baixando foto.png" }).getAttribute("aria-valuenow")).toBe("40");
 
     useDownloadStore.getState().aplicarConcluido(BLOB);
-    rerender(<DmAttachmentCard conversationId={CONVERSA} messageId="m1" />);
+    rerender(linha(comArquivo()));
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByRole("button", { name: "Abrir" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Mostrar na pasta" })).toBeTruthy();
   });
 
   it("o arquivo já baixado numa sessão anterior não reaparece como \"Baixar\"", () => {
-    useDmStore.setState({ anexos: { m1: anexo({ state: "completed", progress: 1, localPath: "/tmp/foto.png" }) } });
-    render(<DmAttachmentCard conversationId={CONVERSA} messageId="m1" />);
+    render(linha(comArquivo({ state: "completed", progress: 1, localPath: "/tmp/foto.png" })));
     expect(screen.queryByRole("button", { name: "Baixar" })).toBeNull();
     expect(screen.getByRole("button", { name: "Mostrar na pasta" })).toBeTruthy();
   });
 
-  it("consulta que falhou não pulsa para sempre: diz o que houve e oferece tentar de novo", () => {
-    useDmStore.setState({ anexos: { m1: null } });
-    render(<DmAttachmentCard conversationId={CONVERSA} messageId="m1" />);
-    expect(screen.getByText("Não foi possível carregar este anexo.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(carregarAnexo).toHaveBeenCalledWith(CONVERSA, "m1");
+  it("a apagada não leva arquivo nenhum", () => {
+    render(linha({ ...mensagem("m1", 1, par, ""), content: null, deleted: true }));
+    expect(screen.getByText("Mensagem apagada")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Baixar" })).toBeNull();
   });
 });
 
@@ -538,7 +534,7 @@ it("um envio pendente não apaga a próxima mensagem ao reabrir a conversa", asy
 it("a resposta e o texto trocados durante o envio são da próxima mensagem", async () => {
   let confirmar!: (ok: boolean) => void;
   vi.mocked(enviarMensagem).mockReturnValueOnce(new Promise((resolve) => { confirmar = resolve; }));
-  const conversas = { [CONVERSA]: { mensagens: [mensagem("m1", 1, par, "a primeira"), mensagem("m2", 2, par, "a segunda")], temMais: false, recarregando: false } };
+  const conversas = { [CONVERSA]: { mensagens: [mensagem("m1", 1, par, "a primeira"), mensagem("m2", 2, par, "a segunda")], temMais: false } };
   function Tela() {
     const [id, setId] = useCampoRascunho(destinoDm(CONVERSA), "respostaDm");
     const respondida = conversas[CONVERSA]!.mensagens.find((m) => m.id === id) ?? null;

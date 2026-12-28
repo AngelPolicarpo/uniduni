@@ -1,5 +1,5 @@
 import type { StatusBannerTone } from "../../components/ui/StatusBanner";
-import type { Community, HostStatus, Member, SearchMemberHit, SearchPartialReason } from "../../domain/types";
+import type { Community, Member, SearchMemberHit, SearchPartialReason } from "../../domain/types";
 import { handleDaChave } from "../../lib/handle";
 import { normalize } from "../../lib/normalize";
 import { textoSemMarcacao } from "../../live/markdown";
@@ -196,49 +196,36 @@ export function pessoasDaBusca(
 const SO_O_QUE_ESTA_AQUI = "Buscando só no histórico salvo neste computador";
 
 /**
- * Por que a lista pode estar incompleta (§14.5, §23.1), dito a quem procura.
- *
- * O núcleo dá uma causa só, e a de um host que caiu depois de ter respondido chega como
- * `stalled`: quem diz o que aconteceu é o estado da ligação. Com o host em outra versão ele está
- * conectado (B15), e com as cópias divergentes o que falta é uma escolha (B70).
+ * Por que a lista pode estar incompleta (§14.5, §23.1), dito a quem procura. O núcleo diz só se o
+ * histórico ainda está chegando ou se não há de quem receber; o porquê é do estado da comunidade.
  */
 export function avisoDaBusca(
   motivo: SearchPartialReason,
-  hostStatus: HostStatus,
-  community: Pick<Community, "name" | "endedAt" | "removedReason">,
+  community: Pick<Community, "name" | "endedAt" | "removedReason" | "connection">,
 ): { tone: StatusBannerTone; texto: string } {
-  if (motivo === "partial-interpretation")
-    return {
-      tone: "degraded",
-      texto:
-        "Parte do histórico foi escrita por uma versão mais nova do Uniduni e fica fora da busca até você atualizar.",
-    };
   if (community.endedAt !== undefined)
     return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI}. Esta comunidade foi encerrada.` };
   if (community.removedReason !== undefined)
     return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI}. Você não participa mais desta comunidade.` };
-  if (hostStatus === "forked")
+  const { status } = community.connection;
+  if (status === "elsewhere")
     return {
       tone: "degraded",
-      texto: `${SO_O_QUE_ESTA_AQUI}. As cópias desta comunidade divergiram e esperam uma escolha.`,
+      texto: `${SO_O_QUE_ESTA_AQUI}. Você está usando esta conta em outro computador.`,
     };
-  if (hostStatus === "incompatible")
+  if (status === "incompatible")
     return {
       tone: "degraded",
-      texto: `${SO_O_QUE_ESTA_AQUI}. Você e quem hospeda usam versões diferentes do Uniduni.`,
+      texto: `${SO_O_QUE_ESTA_AQUI}. Quem está online usa uma versão mais nova do Uniduni.`,
     };
   if (motivo === "catching-up")
     return {
       tone: "reconnecting",
       texto: "O histórico ainda está chegando. Podem aparecer mais resultados.",
     };
-  if (hostStatus === "connecting" || hostStatus === "reconnecting")
-    return { tone: "reconnecting", texto: `${SO_O_QUE_ESTA_AQUI}. Conectando a ${community.name}…` };
-  if (hostStatus === "offline")
-    return { tone: "offline", texto: `${SO_O_QUE_ESTA_AQUI}. ${community.name} está offline.` };
   return {
-    tone: "degraded",
-    texto: "Parte do histórico ainda não chegou a este computador. Pode haver mais resultados.",
+    tone: "offline",
+    texto: `${SO_O_QUE_ESTA_AQUI}. Ninguém mais de ${community.name} está online agora.`,
   };
 }
 

@@ -17,10 +17,9 @@ const comunidade = {
   id: C,
   name: "Clã Teste",
   iconColor: "accent",
-  hostPeerId: "chave-do-host",
   categoryIds: [],
   roleIds: [],
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 const membro = (id: string) =>
   ({ identityId: id, communityId: C, displayName: id, handle: `@${id}`, avatarColor: "accent", roleIds: [] }) as unknown as Member;

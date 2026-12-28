@@ -48,7 +48,7 @@ export function ProfileModerationActions({
 }: ProfileModerationActionsProps) {
   const posso = useModeracaoDe(communityId, identityId, banivelDeFora);
   const emTimeout = useTimeoutDe(communityId, identityId) !== undefined;
-  const { motivo: semHost } = useEscritaNaComunidade(communityId);
+  const { motivo: parada } = useEscritaNaComunidade(communityId);
 
   const communityRoles = useRoles(communityId);
   const assignedRoleIds = useCommunityStore((state) =>
@@ -94,7 +94,7 @@ export function ProfileModerationActions({
   return (
     <>
       <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
-        {semHost !== null && <p className="text-meta text-text-tertiary">A moderação {semHost}.</p>}
+        {parada !== null && <p className="text-meta text-text-tertiary">{parada}.</p>}
 
         {posso.cargos && (
           <>
@@ -102,7 +102,7 @@ export function ProfileModerationActions({
               variant="secondary"
               size="sm"
               fullWidth
-              disabled={semHost !== null}
+              disabled={parada !== null}
               leadingIcon={<UserRoundCog size={15} aria-hidden="true" />}
               trailingIcon={<ChevronDown aria-hidden="true" size={15} className={cn("transition-transform", assigning && "rotate-180")} />}
               aria-expanded={assigning}
@@ -111,7 +111,7 @@ export function ProfileModerationActions({
               Atribuir cargo
             </Button>
 
-            {assigning && semHost === null && (
+            {assigning && parada === null && (
               <ul aria-label="Cargos disponíveis" className="flex flex-col gap-1 rounded-lg bg-surface-sidebar p-1">
                 {communityRoles
                   .filter(
@@ -171,7 +171,7 @@ export function ProfileModerationActions({
             variant="secondary"
             size="sm"
             fullWidth
-            disabled={semHost !== null}
+            disabled={parada !== null}
             loading={removendo}
             leadingIcon={emTimeout ? <TimerOff size={15} aria-hidden="true" /> : <Timer size={15} aria-hidden="true" />}
             onClick={() => (emTimeout ? void tirarTimeout() : setModeration("timeout"))}
@@ -186,7 +186,7 @@ export function ProfileModerationActions({
                 variant="ghost"
                 className="flex-1 enabled:text-feedback-danger! enabled:hover:bg-feedback-danger/10!"
                 size="sm"
-                disabled={semHost !== null}
+                disabled={parada !== null}
                 leadingIcon={<UserMinus size={15} aria-hidden="true" />}
                 onClick={() => setModeration("kick")}
               >
@@ -198,7 +198,7 @@ export function ProfileModerationActions({
                 variant="ghost"
                 className="flex-1 enabled:text-feedback-danger! enabled:hover:bg-feedback-danger/10!"
                 size="sm"
-                disabled={semHost !== null}
+                disabled={parada !== null}
                 leadingIcon={<Ban size={15} aria-hidden="true" />}
                 onClick={() => setModeration("ban")}
               >

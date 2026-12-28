@@ -156,6 +156,38 @@ describe("requests (§15.1 r. 1, r. 6; §15.2)", () => {
   it("sem porta, a chamada recusa em vez de ficar pendurada", async () => {
     await expect(new IpcClient().request("query.communities")).rejects.toMatchObject({ code: "E_NO_PORT" });
   });
+
+  it("com a porta e sem o `hello`, nada vai por ela: ninguém a ouve ainda, e o pedido se perderia", async () => {
+    const cliente = new IpcClient();
+    const porta = new PortaFalsa();
+    cliente.attach(porta);
+    expect(cliente.conectado).toBe(false);
+    await expect(cliente.request("identity.create")).rejects.toMatchObject({ code: "E_NO_PORT" });
+    cliente.subscribe("messages.appended", () => {});
+    expect(porta.enviados).toEqual([]);
+    porta.entregar(hello(1));
+    expect(cliente.conectado).toBe(true);
+    void cliente.request("identity.create");
+    expect(porta.enviados.map((f) => f.t)).toEqual(["sub", "req"]);
+  });
+
+  it("depois de uma queda é igual: a porta nova só vale com o `hello` dela, e a antiga se cala", async () => {
+    const { cliente, porta } = ligado(1);
+    cliente.handleCoreEpoch(2);
+    const nova = new PortaFalsa();
+    cliente.attach(nova);
+    await expect(cliente.request("core.status")).rejects.toMatchObject({ code: "E_NO_PORT" });
+    // O `hello` que sobrou no caminho da porta antiga não diz nada da nova.
+    porta.entregar(hello(2));
+    expect(cliente.conectado).toBe(false);
+    nova.entregar(hello(2));
+    expect(cliente.conectado).toBe(true);
+    // A porta que chega antes do aviso do reinício também começa sem ninguém a ouvir.
+    const outra = new PortaFalsa();
+    cliente.attach(outra);
+    expect(cliente.conectado).toBe(false);
+    expect([porta.do("req").length, nova.do("req").length]).toEqual([0, 0]);
+  });
 });
 
 describe("assinaturas e fluxo (§15.1 r. 2, r. 3, r. 5)", () => {
@@ -385,13 +417,34 @@ describe("reinício do núcleo (§15.2 passo 4)", () => {
     expect(recebidos).toEqual([{ a: 1 }]);
   });
 
-  it("o primeiro `hello` do canal NÃO é reinício: não há resync nem pendente a falhar", () => {
+  it("o primeiro `hello` do canal NÃO é reinício: quem espera por ele lê tudo, e não há resync", async () => {
     const cliente = new IpcClient();
     const porta = new PortaFalsa();
     const motivos: unknown[] = [];
     cliente.onResync((m) => motivos.push(m));
     cliente.attach(porta);
+    const [um, outro] = [cliente.waitForHello(1000), cliente.waitForHello(1000)];
     porta.entregar(hello(1));
+    await expect(um).resolves.toMatchObject({ epoch: 1 });
+    await expect(outro).resolves.toMatchObject({ epoch: 1 });
     expect(motivos).toEqual([]);
+  });
+
+  it("o primeiro `hello`, quando quem esperava já desistiu, avisa a tela: o núcleo abriu", async () => {
+    vi.useFakeTimers();
+    try {
+      const cliente = new IpcClient();
+      const porta = new PortaFalsa();
+      const motivos: unknown[] = [];
+      cliente.onResync((m) => motivos.push(m));
+      cliente.attach(porta);
+      const desistiu = expect(cliente.waitForHello(1000)).rejects.toThrow(/hello/);
+      await vi.advanceTimersByTimeAsync(1001);
+      await desistiu;
+      porta.entregar(hello(1));
+      expect(motivos).toEqual([{ tipo: "epoch", epoch: 1 }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -15,9 +15,6 @@ import { TINTA_CLARA, TINTA_ESCURA, ajustarLuminosidade, comAlfa, contraste, nor
 /** O accent de `tokens.css` (§5.3). */
 export const DESTAQUE_PADRAO = "#7b6ef6";
 
-/** `--color-surface-app`: o fundo sobre o qual o destaque também vira texto (links, menções). */
-const FUNDO_DO_APP = "#0e0f14";
-
 /**
  * Abaixo disso o destaque como texto sobre o fundo escuro deixa de ser legível (WCAG 1.4.11,
  * 3:1 para componente de interface). A tela avisa; não recusa — a escolha é de quem usa.
@@ -51,11 +48,6 @@ export function coresDoDestaque(hex: string): CoresDoDestaque {
     textoSobre: tintaClara ? TINTA_CLARA : TINTA_ESCURA,
     baseDaAcao: tintaClara ? "#000000" : TINTA_CLARA,
   };
-}
-
-/** O destaque como texto sobre o fundo do app tem contraste suficiente? */
-export function destaqueLegivel(hex: string): boolean {
-  return contraste(hex, FUNDO_DO_APP) >= CONTRASTE_MINIMO_DO_DESTAQUE;
 }
 
 const VARIAVEIS = {

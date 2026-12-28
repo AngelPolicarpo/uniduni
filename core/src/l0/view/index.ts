@@ -11,19 +11,12 @@
 import Database from 'better-sqlite3';
 
 import {
-  ALL_TABLES,
   CS_TABLES,
   DM_TABLES,
-  META_DM_FOLD_PANIC,
-  META_DM_INTERPRETED,
-  META_FOLD_ALARM,
-  META_FOLD_PANIC,
-  META_INTERPRETED_SEQ,
-  META_PER_COMMUNITY_PREFIXES,
-  META_PER_CONVERSATION_PREFIXES,
   META_VIEW_SCHEMA_VERSION,
   SCHEMA,
 } from './schema.ts';
+import { Diario } from './diario.ts';
 
 /**
  * A versão de schema deste binário (§10.3). Bump aqui = bump de `view_schema_version`, e o
@@ -63,8 +56,12 @@ import {
  * `icon_image_id` e `icon_image`.
  * `11` — `communities` perde `origin_community_id` e `successor_keys` (emenda de 2026-12-25,
  * §18.8): a sucessão saiu do produto.
+ * `12` — a comunidade sem host único: a ordem pode mudar no fim, e o banco sabe voltar (`desfazer`,
+ * `pontos`). Saem `observed_ops`, `ds_snapshot` e `communities.host_key`.
+ * `13` — a conversa direta volta atrás do mesmo jeito: `dm_pontos` no lugar de `dm_ds_snapshot` e dos marcadores de
+ * `meta`, e `desfazer.escopo` no lugar de `community_id`.
  */
-export const VIEW_SCHEMA_VERSION = '11';
+export const VIEW_SCHEMA_VERSION = '13';
 
 /** O PRAGMA `synchronous` é por conexão, não por tabela — é a razão de dois bancos (§10.4). */
 const PRAGMAS = [
@@ -76,16 +73,6 @@ const PRAGMAS = [
   ['mmap_size', 268435456],
   ['cache_size', -32000],
 ] as const;
-
-/** §31.12 — o valor de `meta.dm_interpreted:<conversationId>`. */
-export type DmInterpretedMarker = {
-  readonly ordSum: number;
-  readonly loLength: number;
-  readonly hiLength: number;
-};
-
-/** §24.5 (L-18) — os dois motivos de assinatura que acendem o alarme, contados por comunidade. */
-export type FoldAlarms = { readonly badSignature: number; readonly badHostSignature: number };
 
 export type ViewStatement = {
   run(...params: unknown[]): unknown;
@@ -107,61 +94,35 @@ export type ViewDb = {
   metaSet(key: string, value: string): void;
   /** §3.3 — `view_schema_version` ≠ binário ⇒ reprojeção total na agenda do boot. */
   schemaVersionMismatch(): boolean;
-  /** Marcador persistente de `fold.panic` (§8.5) — reprojeção no boot seguinte. */
-  foldPanicSeq(communityId: string): number | null;
-  setFoldPanicSeq(communityId: string, seq: number): void;
+  /** O que permite voltar atrás na ordem de uma comunidade ou de uma conversa direta. */
+  readonly diario: Diario;
   /**
-   * `interpretedSeq` do último lote commitado (§10.3.1). Gravado **na mesma transação** dos
-   * efeitos de cada lote, é o lado direito da igualdade com que §10.6 define "snapshot
-   * inconsistente" — sem ele, um crash entre duas cadências de snapshot faria o boot
-   * reaplicar efeitos já materializados.
-   */
-  interpretedSeqMarker(communityId: string): number | null;
-  setInterpretedSeqMarker(communityId: string, seq: number): void;
-  /**
-   * §24.5 (L-18) — `fold_alarm:<communityId>`: registros de assinatura inválida que o log
-   * desta comunidade já trouxe. `add` soma; quem chama está dentro da transação do lote.
-   */
-  foldAlarms(communityId: string): FoldAlarms;
-  addFoldAlarms(communityId: string, delta: FoldAlarms): void;
-  /**
-   * §31.12 — `dm_interpreted:<conversationId>`: `{ordSum, loLength, hiLength}` do último lote
-   * commitado da conversa. O análogo de `interpretedSeqMarker`, com uma diferença que vem do
-   * arranjo de §31.6: a conversa tem **dois** logs, e o `ordSum` sozinho não identifica o
-   * prefixo interpretado.
-   */
-  dmInterpretedMarker(conversationId: string): DmInterpretedMarker | null;
-  setDmInterpretedMarker(conversationId: string, marker: DmInterpretedMarker): void;
-  /** §31.12 — `dm_fold_panic:<conversationId>`, o análogo de `foldPanicSeq` (§31.7.1). */
-  dmFoldPanicOrdSum(conversationId: string): number | null;
-  setDmFoldPanicOrdSum(conversationId: string, ordSum: number): void;
-  /**
-   * §18.4 passo 6 (`removed.purge`) — apaga o estado de conteúdo desta comunidade: as
-   * tabelas de CS, o log de recusas e o snapshot, mais os marcadores de `meta` dela. O
-   * índice FTS é limpo na MESMA transação, pelo mesmo comando contentless-delete do
-   * projector — linha de `messages` sem entrada no índice é liço de busca órfão.
+   * §18.4 passo 6 (`removed.purge`) — apaga o que há desta comunidade: as tabelas de CS, o log de
+   * recusas, o ponto salvo e o diário. O índice FTS é limpo na MESMA transação, pelo mesmo comando
+   * contentless-delete do projector — linha de `messages` sem entrada no índice é lixo de busca órfão.
    */
   purgeCommunityData(communityId: string): void;
   /**
-   * O análogo de `purgeCommunityData` no escopo de uma conversa direta (§31.12): as quatro
-   * tabelas de conteúdo `dm_*`, o log de recusas, o snapshot e os marcadores de `meta` dela.
-   * É o que a reprojeção de uma conversa usa, e é o que a reinterpretação de §31.13 usa antes
-   * de recarregar o snapshot — sem apagar, uma decisão que mudou de desfecho deixaria a linha
-   * antiga viva, e a projeção deixaria de ser função do par de logs.
-   *
-   * Não há FTS a limpar (§31.12: sem FTS para DM no v1), e nada em `manifest.db` é tocado.
+   * O mesmo para uma conversa direta (§31.12): as tabelas `dm_*`, as recusas, os pontos salvos e o diário dela.
+   * Não há FTS a limpar, e nada em `manifest.db` é tocado.
    */
   purgeConversationData(conversationId: string): void;
   close(): void;
 };
 
+/** As consultas são sempre as mesmas, e preparar cada uma custa mais do que rodá-la. O teto é contra as que levam uma lista no texto. */
+const PRONTAS_MAX = 500;
+
 class ViewDbImpl implements ViewDb {
   readonly path: string;
   readonly #db: Database.Database;
+  readonly #prontas = new Map<string, ViewStatement>();
+  readonly diario: Diario;
 
   constructor(path: string) {
     this.path = path;
     this.#db = new Database(path);
+    this.diario = new Diario(this.#db);
     for (const [k, v] of PRAGMAS) this.#db.pragma(`${k} = ${v}`);
     // §10.5 — um `view.db` de versão anterior **não** recebe o schema atual por cima: as
     // tabelas dele continuam na forma antiga (o `CREATE TABLE IF NOT EXISTS` não as toca), e
@@ -171,7 +132,7 @@ class ViewDbImpl implements ViewDb {
     // nulo. Na versão antiga só se sinaliza (`schemaVersionMismatch()`); o `wipe()` do boot
     // (§10.5 passo 2) apaga e cria o schema inteiro.
     const gravada = this.#versaoGravada();
-    if (gravada === null || gravada === VIEW_SCHEMA_VERSION) this.#db.exec(SCHEMA);
+    if (gravada === null || gravada === VIEW_SCHEMA_VERSION) { this.#db.exec(SCHEMA); this.diario.instala(); }
     // §10.3.1 — `view_schema_version` é escrita "na criação e na recria do schema". O `exec`
     // acima **é** a criação, e só o `wipe()` carimbava: um `view.db` novo nascia reportando
     // `schemaVersionMismatch()`, e todo consumidor que não passasse pelo `wipe` do boot (§3.3)
@@ -192,7 +153,13 @@ class ViewDbImpl implements ViewDb {
   }
 
   prepare(sql: string): ViewStatement {
-    return this.#db.prepare(sql) as ViewStatement;
+    let s = this.#prontas.get(sql);
+    if (s === undefined) {
+      s = this.#db.prepare(sql) as ViewStatement;
+      if (this.#prontas.size >= PRONTAS_MAX) this.#prontas.clear();
+      this.#prontas.set(sql, s);
+    }
+    return s;
   }
 
   exec(sql: string): void {
@@ -207,8 +174,11 @@ class ViewDbImpl implements ViewDb {
     // §10.5: nada em `manifest.db` é tocado; `meta` cai junto e a versão volta a ser a do
     // binário — a reprojeção é o próprio estado limpo.
     this.transaction(() => {
-      for (const t of ALL_TABLES) this.#db.exec(`DROP TABLE IF EXISTS ${t}`);
+      // Todas as que houver, e não só as deste binário: a versão anterior podia ter outras.
+      const tabelas = this.#db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' AND name NOT LIKE 'messages!_fts!_%' ESCAPE '!'").all() as { name: string }[];
+      for (const { name } of tabelas) this.#db.exec(`DROP TABLE IF EXISTS "${name}"`);
       this.#db.exec(SCHEMA);
+      this.diario.instala();
       this.metaSet(META_VIEW_SCHEMA_VERSION, VIEW_SCHEMA_VERSION);
     });
   }
@@ -230,102 +200,18 @@ class ViewDbImpl implements ViewDb {
     return this.metaGet(META_VIEW_SCHEMA_VERSION) !== VIEW_SCHEMA_VERSION;
   }
 
-  foldPanicSeq(communityId: string): number | null {
-    const v = this.metaGet(`${META_FOLD_PANIC}:${communityId}`);
-    if (v === null) return null;
-    const n = Number.parseInt(v, 10);
-    return Number.isFinite(n) ? n : null;
-  }
-
-  setFoldPanicSeq(communityId: string, seq: number): void {
-    this.metaSet(`${META_FOLD_PANIC}:${communityId}`, String(seq));
-  }
-
-  interpretedSeqMarker(communityId: string): number | null {
-    const v = this.metaGet(`${META_INTERPRETED_SEQ}:${communityId}`);
-    if (v === null) return null;
-    const n = Number.parseInt(v, 10);
-    return Number.isFinite(n) ? n : null;
-  }
-
-  setInterpretedSeqMarker(communityId: string, seq: number): void {
-    this.metaSet(`${META_INTERPRETED_SEQ}:${communityId}`, String(seq));
-  }
-
-  foldAlarms(communityId: string): FoldAlarms {
-    const v = this.metaGet(`${META_FOLD_ALARM}:${communityId}`);
-    if (v === null) return { badSignature: 0, badHostSignature: 0 };
-    try {
-      const o = JSON.parse(v) as Partial<FoldAlarms>;
-      const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
-      return { badSignature: n(o.badSignature), badHostSignature: n(o.badHostSignature) };
-    } catch {
-      return { badSignature: 0, badHostSignature: 0 };
-    }
-  }
-
-  addFoldAlarms(communityId: string, delta: FoldAlarms): void {
-    if (delta.badSignature === 0 && delta.badHostSignature === 0) return;
-    const atual = this.foldAlarms(communityId);
-    this.metaSet(
-      `${META_FOLD_ALARM}:${communityId}`,
-      JSON.stringify({
-        badSignature: atual.badSignature + delta.badSignature,
-        badHostSignature: atual.badHostSignature + delta.badHostSignature,
-      }),
-    );
-  }
-
-  dmInterpretedMarker(conversationId: string): DmInterpretedMarker | null {
-    const v = this.metaGet(`${META_DM_INTERPRETED}:${conversationId}`);
-    if (v === null) return null;
-    try {
-      const o = JSON.parse(v) as Partial<DmInterpretedMarker>;
-      if (
-        typeof o.ordSum !== 'number' ||
-        typeof o.loLength !== 'number' ||
-        typeof o.hiLength !== 'number'
-      ) {
-        return null;
-      }
-      return { ordSum: o.ordSum, loLength: o.loLength, hiLength: o.hiLength };
-    } catch {
-      return null; // marcador ilegível ⇒ o mesmo desfecho de marcador ausente: reprojeta
-    }
-  }
-
-  setDmInterpretedMarker(conversationId: string, marker: DmInterpretedMarker): void {
-    this.metaSet(
-      `${META_DM_INTERPRETED}:${conversationId}`,
-      JSON.stringify({ ordSum: marker.ordSum, loLength: marker.loLength, hiLength: marker.hiLength }),
-    );
-  }
-
-  dmFoldPanicOrdSum(conversationId: string): number | null {
-    const v = this.metaGet(`${META_DM_FOLD_PANIC}:${conversationId}`);
-    if (v === null) return null;
-    const n = Number.parseInt(v, 10);
-    return Number.isFinite(n) ? n : null;
-  }
-
-  setDmFoldPanicOrdSum(conversationId: string, ordSum: number): void {
-    this.metaSet(`${META_DM_FOLD_PANIC}:${conversationId}`, String(ordSum));
-  }
-
   purgeConversationData(conversationId: string): void {
     const tx = this.#db.transaction(() => {
-      for (const table of DM_TABLES) {
-        this.#db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
-      }
-      for (const prefix of META_PER_CONVERSATION_PREFIXES) {
-        this.#db.prepare('DELETE FROM meta WHERE key = ?').run(`${prefix}:${conversationId}`);
-      }
+      this.diario.anota(null);
+      for (const table of DM_TABLES) this.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
+      this.prepare('DELETE FROM desfazer WHERE escopo = ?').run(conversationId);
     });
     tx();
   }
 
   purgeCommunityData(communityId: string): void {
     const tx = this.#db.transaction(() => {
+      this.diario.anota(null);
       // Remoção do FTS ANTES de apagar `messages`: a consulta casa por `rowid` das linhas
       // ainda vivas. Com `contentless_delete=1` a forma é `DELETE FROM` (§10.3) — o comando
       // especial `'delete'` é recusado por essa tabela, e a forma antiga, além de recusada,
@@ -338,11 +224,10 @@ class ViewDbImpl implements ViewDb {
       for (const table of CS_TABLES) {
         this.#db.prepare(`DELETE FROM ${table} WHERE community_id = ?`).run(communityId);
       }
-      this.#db.prepare('DELETE FROM rejected_records WHERE community_id = ?').run(communityId);
-      this.#db.prepare('DELETE FROM ds_snapshot WHERE community_id = ?').run(communityId);
-      for (const prefix of META_PER_COMMUNITY_PREFIXES) {
-        this.#db.prepare('DELETE FROM meta WHERE key = ?').run(`${prefix}:${communityId}`);
+      for (const table of ['rejected_records', 'pontos']) {
+        this.#db.prepare(`DELETE FROM ${table} WHERE community_id = ?`).run(communityId);
       }
+      this.#db.prepare('DELETE FROM desfazer WHERE escopo = ?').run(communityId);
     });
     tx();
   }
@@ -357,6 +242,7 @@ export function openViewDb(path: string): ViewDb {
   return new ViewDbImpl(path);
 }
 
+export { Diario } from './diario.ts';
 export { dmDumpHash, dmDumpText, dumpHash, dumpText, type DumpResult } from './dump.ts';
 export {
   ALL_TABLES,
@@ -365,17 +251,11 @@ export {
   DM_KEY_COLS,
   DM_TABLES,
   KEY_COLS,
-  META_DM_FOLD_PANIC,
-  META_DM_INTERPRETED,
-  META_FOLD_ALARM,
-  META_FOLD_PANIC,
   META_GLOBAL_KEYS,
-  META_INTERPRETED_SEQ,
   META_OP_VERSION,
-  META_PER_COMMUNITY_PREFIXES,
-  META_PER_CONVERSATION_PREFIXES,
   META_VIEW_SCHEMA_VERSION,
   SCHEMA,
+  TABELAS_DO_DIARIO,
   type CsTableName,
   type DmContentTableName,
 } from './schema.ts';

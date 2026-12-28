@@ -14,7 +14,6 @@ import { SearchResults } from "./SearchResults";
 import type { Selectable } from "./SearchResults";
 import { useSearchQuery } from "./useSearchQuery";
 import type { Channel, Community } from "../../domain/types";
-import { useHostStatus } from "../../store/connectionStore";
 
 export interface SearchPanelProps {
   community: Community;
@@ -37,7 +36,6 @@ export interface SearchPanelProps {
  * `SearchFilterBar` e a lista de `SearchResults`.
  */
 export function SearchPanel({ community, activeChannel, onSelectChannel, onJoinVoice }: SearchPanelProps) {
-  const hostStatus = useHostStatus(community);
   const scope = useUiStore((state) => state.searchScope);
   const closeSearch = useUiStore((state) => state.closeSearch);
 
@@ -197,7 +195,7 @@ export function SearchPanel({ community, activeChannel, onSelectChannel, onJoinV
   }
 
   const aviso =
-    motivoParcial !== null && !searching && !curta ? avisoDaBusca(motivoParcial, hostStatus, community) : null;
+    motivoParcial !== null && !searching && !curta ? avisoDaBusca(motivoParcial, community) : null;
   const escolhido = flat[selected];
   const entraNaChamada = escolhido?.type === "channel" && escolhido.channel.type === "voice";
 

@@ -9,9 +9,9 @@ import { useUiStore } from "../../../store/uiStore";
 import { SearchPanel } from "../SearchPanel";
 
 const comunidade: Community = {
-  id: "c", name: "Oficina", iconColor: "accent", hostPeerId: "host",
-  isHostedByMe: false, memberCount: 4, categoryIds: [], roleIds: [],
-  connectionHealth: { hostStatus: "online" },
+  id: "c", name: "Oficina", iconColor: "accent",
+  isFounder: false, memberCount: 4, categoryIds: [], roleIds: [],
+  connection: { status: "connected", peers: 2 },
 };
 
 function abrirBusca() {

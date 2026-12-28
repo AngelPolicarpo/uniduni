@@ -4,9 +4,8 @@
  * Regra deste arquivo: **nenhum campo que a tabela não declare**. Onde a tela precisaria de
  * algo que a tabela fechada não tem, o campo fica ausente e a falta vira pendência
  * registrada — precedente de §46–§57. Estes tipos NÃO são os de `src/domain/types.ts`: lá
- * está o modelo das fixtures do mock, com nomes e enums próprios (`HostStatus` de três
- * valores, `position` em vez de `rank`). Mapear um no outro seria inventar correspondência;
- * o produto usa o que o fio entrega.
+ * está o modelo que as telas consomem, com nomes e enums próprios (`position` em vez de
+ * `rank`, cor por token). A tradução é de `live/adaptadores.ts`.
  */
 
 export type Key = string;
@@ -30,24 +29,52 @@ export interface UserRef {
   collision: boolean;
 }
 
-export type HostStatus =
-  | "unknown"
-  | "connecting"
-  | "online"
-  | "reconnecting"
-  | "offline"
-  | "ended"
-  | "unauthorized"
+/**
+ * §15.6 — como está a ligação com as outras pessoas de uma comunidade. Não há computador de
+ * quem os outros dependam: a pergunta é se há **alguém** ligado.
+ *
+ * - `joining`: pedi para entrar, e ninguém que possa me aceitar respondeu ainda;
+ * - `opening`: lendo o que está no disco;
+ * - `searching`: procurando alguém;
+ * - `connected`: há gente ligada;
+ * - `alone`: ninguém mais está ligado agora. Dá para ler e escrever: chega quando alguém voltar;
+ * - `elsewhere`: esta conta passou a escrever em outro computador;
+ * - `incompatible`: quem está ligado usa uma versão mais nova do app, e as duas não se entendem;
+ * - `ended`: a comunidade foi encerrada;
+ * - `removed`: não faço mais parte dela;
+ * - `failed`: o que está no disco não abriu.
+ */
+export type ConnectionStatus =
+  | "joining"
+  | "opening"
+  | "searching"
+  | "connected"
+  | "alone"
+  | "elsewhere"
   | "incompatible"
-  | "forked";
+  | "ended"
+  | "removed"
+  | "failed";
 
-export type ReplicationState =
-  | "synced"
-  | "catching-up"
-  | "stalled"
-  | "blocked"
-  | "unauthorized"
-  | "forked";
+export interface ConnectionDto {
+  status: ConnectionStatus;
+  /** Com quantas pessoas se fala direto agora. */
+  peers: number;
+  /** Só enquanto alcança o que os outros já têm. */
+  syncing?: { done: number; total: number };
+  /** Alguém usa uma versão mais antiga: o que se escreve aqui não chega a essa pessoa. */
+  outdatedPeers?: number;
+  /** Só em `failed`: o código do que aconteceu. */
+  reason?: string;
+}
+
+/** `query.connection` — a ligação, até onde a ordem já não muda, e o que só existe aqui. */
+export interface ConnectionDetail extends ConnectionDto {
+  seq: number;
+  confirmedSeq: number;
+  /** Mensagens minhas que ainda não chegaram a ninguém. */
+  undelivered: string[];
+}
 
 export type CorePhase =
   | "boot"
@@ -99,13 +126,13 @@ export interface CommunityListItem {
   id: string;
   name: string;
   iconEmoji?: string;
-  iconColor: string;
+  iconColor: number;
   /** §6.4.2 (emenda de 2026-12-24) — a imagem; os bytes vêm de `query.avatarImage`. */
   iconImageId?: string;
   memberCount: number;
-  isHostedByMe: boolean;
-  hostStatus: HostStatus;
-  replication: { state: ReplicationState; lag: number };
+  /** Fui eu quem criou: é um cargo, e o único que pode encerrar a comunidade. */
+  isFounder: boolean;
+  connection: ConnectionDto;
   unread: UnreadDto;
   notificationLevel: string;
   endedAt?: Ms;
@@ -117,26 +144,32 @@ export interface CommunityListItem {
   removedReason?: "banned" | "kicked" | "unauthorized" | "left";
   /** §18.4 passo 6 — quando a cópia local sai sozinha (`REMOVED_RETENTION_DAYS`). */
   retainUntil?: Ms;
-  /** Ausente enquanto não houver contato observado com o host (§22.2 emendado). */
-  inactiveDays?: number;
-  partialInterpretation: boolean;
   /**
-   * §11.4 (fecha `DS-29`) — só em comunidade hospedada aqui: o relógio desta máquina está
-   * este tanto atrás do último carimbo do log. Ausente fora da suspeita.
+   * §11.4 — quanto o relógio deste computador está adiantado (positivo) ou atrasado (negativo) em
+   * relação ao dos outros. Só vem quando a diferença é grande o bastante para avisar.
    */
   clockSkewMs?: Ms;
 }
 
-export interface CommunityDetail extends CommunityListItem {
+/** `query.community` — a ficha. As não lidas e o nível de aviso são da lista, e não daqui. */
+export interface CommunityDetail {
+  id: string;
+  name: string;
+  iconEmoji?: string;
+  iconColor: number;
+  iconImageId?: string;
+  /** §6.2 — ausente quando a comunidade nunca teve descrição. */
+  description?: string;
+  createdAt: Ms;
+  memberCount: number;
+  endedAt?: Ms;
+  /** Quem criou. */
+  founder: UserRef;
+  isFounder: boolean;
   myPermissions: string[];
   myRoleIds: string[];
   myTopRank: Rank;
-  isHost: boolean;
-  hostRef: UserRef;
-  /** §6.2 — ausente quando a comunidade nunca teve descrição. */
-  description?: string;
-  /** §6.2 — `hostTs` do registro `seq=0`. */
-  createdAt: Ms;
+  connection: ConnectionDto;
 }
 
 export interface ChannelDto {
@@ -156,7 +189,8 @@ export interface ChannelDto {
   muted: boolean;
   unread: UnreadDto;
   firstUnreadSeq?: number;
-  voice?: { count: number; first: UserRef[] };
+  /** Quem está na sala agora: quantas pessoas, e as cinco primeiras. */
+  voice?: { count: number; firstKeys: Key[] };
   /** §6.6 (emenda de 2026-08-28) — o core já aplica os defaults de §6.6. */
   speechMode: number;
   queueTurnSeconds: number;
@@ -223,12 +257,6 @@ export interface AttachmentDto {
   state: BlobState;
   progress: number;
   /**
-   * §15.6.1 emenda de 2026-08-22 — leitura do bitfield VIVO. Fora de um download em curso
-   * não há par conectado, e `0`/`false` dizem isso; não há registro persistente de pares.
-   */
-  availablePeers: number;
-  hostAvailable: boolean;
-  /**
    * §13.6 regra 1 (emenda de 2026-09-05) — `open` = pode abrir pelo handler do SO e mostrar
    * na pasta; `folder` = só mostrar na pasta; `none` = nem uma coisa nem outra (executável,
    * regra 2). Decidido pelo núcleo, pela extensão REAL — nunca pelo `kind` acima, que é
@@ -263,14 +291,16 @@ export interface MessageDto {
     hiddenByBan: boolean;
   };
   threadId?: string;
-  threadReplyCount?: number;
+  /** A thread de que ela faz parte, como resposta ou como a mensagem que a abriu. */
+  thread?: { threadId: string; rootMessageId: string; replyCount: number };
   mentions: { identityKeys: Key[]; roleIds: string[]; everyone: boolean };
   mentionsMe: boolean;
-  hasAttachment: boolean;
+  reactions: ReactionDto[];
+  attachment?: AttachmentDto;
   deleted: boolean;
   hiddenByBan: boolean;
   /** §3.5 / §15.6.1 (emenda de 2026-11-30) — o MSGREF de `uniduni://m/<MSGREF>`. */
-  ref?: string;
+  ref: string;
 }
 
 export interface ReactionDto {
@@ -279,22 +309,15 @@ export interface ReactionDto {
   mine: boolean;
 }
 
-/** `query.message` — o DTO com o que só a consulta de uma mensagem carrega. */
-export type MessageFull = MessageDto & {
-  reactions: ReactionDto[];
-  attachment?: AttachmentDto;
-  thread?: { threadId: string; replyCount: number };
-};
-
 export interface MessagesPage {
   messages: MessageDto[];
   nextCursor?: Cursor;
   hasMore: boolean;
-  replication: ReplicationState;
 }
 
 export interface MemberEntry extends UserRef {
-  presence: Presence;
+  /** §6.1 — ausente em quem está desligado, ou não quer ser visto. */
+  presence?: Presence;
   joinedAt: Ms;
   /**
    * TODOS os cargos ativos do membro, `rank` DESC — não só o do grupo (§15.6, emenda de
@@ -319,15 +342,12 @@ export interface MembersPage {
   nextCursor?: Cursor;
 }
 
-export interface HostStatusDto {
-  status: HostStatus;
-  lastSeenAt?: Ms;
-  inactiveDays?: number;
-  replication: { state: ReplicationState; lag: number };
-  attempt?: number;
-}
-
-export type OutboxItemState = string;
+/**
+ * §11 — a fila é curta: o que se escreve é gravado na hora no registro da própria pessoa. Fica
+ * nela só o que ainda não dá para gravar (a comunidade ainda abre, ou esta conta escreve noutro
+ * computador) e o que a regra recusou.
+ */
+export type OutboxItemState = "queued" | "failed";
 
 export interface OutboxItem {
   opId: string;
@@ -335,46 +355,27 @@ export interface OutboxItem {
   communityId: string;
   channelId?: string;
   channelName?: string;
-  /** §11.2 — `kind` é o inteiro do protocolo no fio; `kindLabel` é o rótulo de UI. */
-  kind: number;
-  kindLabel: string;
+  /** O nome da ação, como `message.edit`. */
+  kind: string;
   state: OutboxItemState;
-  attempts: number;
   /**
-   * §15.6 (emenda de 2026-09-05) — quando a op entrou na fila local (§11.2
-   * `created_at`). É o carimbo da bolha redesenhada por F-16: antes da observação
-   * na réplica não existe `hostTs`, e sem este campo a linha nascia em 1970.
+   * §15.6 (emenda de 2026-09-05) — quando a ação entrou na fila local. É o carimbo da bolha
+   * redesenhada por F-16: sem este campo a linha nascia em 1970.
    */
   enqueuedAt: Ms;
-  nextAttemptAt: Ms;
   lastError?: string;
-  droppedReason?: string;
-  preview: { content?: string; emoji?: string; targetMessageId?: string };
+  /** Ausente quando o que está guardado não se deixa ler. */
+  preview?: { content?: string; emoji?: string; targetMessageId?: string };
 }
 
 export interface OutboxDto {
   items: OutboxItem[];
-  counts: { queued: number; sending: number; failed: number };
-  /**
-   * §15.6 (emenda de 2026-12-01, B18) — os aceites que o núcleo lembra (`local_outbox_accepted`).
-   * É o que separa "já foi aceita" de "nunca entrou" para a escrita cuja resposta se perdeu.
-   */
-  accepted: OutboxAccepted[];
-}
-
-/** §15.6 (emenda de 2026-12-01, B18) — uma op desta instalação que saiu da fila por aceite. */
-export interface OutboxAccepted {
-  clientRef: string;
-  opId: string;
-  communityId: string;
-  /** A mensagem criada (envio) ou o alvo (editar, fixar, apagar, reagir, abrir thread). */
-  messageId?: string;
-  channelId?: string;
+  counts: { queued: number; failed: number };
 }
 
 /**
- * Os seis desfechos de §12.3 (`inviteResolve`), transcritos da união normativa — §12.5 fixa
- * o que cada um vaza: `banned`/`ended` levam só o nome; `invalid`/`unreachable` nada; só
+ * Os sete desfechos de §12.3 (`inviteResolve`), transcritos da união normativa — §12.5 fixa
+ * o que cada um vaza: `banned`/`ended`/`used` levam só o nome; `invalid`/`unreachable` nada; só
  * `ok` carrega contagem e quem convidou.
  */
 export type InvitePreview =
@@ -395,6 +396,8 @@ export type InvitePreview =
       community: { id: string; name: string; iconEmoji?: string; iconColor: number };
     }
   | { status: "invalid" }
+  /** Já entrei por este convite uma vez, e saí: para voltar é preciso outro. */
+  | { status: "used"; communityName: string }
   | { status: "ended"; communityName: string }
   | { status: "unreachable"; hint?: string };
 
@@ -411,8 +414,10 @@ export type ResolvedMessageLink =
 
 export interface EvPresenceChanged {
   communityId: string;
-  /** Delta: só quem MUDOU no tick. Quem some expira pelo TTL — `offline` não vem no fio. */
+  /** Só quem mudou. */
   entries: Array<{ identityKey: Key; status: Presence; lastSeenAt: Ms }>;
+  /** Quem se desligou, ou deixou de querer ser visto. */
+  removed: Key[];
 }
 
 export interface EvTypingChanged {
@@ -429,43 +434,76 @@ export interface EvMessagesAppended {
   hasMention: boolean;
 }
 
+/** O que escrevi está gravado no meu registro. */
 export interface EvMessageAccepted {
   opId: string;
-  clientRef?: string;
+  clientRef: string | null;
   messageId: string;
   seq: number;
-  channelId: string;
+  channelId: string | null;
 }
 
+/** A regra recusou o que escrevi. */
 export interface EvMessageFailed {
   opId: string;
-  clientRef?: string;
+  clientRef: string | null;
   code: string;
-  retryInMs?: number;
   terminal: boolean;
 }
 
-export interface EvMessageDropped {
-  opId: string;
-  clientRef?: string;
-  reason: string;
+/** Uma ação minha valeu aqui, e a ordem de todos a recusou: alguém fez antes algo que a impede. */
+export interface EvOpUndone {
+  communityId: string;
+  /** O nome da ação, como `message.send`. */
+  kind: string;
+  messageId: string | null;
+  channelId: string | null;
+  code: string;
+  /** Só em `message.send`: o que estava escrito, para a tela devolver. */
+  written?: { content: string; mentions: string[]; replyToId?: string; threadId?: string; hasAttachment: boolean };
+}
+
+/** O que escrevi há mais que um instante e ainda não chegou a ninguém. A lista é inteira. */
+export interface EvDelivery {
+  communityId: string;
+  pending: string[];
+}
+
+/** A ordem mudou daqui para a frente: quem mostra o canal relê. */
+export interface EvMessagesReordered {
+  communityId: string;
   channelId: string;
+  fromSeq: number;
 }
 
-export interface EvHostStatusChanged {
+/** Mensagens que chegaram agora e entraram antes de outras já lidas. */
+export interface EvMessagesLate {
   communityId: string;
-  status: HostStatus;
-  lastSeenAt?: Ms;
-  attempt?: number;
+  channelId: string;
+  messageIds: string[];
 }
 
-export interface EvUnreadChanged {
+export interface EvConnectionChanged extends ConnectionDto {
   communityId: string;
-  channelId?: string;
-  threadId?: string;
-  unreadCount: number;
-  pendingMentions: number;
 }
+
+/** Entrei, e quem me recebeu sumiu com o pedido: a vaga não valeu. */
+export interface EvJoinFailed {
+  communityId: string;
+  code: string;
+}
+
+/** A contagem inteira de um canal, ou de uma thread (que não diz de que canal é). */
+export type EvUnreadChanged =
+  | {
+      communityId: string;
+      channelId: string;
+      unreadCount: number;
+      pendingMentions: number;
+      /** Ausente quando não há nada por ler. */
+      firstUnreadSeq?: number;
+    }
+  | { communityId: string; threadId: string; unreadCount: number };
 
 /* ─── Cargos, membros e moderação (§15.6) ────────────────────────────────────── */
 
@@ -533,6 +571,8 @@ export interface AuditItem {
   byLabel: string;
   reason?: string;
   at: Ms;
+  /** Ainda pode ser desfeita por algo que outra pessoa fez antes, e que não chegou aqui. */
+  confirming?: boolean;
 }
 
 export interface InviteItem {
@@ -641,7 +681,8 @@ export interface SearchResult {
   channels: SearchChannelHitDto[];
   members: SearchMemberHitDto[];
   partial: boolean;
-  partialReason?: "host-offline" | "catching-up" | "stalled" | "partial-interpretation";
+  /** `catching-up`: o histórico ainda está chegando. `offline`: não há ninguém ligado. */
+  partialReason?: "catching-up" | "offline";
 }
 
 /* ─── Threads (§15.6 emenda de 2026-08-25, fecha o §9 2.2) ───────────────────── */
@@ -655,6 +696,12 @@ export interface ThreadUnreadItem {
 
 /* ─── Preferências locais (§15.6, fecha RT-02) ───────────────────────────────── */
 
+/**
+ * Quando este computador leva a chamada de duas pessoas que não conseguem se ligar direto:
+ * só nas salas em que estou, também quando estou fora delas, ou nunca.
+ */
+export type AjudaNasChamadas = "sala" | "sempre" | "nunca";
+
 export interface PreferencesDto {
   device: {
     microphoneId?: string;
@@ -665,7 +712,6 @@ export interface PreferencesDto {
   };
   notifications: { enabled: boolean; byCommunity: Array<{ communityId: string; level: string }> };
   channels: Array<{ channelId: string; muted: boolean }>;
-  relayConsent: Array<{ communityId: string; decision: string; at: Ms }>;
   participantVolumes: Array<{ communityId: string; identityKey: Key; volume: number }>;
   /**
    * `backend-v2.md` §17.2 (emenda de 2026-12-01, B29) e §25.5 (U-21) — o que a aba Rede
@@ -676,11 +722,12 @@ export interface PreferencesDto {
   network: {
     thirdPartyStun: { enabled: boolean; servers: string[]; source: "default" | "user" | "env" };
     nonDefault: string[];
+    callHelp: AjudaNasChamadas;
     /**
-     * §25.6/U-22 e §24.5/L-18 (emenda de 2026-12-01) — só as comunidades com algo a mostrar.
-     * `ackMismatch` conta as ops cujo ACK o log desmentiu e que continuam fora do histórico.
+     * §25.6/U-22 e §24.5/L-18 — só as comunidades com algo a mostrar: quantas ações com
+     * assinatura falsa chegaram. Não valeram para ninguém.
      */
-    integrity: Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }>;
+    integrity: Array<{ communityId: string; badSignature: number }>;
     /**
      * §27.2 (emenda de 2026-12-01, B82) — `config.invalid`: o valor pedido fora da faixa ou
      * ilegível, o que valeu e de onde veio (`env` ou `file`, o `config.json`).
@@ -693,12 +740,12 @@ export interface PreferencesDto {
 
 export interface EvBlobProgress {
   blobsCoreKey: Key;
-  /** §15.5 emenda de 2026-08-22 — nas cinco linhas de blob o id viaja como hex. */
+  /** §15.5 emenda de 2026-08-22 — nas linhas de blob o id viaja como hex. */
   blobIdHex: string;
   progress: number;
   bytesDownloaded: number;
+  /** Quantas pessoas ligadas têm o arquivo inteiro. */
   peers: number;
-  hostAvailable: boolean;
 }
 
 export interface EvMessageUpdated {
@@ -706,11 +753,6 @@ export interface EvMessageUpdated {
   messageId: string;
   channelId: string;
   fields: string[];
-}
-
-export interface EvAccessRevoked {
-  communityId: string;
-  cause: "banned" | "kicked" | "unauthorized";
 }
 
 /* ─── Conversa direta (§31.16.3) ─────────────────────────────────────────────── */
@@ -752,9 +794,16 @@ export interface SharedCommunity {
   nickname?: string;
 }
 
+/** §31.16.3 — a reação já traz quem reagiu: numa conversa direta são no máximo dois. */
+export interface DmReactionDto extends ReactionDto {
+  reactors: DmPeerRef[];
+}
+
 export interface DmMessageDto {
   id: string;
   ordSum: number;
+  /** Qual registro do autor ela é, contado desde 1. É por ele que se diz até onde se leu (`readUpTo`). */
+  authorSeq: number;
   conversationId: string;
   author: DmPeerRef;
   /** `null` quando tombstonada (A26). */
@@ -764,14 +813,9 @@ export interface DmMessageDto {
   ackAhead: boolean;
   editedAt?: Ms;
   replyTo?: { messageId: string; author: DmPeerRef; excerpt: string | null; deleted: boolean };
-  hasAttachment: boolean;
+  reactions: DmReactionDto[];
+  attachment?: AttachmentDto & { ownerKey: Key };
   deleted: boolean;
-  /**
-   * §31.11 — só nas **próprias**; ausente nas do par. `undelivered` (a ausência de
-   * `delivered`) **não distingue offline de bloqueado** (§31.9 r. 2), e a UI é proibida de
-   * afirmar a causa (L-26, L-28) e de rotular `delivered` como "lido".
-   */
-  delivery?: "written" | "delivered";
 }
 
 export interface DmConversationItem {
@@ -795,9 +839,6 @@ export interface DmConversationDetail {
   selfInvalid: boolean;
   peerInvalid: boolean;
   partialInterpretation: boolean;
-  /** §31.16.3 (emenda de 2026-09-05) — o `ordKey` do watermark de leitura (§31.6/A28). */
-  lastReadOrdSum: number;
-  lastReadAuthorKey: string;
   blockedAt?: Ms;
   retainUntil?: Ms;
   /**
@@ -814,33 +855,13 @@ export interface DmMessagesPage {
   nextCursor?: string;
   hasMore: boolean;
   sync: DmSync;
-  /**
-   * §31.16.3 (emenda de 2026-09-05) — o corte do divisor de "Novas mensagens" de **U-33**,
-   * na MESMA resposta da página. Numa segunda consulta a marca poderia avançar entre as
-   * duas, e o divisor apareceria no lugar errado por uma corrida.
-   */
-  lastReadOrdSum: number;
-  lastReadAuthorKey: string;
-}
-
-/** §31.16.3 — a reação já traz quem reagiu: numa conversa direta são no máximo dois. */
-export interface DmReactionDto extends ReactionDto {
-  reactors: DmPeerRef[];
-}
-
-export interface DmMessageFull extends DmMessageDto {
-  reactions: DmReactionDto[];
-  attachment?: AttachmentDto & { ownerKey: Key; blobsCoreKey: Key; blobId: unknown };
+  /** Até que mensagem da outra pessoa já se leu, como `authorSeq`: a seguinte dela abre "Novas mensagens" (**U-33**). */
+  readUpTo: number;
+  /** §31.11 — das minhas, até esta (`authorSeq`) chegaram à outra pessoa. */
+  deliveredUpTo: number;
 }
 
 /* ─── Eventos de §31.16.2 que a UI de DM escuta ─────────────────────────────── */
-
-export interface EvDmAppended {
-  conversationId: string;
-  fromOrdSum: number;
-  toOrdSum: number;
-  hasIncoming: boolean;
-}
 
 export interface EvDmMessageUpdated {
   conversationId: string;
@@ -848,15 +869,21 @@ export interface EvDmMessageUpdated {
   fields: string[];
 }
 
-/** §31.13 — a UI é **obrigada** a recarregar a partir daqui: a história mudou de ordem. */
+/** Algo entrou antes do que já estava na tela, a partir deste lugar da conversa. */
 export interface EvDmReordered {
   conversationId: string;
   fromOrdSum: number;
 }
 
-export interface EvDmSync {
+/** §31.11 — das minhas, até esta (`authorSeq`) chegaram à outra pessoa. */
+export interface EvDmDelivered {
   conversationId: string;
-  state: DmSync;
-  lag: number;
-  reason?: string;
+  deliveredUpTo: number;
 }
+
+/** As mensagens da outra pessoa que entraram antes de alguma que já estava na tela. */
+export interface EvDmLate {
+  conversationId: string;
+  messageIds: string[];
+}
+

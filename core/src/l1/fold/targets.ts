@@ -1,7 +1,7 @@
 // Estágio 12 — quem é o alvo da hierarquia, e o que ele tem de imunidade (§9.3, R-4, R-16).
 //
 // §9.3, regra única: o autor só age sobre alvo cujo `topRank` seja **estritamente** menor que
-// o seu. Nunca igual, nunca maior. Fundador original e host corrente nunca são alvo.
+// o seu. Nunca igual, nunca maior. Quem criou a comunidade nunca é alvo.
 //
 // A ordem dentro do estágio (fecha `HOLE-16`) é imposta por `authorizeOverTarget` em
 // `permissions`: imunidade **antes** da comparação de `rank`. Este módulo só resolve *quem* é
@@ -50,15 +50,7 @@ function alvoMembro(
     return { applies: true, ctx: { ...base, targetTopRank: null, targetIsOriginalFounder: true } };
   }
 
-  // 2. alvo é o host corrente → E_HOST_IMMUNE (exceto auto-atribuição fora de mod.*, guardada por R-30)
-  if (targetHex === state.community.hostKey.toString('hex')) {
-    if (!isMod && targetHex === authorHex) {
-      return NAO_SE_APLICA;
-    }
-    return { applies: true, ctx: { ...base, targetTopRank: null, targetIsCurrentHost: true } };
-  }
-
-  // 3. alvo é o próprio autor em mod.* → E_SELF_TARGET (R-16)
+  // 2. alvo é o próprio autor em mod.* → E_SELF_TARGET (R-16)
   if (targetHex === authorHex) {
     if (isMod) {
       return { applies: true, ctx: { ...base, targetTopRank: null, targetIsSelf: true } };
@@ -77,8 +69,8 @@ function alvoMembro(
   // Alvo inexistente não tem hierarquia a comparar: o estágio 14 resolve. Para `kick`,
   // `timeout` e os inversos isso vira `E_NOT_FOUND`, e devolver `E_HIERARCHY` aqui esconderia
   // um erro que a UI sabe explicar; para `mod.ban` é o ban sem membresia de R-28, e o alvo
-  // simplesmente não tem imunidade de cargo — a de Fundador/host corrente, que é de R-16, já
-  // foi resolvida acima.
+  // simplesmente não tem imunidade de cargo — a do Fundador, que é de R-16, já foi resolvida
+  // acima.
   if (alvo === undefined) return NAO_SE_APLICA;
   return { applies: true, ctx: { ...base, targetTopRank: topRank([...alvo.roleIds], (id) => rv(state, id)) } };
 }

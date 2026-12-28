@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Phone, PhoneOff } from "lucide-react";
 
 import { Avatar } from "../../components/ui/Avatar";
@@ -40,16 +40,13 @@ export function DmChamadaRecebida() {
   const conversationId = useDmCallStore((s) => s.conversationId);
   const estado = useDmCallStore((s) => s.estado);
   if (estado !== "recebendo" || conversationId === null) return null;
-  // `key`: uma segunda chamada que chegasse sem o cartão desmontar começaria com o
-  // "ocupado" da primeira.
-  return <Cartao key={conversationId} conversationId={conversationId} />;
+  return <Cartao conversationId={conversationId} />;
 }
 
 function Cartao({ conversationId }: { conversationId: string }) {
   const conversa = useDmStore((s) => s.conversas.find((c) => c.conversationId === conversationId));
   const nomeLocal = useNomeLocalDoContato(conversationId);
   const emComum = useEmComum(conversa?.peer.key);
-  const [ocupado, setOcupado] = useState<"atender" | "recusar" | null>(null);
   const ref = useRef<HTMLDialogElement>(null);
   const tituloId = useId();
 
@@ -118,23 +115,14 @@ function Cartao({ conversationId }: { conversationId: string }) {
     conversa !== undefined && acoesDeChamada(conversa.state, "recebendo").includes("atender");
 
   function atender(): void {
-    if (ocupado !== null) return;
-    setOcupado("atender");
     // Atender LEVA para a conversa (emenda de 2026-09-05): a imagem, o mudo e o desligar
     // moram lá. E no Mobile o painel precisa avançar junto (emenda de 2026-09-09).
     const ui = useUiStore.getState();
     ui.abrirDm();
     ui.setMobilePane("content");
     void abrirConversa(conversationId);
-    // Atender que falha deixa a chamada tocando: sem soltar os botões, o cartão ficava preso
-    // no "Atender" girando, e nem recusar dava.
-    void chamar(conversationId).finally(() => setOcupado(null));
-  }
-
-  function recusar(): void {
-    if (ocupado !== null) return;
-    setOcupado("recusar");
-    void desligar();
+    // Daqui em diante quem mostra a chamada é a conversa: o cartão sai na mesma hora.
+    void chamar(conversationId);
   }
 
   return (
@@ -201,9 +189,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
             variant="danger"
             size="lg"
             className="min-w-0 flex-1"
-            onClick={recusar}
-            loading={ocupado === "recusar"}
-            disabled={ocupado === "atender"}
+            onClick={() => void desligar()}
           >
             <PhoneOff size={20} strokeWidth={2} aria-hidden="true" />
             Recusar
@@ -213,8 +199,6 @@ function Cartao({ conversationId }: { conversationId: string }) {
               size="lg"
               className="min-w-0 flex-1"
               onClick={atender}
-              loading={ocupado === "atender"}
-              disabled={ocupado === "recusar"}
             >
               <Phone size={20} strokeWidth={2} aria-hidden="true" />
               Atender

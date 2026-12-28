@@ -1,5 +1,5 @@
-// `opCodec` — L1. Encode/decode de `Op`, `Envelope` e `HostRecord` por versão, e a forma
-// canônica (§7.1, §7.2, §7.2.1).
+// `opCodec` — L1. Encode/decode de `Op` e `Envelope` por versão, e a forma canônica (§7.1,
+// §7.2, §7.2.1).
 //
 // §4: não depende de nenhum módulo — nem de `idgen`, que consome a forma canônica. Por isso
 // `opId` **não** mora aqui: este módulo produz o envelope canônico, e `idgen.opId()` o
@@ -10,8 +10,9 @@
 //                  sequenceScope:Scope, authorSeq:uint64, ts:uint64, payload:bytes }
 //   Envelope   = { op:bytes, sig:bytes[64] }
 //                sig = Ed25519(author, BLAKE2b('op/1' ‖ op))
-//   HostRecord = { envelope:bytes, hostTs:uint64, flags:uint8, hostSig:bytes[64] }
-//                hostSig = Ed25519(coreKeyPair, BLAKE2b('hostrec/1' ‖ envelope ‖ hostTs ‖ flags))
+//
+// O envelope vai dentro do registro de quem escreveu (`l1/ordem/ordenacao.ts`), e o lugar e a hora
+// dele na conversa saem da ordem comum, não de uma assinatura de terceiro.
 //
 // Nenhuma função deste módulo lança: `decode*` devolve `null` (§8.5).
 
@@ -64,14 +65,13 @@ const KEY_LEN = sodium.crypto_sign_PUBLICKEYBYTES;
 
 /**
  * Ed25519 (§5.1) sobre um digest já construído. **Nunca lança**, nem para tamanho errado:
- * é chamada dos estágios 1 e 4 de §8.2, onde os bytes vêm do log e podem ser qualquer coisa.
+ * é chamada do estágio 4 de §8.2, onde os bytes vêm do registro e podem ser qualquer coisa.
  *
  * **Por que a verificação mora aqui.** §4 dá a "verificação" a `identity`, que é L0, e dá ao
  * `fold` exatamente quatro dependências — `opCodec`, `permissions`, `idgen`, `errors`. Não há
- * caminho declarado do `fold` até `identity`, e sem verificar assinatura os estágios 1 e 4 não
- * existem. `opCodec` é onde o material assinável de §7.1 é construído (`opSigningHash`,
- * `hostRecordSigningHash`), tem `Depende de` vazio e a única proibição de "validar semântica" —
- * conferir uma curva sobre bytes dados não é semântica. Registrado em
+ * caminho declarado do `fold` até `identity`, e sem verificar assinatura o estágio 4 não
+ * existe. `opCodec` é onde o material assinável de §7.1 é construído (`opSigningHash`), tem
+ * `Depende de` vazio e a única proibição de "validar semântica" — conferir uma curva sobre bytes dados não é semântica. Registrado em
  * `docs/sequenciamento-pos-fase-0.md` §17.
  */
 export function verifySignature(sig: Uint8Array, digest: Uint8Array, publicKey: Uint8Array): boolean {
@@ -132,20 +132,6 @@ function readSequenceScope(r: Reader): SequenceScope {
 
 export type Envelope = { readonly op: Buffer; readonly sig: Buffer };
 
-export type HostRecord = {
-  readonly envelope: Buffer;
-  readonly hostTs: number;
-  readonly flags: number;
-  readonly hostSig: Buffer;
-};
-
-/** §7.1: bit 0 `clockSkewed`; bits 1–7 reservados. Leitores ignoram bits desconhecidos. */
-export const FLAG_CLOCK_SKEWED = 1;
-
-export function isClockSkewed(flags: number): boolean {
-  return (flags & FLAG_CLOCK_SKEWED) !== 0;
-}
-
 // ─── Codec ─────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -186,52 +172,11 @@ export function decodeEnvelope(buf: Uint8Array): Envelope | null {
   return r.failed ? null : { op, sig };
 }
 
-export function encodeHostRecord(h: HostRecord): Buffer {
-  return new Writer().bytes(h.envelope).u64(h.hostTs).u8(h.flags).sig(h.hostSig).toBuffer();
-}
-
-export function decodeHostRecord(buf: Uint8Array): HostRecord | null {
-  const r = new Reader(buf);
-  const envelope = r.bytes();
-  const hostTs = r.u64();
-  const flags = r.u8();
-  const hostSig = r.sig();
-  return r.failed ? null : { envelope, hostTs, flags, hostSig };
-}
-
 // ─── Material assinável (§5.2) ─────────────────────────────────────────────────────────
-
-/**
- * `BLAKE2b('relay-possession/1' ‖ relayPublicKey)` — R-19, a prova de que quem se voluntaria
- * como relay possui a chave que anuncia.
- *
- * O prefixo entrou em §5.2 junto com esta função: era a **única** assinatura do sistema sobre
- * bytes crus, e §5.2 existe exatamente para que nenhuma seja. Sem separação de domínio, uma
- * assinatura colhida de outro contexto sobre os mesmos 32 bytes valeria aqui.
- */
-export function relayPossessionSigningHash(relayPublicKey: Uint8Array): Buffer {
-  return blake2b256('relay-possession/1', relayPublicKey);
-}
 
 /** `BLAKE2b('op/1' ‖ op)` — o que o autor assina. */
 export function opSigningHash(opBytes: Uint8Array): Buffer {
   return blake2b256('op/1', opBytes);
-}
-
-/**
- * `BLAKE2b('hostrec/1' ‖ envelope ‖ hostTs ‖ flags)` — o que o host assina. `hostTs` e
- * `flags` entram no layout do registry (u64 LE e u8), a única leitura possível de §7.1
- * combinada com §7.2.1.
- *
- * É isto que fecha `T-27`/`DS-13`: um host não reescreve carimbo nem `clockSkewed` sem que
- * a assinatura falhe.
- */
-export function hostRecordSigningHash(
-  envelope: Uint8Array,
-  hostTs: number,
-  flags: number,
-): Buffer {
-  return blake2b256('hostrec/1', envelope, new Writer().u64(hostTs).u8(flags).toBuffer());
 }
 
 /**
@@ -246,9 +191,7 @@ export function canonicalEnvelope(e: Envelope): Buffer {
 
 /**
  * §7.2 regra 3, escritor estrito: o cliente só escreve `v` que conhece por inteiro. `v`
- * desconhecido na leitura é `IGNORED` no estágio 2 de §8.2 — nunca para a projeção — e leva
- * a comunidade a `partialInterpretation = true`, o que bloqueia escrita local com
- * `E_VERSION_UNSUPPORTED` (regra 5).
+ * desconhecido na leitura é `IGNORED` no estágio 2 de §8.2, e nunca para a projeção.
  */
 export const OP_VERSION = 3;
 

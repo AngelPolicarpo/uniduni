@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import { Slider } from "../../components/ui/Slider";
 import { useHasChannelPermission } from "../../store/communityStore";
+import { useSettingsStore, volumeDaPessoa } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
 export interface ProfileCallActionsProps {
@@ -10,9 +11,9 @@ export interface ProfileCallActionsProps {
 }
 
 /**
- * Ações específicas da chamada — só existem enquanto os dois estão nela
- * (§8, 1.4). O volume é por participante e local; silenciar depende de
- * `voice_mute_others` (§8, 1.4 · §15). No meu cartão sobra a de fixar.
+ * O que se faz com alguém da chamada: só aparece enquanto os dois estão nela (§8, 1.4). O volume é deste
+ * computador, e fica guardado para as próximas; silenciar é para todos, e pede `voice_mute_others` (§15).
+ * No meu cartão sobra fixar.
  */
 export function ProfileCallActions({
   communityId,
@@ -22,8 +23,8 @@ export function ProfileCallActions({
   const isSelf = useVoiceStore((state) => state.localId === identityId);
   const alternarFixado = useVoiceStore((state) => state.alternarFixado);
   const fixado = useVoiceStore((state) => state.fixadoId === identityId);
-  const volume = useVoiceStore((state) => state.volumeById[identityId] ?? 100);
-  const setVolume = useVoiceStore((state) => state.setVolume);
+  const volume = useSettingsStore((state) => volumeDaPessoa(state, communityId, identityId));
+  const setVolume = useSettingsStore((state) => state.setVolumeDaPessoa);
   const participantMuted = useVoiceStore((state) =>
     Boolean(state.participants.find((p) => p.identityId === identityId)?.muted),
   );
@@ -39,9 +40,9 @@ export function ProfileCallActions({
     <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
       {!isSelf && (
         <Slider
-          label="Volume nesta chamada"
+          label="Volume"
           value={volume}
-          onChange={(value) => setVolume(identityId, value)}
+          onChange={(value) => setVolume(communityId, identityId, value)}
           valueLabel={`${volume}%`}
         />
       )}

@@ -1,5 +1,5 @@
 /**
- * Preferências locais de §15.4 — "escrita direta no LS, sem host e sem fila".
+ * Preferências locais de §15.4 — gravadas aqui na hora, sem fila.
  *
  * O que se afirma: a ação da store aplica o estado LOCAL na hora e replica a
  * MESMA decisão pela porta injetada (quem injeta é o sincronizador); falha da
@@ -13,24 +13,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reenviarPreferencias, useSettingsStore } from "../settingsStore";
 import { selectChannel, useCommunityStore } from "../communityStore";
+import { portaDePreferencias } from "../../testes/portaDePreferencias";
 
 function useCommunityNotificationDe(s: ReturnType<typeof useSettingsStore.getState>, communityId: string): string {
   return s.notificationByCommunity[communityId] ?? "all";
-}
-
-function portaDePreferencias() {
-  return {
-    setDevice: vi.fn().mockResolvedValue({}),
-    setVolume: vi.fn().mockResolvedValue({}),
-    setNotifications: vi.fn().mockResolvedValue({}),
-    setThirdPartyStun: vi.fn().mockResolvedValue({}),
-    diagnosticar: vi.fn().mockResolvedValue({ natType: "moderate", peerCount: 3 }),
-    lerRede: vi.fn().mockResolvedValue({
-      thirdPartyStun: { enabled: true, servers: [], source: "default" as const },
-      nonDefault: [],
-      integrity: [],
-    }),
-  };
 }
 
 function portaDeComunidade() {

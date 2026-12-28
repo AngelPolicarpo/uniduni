@@ -75,11 +75,6 @@ export function varDoToken(token: TokenDeCor): string {
   return token === "accent" ? "var(--color-avatar-accent)" : `var(--color-${token})`;
 }
 
-/** Variável CSS do que veio do fio, com fallback nomeado para valor fora do catálogo. */
-export function varDeCor(bruto: unknown, fallback: TokenDeCor = "role-neutral"): string {
-  return varDoToken(tokenDaCor(bruto) ?? fallback);
-}
-
 /**
  * Os hex do catálogo, espelho de `styles/tokens.css` (o teste `cores.test.ts` confere que os
  * dois não divergem). Servem para uma coisa só: achar a cor curada mais próxima de uma cor

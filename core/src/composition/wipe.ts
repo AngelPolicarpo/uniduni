@@ -78,10 +78,7 @@ function fecharEmSilencio(o: { close(): void } | null | undefined): void {
   } catch {}
 }
 
-/**
- * Remove os diretórios de blobs descriptografados (<dataDir>/<blobsCoreKeyHex>)
- * e diretórios temporários de anexo residuais em disco.
- */
+/** Os arquivos que a pessoa mandou e baixou, prontos para abrir. As outras pastas são de versões anteriores. */
 function apagarBlobs(dataDir: string): void {
   let entries: fs.Dirent[] = [];
   try {
@@ -92,7 +89,7 @@ function apagarBlobs(dataDir: string): void {
   for (const entry of entries) {
     if (
       entry.isDirectory() &&
-      (/^[0-9a-f]{64}$/i.test(entry.name) || entry.name === 'blobs' || entry.name === 'staging')
+      (/^[0-9a-f]{64}$/i.test(entry.name) || entry.name === 'anexos' || entry.name === 'blobs' || entry.name === 'staging')
     ) {
       const alvo = path.join(dataDir, entry.name);
       try {

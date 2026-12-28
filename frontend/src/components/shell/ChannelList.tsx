@@ -29,8 +29,8 @@ import {
   ehHistorica,
   estadoDaComunidade,
   estruturaLida,
-  motivoSemEstrutura,
 } from "./estadoDaComunidade";
+import { motivoParada } from "../../live/recusas";
 import {
   useCategories,
   useChannels,
@@ -38,7 +38,6 @@ import {
   useCommunityStore,
   useHasPermission,
 } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { useGradeNaTela } from "../../features/voice/controlesNaGrade";
@@ -78,9 +77,8 @@ interface CategorySectionProps {
   canManage: boolean;
   /** §10 3.4 (emenda de 2026-12-11) — "Editar categoria", pela aba Permissões. */
   canManageRoles: boolean;
-  hostOnline: boolean;
-  /** Por que o "+" está desligado; começa pelo nome da comunidade, nos dois casos. */
-  motivoSemHost: string;
+  /** Por que o "+" está desligado (`motivoParada`); `null` quando não está. */
+  parada: string | null;
   onToggle: () => void;
   onSelectChannel: (channelId: string) => void;
   onJoinVoice: (channelId: string) => void;
@@ -99,8 +97,7 @@ function CategorySection({
   activeChannelId,
   canManage,
   canManageRoles,
-  hostOnline,
-  motivoSemHost,
+  parada,
   onToggle,
   onSelectChannel,
   onJoinVoice,
@@ -127,7 +124,7 @@ function CategorySection({
   const openChannelDialog = useUiStore((state) => state.openChannelDialog);
   const menu = useContextMenu();
   // Só o cabeçalho abre o menu da categoria; os canais têm o deles.
-  const temMenu = (canManage || canManageRoles) && hostOnline;
+  const temMenu = (canManage || canManageRoles) && parada === null;
   const gesto = useGestoDeContexto(menu.abrirNoPonto, temMenu);
 
   // §10 3.4 — os itens de estrutura são de `gerenciar canais`; "Editar categoria" também de
@@ -248,19 +245,12 @@ function CategorySection({
           fica sempre visível no Mobile, onde não existe hover.
         */}
         {canManage && (
-          <Tooltip
-            label={
-              hostOnline
-                ? `Criar canal em ${category.name}`
-                : motivoSemHost
-            }
-            side="top"
-          >
+          <Tooltip label={parada ?? `Criar canal em ${category.name}`} side="top">
             <button
               type="button"
               data-sem-arrasto
               data-acao-da-linha
-              disabled={!hostOnline}
+              disabled={parada !== null}
               onClick={() =>
                 openChannelDialog({
                   kind: "create-channel",
@@ -274,9 +264,9 @@ function CategorySection({
                 balão de hover — que teclado e leitor de tela não alcançam.
               */
               aria-label={
-                hostOnline
+                parada === null
                   ? `Criar canal em ${category.name}`
-                  : `Criar canal em ${category.name}. ${motivoSemHost}`
+                  : `Criar canal em ${category.name}. ${parada}`
               }
               className={cn(
                 "grid size-6 shrink-0 place-items-center rounded-sm",
@@ -341,7 +331,7 @@ function CategorySection({
               active={channel.id === naTela}
               canManage={canManage}
               canManageRoles={canManageRoles}
-              hostOnline={hostOnline}
+              parada={parada}
               onSelect={() => onSelectChannel(channel.id)}
               onJoinVoice={() => onJoinVoice(channel.id)}
               // Recolhida, o alvo é o cabeçalho: a linha que sobrou não tem as vizinhas de verdade.
@@ -438,15 +428,11 @@ export function ChannelList({
   const historica = ehHistorica(community);
   const canManage = useHasPermission(community.id, "manage_channels") && !historica;
   const canManageRoles = useHasPermission(community.id, "manage_roles") && !historica;
-  // O afinador de §19.1 derruba o host sem tocar no espelho, então a
-  // verdade está no `connectionStore`, não em `community` (§12).
-  const hostStatus = useHostStatus(community);
-  const hostOnline = hostStatus === "online";
-  const motivoSemHost = motivoSemEstrutura(community, hostStatus);
-  const estado = estadoDaComunidade(community, hostStatus);
+  const parada = motivoParada(community);
+  const estado = estadoDaComunidade(community);
 
-  // §8 1.1 (emenda de 2026-12-11) — arrastar canal. A op é síncrona (3.4): só com o host
-  // conectado, e uma de cada vez — enquanto a anterior não volta, não começa outra.
+  // §8 1.1 (emenda de 2026-12-11) — arrastar canal. A op é síncrona (3.4): uma de cada vez —
+  // enquanto a anterior não volta, não começa outra.
   const lista = useRef<HTMLElement>(null);
   useParadaUnica(lista, LINHAS, ACOES);
   const foco = useFocoDaLinhaQueSai(lista, LINHAS);
@@ -469,7 +455,7 @@ export function ChannelList({
   const nadaEmCurso = movendo === null && categoriaMovendo === null;
 
   const { arrasto: arrastoDeCategoria, iniciar: iniciarCategoria } = useArrastarParaOrdenar<number>({
-    ativo: canManage && hostOnline && nadaEmCurso,
+    ativo: canManage && parada === null && nadaEmCurso,
     rolagem: lista,
     destinoEm: (_x, y, categoryId) => {
       const posicao = lista.current ? posicaoDaCategoriaNoPonto(lista.current, y) : null;
@@ -500,12 +486,12 @@ export function ChannelList({
   }
 
   function moverPeloMenu(categoryId: string, dica: ReturnType<typeof dicaParaSubirCategoria>) {
-    if (dica === null || !hostOnline) return undefined;
+    if (dica === null || parada !== null) return undefined;
     return () => void moverCategoria(community.id, categoryId, dica);
   }
 
   const { arrasto, iniciar } = useArrastarParaOrdenar<DestinoDoCanal>({
-    ativo: canManage && hostOnline && nadaEmCurso && arrastoDeCategoria === null,
+    ativo: canManage && parada === null && nadaEmCurso && arrastoDeCategoria === null,
     rolagem: lista,
     // Destino que não muda nada (as frestas coladas no próprio canal) não ganha traço.
     destinoEm: (_x, y, channelId) => {
@@ -560,31 +546,20 @@ export function ChannelList({
             <h2 className="max-w-full truncate text-heading-3 text-text-primary">
               {community.name}
             </h2>
-            <span className="flex items-center gap-1.5 text-meta text-text-tertiary">
-              <span className={cn("size-1.5 rounded-full", COR_DO_ESTADO[estado.tom])} aria-hidden="true" />
-              {estado.texto}
+            <span className="flex max-w-full items-center gap-1.5 text-meta text-text-tertiary">
+              <span className={cn("size-1.5 shrink-0 rounded-full", COR_DO_ESTADO[estado.tom])} aria-hidden="true" />
+              <span className="truncate">{estado.texto}</span>
             </span>
           </button>
         </Tooltip>
 
         {canManage && (
-          <Tooltip
-            label={
-              hostOnline
-                ? "Criar canal"
-                : motivoSemHost
-            }
-            side="bottom"
-          >
+          <Tooltip label={parada ?? "Criar canal"} side="bottom">
             <button
               type="button"
-              disabled={!hostOnline}
+              disabled={parada !== null}
               onClick={() => openChannelDialog({ kind: "create-channel" })}
-              aria-label={
-                hostOnline
-                  ? "Criar canal"
-                  : `Criar canal. ${motivoSemHost}`
-              }
+              aria-label={parada === null ? "Criar canal" : `Criar canal. ${parada}`}
               className={cn(
                 "grid size-8 shrink-0 place-items-center rounded-md",
                 "text-text-secondary transition-colors duration-(--duration-fast) ease-out",
@@ -646,8 +621,7 @@ export function ChannelList({
             activeChannelId={activeChannelId}
             canManage={canManage}
             canManageRoles={canManageRoles}
-            hostOnline={hostOnline}
-            motivoSemHost={motivoSemHost}
+            parada={parada}
             onToggle={() =>
               toggleCategoryCollapsed(community.id, category.id)
             }
@@ -660,7 +634,7 @@ export function ChannelList({
           />
         ))}
 
-        {canManage && hostOnline && (
+        {canManage && parada === null && (
           <button
             type="button"
             data-linha-da-lista="nova-categoria"

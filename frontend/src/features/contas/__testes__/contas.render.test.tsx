@@ -3,13 +3,13 @@
  * U-35 (emenda de 2026-12-08; `backend-v2.md` §3.6) — as telas de várias contas.
  *
  * O que se afirma: sem a ponte de contas nada de U-35 aparece; com ela, a lista mostra cada
- * conta com o texto da L-30 e o do endereço comum; trocar sem impacto vai direto ao main, e
- * trocar com gente conectada passa pelo modal de U-06 com o verbo da troca; adicionar grava a
- * herança do STUN de terceiro; "Voltar para <conta>" só aparece numa conta vazia e a
+ * conta com o texto da L-30 e o do endereço comum; trocar vai direto ao main, a não ser no meio
+ * de uma chamada, quando se pergunta antes; adicionar grava as escolhas de rede que a conta nova
+ * herda; "Voltar para <conta>" só aparece numa conta vazia e a
  * descarta; a remoção nomeia o que deixa de existir e oferece o backup antes.
  *
- * Verificado por mutação: com `pedir` chamando `executar` sem medir, "trocar com gente
- * conectada passa pelo modal" reprova; com `VoltarParaOutraConta` sem a condição
+ * Verificado por mutação: com `pedir` chamando `executar` sem ver a chamada, "trocar numa chamada
+ * pergunta antes" reprova; com `VoltarParaOutraConta` sem a condição
  * `aberta.resumo !== null`, "numa conta com identidade não há porta de volta" reprova.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -31,7 +31,6 @@ import { api } from "../../../ipc/api";
 import type { Community, Identity } from "../../../domain/types";
 import type { ContaNoComputador, PonteDeContas } from "../../../ipc/bridge";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
-import { useImpactoDoNucleo } from "../../host/hostExit";
 import { useSettingsStore } from "../../../store/settingsStore";
 import { useToastStore } from "../../../store/toastStore";
 import { useVoiceStore } from "../../../store/voiceStore";
@@ -78,23 +77,15 @@ const comunidade = {
   id: "c1",
   name: "Oficina",
   iconColor: "accent",
-  hostPeerId: "eu",
-  isHostedByMe: true,
+  isFounder: true,
   memberCount: 3,
   categoryIds: [],
   roleIds: [],
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as Community;
-
-function nucleoResponde(online: number) {
-  useImpactoDoNucleo.setState({
-    ler: vi.fn(async () => new Map([["c1", { communityId: "c1", onlineCount: online, inCallCount: 0, pendingReplication: 0 }]])),
-  } as never);
-}
 
 const inicial = {
   comunidade: useCommunityStore.getState(),
-  impacto: useImpactoDoNucleo.getState(),
   voz: useVoiceStore.getState(),
 };
 
@@ -102,7 +93,6 @@ beforeEach(() => {
   localStorage.clear();
   useContasDoComputador.setState({ lista: null });
   useCommunityStore.setState(inicial.comunidade, true);
-  useImpactoDoNucleo.setState(inicial.impacto, true);
   useVoiceStore.setState(inicial.voz, true);
   useCommunityStore.setState({
     remote: { ...ESPELHO_VAZIO, communities: { c1: comunidade }, order: ["c1"], euId: "eu" },
@@ -134,18 +124,16 @@ describe("Contas neste computador", () => {
     expect(screen.getByText(TEXTO_MESMO_ENDERECO)).toBeTruthy();
   });
 
-  it("trocar sem ninguém afetado vai direto ao main", async () => {
+  it("trocar fora de uma chamada vai direto ao main", async () => {
     const p = ponte([ANA, BIA]);
-    nucleoResponde(0);
     render(<ContasNesteComputador />);
     fireEvent.click(await screen.findByRole("button", { name: "Trocar para Bia" }));
     await waitFor(() => expect(p.trocar).toHaveBeenCalledWith(BIA.id));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("trocar numa chamada de comunidade alheia pergunta antes (emenda de 2026-12-11)", async () => {
+  it("trocar numa chamada pergunta antes", async () => {
     const p = ponte([ANA, BIA]);
-    nucleoResponde(0);
     useCommunityStore.setState({
       remote: {
         ...useCommunityStore.getState().remote,
@@ -162,36 +150,17 @@ describe("Contas neste computador", () => {
     await waitFor(() => expect(p.trocar).toHaveBeenCalledWith(BIA.id));
   });
 
-  it("trocar com gente conectada passa pelo modal de U-06, com o verbo da troca", async () => {
+  it("adicionar grava as escolhas de rede desta conta para a nova herdar", async () => {
     const p = ponte([ANA, BIA]);
-    nucleoResponde(2);
-    render(<ContasNesteComputador />);
-    fireEvent.click(await screen.findByRole("button", { name: "Trocar para Bia" }));
-    expect(await screen.findByText("Trocar de conta desconecta 2 pessoas")).toBeTruthy();
-    expect(p.trocar).not.toHaveBeenCalled();
-    // O título entra no DOM antes do `showModal()` (efeito do Modal); o botão só é acessível
-    // com o diálogo aberto, e sob carga o `getByRole` chegava antes dele.
-    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
-    expect(p.trocar).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Trocar para Bia" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Trocar mesmo assim" }));
-    await waitFor(() => expect(p.trocar).toHaveBeenCalledWith(BIA.id));
-  });
-
-  it("adicionar grava a herança do STUN de terceiro desta conta", async () => {
-    const p = ponte([ANA, BIA]);
-    nucleoResponde(0);
-    useSettingsStore.setState({ stunDeTerceiro: { enabled: false, servers: [], source: "user" } });
+    useSettingsStore.setState({ stunDeTerceiro: { enabled: false, servers: [], source: "user" }, ajudaNasChamadas: "nunca" });
     render(<ContasNesteComputador />);
     fireEvent.click(await screen.findByRole("button", { name: /Adicionar conta/ }));
     await waitFor(() => expect(p.adicionar).toHaveBeenCalled());
-    expect(lerHerancaDaContaNova()).toEqual({ stunDeTerceiro: false });
+    expect(lerHerancaDaContaNova()).toEqual({ stunDeTerceiro: false, ajudaNasChamadas: "nunca" });
   });
 
   it("a recusa do main vira aviso, e a herança não fica para trás", async () => {
     const p = ponte([ANA, BIA]);
-    nucleoResponde(0);
     p.adicionar.mockResolvedValue({ ok: false, code: "E_VALIDATION" });
     render(<ContasNesteComputador />);
     fireEvent.click(await screen.findByRole("button", { name: /Adicionar conta/ }));
@@ -250,16 +219,12 @@ describe("Remover conta", () => {
     presence: "online",
   } as unknown as Identity;
 
-  it("nomeia o que deixa de existir para todos e oferece o backup antes", async () => {
+  it("diz o que se apaga e oferece o backup antes", async () => {
     ponte([ANA, BIA]);
     render(<AccountIdentityTab identity={identidade} />);
     fireEvent.click(await screen.findByRole("button", { name: "Remover conta" }));
     expect(screen.getByText("Remover esta conta deste computador?")).toBeTruthy();
-    expect(
-      screen.getByText(
-        "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que você restaure um backup.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(/As mensagens de|serão apagadas deste computador/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fazer backup antes" }));
     expect(await screen.findByRole("button", { name: "Salvar backup" })).toBeTruthy();
   });

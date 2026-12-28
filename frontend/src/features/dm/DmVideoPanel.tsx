@@ -6,7 +6,7 @@ import { cn } from "../../lib/cn";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
 import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
 import { aparenciaDoPar, corDoPar, nomeComHandle, palcoDeVideo } from "./dmRegras";
-import { useEscapeExitsFullscreen } from "../voice/screenShareHooks";
+import { useEscapeExitsFullscreen, useSomDoVideo } from "../voice/screenShareHooks";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -14,21 +14,13 @@ import type { DmPeerRef } from "../../ipc/dto";
 import type { AvatarColor } from "../../domain/types";
 
 /**
- * §17.2 — as duas imagens de uma chamada de dois.
+ * §17.2 / §31.15 — as imagens de uma chamada de dois: nunca mais que duas câmeras e uma tela.
  *
- * **Dois tiles, e nunca mais que dois.** Numa comunidade a grade de §9 (2.3) cresce com o
- * roster; aqui não há roster (§31.15) e não há terceiro possível, então a grade é fixa. Ela
- * também não tem tira de miniaturas nem seletor de quem está em foco: os dois são superfície
- * de uma chamada com mais de duas pessoas.
+ * Quando há tela, ela ocupa o palco e as câmeras viram miniaturas.
  *
- * **A tela, quando existe, ocupa o palco e as câmeras viram miniaturas.** §31.15 (emenda de
- * 2026-09-03) traz a tela para a DM sem sessão, sem espectadores e sem perfil de qualidade —
- * então não há aqui contador de audiência, seletor de perfil nem barra de saúde. O que a UI
- * mostra é o que existe: uma imagem grande e duas pequenas.
- *
- * O `MediaStream` mora fora do React (`live/cameraStreams`), como na comunidade: reatribuir
- * `srcObject` a cada render pisca a imagem, e um `useState` o perderia na remontagem. O que
- * atravessa o store é `videoSeq`, a ordem de ir buscá-lo de novo.
+ * O `MediaStream` mora fora do React (`live/cameraStreams`, `live/telaStreams`): reatribuir `srcObject` a
+ * cada render pisca a imagem, e um `useState` o perderia na remontagem. O que atravessa o store é
+ * `videoSeq`, a ordem de ir buscá-lo de novo.
  */
 export interface DmVideoPanelProps {
   peer: DmPeerRef;
@@ -62,8 +54,6 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
   // caixas pretas ocupando a conversa que a pessoa abriu para ler.
   if (!cameraLigada && !parComCamera && !telaLigada && !parComTela) return null;
 
-  // Quem ocupa o palco e se o som toca: decidido em `dmRegras`, onde o teste alcança
-  // (§107.1). Um `muted` fixo no JSX já tornou o m-line 3 inaudível uma vez.
   const palco = palcoDeVideo({ telaLigada, parComTela });
 
   const rotuloDaTela =
@@ -93,7 +83,8 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
       )}
     >
       {palco.tela !== null && (
-        <div className="relative flex min-h-0 flex-1">
+        // Em tela cheia é o mesmo `<video>`, noutro lugar: um segundo tocaria o som duas vezes.
+        <div className={cn("flex min-h-0", cheia ? "app-no-drag fixed inset-0 z-50 bg-surface-app p-4" : "relative flex-1")}>
           <DmVideoTile
             rotulo={rotuloDaTela}
             tipo="tela"
@@ -108,13 +99,8 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
             // justamente as bordas, que é onde moram menus e barras de ferramentas.
             inteira
             tamanho="preencher"
-            /*
-              §2.4 lista "expandir pra tela cheia" entre as ações do compartilhamento, e a
-              DM não estava na tabela de remoções de §31.15 — o que ela remove é audiência,
-              perfil de qualidade e saúde. Sem isto, uma tela compartilhada numa conversa só
-              podia ser vista na faixa acima das mensagens, e não havia como aumentá-la.
-            */
-            aoExpandir={() => setCheia(true)}
+            cheia={cheia}
+            aoExpandir={() => setCheia((v) => !v)}
           />
         </div>
       )}
@@ -156,26 +142,6 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
           tamanho={palco.tela !== null ? "miniatura" : "proporcao"}
         />
       </div>
-
-      {cheia && palco.tela !== null && (
-        <div className="app-no-drag fixed inset-0 z-50 flex flex-col gap-2 bg-surface-app p-4">
-          <DmVideoTile
-            rotulo={rotuloDaTela}
-            tipo="tela"
-            ativo
-            avatarColor={peer.avatarColor}
-            aparencia={aparenciaDoPar(peer)}
-            nome={nome}
-            obterStream={palco.tela === "par" ? () => telaRecebida(peer.key) : telaDoApresentador}
-            seq={videoSeq}
-            comSom={palco.comSom}
-            inteira
-            tamanho="preencher"
-            cheia
-            aoExpandir={() => setCheia(false)}
-          />
-        </div>
-      )}
     </div>
   );
 }
@@ -205,14 +171,7 @@ interface DmVideoTileProps {
   espelhada?: boolean;
   /** Tela vai inteira (`contain`); câmera preenche (`cover`). */
   inteira?: boolean;
-  /**
-   * O `<video>` toca o áudio que vier junto. Só a tela do PAR: a câmera não leva som (a voz
-   * é o m-line 0, e quem a toca é o `<audio>` de `dmVoz`), e a minha própria tela tocaria
-   * de volta o que estou transmitindo.
-   *
-   * Numa DM não há volume por participante: é superfície de uma chamada com mais de duas
-   * pessoas (§31.15). Ficam o volume geral desta máquina e o ensurdecer da barra de usuário.
-   */
+  /** O `<video>` toca o som que vier junto. Só a tela da outra pessoa: a câmera não leva som, e a voz toca à parte. */
   comSom?: boolean;
   obterStream: () => MediaStream | null;
   seq: number;
@@ -235,7 +194,8 @@ function DmVideoTile({
   seq,
 }: DmVideoTileProps) {
   const ref = useRef<HTMLVideoElement>(null);
-  const ensurdecido = useVoiceStore((s) => s.selfDeafened);
+  const mudo = useVoiceStore((s) => s.selfDeafened) || !comSom;
+  useSomDoVideo(ref, { mudo, montado: ativo });
 
   useEffect(() => {
     const el = ref.current;
@@ -282,7 +242,7 @@ function DmVideoTile({
           ref={ref}
           autoPlay
           playsInline
-          muted={!comSom || ensurdecido}
+          muted={mudo}
           className={cn(
             "size-full",
             inteira ? "object-contain" : "object-cover",

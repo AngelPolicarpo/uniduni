@@ -1,14 +1,15 @@
 import { normalizeInviteCode } from "../../mocks/dataset";
 
 const GRUPO = "[0-9a-z]{4}";
-const CODIGO = `${GRUPO}(?:-?${GRUPO}){3}`;
+/** Seis grupos de quatro; os dois últimos, que dizem de qual comunidade é, podem faltar. */
+const CODIGO = `${GRUPO}(?:-?${GRUPO}){3}(?:(?:-?${GRUPO}){2})?`;
 
 /** Do mais certo ao menos: depois de `join/` ou `invite/`, com os hífens, e a palavra solta. */
 const ONDE_PROCURAR = [
   new RegExp(`(?:join|invite)/(${CODIGO})(?![0-9a-z])`, "i"),
-  new RegExp(`(?<![0-9a-z-])(${GRUPO}(?:-${GRUPO}){3})(?![0-9a-z-])`, "i"),
+  new RegExp(`(?<![0-9a-z-])(${GRUPO}(?:-${GRUPO}){3}(?:(?:-${GRUPO}){2})?)(?![0-9a-z-])`, "i"),
   // Com algum número: "responsabilidade" tem 16 letras e passaria por código.
-  new RegExp(`(?<![0-9a-z-])(?=[a-z]*[0-9])(${GRUPO.repeat(4)})(?![0-9a-z-])`, "i"),
+  new RegExp(`(?<![0-9a-z-])(?=[a-z]*[0-9])(${GRUPO.repeat(4)}(?:${GRUPO.repeat(2)})?)(?![0-9a-z-])`, "i"),
 ];
 
 /**

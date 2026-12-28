@@ -39,8 +39,8 @@ beforeEach(() => {
       ...ESPELHO_VAZIO,
       communities: {
         [C]: {
-          id: C, name: "Clã Teste", iconColor: "accent", isHostedByMe: false, categoryIds: ["cat1"],
-          roleIds: [], memberCount: 1, connectionHealth: { hostStatus: "online" },
+          id: C, name: "Clã Teste", iconColor: "accent", isFounder: false, categoryIds: ["cat1"],
+          roleIds: [], memberCount: 1, connection: { status: "connected", peers: 2 },
         },
       },
       order: [C],

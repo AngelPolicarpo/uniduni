@@ -1,7 +1,7 @@
 // §10.6 — o snapshot do `DecisionState` carrega o **hash do binário do `fold`**
 // (`ds_snapshot.fold_build_id`, §10.3) e é descartado quando o hash não bate, para que uma
 // mudança na função de interpretação nunca herde estado interpretado pela versão anterior.
-// O mesmo vale para `dm_ds_snapshot` (§31), que usa este valor.
+// O mesmo vale para `dm_pontos` (§31), que usa este valor.
 //
 // "O binário do `fold`" é lido aqui como **todo o L1 compilado** (`fold`, `opCodec`,
 // `permissions`, `idgen`, `errors`, `projector` e os três módulos de DM): é ali que mora a

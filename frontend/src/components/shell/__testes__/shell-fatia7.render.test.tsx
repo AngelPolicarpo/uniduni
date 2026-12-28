@@ -57,10 +57,10 @@ function comunidade(extra: Record<string, unknown> = {}): Community {
     id: C,
     name: "Clã Teste",
     iconColor: "accent",
-    isHostedByMe: false,
+    isFounder: false,
     categoryIds: ["cat1"],
     memberCount: 3,
-    connectionHealth: { hostStatus: "online" },
+    connection: { status: "connected", peers: 2 },
     ...extra,
   } as unknown as Community;
 }
@@ -159,9 +159,9 @@ describe("§8 1.1 — o menu do ícone da comunidade", () => {
     expect(onOpenSettings).toHaveBeenCalledWith("convite");
   });
 
-  it("quem hospeda não vê sair", () => {
-    montar(comunidade({ isHostedByMe: true }));
-    expect(abrirMenu(comunidade({ isHostedByMe: true })).itens).not.toContain("Sair da comunidade");
+  it("quem criou também pode sair: a comunidade continua sem a pessoa", () => {
+    montar(comunidade({ isFounder: true }));
+    expect(abrirMenu(comunidade({ isFounder: true })).itens).toContain("Sair da comunidade");
   });
 
   it("a histórica fica só com configurações", () => {
@@ -179,11 +179,11 @@ describe("§8 1.1 — o menu do ícone da comunidade", () => {
 });
 
 describe("§8 1.1 — o nome acessível do ícone diz o que o desenho diz", () => {
-  it("host offline e menções entram no nome", () => {
-    const fora = comunidade({ connectionHealth: { hostStatus: "offline" } });
+  it("não ter mais ninguém online e as menções entram no nome", () => {
+    const fora = comunidade({ connection: { status: "alone", peers: 0 } });
     montar(fora, [{ ...texto, unreadCount: 1, pendingMentions: 2 }]);
     render(<CommunityIcon community={fora} active={false} onSelect={() => {}} />);
-    expect(screen.getByRole("button", { name: "Clã Teste, host offline, 2 menções pendentes" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Clã Teste, ninguém mais online, 2 menções pendentes" })).toBeTruthy();
   });
 
   it("não-lida sem menção diz \"mensagens não lidas\"", () => {
@@ -193,21 +193,20 @@ describe("§8 1.1 — o nome acessível do ícone diz o que o desenho diz", () =
   });
 });
 
-describe("§8 1.1 — canal de voz sem host", () => {
-  it("fica desligado, com o motivo, e o clique não entra", () => {
-    const fora = comunidade({ connectionHealth: { hostStatus: "offline" } });
-    montar(fora);
+describe("§8 1.1 — a sala de voz da comunidade parada", () => {
+  it("fica desligada, com o motivo, e o clique não entra", () => {
+    montar(comunidade({ connection: { status: "elsewhere", peers: 0 } }));
     const entrar = vi.fn();
     render(<ChannelListItem channel={voz} active={false} onJoinVoice={entrar} />);
     const linha = screen.getByRole("button", { name: (n) => n.includes("sala") && !n.startsWith("Opções") });
     expect(linha.getAttribute("aria-disabled")).toBe("true");
-    expect(linha.textContent).toContain("Voz precisa do host conectado");
+    expect(linha.textContent).toContain("Você está usando esta conta em outro computador");
     fireEvent.click(linha);
     expect(entrar).not.toHaveBeenCalled();
   });
 
-  it("com o host de pé, entra", () => {
-    montar(comunidade());
+  it("sem mais ninguém online, entra e espera", () => {
+    montar(comunidade({ connection: { status: "alone", peers: 0 } }));
     const entrar = vi.fn();
     render(<ChannelListItem channel={voz} active={false} onJoinVoice={entrar} />);
     fireEvent.click(screen.getByRole("button", { name: (n) => n.includes("sala") && !n.startsWith("Opções") }));
@@ -231,7 +230,7 @@ describe("§10 3.1b — a recusa de sair aparece dentro do modal", () => {
   it("o modal continua aberto com o motivo", async () => {
     api.communityLeave.mockRejectedValue(new IpcCommandError({ code: "E_STORAGE_FULL", message: "x" }));
     const saiu = vi.fn();
-    render(<SairDaComunidadeModal community={comunidade()} semHost={false} onClose={() => {}} onSaiu={saiu} />);
+    render(<SairDaComunidadeModal community={comunidade()} onClose={() => {}} onSaiu={saiu} />);
     const modal = screen.getByRole("dialog", { name: "Sair de Clã Teste?" });
     await act(async () => {
       fireEvent.click(within(modal).getByRole("button", { name: "Sair da comunidade" }));

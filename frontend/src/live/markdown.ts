@@ -45,7 +45,7 @@ export function esquemaPermitido(href: string): boolean {
 }
 
 /** Um convite no começo da URL. `comunidadep2p` é o esquema de até a 1.7.0, que segue em mensagens antigas. */
-const CONVITE = /^(?:uniduni|comunidadep2p):\/\/join\/([0-9a-z]{4}(?:-?[0-9a-z]{4}){3})(?![0-9a-z-])/i;
+const CONVITE = /^(?:uniduni|comunidadep2p):\/\/join\/([0-9a-z]{4}(?:-?[0-9a-z]{4}){3}(?:(?:-?[0-9a-z]{4}){2})?)(?![0-9a-z-])/i;
 
 /** A quebra depois da cerca pertence ao bloco: solta no texto, virava uma linha vazia embaixo dele. */
 const BLOCO = /```(?:[a-zA-Z0-9-]*)\n?([\s\S]*?)```\n?/g;

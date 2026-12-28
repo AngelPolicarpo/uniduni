@@ -1,18 +1,16 @@
 import type { VoiceParticipant } from "../../domain/types";
 import type { DmCallStore } from "../../store/dmCallStore";
-import { useVoiceStore, type ActiveShare, type VoiceStage } from "../../store/voiceStore";
+import { useVoiceStore, type ActiveShare, type SemChamada } from "../../store/voiceStore";
 import { definirMudo, desligar } from "../../live/dmVoz";
 
 /**
- * A chamada que continua de pé quando a tela quebra (`frontend.md` §12, emenda de
- * 2026-11-28).
+ * A chamada que continua de pé quando a tela quebra (`frontend.md` §12).
  *
- * A malha de voz, a captura e os elementos de áudio moram FORA da árvore de componentes
- * (`live/voz.ts`, `live/dmVoz.ts`, o contêiner de `live/sons.ts` em `document.body`), e
- * nenhum componente sai da chamada ao desmontar. Então uma exceção de render no meio de
- * uma chamada derruba os controles e deixa a chamada inteira: microfone aberto, câmera e
- * tela transmitindo, sem botão nenhum na janela. É isto que a tela de falha precisa ler
- * para devolver o controle.
+ * As ligações, a captura e os elementos de áudio moram FORA da árvore de componentes
+ * (`live/vozDaSala.ts`, `live/dmVoz.ts`), e nenhum componente sai da chamada ao desmontar.
+ * Então uma exceção de render no meio de uma chamada derruba os controles e deixa a chamada
+ * inteira: microfone aberto, câmera e tela transmitindo, sem botão nenhum na janela. É isto
+ * que a tela de falha precisa ler para devolver o controle.
  */
 export interface ChamadaNaFalha {
   /** De quem é a chamada — muda o caminho do mudo e o de sair, não o que a tela diz. */
@@ -25,7 +23,7 @@ export interface ChamadaNaFalha {
 /** O recorte de `voiceStore` que a leitura usa — só leitura, então aceita `readonly`. */
 interface Voz {
   readonly channelId: string | null;
-  readonly stage: VoiceStage;
+  readonly semChamada: SemChamada | null;
   readonly localId: string | null;
   readonly participants: readonly VoiceParticipant[];
   readonly selfMuted: boolean;
@@ -35,16 +33,16 @@ interface Voz {
 type Dm = Pick<DmCallStore, "estado" | "mudo" | "cameraLigada" | "telaLigada">;
 
 /**
- * `null` quando não há o que devolver. `recebendo` fica de fora: é a chamada tocando, e
- * nada desta máquina foi capturado ainda. `failed` também: a malha já desistiu.
+ * `null` quando não há o que devolver. `recebendo` fica de fora: é a chamada tocando, e nada
+ * desta máquina foi capturado ainda. A que não existe mais (`semChamada`) também. A que não
+ * conectou com ninguém entra: ela segue tentando, de microfone aberto.
  * Uma conversa direta e uma comunidade não têm chamada ao mesmo tempo (§15.4).
  */
 export function chamadaNaFalha(voz: Voz, dm: Dm): ChamadaNaFalha | null {
   if (dm.estado === "chamando" || dm.estado === "na-chamada") {
     return { origem: "conversa", mudo: dm.mudo, camera: dm.cameraLigada, tela: dm.telaLigada };
   }
-  // Reconectando (B48): a malha fechou e nada desta máquina está capturado até a volta.
-  if (voz.channelId === null || voz.stage === "failed" || voz.stage === "reconnecting") return null;
+  if (voz.channelId === null || voz.semChamada !== null) return null;
   const eu = voz.localId?.toLowerCase();
   const local = voz.participants.find((p) => p.identityId.toLowerCase() === eu);
   return {
@@ -66,7 +64,7 @@ export function oQueContinua(c: ChamadaNaFalha): string[] {
   return itens;
 }
 
-/** O mudo pelo mesmo caminho do painel de cada chamada: estado, aviso ao host e trilha. */
+/** O mudo pelo mesmo caminho do painel de cada chamada: estado, aviso aos outros e som. */
 export function alternarMicrofoneNaFalha(c: ChamadaNaFalha): void {
   if (c.origem === "conversa") definirMudo(!c.mudo);
   else useVoiceStore.getState().toggleMute();

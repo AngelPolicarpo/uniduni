@@ -151,7 +151,6 @@ export type AuthorityDenial =
   | 'E_FOUNDER_IMMUTABLE'
   | 'E_FOUNDER_TOP'
   | 'E_FOUNDER_IMMUNE'
-  | 'E_HOST_IMMUNE'
   | 'E_SELF_TARGET'
   | 'E_HIERARCHY';
 
@@ -168,8 +167,6 @@ export type AuthorityContext = {
   readonly moveReachesFounderRank?: boolean;
   /** Passo 2: o alvo é o Fundador original. */
   readonly targetIsOriginalFounder?: boolean;
-  /** Passo 2: o alvo é o host corrente. */
-  readonly targetIsCurrentHost?: boolean;
   /** Passo 2: `mod.*` do autor sobre si mesmo (R-16). */
   readonly targetIsSelf?: boolean;
 };
@@ -193,7 +190,6 @@ export function authorizeOverTarget(ctx: AuthorityContext): AuthorityDenial | nu
 
   // 2. imunidades de pessoa (R-16)
   if (ctx.targetIsOriginalFounder === true) return 'E_FOUNDER_IMMUNE';
-  if (ctx.targetIsCurrentHost === true) return 'E_HOST_IMMUNE';
   if (ctx.targetIsSelf === true) return 'E_SELF_TARGET';
 
   // 3. só então o rank — estritamente menor, nunca igual, nunca maior (§9.3)
@@ -315,7 +311,7 @@ export function overwritesInEffect(
 
 /**
  * §9.6 — o efetivo de um membro num canal, dada a lista que vale ali. Função pura: o `fold`,
- * o host da voz, a pré-checagem do cliente e `query.structure` decidem pela mesma.
+ * a sala de voz, a pré-checagem do cliente e `query.structure` decidem pela mesma.
  *
  * 1. cargo Fundador: as 17, sem sobrescrita;
  * 2. a união de §9.2;
@@ -362,4 +358,69 @@ export function channelPermissions(
   }
   aplicar(allow, deny);
   return out;
+}
+
+// ─── O efetivo de um membro, lido do estado ────────────────────────────────────────────
+
+/** O recorte do estado que estas funções leem. O `DecisionState` tem esta forma. */
+export interface EstadoDasPermissoes {
+  readonly members: ReadonlyMap<string, { readonly roleIds: Iterable<string> }>;
+  readonly roles: ReadonlyMap<
+    string,
+    {
+      readonly permissions: Iterable<number>;
+      readonly deletedAt?: number;
+      readonly rank?: string;
+      readonly isFounder?: boolean;
+      readonly isDefault?: boolean;
+    }
+  >;
+}
+
+export interface EstadoDasPermissoesPorCanal extends EstadoDasPermissoes {
+  readonly channels: ReadonlyMap<
+    string,
+    {
+      readonly categoryId?: string;
+      readonly deletedAt?: number;
+      readonly permissionsSynced?: boolean;
+      readonly overwrites?: readonly OverwriteEntry[];
+    }
+  >;
+  readonly categories?: ReadonlyMap<string, { readonly deletedAt?: number; readonly overwrites?: readonly OverwriteEntry[] }>;
+}
+
+/** A pessoa tem a permissão na comunidade? */
+export function memberHasPermission(estado: EstadoDasPermissoes, membro: string, permissao: Permission): boolean {
+  const m = estado.members.get(membro);
+  if (m === undefined) return false;
+  const numero = permissionNumber(permissao);
+  for (const id of m.roleIds) {
+    const cargo = estado.roles.get(id);
+    if (cargo === undefined || cargo.deletedAt !== undefined) continue;
+    for (const n of cargo.permissions) if (n === numero) return true;
+  }
+  return false;
+}
+
+/** A pessoa tem a permissão neste canal? A mesma conta que o `fold` faz (§9.6). */
+export function memberHasChannelPermission(estado: EstadoDasPermissoesPorCanal, membro: string, canal: string, permissao: Permission): boolean {
+  const m = estado.members.get(membro);
+  if (m === undefined) return false;
+  const cargos: RoleLookup = (id) => {
+    const r = estado.roles.get(id);
+    if (r === undefined || r.deletedAt !== undefined) return undefined;
+    const permissions: Permission[] = [];
+    for (const n of r.permissions) {
+      const p = permissionFromNumber(n);
+      if (p !== null) permissions.push(p);
+    }
+    return { id, rank: r.rank ?? '', permissions, isFounder: r.isFounder === true, isDefault: r.isDefault === true };
+  };
+  const c = estado.channels.get(canal);
+  const lista =
+    c === undefined || c.deletedAt !== undefined
+      ? []
+      : overwritesInEffect(c, c.categoryId === undefined ? undefined : estado.categories?.get(c.categoryId));
+  return channelPermissions([...m.roleIds], cargos, lista).has(permissao);
 }

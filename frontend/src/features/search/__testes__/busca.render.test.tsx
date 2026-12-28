@@ -10,16 +10,15 @@ import type { Channel, Community, Member } from "../../../domain/types";
 import { api } from "../../../ipc/api";
 import type { SearchResult } from "../../../ipc/dto";
 import { IpcCommandError } from "../../../ipc/frames";
-import { useConnectionStore } from "../../../store/connectionStore";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
 import { useMessageStore } from "../../../store/messageStore";
 import { useUiStore } from "../../../store/uiStore";
 import { SearchPanel } from "../SearchPanel";
 
 const comunidade: Community = {
-  id: "c", name: "Oficina", iconColor: "accent", hostPeerId: "host",
-  isHostedByMe: false, memberCount: 2, categoryIds: [], roleIds: [],
-  connectionHealth: { hostStatus: "online" },
+  id: "c", name: "Oficina", iconColor: "accent",
+  isFounder: false, memberCount: 2, categoryIds: [], roleIds: [],
+  connection: { status: "connected", peers: 2 },
 };
 const geral: Channel = {
   id: "g", name: "geral", communityId: "c", categoryId: "cat", type: "text",
@@ -39,10 +38,10 @@ const mensagem = (id: string, content: string): SearchResult["messages"][number]
 const abrirCanal = vi.fn();
 const entrarNaVoz = vi.fn();
 
-function buscar(texto: string): HTMLElement {
+function buscar(texto: string, community = comunidade): HTMLElement {
   useUiStore.getState().openSearch("community");
   render(
-    <SearchPanel community={comunidade} activeChannel={geral} onSelectChannel={abrirCanal} onJoinVoice={entrarNaVoz} />,
+    <SearchPanel community={community} activeChannel={geral} onSelectChannel={abrirCanal} onJoinVoice={entrarNaVoz} />,
   );
   const campo = screen.getByRole("combobox");
   if (texto !== "") fireEvent.change(campo, { target: { value: texto } });
@@ -62,7 +61,6 @@ afterEach(() => {
   useCommunityStore.setState(useCommunityStore.getInitialState(), true);
   useUiStore.setState(useUiStore.getInitialState(), true);
   useMessageStore.setState(useMessageStore.getInitialState(), true);
-  useConnectionStore.setState(useConnectionStore.getInitialState(), true);
 });
 
 describe("o que o Enter faz com cada resultado", () => {
@@ -82,7 +80,7 @@ describe("o que o Enter faz com cada resultado", () => {
     vi.spyOn(api, "search").mockResolvedValue({ ...VAZIO, messages: [mensagem("antiga", "a gráfica fechou")] });
     const dto = (id: string, seq: number) => ({
       id, seq, channelId: "g", content: id, author: { key: SOFIA, displayName: "Sofia", handle: "@k3f9-2mqa" },
-      authorTs: seq, hostTs: seq, mentions: { identityKeys: [], roleIds: [], everyone: false },
+      authorTs: seq, hostTs: seq, mentions: { identityKeys: [], roleIds: [], everyone: false }, reactions: [],
     });
     const paginas = vi.spyOn(api, "messages").mockImplementation((async ({ cursor }: { cursor?: string }) =>
       cursor === undefined
@@ -153,13 +151,16 @@ describe("o que a tela diz sem resultado", () => {
     expect(document.activeElement).toBe(campo);
   });
 
-  it("o host que caiu depois de responder é host offline, com o nome da comunidade", async () => {
-    vi.spyOn(api, "search").mockResolvedValue({ ...VAZIO, partial: true, partialReason: "stalled" });
-    useConnectionStore.getState().setHostStatus("c", "offline");
-    buscar("gráfica");
+  it("diz por que pode faltar resultado: ninguém online, ou o histórico ainda chegando", async () => {
+    const search = vi.spyOn(api, "search").mockResolvedValue({ ...VAZIO, partial: true, partialReason: "offline" });
+    buscar("gráfica", { ...comunidade, connection: { status: "alone", peers: 0 } });
     expect(
-      await screen.findByText("Buscando só no histórico salvo neste computador. Oficina está offline."),
+      await screen.findByText("Buscando só no histórico salvo neste computador. Ninguém mais de Oficina está online agora."),
     ).toBeTruthy();
+    cleanup();
+    search.mockResolvedValue({ ...VAZIO, partial: true, partialReason: "catching-up" });
+    buscar("gráfica");
+    expect(await screen.findByText("O histórico ainda está chegando. Podem aparecer mais resultados.")).toBeTruthy();
   });
 });
 

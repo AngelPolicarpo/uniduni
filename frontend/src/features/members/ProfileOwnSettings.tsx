@@ -45,7 +45,7 @@ export function ProfileOwnSettings({
   const setPresence = useIdentityStore((state) => state.setPresence);
   const openAccountSettings = useUiStore((state) => state.openAccountSettings);
 
-  const { acabou, motivo: semHost } = useEscritaNaComunidade(communityId);
+  const { acabou, motivo: parada } = useEscritaNaComunidade(communityId);
   /** `false` depois de editar: o botão que volta recupera o foco, que caía no `body`. */
   const [editingNickname, setEditingNickname] = useState<boolean | null>(null);
   const [nicknameDraft, setNicknameDraft] = useState("");
@@ -108,7 +108,7 @@ export function ProfileOwnSettings({
               size="sm"
               fullWidth
               autoFocus={editingNickname === false}
-              disabled={semHost !== null}
+              disabled={parada !== null}
               onClick={() => {
                 setNicknameDraft(label === displayName ? "" : label);
                 setEditingNickname(true);
@@ -116,8 +116,8 @@ export function ProfileOwnSettings({
             >
               Editar apelido nesta comunidade
             </Button>
-            {semHost !== null && (
-              <p className="text-center text-meta text-text-tertiary">O apelido {semHost}.</p>
+            {parada !== null && (
+              <p className="text-center text-meta text-text-tertiary">{parada}.</p>
             )}
           </div>
         )

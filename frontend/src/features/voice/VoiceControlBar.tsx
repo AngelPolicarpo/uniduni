@@ -78,7 +78,7 @@ function Control({
 export interface VoiceControlBarProps {
   channel: Channel;
   local: VoiceParticipant | undefined;
-  /** §17.4 — espelho local do gate do modo de fala; quem decide é o host. */
+  /** §17.4 — o modo de fala me deixa falar? Quem ouve confere por si: aqui é só o que se mostra. */
   podeTransmitir: boolean;
   canShareScreen: boolean;
   sharing: boolean;
@@ -165,10 +165,8 @@ export function VoiceControlBar({
     }
   />
   {/*
-    §90 — não há mais teto de câmeras. O botão deixou de ter estado inativo
-    "muitas câmeras nesta chamada": não existe número a partir do qual o host
-    recuse, e desenhar um portão que o núcleo não aplica seria a interface
-    inventando regra.
+    Não há teto de câmeras, e por isso o botão não tem estado inativo por número: com mais gente, a
+    qualidade de cada uma diminui (§17.2).
   */}
   <Control
     label={

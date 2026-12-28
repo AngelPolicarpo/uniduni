@@ -21,18 +21,18 @@
 // ela. É confidencialidade **local** (L-10) — a réplica integral está no disco de quem
 // pergunta; o que a fronteira protege é a superfície, não o arquivo.
 
-import type { ManifestDb, OutboxAcceptedRow, OutboxRow } from '../l0/manifest/index.ts';
+import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
 import { effectiveInChannel, type DecisionState } from '../l1/fold/index.ts';
 import { hierarchyTargetOf } from '../l1/fold/targets.ts';
-import { KINDS, avatarImageId, decodeEnvelope, decodeOp, decodePayload, kindName } from '../l1/opCodec/index.ts';
-import { ALL_PERMISSIONS, PERMISSION_BY_NUMBER, authorizeOverTarget, isReadOnlyFor, permissionFromNumber, topRank, type OverwriteEntry, type Permission } from '../l1/permissions/index.ts';
+import { KINDS, avatarImageId, decodePayload, type KindName } from '../l1/opCodec/index.ts';
+import { ALL_PERMISSIONS, authorizeOverTarget, isReadOnlyFor, memberHasPermission, permissionFromNumber, topRank, type OverwriteEntry, type Permission } from '../l1/permissions/index.ts';
 import { modoDeRevelacao, type BlobManager, type ModoDeRevelacao } from '../l2/blobs/index.ts';
 import type { SearchPartialReason } from '../l2/search/service.ts';
-import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
-import { inactiveDaysFrom } from './hostStatus.ts';
+import { RELOGIO_ERRADO_MS, type Comunidade, type Ligacao } from './comunidade.ts';
+import type { Comunidades, Previa } from './comunidades.ts';
 import { queryUserRef, type QueryUserRef } from './ports.ts';
-import { entradaMaisRecente } from './removido.ts';
+import { ajudaEscolhida } from './preferences.ts';
 import { redeForaDoPadrao, stunDeTerceiros } from './stunDeTerceiros.ts';
 
 // ─── Tetos e recortes de §23.3 (paginação) ──────────────────────────────────────────────
@@ -43,15 +43,8 @@ const LIMITE_REATORES = 24;
 /** §23.3 — a lista de membros pagina em lotes de 100, offline como contagem agregada. */
 const LIMITE_MEMBROS = 100;
 
-/** Rótulo de UI para o kind na fila (§15.6 `kindLabel`) — apresentação, não protocolo. */
-const ROTULO_KIND: Record<string, string> = {
-  'message.send': 'Mensagem',
-  'message.edit': 'Edição',
-  'message.delete': 'Remoção',
-  'message.pin': 'Fixação',
-  'reaction.set': 'Reação',
-  'thread.create': 'Thread',
-};
+/** Quantas pessoas de uma sala de voz a barra lateral mostra pelo nome (§17.6). */
+const PRIMEIROS_DA_SALA = 5;
 /** Trecho da citação de `replyTo` — o suficiente para reconhecer, nunca a mensagem inteira. */
 const EXCERPT_MAX = 140;
 
@@ -81,20 +74,16 @@ export interface QueryMessageDto {
     readonly hiddenByBan: boolean;
   };
   readonly threadId?: string;
-  readonly threadReplyCount?: number;
+  /** A thread de que ela faz parte, como resposta ou como a mensagem que a abriu. */
+  readonly thread?: { readonly threadId: string; readonly rootMessageId: string; readonly replyCount: number };
   readonly mentions: { readonly identityKeys: readonly string[]; readonly roleIds: readonly string[]; readonly everyone: boolean };
   readonly mentionsMe: boolean;
-  readonly hasAttachment: boolean;
+  readonly reactions: readonly QueryReactionDto[];
+  readonly attachment?: QueryAttachmentDto;
   readonly deleted: boolean;
   readonly hiddenByBan: boolean;
-  /**
-   * §3.5 / §15.6.1 (emenda de 2026-11-30, B77) — o MSGREF da mensagem: base64url de
-   * `communityId(32) ‖ opId(32)` da op que a criou. É o que `uniduni://m/<MSGREF>` leva
-   * e o que `query.resolveMessageLink` resolve; a UI não tem o `opId` e não teria como
-   * montá-lo. Ausente só se a op não estiver em `observed_ops`, o que uma mensagem projetada
-   * não deixa acontecer.
-   */
-  readonly ref?: string;
+  /** §3.5 — o que `uniduni://m/<MSGREF>` leva, e o que `query.resolveMessageLink` resolve. */
+  readonly ref: string;
 }
 
 export interface QueryReactionDto {
@@ -112,8 +101,6 @@ export interface QueryAttachmentDto {
   readonly hash: string;
   readonly state: string;
   readonly progress: number;
-  readonly availablePeers: number;
-  readonly hostAvailable: boolean;
   readonly localPath?: string;
   /**
    * §13.6 regra 1 (emenda de 2026-09-05, `B74`) — **o que a UI pode oferecer para este
@@ -131,51 +118,15 @@ export interface QueryAttachmentDto {
 export type QueryReadDeps = {
   readonly view: ViewDb;
   readonly manifest: ManifestDb;
-  stateFor(communityId: string): DecisionState | null;
+  readonly comunidades: Pick<Comunidades, 'de' | 'ligacao'>;
   selfKeyHex(): string | null;
   /**
    * §15.6 `query.avatarImage` (emenda de 2026-12-08) — a minha própria foto, que existe antes
    * de eu entrar em qualquer comunidade ou conversa (e por isso não está na `view.db`).
    */
   minhaFoto?(): Buffer | null;
-  /** Relógio da instalação — a derivação de `inactiveDays` precisa do AGORA. */
-  now?: () => number;
-  replicationOf(communityId: string): { readonly state: string; readonly lag: number };
-  /**
-   * DR-29/DR-33 — o estado de conexão observado com o host (máquina de §15.6) e o contador
-   * de ciclos falhos desde o último contato. Ausente = acompanhamento não anexado (§46).
-   */
-  hostConnection?(communityId: string): { readonly status: string; readonly attempt: number };
-  /**
-   * §17.6 — presença efêmera VIVA por chave hex (`offline` nunca aparece: é ausência).
-   * Ausente ou sem entrada para alguém = sem fonte, e campo fica ausente (precedente).
-   */
-  presenceStatuses?(communityId: string): ReadonlyMap<string, string>;
-  /**
-   * §16.4/§15.6 `query.voiceQueue` (emenda de 2026-08-28) — o instantâneo efêmero da fila
-   * de karaokê do canal: no host é o estado vivo, no membro o último `voice.queueChanged`.
-   * Ausente = instalação sem mídia anexada, e a resposta é `null` (precedente de
-   * `presenceStatuses`).
-   */
-  voiceQueue?(communityId: string, channelId: string): {
-    aberta: boolean;
-    itens: ReadonlyArray<{ keyHex: string; queuedAt: number }>;
-    turno: { keyHex: string; endsAt: number } | null;
-  } | null;
   /** Estado do cache local de cada anexo (§10.1). Ausente = `AttachmentDto` sem estado vivo. */
   readonly blobs?: BlobManager;
-  /**
-   * Linhas da fila local (§11.2, `local_outbox`) — de UMA comunidade quando recortado, de
-   * todas quando sem recorte. É o que `query.outbox` lê; o preview sai do envelope.
-   */
-  outboxRows?(communityId?: string): OutboxRow[];
-  /**
-   * §11.2/§15.6 (emenda de 2026-12-01, B18) — os aceites lembrados (`local_outbox_accepted`),
-   * com o mesmo recorte de `outboxRows`.
-   */
-  outboxAccepted?(communityId?: string): Array<OutboxAcceptedRow & { readonly community_id: string }>;
-  /** Enumeração autoritativa de participação (§10.2 `communities`), na ordem bruta. */
-  comunidadesRows?(): Array<Record<string, unknown>>;
   /** §25.5/U-21 — o que o shell declarou fora do default (ver `BootDeps.redeForaDoPadrao`). */
   readonly redeForaDoPadrao?: readonly string[];
   /**
@@ -183,11 +134,6 @@ export type QueryReadDeps = {
    * valor que valeu. Fixa desde o boot, como a configuração.
    */
   readonly configInvalida?: ReadonlyArray<{ readonly key: string; readonly given: string; readonly used: string; readonly source: 'env' | 'file' }>;
-  /**
-   * §11.4 — quanto o relógio desta máquina está atrás do `lastHostTs` do log, em comunidade
-   * hospedada aqui e só em suspeita; `null` fora dela.
-   */
-  clockSkewOf?(communityId: string): number | null;
 };
 
 type Linha = Record<string, unknown>;
@@ -226,47 +172,33 @@ function limite(pedido: unknown, padrao: number): number {
 
 // ─── Fábrica ────────────────────────────────────────────────────────────────────────────
 
+/** O MSGREF de §3.5: a comunidade e o id da mensagem, que são os mesmos em todos os computadores. */
+const PREFIXO_DA_MENSAGEM = 'msg-';
+const refDaMensagem = (communityId: string, messageId: string): string => Buffer.from(communityId, 'hex').toString('base64url') + messageId.slice(PREFIXO_DA_MENSAGEM.length);
+const RE_REF = /^([A-Za-z0-9_-]{43})([0-9A-HJKMNP-TV-Z]{26})$/;
+
 /**
- * §25.6/U-22 e §24.5/L-18 (emenda de 2026-12-01) — o que 3.1 → Rede mostra sobre a
- * integridade de cada comunidade, só as que têm algo a mostrar.
- *
- * `ackMismatch` conta as ops cujo ACK o log desmentiu e que **continuam** fora do
- * histórico: a frase de U-22 é "não aparecem", no presente. Uma op que o reenvio acabou
- * fazendo aparecer sai da conta; uma cujo `acked_seq` a réplica ainda não alcançou —
- * durante uma reprojeção, por exemplo — também não entra, porque a ausência dela ainda
- * não foi verificada. A tela não afirma o que não conferiu.
+ * §24.5 — quantas ações com assinatura falsa cada comunidade tem, só as que têm alguma. Não valeram para ninguém; mostram
+ * que alguém de lá usa um app que não é o nosso, ou que um disco se estragou.
  */
-function integridadeDasComunidades(deps: QueryReadDeps): Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }> {
-  const desmentidos = new Map<string, number>();
-  for (const m of deps.manifest.listAckMismatches()) {
-    const marcador = deps.view.interpretedSeqMarker(m.communityId);
-    if (marcador === null || marcador < m.ackedSeq) continue;
-    const visto = deps.view
-      .prepare('SELECT 1 FROM observed_ops WHERE community_id = ? AND op_id = ?')
-      .get(m.communityId, m.opId);
-    if (visto !== undefined) continue;
-    desmentidos.set(m.communityId, (desmentidos.get(m.communityId) ?? 0) + 1);
-  }
-  const ids = new Set<string>(desmentidos.keys());
-  for (const row of deps.manifest.listCommunities() as Array<{ community_id: string }>) ids.add(row.community_id);
-  const saida: Array<{ communityId: string; ackMismatch: number; badSignature: number; badHostSignature: number }> = [];
-  for (const communityId of [...ids].sort()) {
-    const alarmes = deps.view.foldAlarms(communityId);
-    const ackMismatch = desmentidos.get(communityId) ?? 0;
-    if (ackMismatch + alarmes.badSignature + alarmes.badHostSignature === 0) continue;
-    saida.push({ communityId, ackMismatch, ...alarmes });
-  }
-  return saida;
+function integridadeDasComunidades(view: ViewDb): Array<{ communityId: string; badSignature: number }> {
+  return view.prepare("SELECT community_id AS communityId, COUNT(*) AS badSignature FROM rejected_records WHERE reason = 'E_BAD_SIGNATURE' GROUP BY community_id ORDER BY community_id").all() as Array<{ communityId: string; badSignature: number }>;
 }
 
 export function queryReadPorts(deps: QueryReadDeps) {
   const { view, manifest } = deps;
 
-  function ds(communityId: string): DecisionState {
-    const estado = deps.stateFor(communityId);
-    if (estado === null || !estado.community.exists) recusar('E_NOT_FOUND');
-    return estado;
+  /** A comunidade que se pode ler agora. A de que a pessoa saiu só está aberta para a saída chegar aos outros. */
+  function aberta(communityId: string): Comunidade {
+    const c = deps.comunidades.de(communityId);
+    if (c === undefined || c.estado === 'saindo') recusar('E_NOT_FOUND');
+    // Ainda estou entrando, ou ela ainda está sendo lida.
+    if (!c.ds.community.exists) recusar('E_NOT_READY');
+    return c;
   }
+  const ds = (communityId: string): DecisionState => aberta(communityId).ds;
+  /** Quem está ligado, e como se mostra. Quem não está aqui está desligado, ou não quer ser visto. */
+  const presencasDe = (communityId: string): ReadonlyMap<string, string> => new Map([...aberta(communityId).gente.presencas()].map(([id, p]) => [id, p.status]));
 
   function ref(estado: DecisionState, keyHex: string): QueryUserRef {
     const m = estado.members.get(keyHex);
@@ -314,24 +246,18 @@ export function queryReadPorts(deps: QueryReadDeps) {
     return content.length <= EXCERPT_MAX ? content : `${content.slice(0, EXCERPT_MAX)}…`;
   }
 
-  function threadReplyCount(communityId: string, threadId: string): number | undefined {
-    const row = view.prepare('SELECT reply_count AS replyCount FROM threads WHERE community_id = ? AND id = ?').get(communityId, threadId) as
-      | { replyCount: number }
+  function threadDe(communityId: string, threadId: string): NonNullable<QueryMessageDto['thread']> | undefined {
+    return view.prepare('SELECT id AS threadId, root_message_id AS rootMessageId, reply_count AS replyCount FROM threads WHERE community_id = ? AND id = ?').get(communityId, threadId) as
+      | NonNullable<QueryMessageDto['thread']>
       | undefined;
-    return row?.replyCount;
   }
 
-  /** §3.5 — o MSGREF pela posição no log; `observed_ops(community_id, seq)` é indexado. */
-  function msgRef(communityId: string, seq: number): string | undefined {
-    const op = view.prepare('SELECT op_id AS opId FROM observed_ops WHERE community_id = ? AND seq = ?').get(communityId, seq) as
-      | { opId: string }
-      | undefined;
-    if (op === undefined) return undefined;
-    return Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(op.opId, 'hex')]).toString('base64url');
-  }
-
-  function temAnexo(communityId: string, messageId: string): boolean {
-    return view.prepare('SELECT 1 FROM attachments WHERE community_id = ? AND message_id = ?').get(communityId, messageId) !== undefined;
+  /** A mais usada primeiro. */
+  function reacoesDe(communityId: string, messageId: string, eu: string | null): QueryReactionDto[] {
+    const linhas = view
+      .prepare('SELECT emoji, COUNT(*) AS total, SUM(identity_key = ?) AS minhas FROM reactions WHERE community_id = ? AND message_id = ? GROUP BY emoji ORDER BY total DESC, emoji ASC')
+      .all(eu === null ? null : Buffer.from(eu, 'hex'), communityId, messageId) as Array<{ emoji: string; total: number; minhas: number | null }>;
+    return linhas.map((r) => ({ emoji: r.emoji, count: r.total, mine: (r.minhas ?? 0) > 0 }));
   }
 
   function dto(communityId: string, estado: DecisionState, row: Linha, cargos: ReadonlySet<string>): QueryMessageDto {
@@ -364,8 +290,11 @@ export function queryReadPorts(deps: QueryReadDeps) {
             };
     }
 
-    const contagem = threadId === undefined ? undefined : threadReplyCount(communityId, threadId);
-    const msgref = msgRef(communityId, Number(row['seq']));
+    const thread = threadId === undefined ? undefined : threadDe(communityId, threadId);
+    const apagada = row['deletedAt'] !== null && row['deletedAt'] !== undefined;
+    const oculta = Number(row['hiddenByBan'] ?? 0) === 1;
+    // Da que não se mostra fica só o lugar.
+    const anexo = apagada || oculta ? null : anexoDe(communityId, id);
     return {
       id,
       seq: Number(row['seq']),
@@ -379,7 +308,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
       pinned: Number(row['pinned'] ?? 0) === 1,
       ...(replyTo !== undefined ? { replyTo } : {}),
       ...(threadId !== undefined ? { threadId } : {}),
-      ...(contagem !== undefined ? { threadReplyCount: contagem } : {}),
+      ...(thread !== undefined ? { thread } : {}),
       mentions: { identityKeys: mentions.identityKeys, roleIds: mentions.roleIds, everyone: mentions.everyone },
       // R-13: `everyone` só me menciona quando foi **efetivo** no registro. Cargo mencionado
       // conta pelos cargos que tenho AGORA — o DS é a fonte, como em toda permissão.
@@ -387,10 +316,11 @@ export function queryReadPorts(deps: QueryReadDeps) {
         (eu !== null && mentions.identityKeys.includes(eu)) ||
         (mentions.everyone && everyoneEfetivo) ||
         mentions.roleIds.some((r) => cargos.has(r)),
-      hasAttachment: temAnexo(communityId, id),
-      deleted: row['deletedAt'] !== null && row['deletedAt'] !== undefined,
-      hiddenByBan: Number(row['hiddenByBan'] ?? 0) === 1,
-      ...(msgref !== undefined ? { ref: msgref } : {}),
+      reactions: apagada || oculta ? [] : reacoesDe(communityId, id, eu),
+      ...(anexo !== null ? { attachment: anexo } : {}),
+      deleted: apagada,
+      hiddenByBan: oculta,
+      ref: refDaMensagem(communityId, id),
     };
   }
 
@@ -431,10 +361,6 @@ export function queryReadPorts(deps: QueryReadDeps) {
       hash: hashHex,
       state: cache?.state ?? 'not-downloaded',
       progress: row.sizeBytes > 0 ? Math.min(1, baixados / row.sizeBytes) : 0,
-      // §13.4 passo 4 — pares e `hostAvailable` são leitura do bitfield **vivo**: fora de um
-      // download em curso não há par conectado a este core, e é isso que 0/false dizem.
-      availablePeers: 0,
-      hostAvailable: false,
       // §13.6 — pela extensão REAL, e pelo nome do log: o arquivo local é gravado com a
       // extensão preservada (regra 2), então a resposta é a mesma antes e depois do
       // download — e a UI acerta os botões desde o primeiro render.
@@ -449,11 +375,12 @@ export function queryReadPorts(deps: QueryReadDeps) {
      * dois níveis), com o que é local por cima — mudo, recolhida e não lidas.
      *
      * `readOnly` é **para quem pergunta**: o canal é somente-leitura quando algum cargo meu
-     * está em `read_only_role_ids` (§6.7). `voice` fica ausente enquanto a ocupação não tiver
-     * produtor nesta instalação (§15.6 `RT-05`).
+     * está em `read_only_role_ids` (§6.7). `voice` diz quem está na sala agora, e só vem quando há alguém.
      */
     structure(communityId: string) {
-      const estado = ds(communityId);
+      const c = aberta(communityId);
+      const estado = c.ds;
+      const salas = c.sala.ocupacao();
       const cargos = meusCargos(estado);
       const recolhidas = manifest.collapsedCategories(communityId);
       const categorias = view
@@ -468,6 +395,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
 
       const porCategoria = new Map<string, Array<Record<string, unknown>>>();
       for (const c of canais) {
+        const naSala = salas.get(c.id) ?? [];
         let somenteLeitura = false;
         // §15.6 (emenda de 2026-09-06) — a LISTA vai junto do booleano resolvido. Ela não
         // substitui `readOnly` (a regra de §6.7 continua sendo do núcleo): é o que a tela de
@@ -516,6 +444,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           muted: manifest.isChannelMuted(c.id),
           unread: { count: leitura.unreadCount, mentions: leitura.pendingMentions },
           ...(leitura.firstUnreadSeq !== null ? { firstUnreadSeq: leitura.firstUnreadSeq } : {}),
+          ...(naSala.length > 0 ? { voice: { count: naSala.length, firstKeys: naSala.slice(0, PRIMEIROS_DA_SALA) } } : {}),
         });
         porCategoria.set(c.categoryId, lista);
       }
@@ -546,12 +475,12 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);
 
       // A comparação é sobre o par `(seq, id)` — dois registros nunca compartilham `seq`, mas
-      // o par é o que o cursor promete, e é ele que sobrevive a uma reprojeção.
-      const condicao =
-        cursor === null ? '' : direcao === 'before' ? 'AND (seq < ? OR (seq = ? AND id < ?)) ' : 'AND (seq > ? OR (seq = ? AND id > ?)) ';
+      // o par é o que o cursor promete, e é ele que sobrevive a uma reprojeção. Escrita como par
+      // ela usa o índice: com um `OR`, cada página lia de novo tudo o que há entre ela e o fim do canal.
+      const condicao = cursor === null ? '' : `AND (seq, id) ${direcao === 'before' ? '<' : '>'} (?, ?) `;
       const ordem = direcao === 'before' ? 'DESC' : 'ASC';
       const params: unknown[] = [a.communityId, a.channelId];
-      if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
+      if (cursor !== null) params.push(cursor.seq, cursor.id);
       // §18.2 / §8.4 ("sair da listagem é assunto da query, não do contador"), emenda de
       // 2026-12-02 (B15): a mensagem oculta por ban sai da página. A tela escondia só por
       // `query.bans`, que responde a quem modera — o membro comum continuava vendo tudo. Fica
@@ -573,36 +502,16 @@ export function queryReadPorts(deps: QueryReadDeps) {
         messages: ordenada.map((r) => dto(a.communityId, estado, r, cargos)),
         ...(hasMore && borda !== undefined ? { nextCursor: encodeCursor({ seq: Number(borda['seq']), id: String(borda['id']) }) } : {}),
         hasMore,
-        // §15.6 — aqui é o ENUM (`ReplicationState`), não o par `{state, lag}` de
-        // `query.community`/`query.hostStatus`. O objeto atravessou em 2026-08-23 e a UI
-        // indexava uma tabela com ele: tela toda abaixo (achado do smoke de §59).
-        replication: deps.replicationOf(a.communityId).state,
       };
     },
 
-    /** `query.message` (§15.6): a mensagem com reações, anexo e a thread que ela enraíza. */
+    /** `query.message` (§15.6): uma mensagem só, onde quer que esteja no histórico. */
     message(a: { communityId: string; messageId: string }) {
       const estado = ds(a.communityId);
       const cargos = meusCargos(estado);
       const row = view.prepare(`SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND id = ?`).get(a.communityId, a.messageId) as Linha | undefined;
       if (row === undefined) return null;
-      const eu = deps.selfKeyHex();
-      const reacoes = view
-        .prepare(
-          'SELECT emoji, COUNT(*) AS total, SUM(CASE WHEN lower(hex(identity_key)) = ? THEN 1 ELSE 0 END) AS minhas ' +
-            'FROM reactions WHERE community_id = ? AND message_id = ? GROUP BY emoji ORDER BY total DESC, emoji ASC',
-        )
-        .all(eu ?? '', a.communityId, a.messageId) as Array<{ emoji: string; total: number; minhas: number }>;
-      const anexo = anexoDe(a.communityId, a.messageId);
-      const thread = view
-        .prepare('SELECT id, root_message_id AS rootMessageId, channel_id AS channelId, reply_count AS replyCount FROM threads WHERE community_id = ? AND root_message_id = ?')
-        .get(a.communityId, a.messageId) as { id: string; rootMessageId: string; channelId: string; replyCount: number } | undefined;
-      return {
-        ...dto(a.communityId, estado, row, cargos),
-        reactions: reacoes.map((r): QueryReactionDto => ({ emoji: r.emoji, count: r.total, mine: r.minhas > 0 })),
-        ...(anexo !== null ? { attachment: anexo } : {}),
-        ...(thread !== undefined ? { thread: { threadId: thread.id, channelId: thread.channelId, replyCount: thread.replyCount } } : {}),
-      };
+      return dto(a.communityId, estado, row, cargos);
     },
 
     /** `query.pinned` (§15.6): fixadas do canal, `seq` decrescente (§23.2), lote de 25. */
@@ -612,11 +521,11 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const n = limite(a.limit, LIMITE_LISTAS);
       const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);
       const params: unknown[] = [a.communityId, a.channelId];
-      if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
+      if (cursor !== null) params.push(cursor.seq, cursor.id);
       const linhas = view
         .prepare(
-          `SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND channel_id = ? AND pinned = 1 AND hidden_by_ban = 0 ` +
-            `${cursor === null ? '' : 'AND (seq < ? OR (seq = ? AND id < ?)) '}ORDER BY seq DESC, id DESC LIMIT ?`,
+          `SELECT ${COLUNAS} FROM messages INDEXED BY idx_messages_pinned WHERE community_id = ? AND channel_id = ? AND pinned = 1 AND hidden_by_ban = 0 ` +
+            `${cursor === null ? '' : 'AND (seq, id) < (?, ?) '}ORDER BY seq DESC, id DESC LIMIT ?`,
         )
         .all(...params, n + 1) as Linha[];
       const hasMore = linhas.length > n;
@@ -635,13 +544,13 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const n = limite(a.limit, LIMITE_LISTAS);
       const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);
       const params: unknown[] = [a.communityId, a.channelId];
-      if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
+      if (cursor !== null) params.push(cursor.seq, cursor.id);
       const linhas = view
         .prepare(
           'SELECT m.id, m.seq, m.host_ts AS hostTs, m.author_key AS authorKey FROM messages m ' +
             'JOIN attachments a ON a.community_id = m.community_id AND a.message_id = m.id ' +
             `WHERE m.community_id = ? AND m.channel_id = ? AND m.deleted_at IS NULL AND m.hidden_by_ban = 0 ` +
-            `${cursor === null ? '' : 'AND (m.seq < ? OR (m.seq = ? AND m.id < ?)) '}ORDER BY m.seq DESC, m.id DESC LIMIT ?`,
+            `${cursor === null ? '' : 'AND (m.seq, m.id) < (?, ?) '}ORDER BY m.seq DESC, m.id DESC LIMIT ?`,
         )
         .all(...params, n + 1) as Array<{ id: string; seq: number; hostTs: number; authorKey: Uint8Array }>;
       const hasMore = linhas.length > n;
@@ -709,16 +618,15 @@ export function queryReadPorts(deps: QueryReadDeps) {
         | Linha
         | undefined;
       if (raiz === undefined) return null;
-      const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);      const params: unknown[] = [a.communityId, a.threadId];
-      if (cursor !== null) params.push(cursor.seq, cursor.seq, cursor.id);
+      const cursor = a.cursor === undefined ? null : decodeCursor(a.cursor);
       // A RAIZ também carrega `thread_id` (R-24, âncora da própria thread) —
       // respostas são todos os OUTROS registros do recorte.
       const respostas = view
         .prepare(
           `SELECT ${COLUNAS} FROM messages WHERE community_id = ? AND thread_id = ? AND id != ? AND hidden_by_ban = 0 ` +
-            `${cursor === null ? '' : 'AND (seq > ? OR (seq = ? AND id > ?)) '}ORDER BY seq ASC, id ASC LIMIT ?`,
+            `${cursor === null ? '' : 'AND (seq, id) > (?, ?) '}ORDER BY seq ASC, id ASC LIMIT ?`,
         )
-        .all(a.communityId, a.threadId, cabeca.rootMessageId, ...(cursor === null ? [] : [cursor.seq, cursor.seq, cursor.id]), n + 1) as Linha[];
+        .all(a.communityId, a.threadId, cabeca.rootMessageId, ...(cursor === null ? [] : [cursor.seq, cursor.id]), n + 1) as Linha[];
       const hasMore = respostas.length > n;
       const pagina = hasMore ? respostas.slice(0, n) : respostas;
       const ultima = pagina[pagina.length - 1];
@@ -919,7 +827,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
 
       // §17.6 — presença VIVA por chave: quem tem entrada está sabidamente online; os
       // demais estão offline POR AUSÊNCIA (§6.1 — `offline` nunca é um valor escrito).
-      const presencas = deps.presenceStatuses?.(a.communityId);
+      const presencas = presencasDe(a.communityId);
       let onlineCount = 0;
       for (const linha of ativos) {
         if (presencas?.has(Buffer.from(linha.k).toString('hex')) === true) onlineCount++;
@@ -1052,7 +960,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
 
       const base = ref(estado, alvoHex);
       // §17.6 — presença viva do alvo; ausente = offline por ausência (§6.1).
-      const presence = deps.presenceStatuses?.(a.communityId)?.get(alvoHex);
+      const presence = presencasDe(a.communityId).get(alvoHex);
       return {
         key: base.key,
         displayName: base.displayName,
@@ -1157,7 +1065,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const linhas = view
         .prepare(
           'SELECT target_key AS targetKey, by_key AS byKey, at, reason FROM bans WHERE community_id = ? AND revoked_at IS NULL ' +
-            `${cursor === null ? '' : 'AND (at < ? OR (at = ? AND lower(hex(target_key)) < ?)) '}ORDER BY at DESC, lower(hex(target_key)) ASC LIMIT ?`,
+            `${cursor === null ? '' : 'AND (at < ? OR (at = ? AND lower(hex(target_key)) > ?)) '}ORDER BY at DESC, lower(hex(target_key)) ASC LIMIT ?`,
         )
         .all(...params, n + 1) as Array<{ targetKey: Uint8Array; byKey: Uint8Array; at: number; reason: string | null }>;
       const hasMore = linhas.length > n;
@@ -1192,7 +1100,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const linhas = view
         .prepare(
           'SELECT target_key AS targetKey, by_key AS byKey, at, until, reason FROM timeouts WHERE community_id = ? ' +
-            `${cursor === null ? '' : 'AND (at < ? OR (at = ? AND lower(hex(target_key)) < ?)) '}ORDER BY at DESC, lower(hex(target_key)) ASC LIMIT ?`,
+            `${cursor === null ? '' : 'AND (at < ? OR (at = ? AND lower(hex(target_key)) > ?)) '}ORDER BY at DESC, lower(hex(target_key)) ASC LIMIT ?`,
         )
         .all(...params, n + 1) as Array<{ targetKey: Uint8Array; byKey: Uint8Array; at: number; until: number; reason: string | null }>;
       const hasMore = linhas.length > n;
@@ -1220,7 +1128,8 @@ export function queryReadPorts(deps: QueryReadDeps) {
      * aplicação (§6.13).
      */
     auditLog(a: { communityId: string; type?: string; byKey?: string; from?: number; to?: number; cursor?: string; limit?: number }) {
-      const estado = ds(a.communityId);
+      const c = aberta(a.communityId);
+      const estado = c.ds;
       this.exigir(estado, ['view_audit_log']);
       const n = limite(a.limit, LIMITE_LISTAS);
       if (a.byKey !== undefined && !/^[0-9a-f]{64}$/i.test(a.byKey)) recusar('E_VALIDATION');
@@ -1244,8 +1153,8 @@ export function queryReadPorts(deps: QueryReadDeps) {
         params.push(a.to);
       }
       if (cursor !== null) {
-        condicoes.push('(seq < ? OR (seq = ? AND id < ?))');
-        params.push(cursor.seq, cursor.seq, cursor.id);
+        condicoes.push('(seq, id) < (?, ?)');
+        params.push(cursor.seq, cursor.id);
       }
       const linhas = view
         .prepare(
@@ -1269,6 +1178,8 @@ export function queryReadPorts(deps: QueryReadDeps) {
             byLabel: r.byLabel,
             ...(r.reason !== null ? { reason: r.reason } : {}),
             at: r.at,
+            // Ainda pode ser desfeito por algo que outra pessoa fez antes, e que não chegou.
+            ...(r.seq >= c.seqFirme ? { confirming: true } : {}),
           };
         }),
         ...(hasMore && ultima !== undefined ? { nextCursor: encodeCursor({ seq: ultima.seq, id: ultima.id }) } : {}),
@@ -1279,137 +1190,72 @@ export function queryReadPorts(deps: QueryReadDeps) {
     // ── Estado local do leitor (§15.6 — fila, rail, preferências e deep link) ────────
 
     /**
-     * `query.outbox` (§15.6, fecha F-16): o que a fila local tem AGORA, na ordem de
-     * enfileiramento. O preview sai do PRÓPRIO envelope enfileirado decodificado pelo
-     * `opCodec` — nunca de um campo novo no schema; envelope ilegível é preview vazio
-     * (§8.5: normaliza, não lança). `kindLabel` é rótulo de UI, não dado de protocolo.
+     * `query.outbox` (§15.6): o que a pessoa fez e ainda não está gravado, na ordem em que fez, e o que não valeu.
      */
     outbox(a: { communityId?: string }) {
-      if (deps.outboxRows === undefined) recusar('E_UNKNOWN_COMMAND');
-      const rows = deps.outboxRows(a.communityId);
+      const ids = a.communityId === undefined ? manifest.listCommunities().map((r) => r.community_id) : [a.communityId];
+      const rows = ids.flatMap((id) => manifest.fila(id));
       const items = rows.map((r) => {
-        const nome = kindName(r.kind);
-        let channelId: string | null = null;
-        let content: unknown;
-        try {
-          const envelope = decodeEnvelope(Buffer.from(r.envelope));
-          const op = envelope === null ? null : decodeOp(envelope.op);
-          if (op !== null && nome !== null) {
-            const p: unknown = decodePayload(nome, op.payload);
-            if (p !== null && typeof p === 'object') {
-              const campos = p as Record<string, unknown>;
-              if (nome === 'message.send') content = { content: campos['content'] };
-              else if (nome === 'reaction.set') content = { emoji: campos['emoji'], targetMessageId: campos['messageId'] };
-              else if (nome === 'thread.create') content = { targetMessageId: campos['rootMessageId'] };
-              else if (nome === 'message.edit' || nome === 'message.delete' || nome === 'message.pin') content = { targetMessageId: campos['messageId'] };
-            }
-          }
-        } catch {
-          content = undefined;
-        }
-        const noCanal =
-          r.channel_id === null
-            ? {}
-            : (view.prepare('SELECT name FROM channels WHERE community_id = ? AND id = ?').get(r.community_id, r.channel_id) as { name: string } | undefined);
+        const canal = r.channel_id === null ? undefined : (view.prepare('SELECT name FROM channels WHERE community_id = ? AND id = ?').get(r.community_id, r.channel_id) as { name: string } | undefined);
+        const p = decodePayload(r.kind as KindName, r.payload) as Record<string, unknown> | null;
+        const preview =
+          p === null ? undefined
+          : r.kind === 'message.send' ? { content: p['content'] }
+          : r.kind === 'reaction.set' ? { emoji: p['emoji'], targetMessageId: p['messageId'] }
+          : r.kind === 'thread.create' ? { targetMessageId: p['rootMessageId'] }
+          : { targetMessageId: p['messageId'] };
         return {
           opId: r.op_id,
-          ...(r.client_ref !== null ? { clientRef: r.client_ref } : {}),
           communityId: r.community_id,
-          ...(r.channel_id !== null ? { channelId: r.channel_id } : {}),
-          ...(noCanal !== undefined && typeof (noCanal as { name?: string }).name === 'string' ? { channelName: (noCanal as { name: string }).name } : {}),
           kind: r.kind,
-          ...(nome !== null ? { kindLabel: ROTULO_KIND[nome] ?? nome } : {}),
           state: r.state,
-          attempts: r.attempts,
-          // §15.6 (emenda de 2026-09-05) — o instante do ENFILEIRAMENTO local. É o
-          // único carimbo que existe antes de a op ser observada na réplica, e sem
-          // ele a bolha redesenhada de F-16 nascia sem data.
           enqueuedAt: r.created_at,
-          nextAttemptAt: r.next_attempt_at,
-          ...(r.last_error !== null ? { lastError: r.last_error } : {}),
-          ...(r.dropped_reason !== null ? { droppedReason: r.dropped_reason } : {}),
-          ...(content !== undefined ? { preview: content } : {}),
+          ...(r.client_ref === null ? {} : { clientRef: r.client_ref }),
+          ...(r.channel_id === null ? {} : { channelId: r.channel_id }),
+          ...(canal === undefined ? {} : { channelName: canal.name }),
+          ...(r.last_error === null ? {} : { lastError: r.last_error }),
+          ...(preview === undefined ? {} : { preview }),
         };
       });
-      const counts = { queued: 0, sending: 0, failed: 0 };
-      for (const r of rows) {
-        if (r.state === 'queued') counts.queued += 1;
-        else if (r.state === 'sending' || r.state === 'awaiting-confirmation') counts.sending += 1;
-        else if (r.state === 'failed') counts.failed += 1;
-      }
-      // §15.6 (emenda de 2026-12-01, B18) — o aceite que o evento pode não ter entregue. Sem
-      // isto, a escrita cuja resposta se perdeu num reinício do núcleo e que já saiu da fila
-      // era indistinguível da que nunca entrou nela.
-      const accepted = (deps.outboxAccepted?.(a.communityId) ?? []).map((r) => ({
-        clientRef: r.client_ref,
-        opId: r.op_id,
-        communityId: r.community_id,
-        ...(r.message_id !== null ? { messageId: r.message_id } : {}),
-        ...(r.channel_id !== null ? { channelId: r.channel_id } : {}),
-      }));
-      return { items, counts, accepted };
+      const failed = rows.filter((r) => r.state === 'failed').length;
+      return { items, counts: { queued: rows.length - failed, failed } };
     },
 
     /**
-     * `query.communities` (§15.6): o rail, na ordem de entrada (`joined_at`, §23.2 — nunca
-     * alfabética). O agregado de não-lidas vem do LS de §6.15; `hostStatus` vem do
-     * acompanhamento de conexão (DR-29/DR-33) e `inactiveDays` é derivado de
-     * `last_host_seen_at` — ambos ausentes quando não há fonte (precedente §46/§50/§53).
+     * `query.communities` (§15.6): a barra lateral, na ordem de entrada (§23.2 — nunca alfabética). Inclui as em que se
+     * está entrando, com o que o convite dizia delas; as que ainda estão abrindo; e as de que a pessoa foi tirada, que
+     * ficam para ler até o prazo (§18.4). A de que ela saiu por vontade própria não aparece.
      */
     communities() {
-      if (deps.comunidadesRows === undefined) recusar('E_UNKNOWN_COMMAND');
-      // §18.4 passo 5 — "a comunidade continua no rail, em MODO HISTÓRICO SOMENTE LEITURA".
-      // O filtro por `left_at` sozinho fazia o oposto: no instante em que a remoção marcava
-      // a linha, a comunidade sumia do rail, e a tela de U-16 — que diz o que aconteceu, e
-      // por quanto tempo a cópia fica — não tinha onde aparecer. Réplica com
-      // `removed_reason` continua listada; sem ele, `left_at` segue tirando do rail.
-      const linhas = [...deps.comunidadesRows()]
-        .filter((r) => r['left_at'] == null || r['removed_reason'] != null)
-        .sort((x, y) => Number(x['joined_at']) - Number(y['joined_at']));
-      const itens: Array<Record<string, unknown>> = [];
-      for (const row of linhas) {
-        const communityId = String(row['community_id']);
-        const estado = deps.stateFor(communityId);
-        if (estado === null || !estado.community.exists) continue;
-        const contagem = view.prepare('SELECT member_count AS m FROM communities WHERE community_id = ?').get(communityId) as { m: number } | undefined;
-        let unreadCount = 0;
-        let mentions = 0;
-        for (const r of deps.manifest.listReadStates(communityId)) {
-          unreadCount += r.unreadCount;
-          mentions += r.pendingMentions;
-        }
-        const conn = deps.hostConnection?.(communityId);
-        const ultimo = manifest.getLastHostSeenAt(communityId);
-        const clockSkew = (cid: string): { clockSkewMs?: number } => {
-          const atraso = deps.clockSkewOf?.(cid) ?? null;
-          return atraso === null ? {} : { clockSkewMs: atraso };
-        };
-        itens.push({
-          id: communityId,
-          name: estado.community.name,
-          ...(estado.community.iconEmoji !== undefined ? { iconEmoji: estado.community.iconEmoji } : {}),
-          iconColor: estado.community.iconColor,
-          ...(estado.community.iconImageId !== undefined ? { iconImageId: estado.community.iconImageId } : {}),
-          memberCount: contagem?.m ?? 0,
-          isHostedByMe: row['is_host'] === 1,
-          replication: deps.replicationOf(communityId),
-          ...(conn !== undefined ? { hostStatus: conn.status } : {}),
-          ...(ultimo !== null ? { inactiveDays: inactiveDaysFrom(ultimo, deps.now?.() ?? Date.now()) } : {}),
-          unread: { count: unreadCount, mentions },
-          notificationLevel: deps.manifest.getNotificationLevel(communityId) ?? 'all',
-          ...(estado.community.endedAt !== undefined ? { endedAt: estado.community.endedAt } : {}),
-          // §18.4 passo 5 — o que a tela de U-16 precisa saber sem uma query só para ela:
-          // POR QUE esta réplica é histórica e ATÉ QUANDO ela fica. O "por quem e com que
-          // motivo" continua em `query.selfModeration`, que é onde a auditoria mora.
-          ...(row['removed_reason'] != null ? { removedReason: String(row['removed_reason']) } : {}),
-          ...(row['retain_until'] != null ? { retainUntil: Number(row['retain_until']) } : {}),
-          partialInterpretation: estado.partialInterpretation,
-          // §11.4 (fecha `DS-29`) — o aviso acionável da interface do host. Ausente fora da
-          // suspeita; o `core.clockSuspect` de §15.5 é o sinal para reconsultar.
-          ...clockSkew(communityId),
+      return manifest.listCommunities()
+        .filter((r) => r.estado !== 'saindo' && (r.estado !== 'fora' || r.removed_reason !== 'left'))
+        .sort((x, y) => x.joined_at - y.joined_at)
+        .map((r) => {
+          const id = r.community_id;
+          const c = deps.comunidades.de(id);
+          const guardada = view
+            .prepare('SELECT name, icon_emoji AS iconEmoji, icon_color AS iconColor, icon_image_id AS iconImageId, member_count AS memberCount, ended_at AS endedAt, founder_key AS founder FROM communities WHERE community_id = ?')
+            .get(id) as { name: string; iconEmoji: string | null; iconColor: string | number; iconImageId: string | null; memberCount: number; endedAt: number | null; founder: Uint8Array } | undefined;
+          const previa = r.previa === null ? null : (JSON.parse(r.previa) as Previa);
+          const lidas = manifest.listReadStates(id);
+          const adiantado = c === undefined || Math.abs(c.relogioAdiantado) < RELOGIO_ERRADO_MS ? 0 : c.relogioAdiantado;
+          const iconEmoji = guardada === undefined ? previa?.iconEmoji : (guardada.iconEmoji ?? undefined);
+          return {
+            id,
+            name: guardada?.name ?? previa?.name ?? '',
+            iconColor: Number(guardada?.iconColor ?? previa?.iconColor ?? 0),
+            ...(iconEmoji === undefined ? {} : { iconEmoji }),
+            ...(guardada?.iconImageId == null ? {} : { iconImageId: guardada.iconImageId }),
+            memberCount: guardada?.memberCount ?? 0,
+            isFounder: guardada !== undefined && Buffer.from(guardada.founder).toString('hex') === deps.selfKeyHex(),
+            connection: deps.comunidades.ligacao(id) ?? ({ status: 'opening', peers: 0 } satisfies Ligacao),
+            unread: { count: lidas.reduce((n, x) => n + x.unreadCount, 0), mentions: lidas.reduce((n, x) => n + x.pendingMentions, 0) },
+            notificationLevel: manifest.getNotificationLevel(id) ?? 'all',
+            ...(guardada?.endedAt == null ? {} : { endedAt: guardada.endedAt }),
+            ...(r.estado !== 'fora' ? {} : { removedReason: r.removed_reason ?? 'left', ...(r.retain_until === null ? {} : { retainUntil: r.retain_until }) }),
+            ...(adiantado === 0 ? {} : { clockSkewMs: adiantado }),
+          };
         });
-      }
-      return itens;
     },
 
     /**
@@ -1432,7 +1278,6 @@ export function queryReadPorts(deps: QueryReadDeps) {
           byCommunity: deps.manifest.listNotificationLevels().map((r) => ({ communityId: r.communityId, level: r.level })),
         },
         channels: deps.manifest.listMutedChannels(),
-        relayConsent: deps.manifest.listRelayConsents().map((r) => ({ communityId: r.communityId, decision: r.decision, at: r.at })),
         participantVolumes: deps.manifest.listParticipantVolumes(),
         // §17.2 (emenda de 2026-12-01, B29) e §25.5 (U-21, B81) — o que a aba Rede desenha:
         // a chave do STUN de terceiro COM a origem (o ambiente trava a chave, e a tela diz
@@ -1441,7 +1286,8 @@ export function queryReadPorts(deps: QueryReadDeps) {
         network: {
           thirdPartyStun: stunDeTerceiros((k) => deps.manifest.devicePref(k)),
           nonDefault: redeForaDoPadrao(deps.redeForaDoPadrao ?? []),
-          integrity: integridadeDasComunidades(deps),
+          callHelp: ajudaEscolhida((k) => deps.manifest.devicePref(k)),
+          integrity: integridadeDasComunidades(view),
           // §27.2 (emenda de 2026-12-01, B82) — o aviso de 3.1 de `config.invalid`. Mora no
           // bloco da aba Rede porque é lá que a configuração desta instalação aparece.
           invalidConfig: (deps.configInvalida ?? []).map((i) => ({ ...i })),
@@ -1450,152 +1296,93 @@ export function queryReadPorts(deps: QueryReadDeps) {
     },
 
     /**
-     * `query.hostStatus` (§15.6): a replicação, o estado de conexão observado (máquina de
-     * §15.6, DR-29/DR-33), o último contato do LS e os dias desde ele. `lastSeenAt`/
-     * `inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum — nunca
-     * um zero inventado (precedente de §46/§50); `attempt` só existe acima de zero.
+     * `query.connection` (§15.6): como está a ligação com as outras pessoas da comunidade, até onde a ordem já não muda,
+     * e quais mensagens minhas ainda não chegaram a ninguém.
      */
-    hostStatus(a: { communityId: string }) {
-      ds(a.communityId);
-      const conn = deps.hostConnection?.(a.communityId);
-      const ultimo = manifest.getLastHostSeenAt(a.communityId);
-      return {
-        ...(conn !== undefined ? { status: conn.status } : {}),
-        ...(ultimo !== null
-          ? { lastSeenAt: ultimo, inactiveDays: inactiveDaysFrom(ultimo, deps.now?.() ?? Date.now()) }
-          : {}),
-        replication: deps.replicationOf(a.communityId),
-        ...(conn !== undefined && conn.attempt > 0 ? { attempt: conn.attempt } : {}),
-      };
+    connection(a: { communityId: string }) {
+      const ligacao = deps.comunidades.ligacao(a.communityId);
+      if (ligacao === null) recusar('E_NOT_FOUND');
+      const c = deps.comunidades.de(a.communityId);
+      return { ...ligacao, seq: c?.seq ?? 0, confirmedSeq: c?.seqFirme ?? 0, undelivered: c?.escrita.soAqui() ?? [] };
     },
 
     /**
-     * `query.voiceQueue` (§15.6, emenda de 2026-08-28): a fila de karaokê do canal — é a
-     * consulta que reconstrói `voice.queueChanged` (§16.3 regra 1). Os nomes vêm do DS
-     * (a fila só guarda chave, §16.4); quem não está no DS aparece como o fragmento de
-     * chave, que é a verdade disponível. `null` quando o canal não tem fila conhecida.
+     * `query.voiceQueue` (§15.6, emenda de 2026-08-28): a fila de karaokê da sala em que estou, que os avisos
+     * `voice.queueChanged` mantêm em dia. `null` quando não há fila a mostrar.
      */
     voiceQueue(a: { communityId: string; channelId: string }) {
-      const estado = ds(a.communityId);
-      const bruto = deps.voiceQueue?.(a.communityId, a.channelId) ?? null;
-      if (bruto === null) return null;
-      // `queryUserRef` já resolve o membro ausente como fragmento de chave — a verdade
-      // disponível para quem não está mais no DS (saiu da comunidade com a fila viva).
-      const rotuloDe = (keyHex: string): string => queryUserRef(keyHex, estado.members.get(keyHex)).displayName;
+      const c = aberta(a.communityId);
+      const fila = c.sala.filaDe(a.channelId);
+      if (fila === null) return null;
+      const nome = (keyHex: string): string => queryUserRef(keyHex, c.ds.members.get(keyHex)).displayName;
       return {
-        open: bruto.aberta,
-        items: bruto.itens.map((i) => ({ keyHex: i.keyHex, displayName: rotuloDe(i.keyHex), queuedAt: i.queuedAt })),
-        turn:
-          bruto.turno === null
-            ? null
-            : { keyHex: bruto.turno.keyHex, displayName: rotuloDe(bruto.turno.keyHex), endsAt: bruto.turno.endsAt },
+        open: fila.open,
+        items: fila.items.map((i) => ({ ...i, displayName: nome(i.keyHex) })),
+        turn: fila.turn === null ? null : { ...fila.turn, displayName: nome(fila.turn.keyHex) },
       };
     },
 
     /**
-     * `query.selfModeration` (§15.6, alimenta a tela de §18.4): o que ESTA instalação sofreu.
-     * Os flags primários saem do roster do DS; `kicked` é derivável da auditoria — um kick
-     * sobre mim dentro da membresia CORRENTE (`at >= joinedAt`, e depois da entrada mais recente
-     * — §12.4, emenda de 2026-12-25) e eu fora por isso.
+     * `query.selfModeration` (§15.6, alimenta a tela de §18.4): o que me aconteceu aqui, por quem e por quê. Quem foi
+     * tirado enquanto estava longe só soube pelos outros que não é mais de lá: para ele não há quem nem por quê.
      */
     selfModeration(a: { communityId: string }) {
-      const estado = ds(a.communityId);
-      const eu = deps.selfKeyHex();
-      if (eu === null) recusar('E_NO_IDENTITY');
-      const membro = estado.members.get(eu);
-      if (membro === undefined) return { banned: false, kicked: false };
+      const c = aberta(a.communityId);
+      const { eu } = c;
+      const membro = c.ds.members.get(eu);
+      const motivo = manifest.getCommunity(a.communityId)?.removed_reason ?? null;
       const entradas = view
         .prepare(
-          "SELECT seq, type, by_label AS byLabel, reason, at FROM moderation_log " +
-            "WHERE community_id = ? AND type IN ('ban','kick','timeout') AND target_id = ? ORDER BY seq DESC",
+          "SELECT type, by_label AS byLabel, reason, at FROM moderation_log WHERE community_id = ? AND type IN ('ban','kick','timeout') AND target_id = ? ORDER BY seq DESC",
         )
-        .all(a.communityId, eu) as Array<{ seq: number; type: string; byLabel: string; reason: string | null; at: number }>;
-      const banidoAtivo = entradas.find((e) => e.type === 'ban');
-      const entrada = entradaMaisRecente(deps.manifest, a.communityId);
-      const kickDaVidaAtual = entradas.find((e) => e.type === 'kick' && e.at >= membro.joinedAt && e.seq > entrada);
-      const timeoutAtivo = entradas.find((e) => e.type === 'timeout');
-      const kicked = membro.state === 'left' && kickDaVidaAtual !== undefined;
-      let rotulo: { byLabel: string; reason?: string } | null = null;
-      if (membro.state === 'banned' && banidoAtivo !== undefined) {
-        rotulo = { byLabel: banidoAtivo.byLabel, ...(banidoAtivo.reason !== null ? { reason: banidoAtivo.reason } : {}) };
-      } else if (kicked && kickDaVidaAtual !== undefined) {
-        rotulo = { byLabel: kickDaVidaAtual.byLabel, ...(kickDaVidaAtual.reason !== null ? { reason: kickDaVidaAtual.reason } : {}) };
-      } else if (membro.timeoutUntil !== undefined && timeoutAtivo !== undefined) {
-        rotulo = { byLabel: timeoutAtivo.byLabel, ...(timeoutAtivo.reason !== null ? { reason: timeoutAtivo.reason } : {}) };
-      }
+        .all(a.communityId, eu) as Array<{ type: string; byLabel: string; reason: string | null; at: number }>;
+      const banned = membro?.state === 'banned' || motivo === 'banned';
+      const expulsao = membro?.state === 'left' ? entradas.find((e) => e.type === 'kick' && e.at === membro.leftAt) : undefined;
+      const kicked = !banned && (expulsao !== undefined || motivo === 'kicked');
+      const entrada =
+        membro?.state === 'banned' ? entradas.find((e) => e.type === 'ban')
+        : kicked ? expulsao
+        : membro?.timeoutUntil !== undefined ? entradas.find((e) => e.type === 'timeout')
+        : undefined;
       return {
-        banned: membro.state === 'banned',
-        ...(membro.state === 'banned' && membro.bannedAt !== undefined ? { bannedAt: membro.bannedAt } : {}),
+        banned,
+        ...(membro?.bannedAt !== undefined && banned ? { bannedAt: membro.bannedAt } : {}),
         kicked,
-        ...(membro.timeoutUntil !== undefined ? { timeoutUntil: membro.timeoutUntil } : {}),
-        ...(rotulo !== null ? rotulo : {}),
+        ...(membro?.timeoutUntil === undefined ? {} : { timeoutUntil: membro.timeoutUntil }),
+        ...(entrada === undefined ? {} : { byLabel: entrada.byLabel, ...(entrada.reason === null ? {} : { reason: entrada.reason }) }),
       };
     },
 
     /**
-     * `query.resolveMessageLink` (§15.6, fecha RT-04). O MSGREF de §3.5 é base64url de 64
-     * bytes: `communityId ‖ opId` (emenda datada em §3.5) — o par que toda réplica conhece
-     * pelo mesmo valor, e para o qual já existe índice (`observed_ops`, §11.6).
-     * No `not-synced` o `channelId` fica AUSENTE: ninguém o conhece antes da projeção da op
-     * (emenda datada em §15.6), e inventar seria violar o precedente de §46/§50.
+     * `query.resolveMessageLink` (§15.6, fecha RT-04). No `not-synced` o `channelId` fica ausente: a mensagem ainda não
+     * chegou aqui, e não há como saber de que canal é.
      */
     resolveMessageLink(a: { ref: string }) {
-      if (!/^[A-Za-z0-9_-]{86}$/.test(a.ref)) return { status: 'malformed' as const };
-      let bytes: Buffer;
-      try {
-        bytes = Buffer.from(a.ref, 'base64url');
-      } catch {
-        return { status: 'malformed' as const };
-      }
-      if (bytes.length !== 64) return { status: 'malformed' as const };
-      const communityId = bytes.subarray(0, 32).toString('hex');
-      const opIdHex = bytes.subarray(32).toString('hex');
-      const estado = deps.stateFor(communityId);
-      if (estado === null || !estado.community.exists) return { status: 'not-member' as const, communityId };
-      const observada = view.prepare('SELECT seq FROM observed_ops WHERE community_id = ? AND op_id = ?').get(communityId, opIdHex) as
-        | { seq: number }
-        | undefined;
-      if (observada === undefined) return { status: 'not-synced' as const, communityId };
+      const partes = RE_REF.exec(a.ref);
+      if (partes === null) return { status: 'malformed' as const };
+      const communityId = Buffer.from(partes[1]!, 'base64url').toString('hex');
+      const c = deps.comunidades.de(communityId);
+      if (c === undefined || c.estado === 'saindo' || c.estado === 'entrando') return { status: 'not-member' as const, communityId };
+      const messageId = PREFIXO_DA_MENSAGEM + partes[2]!;
       const msg = view
-        .prepare('SELECT id, channel_id AS channelId, deleted_at AS deletedAt, orphaned, hidden_by_ban AS hiddenByBan FROM messages WHERE community_id = ? AND seq = ?')
-        .get(communityId, observada.seq) as
-        | { id: string; channelId: string; deletedAt: number | null; orphaned: number; hiddenByBan: number }
-        | undefined;
+        .prepare('SELECT seq, channel_id AS channelId, deleted_at AS deletedAt, orphaned, hidden_by_ban AS hiddenByBan FROM messages WHERE community_id = ? AND id = ?')
+        .get(communityId, messageId) as { seq: number; channelId: string; deletedAt: number | null; orphaned: number; hiddenByBan: number } | undefined;
       if (msg === undefined) return { status: 'not-synced' as const, communityId };
-      // §15.6 (emenda de 2026-11-28, B69): mensagem de canal apagado também é `deleted` —
-      // `ok` mandava a tela abrir um canal que não existe. A oculta por ban também (emenda de
-      // 2026-12-02, B15): `ok` levava a um canal em que a linha não está.
-      if (msg.deletedAt !== null || Number(msg.orphaned) === 1 || Number(msg.hiddenByBan) === 1) return { status: 'deleted' as const };
-      return { status: 'ok' as const, communityId, channelId: msg.channelId, messageId: msg.id, seq: observada.seq };
+      // A de um canal apagado e a de quem foi banido também não têm para onde levar (§15.6, B69 e B15).
+      if (msg.deletedAt !== null || msg.orphaned === 1 || msg.hiddenByBan === 1) return { status: 'deleted' as const };
+      return { status: 'ok' as const, communityId, channelId: msg.channelId, messageId, seq: msg.seq };
     },
   };
 }
 
-
-// ─── §14.5/RT-11 — a causa de `partial` em `query.search` ────────────────────────────────
-
 /**
- * §14.5: "`query.search` devolve `partial: true` quando o estado de replicação **não** é
- * `synced`, **ou** o host está offline, **ou** a comunidade está em `partialInterpretation`."
- * O módulo de busca só ECOA a causa (§23) — decidi-la é da composição, que é quem tem os
- * três sinais. Pura de propósito: era uma decisão sem produtor nenhum no produto, e sem
- * forma testável a segunda tentativa de escrevê-la erraria igual.
- *
- * A ordem é precedência, não gosto: o que a réplica não conseguiu INTERPRETAR fala sobre o
- * resultado devolvido; o que ela não conseguiu BAIXAR fala sobre o que falta; o contato com
- * o host é o mais genérico dos três. `undefined` ⇒ resultado completo.
+ * §14.5 — por que uma busca pode estar incompleta: o histórico ainda está chegando, ou não há ninguém ligado e pode haver
+ * coisa nova que não chegou. Quem está sozinho na comunidade tem tudo.
  */
-export function searchPartialReason(args: {
-  readonly partialInterpretation: boolean;
-  readonly replication: string | undefined;
-  readonly isHost: boolean;
-  readonly hostStatus: string;
-}): SearchPartialReason | undefined {
-  if (args.partialInterpretation) return 'partial-interpretation';
-  if (args.replication !== undefined && args.replication !== 'synced') {
-    return args.replication === 'catching-up' ? 'catching-up' : 'stalled';
-  }
-  // O host não espera contato de si mesmo: §14.5 fala do "par host", e aqui ele é este nó.
-  if (args.isHost) return undefined;
-  return args.hostStatus === 'online' ? undefined : 'host-offline';
+export function porQueParcial(comunidades: Pick<Comunidades, 'de' | 'ligacao'>, communityId: string): SearchPartialReason | undefined {
+  const l = comunidades.ligacao(communityId);
+  if (l === null || l.status === 'opening' || l.syncing !== undefined) return 'catching-up';
+  const c = comunidades.de(communityId);
+  const outros = c !== undefined && [...c.ds.members].some(([id, m]) => id !== c.eu && m.state === 'active');
+  return l.status === 'connected' || !outros ? undefined : 'offline';
 }

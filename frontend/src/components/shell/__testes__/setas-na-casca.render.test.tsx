@@ -17,7 +17,7 @@ import { CommunityRail } from "../CommunityRail";
 
 const C = "c1";
 const comunidade = (id: string, name: string): Community =>
-  ({ id, name, iconColor: "accent", isHostedByMe: false, categoryIds: id === C ? ["k1", "k2"] : [], roleIds: ["r1"], memberCount: 1, connectionHealth: { hostStatus: "online" } }) as unknown as Community;
+  ({ id, name, iconColor: "accent", isFounder: false, categoryIds: id === C ? ["k1", "k2"] : [], roleIds: ["r1"], memberCount: 1, connection: { status: "connected", peers: 2 } }) as unknown as Community;
 const canal = (id: string, categoryId: string, extra: Partial<Channel> = {}): Channel =>
   ({ id, communityId: C, categoryId, type: "text", name: id, unreadCount: 0, pendingMentions: 0, muted: false, ...extra }) as unknown as Channel;
 const membro = (id: string): Member =>

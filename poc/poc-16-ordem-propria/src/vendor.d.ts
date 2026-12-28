@@ -1,0 +1,13 @@
+declare module 'corestore';
+declare module 'b4a';
+declare module 'compact-encoding';
+declare module 'flat-tree';
+declare module 'hypercore';
+declare module 'hypercore-crypto';
+declare module 'hypercore/lib/core.js';
+declare module 'hypercore/lib/merkle-tree.js';
+declare module 'hypercore/lib/messages.js';
+declare module 'hypercore/lib/replicator.js';
+declare module 'hypercore/lib/verifier.js';
+declare module 'hyperswarm';
+declare module 'protomux';

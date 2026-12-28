@@ -61,8 +61,7 @@ beforeEach(() => {
   };
   api.communities.mockImplementation(async () =>
     Object.entries(nucleo.canais).map(([id, canais]) => ({
-      id, name: id.slice(0, 1).toUpperCase(), iconColor: 0, memberCount: 2, isHostedByMe: false, hostStatus: "online",
-      replication: { state: "synced", lag: 0 }, notificationLevel: "all", partialInterpretation: false,
+      id, name: id.slice(0, 1).toUpperCase(), iconColor: 0, memberCount: 2, isFounder: false, connection: { status: "connected", peers: 1 }, notificationLevel: "all",
       unread: {
         count: canais.reduce((n, c) => n + c.count, 0),
         mentions: canais.reduce((n, c) => n + c.mentions, 0),
@@ -79,7 +78,7 @@ beforeEach(() => {
       })),
     }],
   }));
-  api.community.mockImplementation(async (id: string) => ({ id, hostRef: { key: "h" }, memberCount: 2, createdAt: 0 }));
+  api.community.mockImplementation(async (id: string) => ({ id, founder: { key: "quem-criou" }, memberCount: 2, createdAt: 0 }));
 });
 
 describe("marcar como lido vale até o núcleo dizer outra coisa", () => {

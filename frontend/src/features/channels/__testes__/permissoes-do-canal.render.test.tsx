@@ -43,7 +43,7 @@ const TEXTO_DO_MOD: Permission[] = ["send_messages", "attach_files", "add_reacti
 function montar({
   meus = ["mod", "base"],
   modPerms = ["manage_roles", "manage_channels", ...TEXTO_DO_MOD] as Permission[],
-  hostStatus = "online",
+  status = "connected",
   canal = {} as Partial<Channel>,
   daCategoria = [{ roleId: "base", allow: [], deny: ["add_reactions"] }] as Sobrescrita[],
   dialogo = { kind: "edit-channel", channelId: "avisos" } as const as { kind: "edit-channel"; channelId: string } | { kind: "edit-category"; categoryId: string },
@@ -52,11 +52,11 @@ function montar({
     id: C,
     name: "Clã Teste",
     iconColor: "accent",
-    isHostedByMe: false,
+    isFounder: false,
     categoryIds: ["cat1"],
     roleIds: ["fund", "admin", "mod", "dj", "base"],
     memberCount: 1,
-    connectionHealth: { hostStatus },
+    connection: { status, peers: 1 },
   } as unknown as Community;
   const avisos = {
     id: "avisos",
@@ -285,12 +285,13 @@ describe("§10 3.4 — a aba Permissões", () => {
     expect(useUiStore.getState().channelDialog).toBeNull();
   });
 
-  it("host offline: a aba abre em leitura, com o motivo", () => {
-    montar({ hostStatus: "offline" });
+  it("com a conta em uso noutro computador, a aba abre em leitura, com o motivo", () => {
+    montar({ status: "elsewhere" });
     abaPermissoes();
     expect((screen.getByRole("button", { name: "Salvar permissões" }) as HTMLButtonElement).disabled).toBe(true);
     expect(opcao("Enviar mensagens", "Negar").disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Adicionar cargo" })).toBeNull();
+    expect(within(screen.getByRole("tabpanel", { name: "Permissões" })).getByText("Você está usando esta conta em outro computador.")).toBeTruthy();
   });
 });
 

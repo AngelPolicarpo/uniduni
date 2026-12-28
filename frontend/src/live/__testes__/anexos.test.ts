@@ -16,8 +16,7 @@ const DTO = {
   kind: 0,
   hash: "ab".repeat(32),
   progress: 0,
-  availablePeers: 0,
-  hostAvailable: false,
+  revealMode: "folder" as const,
 };
 
 describe("anexo — do DTO de §15.6.1 para o domínio", () => {
@@ -39,16 +38,21 @@ describe("anexo — do DTO de §15.6.1 para o domínio", () => {
     expect(anexo({ ...DTO, kind: 99 }, "c").kind).toBe("other");
   });
 
-  it("progresso e disponibilidade vêm do DTO, sem inventar peers", () => {
-    const a = anexo({ ...DTO, progress: 0.42, availablePeers: 2, hostAvailable: true }, "c");
-    expect(a.downloadProgress).toBe(42);
-    expect(a.availablePeers).toBe(2);
-    expect(a.hostAvailable).toBe(true);
+  it("o progresso do fio vai de 0 a 1, e o do cartão de 0 a 100", () => {
+    expect(anexo({ ...DTO, progress: 0.42 }, "c").downloadProgress).toBe(42);
   });
 
-  it("revealMode vem do DTO e ausente vira folder", () => {
+  it("o que ficou pelo meio é retomado sozinho, e o cartão o mostra à espera; o resto, não", () => {
+    for (const state of ["queued", "downloading", "verifying", "unavailable"]) {
+      expect(anexo({ ...DTO, state }, "c").esperando, state).toBe(true);
+    }
+    for (const state of ["not-downloaded", "ready", "cancelled", "corrupt"]) {
+      expect(anexo({ ...DTO, state }, "c").esperando, state).toBeUndefined();
+    }
+  });
+
+  it("quem decide se o arquivo abre ou só aparece na pasta é o núcleo", () => {
     expect(anexo({ ...DTO, revealMode: "open" }, "c").revealMode).toBe("open");
-    expect(anexo({ ...DTO, revealMode: "folder" }, "c").revealMode).toBe("folder");
-    expect(anexo({ ...DTO }, "c").revealMode).toBe("folder");
+    expect(anexo({ ...DTO, revealMode: "none" }, "c").revealMode).toBe("none");
   });
 });

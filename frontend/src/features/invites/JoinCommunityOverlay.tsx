@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { CircleAlert, Hourglass, Unlink, WifiOff } from "lucide-react";
+import { CircleAlert, Hourglass, TicketX, Unlink, WifiOff } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { AcoesDoModal, Modal } from "../../components/ui/Modal";
@@ -27,13 +27,13 @@ import { conviteNoTexto } from "./conviteNoTexto";
 const INVALID_MESSAGE = "Este convite não é válido ou expirou";
 /** U-03 — texto obrigatório do desfecho `unreachable`. */
 const UNREACHABLE_MESSAGE =
-  "Não foi possível falar com quem hospeda esta comunidade agora. O convite pode estar bom: tente de novo mais tarde.";
+  "Ninguém desta comunidade está online agora. O convite pode estar bom: tente de novo mais tarde.";
 const ENDED_MESSAGE = "Esta comunidade foi encerrada.";
 
 /** Recusa nomeada do fio: o código de §20 decide a tela e a frase. */
 interface Falha {
   codigo: string;
-  /** §20.3 regra 4 — quando a recusa é de taxa, o prazo que o host mandou. */
+  /** §20.3 regra 4 — quando a recusa é de taxa, o prazo que veio com ela. */
   retryAfterMs?: number;
 }
 
@@ -43,23 +43,23 @@ function falhaDe(e: unknown): Falha {
 }
 
 /**
- * §12.6 + §20.3 regra 4 (emenda de 2026-12-07) — o host está atendendo convidados demais
- * agora. É recusa de TAXA, e a regra 4 manda que ela não se pareça com host fora do ar: o
- * convite está bom, quem hospeda está lá, e o prazo é o que ele mandou.
+ * §12.6 + §20.3 regra 4 (emenda de 2026-12-07) — há convidados demais chegando agora. É recusa
+ * de TAXA, e a regra 4 manda que ela não se pareça com ninguém online: o convite está bom, há
+ * quem receba, e o prazo é o que veio.
  */
 function textoDeTaxa(retryAfterMs: number | undefined): string {
   const quando =
     retryAfterMs === undefined
       ? "em instantes"
       : `em ${Math.max(1, Math.ceil(retryAfterMs / 1000))} s`;
-  return `Quem hospeda esta comunidade está recebendo convidados demais agora. O convite está bom. Tente de novo ${quando}.`;
+  return `Há convidados demais chegando nesta comunidade agora. O convite está bom. Tente de novo ${quando}.`;
 }
 
 const TEXTO_DE_VERSAO =
-  "Você e quem hospeda esta comunidade usam versões diferentes do Uniduni. Para entrar, as duas precisam ser iguais.";
+  "Você e quem está online nesta comunidade usam versões diferentes do Uniduni. Atualize o seu e peça para quem convidou você atualizar também.";
 
 /** Recusas em que `live/recusas.ts` já diz o certo também aqui. */
-const RECUSAS_COMUNS = new Set(["E_NO_PORT", "E_STORAGE_FULL", "E_BUSY", "E_SWARM_DEGRADED", "E_CLOCK_UNREASONABLE"]);
+const RECUSAS_COMUNS = new Set(["E_NO_PORT", "E_STORAGE_FULL", "E_BUSY"]);
 
 /** A prévia que não veio, e que não é nenhum dos desfechos de §12.3. */
 function textoDaFalhaNaPrevia(falha: Falha): string {
@@ -95,26 +95,22 @@ function textoDaRecusaDeEntrada(falha: Falha): string {
  * A coluna de §15.4 mapeia desfecho → código no caminho de ida; esta é a volta, e ela
  * existe porque o convite pode morrer **entre** a prévia e o clique: um convite de uso
  * único resgatado noutro dispositivo, uma expiração que venceu no meio, a comunidade
- * encerrada pelo host. A tela mostrava `Não foi possível entrar (E_INVITE_INVALID)` por
- * cima da prévia antiga — o código cru de §20, e um botão "Entrar" ainda ativo sobre um
- * convite morto. Os desfechos já têm tela; o que faltava era chegar nelas.
+ * encerrada. Os desfechos já têm tela, e é para ela que se vai.
  */
 function desfechoDaRecusa(codigo: string, previaAtual: InvitePreview | null): InvitePreview | null {
+  const communityName = previaAtual?.status === "ok" ? previaAtual.community.name : "Esta comunidade";
   switch (codigo) {
     case "E_INVITE_INVALID":
     case "E_INVITE_EXHAUSTED":
       return { status: "invalid" };
+    // §12.6 — este convite já me trouxe uma vez, e eu saí.
+    case "E_DUPLICATE":
+      return { status: "used", communityName };
     case "E_COMMUNITY_ENDED":
-      return {
-        status: "ended",
-        communityName: previaAtual?.status === "ok" ? previaAtual.community.name : "Esta comunidade",
-      };
+      return { status: "ended", communityName };
     case "E_BANNED":
-      return {
-        status: "banned",
-        communityName: previaAtual?.status === "ok" ? previaAtual.community.name : "Esta comunidade",
-      };
-    case "E_HOST_UNAVAILABLE":
+      return { status: "banned", communityName };
+    case "E_PEER_UNREACHABLE":
     case "E_TIMEOUT":
       return { status: "unreachable" };
     default:
@@ -134,7 +130,7 @@ function CommunityGlyph({
   name: string;
   iconEmoji?: string;
   iconColor?: number;
-  /** Só da comunidade que já está neste computador: a prévia do host não leva a imagem (§12.5). */
+  /** Só da comunidade que já está neste computador: a prévia não leva a imagem (§12.5). */
   imageId?: string | undefined;
   muted?: boolean;
 }) {
@@ -182,7 +178,7 @@ function IconeDoEstado({ icon: Icon, className }: { icon: LucideIcon; className?
 /**
  * 0.3 Entrar via convite + preview — fluxo A2, agora sobre a admissão real de §12.
  *
- * O código vai inteiro ao núcleo: a gramática de §15.4 e os seis desfechos de §12.3 são
+ * O código vai inteiro ao núcleo: a gramática de §15.4 e os desfechos de §12.3 são
  * dele — nada de validação local que duvide antes da hora. Nunca entra "às cegas": o
  * preview é sempre visto antes de confirmar. Vira tela cheia quando a pessoa chega por
  * `/invite/:code` sem nenhuma comunidade ainda — não há shell por trás para servir de
@@ -268,8 +264,7 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
     setPreview(null);
     setErroDeEntrada(null);
     try {
-      // Classe open (§15.3): resolve antes de qualquer identidade; o host é
-      // encontrado pelo tópico derivado do próprio código (§12.1).
+      // Quem responde é encontrado pelo tópico derivado do próprio código (§12.1).
       const r = await api.inviteResolve(conviteNoTexto(code));
       if (vivo()) setPreview(r);
     } catch (e) {
@@ -304,11 +299,10 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   }
 
   function handleClose() {
-    // §16.1 — `invite.redeem` corre sob 30 s contra o host, e a tela não pode ficar
-    // presa a esse prazo. Fechar **abandona a espera**, não o comando: o resgate é
-    // decidido no log do host (§12.4 passo 4), e se ele completar depois a comunidade
-    // chega pelo resync como qualquer outra participação. O que não pode acontecer é a
-    // resposta atrasada arrastar a navegação de quem já saiu daqui.
+    // `invite.redeem` pode levar quase 30 s, e a tela não pode ficar presa a esse prazo.
+    // Fechar **abandona a espera**, não o comando: o pedido segue, e se ele completar depois a
+    // comunidade aparece na lista (§12.4). O que não pode acontecer é a resposta atrasada
+    // arrastar a navegação de quem já saiu daqui.
     abandonado.current = true;
     closeOverlay();
   }
@@ -339,11 +333,11 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
     setEntrando(true);
     setErroDeEntrada(null);
     try {
-      // §12.4 — o resgate registra a participação, abre a comunidade no
-      // runtime e devolve o canal padrão; o resync já trouxe o rail novo.
+      // §12.4 — devolve o canal padrão, e o resync já trouxe o rail novo. Sem canal, ninguém
+      // respondeu a tempo: o pedido ficou guardado, e a tela dela diz isso (`EntrandoNaComunidade`).
       const r = await useSessao.getState().entrarComunidade({ codeOrLink: conviteNoTexto(code) });
       if (abandonado.current) return;
-      goToCommunity(r.communityId, r.defaultChannelId);
+      goToCommunity(r.communityId, r.defaultChannelId ?? undefined);
     } catch (e) {
       if (abandonado.current) return;
       setEntrando(false);
@@ -377,7 +371,7 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
           onChange={setCode}
           // De volta para corrigir, colar outro por cima não exige apagar este antes.
           onFocus={(evento) => evento.currentTarget.select()}
-          placeholder="X7K2-QM9F-RT4B-N8ZP"
+          placeholder="X7K2-QM9F-RT4B-N8ZP-4HWC-7TJD"
           autoFocus
           autoComplete="off"
           spellCheck={false}
@@ -541,11 +535,18 @@ function PreviewCard({
         </p>
       )}
 
+      {preview?.status === "ok" && (
+        // A decisão de quem entra: ligar-se direto às pessoas mostra o endereço a elas.
+        <p className="mt-3 text-meta text-pretty text-text-secondary">
+          No Uniduni as pessoas se ligam direto umas às outras. Quem é da comunidade pode ver o
+          endereço de internet (IP) deste computador.
+        </p>
+      )}
+
       <AcoesDoModal className="mt-6 rounded-b-2xl">
         <div ref={acoes} className="flex min-w-0 justify-end gap-2">
-          {/* Nunca desabilitado, nem durante o resgate: §16.1 dá 30 s a `invite.redeem`, e um
-              host inalcançável prendia a pessoa no spinner meio minuto. Sair não cancela o
-              comando, cancela a espera, e o cartão diz isso. */}
+          {/* Nunca desabilitado, nem durante o resgate, que pode levar meio minuto. Sair não
+              cancela o comando, cancela a espera, e o cartão diz isso. */}
           {!semCancelar && (
             <Button variant="secondary" size="lg" onClick={onCancel}>
               Cancelar
@@ -565,9 +566,8 @@ function PreviewCard({
         texto: (
           <>
             <Skeleton className="mb-1 h-5 w-40 max-w-full" />
-            {/* §16.1 — a procura dura até três rodadas de 8 s antes de desistir. */}
             <p className="text-meta text-text-secondary">
-              Procurando quem hospeda esta comunidade… Pode levar até meio minuto.
+              Procurando alguém desta comunidade… Pode levar até meio minuto.
             </p>
           </>
         ),
@@ -628,8 +628,8 @@ function PreviewCard({
             ),
             semCancelar: true,
           };
-        // O host diz que já entrei, e a comunidade não está aqui: o resgate anterior foi
-        // aplicado e a resposta não chegou (§12.4, emenda de 2026-12-07). "Ir para a
+        // Quem é de lá diz que já entrei, e a comunidade não está aqui: entrei por outro
+        // computador, ou a resposta se perdeu (§12.4, emenda de 2026-12-07). "Ir para a
         // comunidade" levaria a uma que não abre; entrar de novo traz o que falta.
         return {
           glifo: <CommunityGlyph {...preview.community} />,
@@ -661,6 +661,26 @@ function PreviewCard({
             <p className="text-body-emphasis wrap-anywhere text-text-primary">
               Você não pode entrar em {preview.communityName}
             </p>
+          ),
+        };
+
+      case "used":
+        return {
+          glifo: <IconeDoEstado icon={TicketX} className="text-text-secondary" />,
+          texto: (
+            <>
+              <p className="text-body-emphasis wrap-anywhere text-text-primary">
+                Você já usou este convite para entrar em {preview.communityName}
+              </p>
+              <p className="text-meta text-text-secondary">
+                Para voltar, peça um convite novo a alguém de lá.
+              </p>
+            </>
+          ),
+          acao: (
+            <Button size="lg" onClick={onBack}>
+              Usar outro convite
+            </Button>
           ),
         };
 
@@ -724,8 +744,6 @@ function PreviewCard({
 
       default:
         // Defesa no limite da IPC: um desfecho fora da união de §12.5 não chega à tela de `ok`.
-        // O host de antes da emenda de 2026-12-07 respondia orçamento cheio como prévia
-        // `rate-limited`, e ler `community` de quem não a tinha quebrava a tela.
         return quadroDaFalha({ codigo: "E_INTERNAL" });
     }
   }
@@ -739,7 +757,7 @@ function PreviewCard({
           <>
             <p className="text-body-emphasis text-text-primary">{INVALID_MESSAGE}</p>
             <p className="text-meta text-text-secondary">
-              O código tem 16 letras e números. Confira se veio inteiro.
+              O código tem 24 letras e números. Confira se veio inteiro.
             </p>
           </>
         ),
@@ -780,7 +798,7 @@ function NomeDaComunidade({ children }: { children: string }) {
 function Entrando() {
   return (
     <p className="text-meta text-text-secondary">
-      Falando com quem hospeda. Pode fechar: se der certo, a comunidade aparece na lista.
+      Falando com quem é de lá. Pode fechar: a comunidade aparece na lista.
     </p>
   );
 }

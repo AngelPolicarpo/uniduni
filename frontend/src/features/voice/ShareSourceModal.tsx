@@ -37,8 +37,8 @@ import {
  * nome de cada janela é o que o sistema diz que ela é.
  *
  * **A ordem de `T-41` não muda.** Listar não é capturar: nenhuma trilha abre nesta tela, e
- * a autorização continua sendo `share.start` → o host decide → `captureToken` →
- * `getDisplayMedia`. O que a escolha faz é dizer *qual* fonte, quando a captura for
+ * a autorização continua sendo `share.start` → o núcleo decide → `getDisplayMedia`, que o main só
+ * concede a quem ele autorizou. O que a escolha faz é dizer *qual* fonte, quando a captura for
  * concedida.
  */
 

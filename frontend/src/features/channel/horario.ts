@@ -2,11 +2,10 @@ import { formatFullTimestamp } from "../../lib/format";
 import type { Message } from "../../domain/types";
 
 /**
- * §6.7 (emenda de 2026-12-02, B15) — "a UI exibe `authorTs`; se `clockSkewed`, exibe `hostTs`
- * com o aviso". A marca acende quando o horário declarado por quem escreveu e o da chegada ao
- * host diferem mais que `CLOCK_SKEW_MS`, e isso tem duas causas que a linha não distingue: o
- * relógio de quem escreveu, ou a mensagem que esperou na fila com o host offline (`authorTs` é
- * o instante do envio). A segunda é comum, então o texto não culpa o relógio de ninguém.
+ * §6.7 — o horário mostrado é o de quem escreveu. Quando ele e o da chegada diferem mais que
+ * `CLOCK_SKEW_MS`, vale o da chegada, com o aviso. Há duas causas, e a linha não sabe qual foi: a
+ * mensagem foi escrita sem conexão, ou o relógio de quem escreveu estava errado. A primeira é comum,
+ * então o texto não culpa o relógio de ninguém.
  *
  * Como na conversa direta (§31.6, RD-5): marcado, nunca corrigido e nunca escondido.
  */
@@ -18,7 +17,7 @@ export function marcaDeHorario(
   return {
     rotulo: "horário de chegada",
     detalhe:
-      `Quem escreveu marcou ${declarado}. A mensagem pode ter esperado na fila, ou o relógio de ` +
-      "quem escreveu estava errado.",
+      `Quem escreveu marcou ${declarado}. A mensagem pode ter sido escrita sem conexão, ou o ` +
+      "relógio de quem escreveu estava errado.",
   };
 }

@@ -20,8 +20,8 @@ const DIA = 24 * 60 * 60 * 1000;
 const LINK = "uniduni://join/X7K2QM9FRT4BN8ZP";
 const fundadora = { id: "f", name: "Fundadora", position: 1, color: "role-blue", isFounder: true, permissions: ["create_invite", "manage_roles"], mentionable: false, memberCount: 1 } as unknown as Role;
 const comunidade = {
-  id: "c1", name: "Oficina", description: "", iconColor: "accent", isHostedByMe: true, memberCount: 1,
-  categoryIds: [], roleIds: ["f"], connectionHealth: { hostStatus: "online" },
+  id: "c1", name: "Oficina", description: "", iconColor: "accent", isFounder: true, memberCount: 1,
+  categoryIds: [], roleIds: ["f"], connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 const convite = (chave: string, code: string, createdAt: number) =>
   ({ invitePublicKey: chave.repeat(32), codeAvailable: true, code, createdBy: { key: EU }, createdAt, uses: 0 }) as InviteItem;

@@ -21,9 +21,9 @@ import {
 } from "../../store/voiceStore";
 import type { Channel, Member, VoiceParticipant } from "../../domain/types";
 import { NomeDeMembro } from "../../features/members/NomeDeMembro";
+import { conexaoDe } from "../../features/voice/conexaoDe";
 import { marcarCanalLido } from "../../live/sincronizacao";
 import { selectCommunity, selectHasChannelPermission, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { Tooltip } from "../ui/Tooltip";
 
 export interface ChannelListItemProps {
@@ -37,7 +37,8 @@ export interface ChannelListItemProps {
   canManage?: boolean;
   /** §10 3.4 (emenda de 2026-12-11) — "Editar canal" também com `gerenciar cargos`. */
   canManageRoles?: boolean;
-  hostOnline?: boolean;
+  /** Por que não dá para mudar a estrutura agora (`motivoParada`); `null` quando dá. */
+  parada?: string | null;
   /**
    * §8 1.1 (emenda de 2026-12-11) — a linha como alvo e origem do arrasto. Sem isto a
    * linha não arrasta nem recebe a marca de destino (o item renderizado fora da lista).
@@ -50,7 +51,7 @@ export interface ArrastoDaLinha {
   categoryId: string;
   /** Índice na categoria como está na tela — é o que `destinoNoPonto` lê de volta. */
   indice: number;
-  /** `pointerdown` na linha; a lista decide se vira arrasto (permissão, host, limiar). */
+  /** `pointerdown` na linha; a lista decide se vira arrasto (permissão, momento, limiar). */
   iniciar: (evento: ReactPointerEvent<HTMLElement>) => void;
   /** Esta linha está sendo arrastada, ou foi solta e espera o núcleo (U-02). */
   levantada: boolean;
@@ -90,7 +91,7 @@ export function ChannelListItem({
   onJoinVoice,
   canManage = false,
   canManageRoles = false,
-  hostOnline = true,
+  parada = null,
   arrasto,
 }: ChannelListItemProps) {
   const findMember = useFindMember();
@@ -121,13 +122,10 @@ export function ChannelListItem({
   const limite = isVoice ? channel.maxParticipants : undefined;
   const inThisCall = useIsInVoiceChannel(channel.id);
   const community = useCommunityStore((state) => selectCommunity(state, channel.communityId));
-  const hostStatus = useHostStatus(community);
-  // Voz precisa do host de pé: o canal fica visível e desligado, com o motivo (§8 1.1). Quem
-  // já está na chamada continua podendo trazer a grade de volta.
-  // §8 1.1 (emenda de 2026-12-11) — sem `voice_speak` NESTA sala (`backend-v2.md` §9.6), o
-  // host recusaria a entrada: a linha fica desligada com o motivo, como sem host.
-  // Só quando o núcleo já resolveu o canal (`myPermissions`): antes da emenda a entrada não
-  // era conferida aqui, e sem a resolução quem decide continua sendo o host.
+  // Quando a entrada não vai valer, a linha fica visível e desligada, com o motivo (§8 1.1).
+  // Quem já está na chamada continua podendo trazer a grade de volta.
+  // §8 1.1 (emenda de 2026-12-11) — sem `voice_speak` NESTA sala (`backend-v2.md` §9.6) a
+  // entrada seria recusada. Só quando o núcleo já resolveu o canal (`myPermissions`).
   const podeFalar = useCommunityStore(
     (state) =>
       channel.myPermissions === undefined ||
@@ -136,7 +134,7 @@ export function ChannelListItem({
   const semVoz =
     !isVoice || inThisCall
       ? null
-      : (motivoDaSalaFechada(community, hostStatus) ??
+      : (motivoDaSalaFechada(community) ??
         (podeFalar ? null : "Você não pode entrar nesta sala"));
   // Silenciado perde o destaque de não-lido, nunca a menção (§6).
   const unread = channel.unreadCount > 0 && !channel.muted;
@@ -368,7 +366,7 @@ export function ChannelListItem({
           channel={channel}
           canManage={canManage}
           canManageRoles={canManageRoles}
-          hostOnline={hostOnline}
+          parada={parada}
           open={menu.open}
           onClose={menu.close}
           ponto={menu.ponto}
@@ -430,7 +428,7 @@ function EstadosNaChamada({ participante: p }: { participante: VoiceParticipant 
     p.deafened
       ? { Icone: HeadphoneOff, texto: "Áudio desligado", cor: "text-text-tertiary" }
       : p.muted && { Icone: MicOff, texto: "Microfone desligado", cor: "text-text-tertiary" },
-    p.connectionToMe === "failed" && { Icone: WifiOff, texto: "Sem conexão com você", cor: "text-conn-failed" },
+    conexaoDe(p) === "failed" && { Icone: WifiOff, texto: "Sem conexão com você", cor: "text-conn-failed" },
   ].filter((estado) => estado !== false);
 
   return (

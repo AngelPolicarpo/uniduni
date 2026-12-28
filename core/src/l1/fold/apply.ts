@@ -12,7 +12,6 @@ import {
   KINDS,
   avatarImageId,
   blake2b256,
-  relayPossessionSigningHash,
   sequenceScopeKey,
   verifySignature,
   type PayloadOf,
@@ -52,7 +51,6 @@ import {
   MAX_ROLES_PER_MEMBER,
   QUEUE_TURN_MAX_SECONDS,
   QUEUE_TURN_MIN_SECONDS,
-  RELAY_TTL_MS,
   SPEECH_MODE,
   TIMEOUT_MAX_MS,
   TIMEOUT_MIN_MS,
@@ -83,7 +81,7 @@ import {
   trimCollapseNFKC,
 } from './limits.ts';
 import { needsRenormalization, rankBetween, renormalize } from './rank.ts';
-import { emptyRing, type Channel, type Draft, type Member, type Role } from './state.ts';
+import type { Channel, Draft, Member, Role } from './state.ts';
 import { KIND_POLICY, type KindPolicy } from './policy.ts';
 import type { KindName } from '../opCodec/index.ts';
 import { extractLinks } from './links.ts';
@@ -1798,7 +1796,7 @@ const memberJoin: Handler<'member.join'> = (ctx, p) => {
     const f = founderRoleId(ctx);
     const b = baseRoleId(ctx);
     if (f === null || b === null) return rj('E_GENESIS_MISPLACED');
-    // §19.1: um membro (o host, com Fundador). R-3: todo membro ativo tem o cargo base.
+    // §19.1: um membro (quem criou, com Fundador). R-3: todo membro ativo tem o cargo base.
     roleIds = new Set([f, b]);
   } else {
     // R-9 — prova de adesão, convite vivo, não esgotado, par `(invitePk, autor)` inédito.
@@ -1813,16 +1811,18 @@ const memberJoin: Handler<'member.join'> = (ctx, p) => {
     const inv = ctx.draft.state.invites.get(pkHex);
     if (inv === undefined || inv.revokedAt !== undefined) return rj('E_INVITE_INVALID');
     if (inv.expiresAt !== undefined && inv.expiresAt <= ctx.hostTs) return rj('E_INVITE_INVALID');
-    // Reentrar exige convite **novo**: sem isso um convite de `maxUses = 1` seria reusável
-    // indefinidamente pela mesma pessoa entrando e saindo (§12.6).
+    // Quem saiu ou foi expulso só volta por um convite **novo**: senão a expulsão duraria até a pessoa
+    // clicar de novo no mesmo link (§12.6).
     const par = `${pkHex}:${ctx.authorHex}`;
     if (ctx.draft.state.joinedByInvite.has(par)) return rj('E_INVITE_INVALID');
     if (inv.maxUses !== undefined && inv.uses >= inv.maxUses) return rj('E_INVITE_EXHAUSTED');
 
     const b = baseRoleId(ctx);
     if (b === null) return rj('E_NOT_FOUND');
-    // §6.3: quem sai e volta recupera o `Member` com `roleIds` **resetado** ao cargo base.
-    roleIds = new Set([b]);
+    // §6.3: quem sai e volta recupera o `Member` com `roleIds` **resetado** ao cargo base. Quem
+    // criou volta também com o cargo Fundador: ninguém mais pode tê-lo nem devolvê-lo.
+    const f = ctx.authorHex === ctx.draft.state.community.founderKey.toString('hex') ? founderRoleId(ctx) : null;
+    roleIds = new Set(f === null ? [b] : [f, b]);
 
     // R-9 — incrementa `uses` **no mesmo passo**.
     ctx.draft.invites().set(pkHex, { ...inv, uses: inv.uses + 1 });
@@ -1848,8 +1848,6 @@ const memberJoin: Handler<'member.join'> = (ctx, p) => {
     // herdado — a adesão é agora.
     joinedAt: existente !== undefined && existente.preBan !== true ? existente.joinedAt : ctx.hostTs,
     storageUsedBytes: existente?.storageUsedBytes ?? 0,
-    opBudget: existente?.opBudget ?? emptyRing(),
-    byteBudget: existente?.byteBudget ?? emptyRing(),
   };
   ctx.draft.members().set(ctx.authorHex, membro);
   ctx.effects.push({
@@ -1884,10 +1882,8 @@ const memberJoin: Handler<'member.join'> = (ctx, p) => {
 };
 
 const memberLeave: Handler<'member.leave'> = (ctx) => {
-  // §6.2: o host não pode `member.leave` — sair é §18.7, não uma op.
-  if (ctx.authorHex === ctx.draft.state.community.hostKey.toString('hex')) {
-    return rj('E_HOST_CANNOT_LEAVE');
-  }
+  // Quem criou também pode sair: a comunidade não depende dele. Só ele poderia encerrá-la, e volta
+  // a poder se entrar de novo por um convite.
   const m = ctx.draft.state.members.get(ctx.authorHex);
   if (m === undefined) return rj('E_NOT_MEMBER');
   if (m.state === 'left') {
@@ -2019,7 +2015,6 @@ function banSemMembresia(
   targetHex: string,
   reason: string | null,
 ): Rejection | null {
-  const ring = emptyRing();
   const membro: Member = {
     state: 'banned',
     roleIds: new Set(),
@@ -2032,8 +2027,6 @@ function banSemMembresia(
     bannedBy: ctx.op.author,
     preBan: true,
     storageUsedBytes: 0,
-    opBudget: ring,
-    byteBudget: ring,
   };
   ctx.draft.members().set(targetHex, membro);
   ctx.effects.push({
@@ -2266,9 +2259,7 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
   // 15
   const c = ctx.draft.community();
   c.exists = true;
-  c.hostKey = ctx.op.author;
   c.founderKey = ctx.op.author; // imutável para sempre (§19.1)
-  c.blobsKey = p.blobsKey;
   c.name = name.value;
   c.iconColor = p.iconColor;
   c.createdAt = ctx.hostTs;
@@ -2282,8 +2273,6 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
     row: {
       id: ctx.draft.state.communityId,
       core_key: ctx.draft.state.communityKey,
-      blobs_key: p.blobsKey,
-      host_key: ctx.op.author,
       founder_key: ctx.op.author,
       name: name.value,
       icon_emoji: p.iconEmoji ?? null,
@@ -2459,56 +2448,6 @@ const inviteRevoke: Handler<'invite.revoke'> = (ctx, p) => {
   return null;
 };
 
-const relayVolunteer: Handler<'relay.volunteer'> = (ctx, p) => {
-  if (p.relayPublicKey.length !== 32) return VAL('relayPublicKey');
-  // R-19 — `expiresAt ≤ hostTs + RELAY_TTL_MS`, e TTL obrigatório (§6.14).
-  if (p.expiresAt <= ctx.hostTs || p.expiresAt > ctx.hostTs + RELAY_TTL_MS) return VAL('expiresAt');
-  // R-19 — `possession` verifica sobre `BLAKE2b('relay-possession/1' ‖ relayPublicKey)` com a
-  // chave de identidade do autor. O prefixo entrou em §5.2 junto com esta linha: era a única
-  // assinatura do sistema sobre bytes crus, e sem separação de domínio uma assinatura colhida
-  // de outro contexto sobre os mesmos 32 bytes valeria aqui.
-  if (
-    !verifySignature(p.possession, relayPossessionSigningHash(p.relayPublicKey), ctx.op.author)
-  ) {
-    return VAL('possession');
-  }
-
-  ctx.draft.relays().set(ctx.authorHex, {
-    relayPublicKey: p.relayPublicKey,
-    expiresAt: p.expiresAt,
-  });
-  ctx.effects.push({
-    t: 'upsert',
-    table: 'relay_volunteers',
-    key: [ctx.op.author],
-    row: {
-      identity_key: ctx.op.author,
-      relay_public_key: p.relayPublicKey,
-      since: ctx.hostTs,
-      expires_at: p.expiresAt,
-      withdrawn_at: null,
-    },
-  });
-  return null;
-};
-
-const relayWithdraw: Handler<'relay.withdraw'> = (ctx) => {
-  const r = ctx.draft.state.relays.get(ctx.authorHex);
-  // §21.2: sem voluntariado (nunca voluntariou ou já retirado) ⇒ `APPLIED` idempotente silencioso.
-  if (r === undefined || r.withdrawnAt !== undefined) {
-    ctx.draft.touch();
-    return null;
-  }
-  ctx.draft.relays().set(ctx.authorHex, { ...r, withdrawnAt: ctx.hostTs });
-  ctx.effects.push({
-    t: 'patch',
-    table: 'relay_volunteers',
-    key: [ctx.op.author],
-    fields: { withdrawn_at: ctx.hostTs },
-  });
-  return null;
-};
-
 // ─── Tabela de handlers ─────────────────────────────────────────────────────────────────
 
 const HANDLERS: Handlers = {
@@ -2552,8 +2491,6 @@ const HANDLERS: Handlers = {
   'community.end': communityEnd,
   'invite.create': inviteCreate,
   'invite.revoke': inviteRevoke,
-  'relay.volunteer': relayVolunteer,
-  'relay.withdraw': relayWithdraw,
 };
 
 const NOME_POR_NUMERO = new Map<number, KindName>(

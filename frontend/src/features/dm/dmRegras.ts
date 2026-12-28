@@ -1,5 +1,6 @@
 import { tokenDaCor } from "../../ipc/cores";
 import { aparencia } from "../../live/adaptadores";
+import type { MotivoDaFalha } from "../../live/caminho";
 import type { AvatarColor } from "../../domain/types";
 import type {
   DmConvState,
@@ -36,7 +37,7 @@ import type {
  * que ela tem. Prometer "apaga tudo" seria mentira verificável no disco.
  */
 export const TEXTO_ESQUECER_CONVERSA =
-  "As mensagens desta conversa são apagadas deste computador. Não pode ser desfeito.\n\n" +
+  "As mensagens e os arquivos desta conversa são apagados deste computador. Não pode ser desfeito.\n\n" +
   "Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta como pedido, " +
   "sem as mensagens apagadas.\n\n" +
   "Uma marca mínima da conversa permanece no disco: sem ela, escrever de novo para esta " +
@@ -87,36 +88,22 @@ export function tempoDesdeEscrita(ts: number, agora: number): string {
 }
 
 /**
- * O rótulo de uma mensagem **própria**. `undefined` para as do par: §31.11 dá `delivery`
- * só nas minhas, e inventar um estado de entrega para a mensagem do outro seria afirmar
- * o que eu não observo.
+ * O rótulo de uma mensagem **própria**. As do par não têm um: §31.11 observa a entrega só das minhas, e inventar um
+ * estado para a mensagem do outro seria afirmar o que eu não observo.
  *
  * As duas proibições de **L-26** e **L-28**, que são o motivo desta função existir:
  *
- * 1. `undelivered` não diz **por quê**. Ele é, por construção, indistinguível entre o par
+ * 1. "Não entregue" não diz **por quê**. Ele é, por construção, indistinguível entre o par
  *    offline e o par que bloqueou (§31.9 regra 2) — as duas situações produzem
  *    exatamente o mesmo `ack` parado. Escrever "ele está offline" inventaria o fato que
  *    o protocolo recusa dar.
- * 2. `delivered` não é **"lido"**. O `ack` só avança quando o par **escreve**, então ele
- *    atesta que os registros chegaram, não que alguém os leu; confirmação de leitura não
- *    existe em §31.5, e o rótulo seria inventá-la na camada errada.
+ * 2. "Entregue" não é **"lido"**: atesta que os registros chegaram, não que alguém os leu.
+ *    Confirmação de leitura não existe em §31.5, e o rótulo seria inventá-la na camada errada.
  */
-export function rotuloDeEntrega(
-  mensagem: Pick<DmMessageDto, "delivery" | "ts">,
-  agora: number,
-): RotuloDeEntrega | undefined {
-  if (mensagem.delivery === undefined) return undefined;
-  if (mensagem.delivery === "delivered") {
-    return {
-      texto: "Entregue",
-      // "Entregue" e não "visto": o `ack` é atestado de chegada, assinado pelo par.
-      detalhe: "O outro lado recebeu esta mensagem. Não é confirmação de leitura.",
-    };
-  }
-  return {
-    texto: "Não entregue",
-    detalhe: `Escrita ${tempoDesdeEscrita(mensagem.ts, agora)} e ainda não recebida pelo outro lado.`,
-  };
+export function rotuloDeEntrega(entregue: boolean, ts: number, agora: number): RotuloDeEntrega {
+  return entregue
+    ? { texto: "Entregue", detalhe: "O outro lado recebeu esta mensagem. Não é confirmação de leitura." }
+    : { texto: "Não entregue", detalhe: `Escrita ${tempoDesdeEscrita(ts, agora)} e ainda não recebida pelo outro lado.` };
 }
 
 /* ─── Sincronização (§31.13) — sete estados, seis frases ──────────────────── */
@@ -172,10 +159,8 @@ export function faixaDeSincronizacao(sync: DmSync): FaixaDeSincronizacao | null 
         podeEscrever: false,
       };
     case "forked":
-      // §31.13 (emenda de 2026-12-02, B70) — numa conversa não há host para escolher: a cópia
-      // que vale é a que a outra pessoa tem, e o núcleo só vê o conflito no computador cuja
-      // cópia NÃO bate com a dela. "Escolher qual ramo manter" prometia uma escolha que não
-      // existe.
+      // §31.13 — a cópia que vale é a que a outra pessoa tem, e o núcleo só vê o conflito no computador
+      // cuja cópia NÃO bate com a dela. Não há ramo a escolher, e o texto não promete escolha.
       return {
         tone: "failed",
         texto:
@@ -335,7 +320,7 @@ export function textoDoArmazenamentoDaConversa(nomeDoPar: string, tamanho: strin
   );
 }
 
-/* ─── Ordem canônica e a recarga de `dm.reordered` ────────────────────────── */
+/* ─── A ordem da conversa ─────────────────────────────────────────────────── */
 
 /**
  * A ordem de §31.6, e a mesma do cursor de §31.16.3: `(ordSum, authorKey, id)`. O
@@ -345,43 +330,8 @@ export function textoDoArmazenamentoDaConversa(nomeDoPar: string, tamanho: strin
  */
 export function compararMensagens(a: DmMessageDto, b: DmMessageDto): number {
   if (a.ordSum !== b.ordSum) return a.ordSum - b.ordSum;
-  const chave = a.author.key.localeCompare(b.author.key);
-  if (chave !== 0) return chave;
-  return a.id.localeCompare(b.id);
-}
-
-/**
- * Mescla uma página nova na lista, por `id`, e reordena. Página vem do núcleo já
- * ordenada; o que exige a reordenação aqui é a chegada por evento, que não respeita
- * paginação nenhuma.
- */
-export function mesclarMensagens(
-  atuais: readonly DmMessageDto[],
-  novas: readonly DmMessageDto[],
-): DmMessageDto[] {
-  const porId = new Map(atuais.map((m) => [m.id, m]));
-  for (const m of novas) porId.set(m.id, m);
-  return [...porId.values()].sort(compararMensagens);
-}
-
-/**
- * `dm.reordered` — o **único** dos doze eventos de §31.16.2 que a UI não pode tratar
- * como "reconsultar se quiser".
- *
- * Chegou um registro cujo `ordKey` é menor que o já interpretado (§31.13, inserção
- * retroativa): o projetor reinterpretou dali até as duas cabeças, e a lista renderizada
- * **deixou de ser a corrente** a partir de `fromOrdSum`. Descartar a faixa é obrigatório
- * — mantê-la mostraria uma história que não existe mais, com as mensagens novas
- * penduradas no fim.
- *
- * O que sobra abaixo do corte é mantido de propósito: é a parte que não mudou, e é a
- * âncora de rolagem que impede o salto na recarga.
- */
-export function descartarFaixaReordenada(
-  mensagens: readonly DmMessageDto[],
-  fromOrdSum: number,
-): DmMessageDto[] {
-  return mensagens.filter((m) => m.ordSum < fromOrdSum);
+  if (a.author.key !== b.author.key) return a.author.key < b.author.key ? -1 : 1;
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
 }
 
 /* ─── A lista (§31.16.3) ──────────────────────────────────────────────────── */
@@ -541,23 +491,19 @@ export function aparenciaDoPar(peer: { avatarRgb?: number; avatarImageId?: strin
   };
 }
 
-/* ─── §31.15 / U-33 — a chamada de dois, e o que a tela não pode oferecer ─── */
+/* ─── §31.15 / U-33 — a chamada de dois ───────────────────────────────────── */
 
 /**
- * Os estados de uma chamada numa conversa direta. São **quatro**, e a lista curta é o
- * ponto: §31.15 remove roster, ocupação, fila e revogação, então não há "3 na chamada",
- * não há "você é o próximo" e não há "sua permissão foi revogada".
+ * `chamando`: eu liguei, e a outra pessoa ainda não está do outro lado. `na-chamada`: ela está, mesmo que o
+ * som ainda não passe. São só estes, porque numa chamada de dois não há lista, vez nem moderação.
  */
 export type DmCallState = "fora" | "chamando" | "recebendo" | "na-chamada";
 
 export type AcaoDeChamada = "chamar" | "atender" | "desligar";
 
 /**
- * O que o cabeçalho da conversa oferece, por estado.
- *
- * A chamada só existe em `accepted`: antes do aceite não há core meu (§31.9 regra 1) e o
- * canal de sinalização de §31.15 não está autorizado (`autorizaDm` exige o estado). Um
- * botão de ligar num pedido pendente prometeria um caminho que o transporte recusa.
+ * O que a conversa oferece, por estado. Só se liga para quem já se aceitou: num pedido pendente, o botão
+ * prometeria uma chamada que o núcleo recusa.
  */
 export function acoesDeChamada(state: DmConvState, chamada: DmCallState): AcaoDeChamada[] {
   if (state !== "accepted") return [];
@@ -572,73 +518,24 @@ export function acoesDeChamada(state: DmConvState, chamada: DmCallState): AcaoDe
   }
 }
 
-export type FaixaDeChamada = {
-  /** Os tons de `StatusBanner` (§6) — os mesmos que a faixa de sincronização usa. */
-  readonly tone: "reconnecting" | "degraded" | "failed";
-  readonly texto: string;
-  /**
-   * §17.7 **não se aplica** (§31.15): o relay da conversa passa pelo túnel que ela já tem
-   * (§17.3, emenda de 2026-12-06), e o voluntário está fora do v1. O campo existe para o
-   * teste poder afirmar a ausência: não há caminho de recuperação a oferecer nesta faixa.
-   */
-  readonly podeOferecerRelay: false;
-};
-
-/**
- * O `sem-endereco-publico` de §17.3 numa chamada direta. O texto da comunidade aponta para
- * "quem hospeda a comunidade", e aqui não há comunidade nem host: o que se sabe é que nenhum
- * servidor disse a este computador o endereço dele.
- */
-export const TEXTO_SEM_ENDERECO_NA_DIRETA =
-  "Sem endereço público: este computador não descobriu o próprio endereço na internet, e a conexão direta não fechou.";
-
-/**
- * A faixa da chamada, incluindo o desfecho `conn-failed`.
- *
- * `falha` é o diagnóstico de rede de §99, tal como a malha o produziu — o mesmo texto que
- * a comunidade mostra (salvo o que fala de quem a hospeda, acima), e só ele. Até 2026-12-06 vinha seguido da frase de **L-29** ("numa
- * conversa direta não há terceiro para encaminhar"); a L-29 foi retirada (`backend-v2.md`
- * §25.8): cada lado serve o relay ao outro pela conexão `p2p-dm/1` que a conversa já tem
- * (§17.3, §31.15), e a frase passou a ser falsa. A faixa continua sem oferecer relay — o do
- * túnel é automático, e o voluntário de §17.7 está fora do v1 —, então não há o que oferecer.
- */
-export function faixaDeChamada(
-  chamada: DmCallState,
-  falha: string | null,
-): FaixaDeChamada | null {
-  if (falha !== null) {
-    return {
-      tone: "failed",
-      texto: falha,
-      podeOferecerRelay: false,
-    };
-  }
-  switch (chamada) {
-    case "chamando":
-      // "Chamando" é fato local: eu entrei e o outro ainda não. Não afirma nada sobre ele —
-      // não diz "está tocando lá", que exigiria um atestado que o protocolo não dá.
-      return { tone: "reconnecting", texto: "Chamando…", podeOferecerRelay: false };
-    case "recebendo":
-      return { tone: "reconnecting", texto: "Chamada recebida", podeOferecerRelay: false };
-    case "na-chamada":
-      return null;
-    case "fora":
-      return null;
+/** Por que o som não passa, contado para dois. O que é deste computador se diz como numa sala. */
+export function textoDaFalhaNaDireta({ codigo, texto }: MotivoDaFalha): string {
+  switch (codigo) {
+    case "sem-rede":
+      return texto;
+    case "sem-resposta":
+      return "A outra pessoa ainda não respondeu. O Uniduni continua tentando.";
+    case "sem-caminho":
+      return (
+        "Não achamos um caminho entre a sua rede e a da outra pessoa, o que é comum em rede de celular, de " +
+        "empresa e de escola. O Uniduni continua tentando; em outra rede pode funcionar."
+      );
   }
 }
 
 /**
- * O rótulo do painel de chamada que **sobrevive à navegação** (U-33, emenda de 2026-09-05).
- *
- * Ele existe pela mesma razão que o `VoicePanel` da comunidade: "a chamada pode ser de uma
- * comunidade que nem está aberta, e este painel é o que diz isso" (§9, 2.3.1 / §11 C11).
- * Numa DM o buraco era maior — os botões de atender e desligar moravam **só** no cabeçalho
- * da conversa, sob a guarda de ser a conversa aberta. Quem estivesse em outra conversa ou
- * numa comunidade não tinha como atender a chamada que estava chegando, nem como desligar a
- * que estava de pé, e ainda ficava impedido de iniciar outra por §15.4.
- *
- * As frases não afirmam nada sobre o outro lado, pela mesma disciplina de `faixaDeChamada`:
- * "Chamando…" é fato local, não "está tocando lá".
+ * Em que pé está a chamada. As frases só contam o que se sabe daqui: "Chamando…", e nunca "está tocando
+ * lá".
  */
 export function rotuloDoPainelDeChamada(
   chamada: DmCallState,
@@ -651,12 +548,10 @@ export function rotuloDoPainelDeChamada(
     case "recebendo":
       return "Chamada recebida";
     case "chamando":
-      if (falha !== null) return "Sem conexão";
-      // O par só tem estado depois de atender: daí em diante é conexão.
-      return par === null ? "Chamando…" : "Conectando…";
+      return "Chamando…";
     case "na-chamada":
       if (falha !== null) return "Sem conexão";
-      // `failed` sem veredito é uma tentativa que caiu, e a malha já está na seguinte (§17.4).
+      // `failed` sem falha é uma tentativa que caiu, e a próxima já está em curso (§17.4).
       return par === "connecting" || par === "failed" ? "Conectando…" : "Em chamada";
   }
 }
@@ -700,8 +595,8 @@ export const TEXTO_POLITICA_RESTRITA =
  *
  * A frase morava no vazio do painel, em três lugares ao mesmo tempo (o parágrafo, o
  * rodapé da lista e o ícone), numa tela em que ainda não havia ato nenhum a informar.
- * Aqui ela é a consequência de §31.5: sem host no meio, a entrega depende de as duas
- * pontas se encontrarem online — e é isso que explica a mensagem que fica "não entregue"
+ * Aqui ela é a consequência de §31.5: só as duas pontas guardam a conversa, então a entrega
+ * depende de elas se encontrarem online — e é isso que explica a mensagem que fica "não entregue"
  * (§31.11, **L-26**) sem que ninguém tenha bloqueado ninguém.
  */
 export const TEXTO_ENTREGA_QUANDO_ONLINE =
@@ -797,160 +692,45 @@ export function avisoNoRail(
   return { numero: notificacoesLigadas ? naoLidas + pedidos : 0, traco: naoLidas + pedidos > 0, partes };
 }
 
-/* ─── §17.2 numa DM: câmera sim, tela não (B68) ───────────────────────────── */
-
-/**
- * As ações de **vídeo** que o cabeçalho da conversa oferece.
- *
- * O tipo tem **um** membro, e a ausência do outro é a decisão desta fatia, não um recorte
- * de escopo. As duas metades de "câmera e tela" não têm o mesmo estatuto normativo:
- *
- * - **Câmera é derivação.** §31.15 abre com "Vale §17.2 sem alteração", e a tabela de §17.2
- *   põe voz e câmera na **mesma malha** (`Voz e câmera | WebRTC mesh`), na mesma
- *   `RTCPeerConnection` (§93). Numa DM a malha já existe desde §109 e `definirVideoLocal` já
- *   sabe carregar vídeo. Não há fio novo, não há comando novo e não há linha nova na tabela
- *   fechada de §31.8 — é o teste de §109.2 passando: nada aqui é inexpressível.
- * - **A tela foi B68, e fechou em 2026-09-03.** Ela não era derivável enquanto §17.5
- *   dependesse do host em cada peça (sessão, ticket, roster de espectadores, laço de saúde)
- *   e enquanto **B41** deixasse quem recebe sem como distinguir tela de câmera — numa DM não
- *   existe `share.join` de que a heurística da comunidade partisse. As duas caíram juntas:
- *   §17.2 fixou o m-line de cada origem (o discriminador deixou de ser adivinhação, e não
- *   custou campo nenhum no fio), e §31.15 declarou que numa dupla a estrela **é** a malha de
- *   dois — some a sessão, some o ticket, some o roster e some o laço de saúde inteiro,
- *   porque ele existe para repartir UM upload entre N espectadores e aqui N = 1.
- */
-export type AcaoDeVideo = "camera" | "tela";
-
-/**
- * A câmera só existe com a chamada **de pé**, e isso é consequência 1 de §31.15, não
- * preferência de UI: a `RTCPeerConnection` só nasce quando `dm.call{on:true}` chega (§99.13),
- * então em `chamando` e em `recebendo` não há malha a que anexar a trilha. Um botão de câmera
- * ali capturaria o dispositivo para não mandá-lo a lugar nenhum.
- */
-export function acoesDeVideo(
-  state: DmConvState,
-  chamada: DmCallState,
-  /**
-   * O motivo de §99 quando a chamada **não fechou**. Ele não encerra a chamada de propósito
-   * — a faixa precisa continuar visível com o desfecho (`dmCallStore.falhou`) —, mas ele diz
-   * que não há par conectado: `#veredito` da malha só o produz quando nenhum par chegou a
-   * `connected`. Oferecer câmera e tela ali acende o dispositivo para mandá-lo a lugar
-   * nenhum, que é a mesma promessa vazia que `acoesDeVideo` já recusa em `chamando`.
-   */
-  falha: string | null = null,
-): AcaoDeVideo[] {
-  if (state !== "accepted") return [];
-  if (falha !== null) return [];
-  return chamada === "na-chamada" ? ["camera", "tela"] : [];
-}
-
 /* ─── U-33 — o divisor de "Novas mensagens" ───────────────────────────────── */
 
 /**
- * O **id** da primeira mensagem depois do corte de leitura, ou `null` quando não há corte.
- *
- * U-33 manda a conversa reusar a anatomia de 2.1, e o divisor está na lista. O que faltava
- * era a fonte: §31.16.3 dava o **quantas** (`unread.count`) e não o **onde** — o watermark
- * de `dm_local_read_state` não saía do núcleo. A emenda de 2026-09-05 o devolve nas duas
- * queries, e esta função é a regra que o transforma em posição.
- *
- * A comparação é o `ordKey` de §31.6 inteiro — `(ordSum, authorKey)` —, a mesma de
- * `naoLidas` no núcleo. Usar só o `ordSum` discordaria do selo exatamente no empate: dois
- * registros com o mesmo `ordSum`, um deles a marca, e o selo diria "1" sem divisor nenhum.
- *
- * A minha própria mensagem nunca abre o divisor, pela mesma razão que ela nunca conta como
- * não lida: eu escrevi, logo eu li.
+ * A primeira mensagem da outra pessoa depois da última dela que se leu (`leuAte`), como o núcleo conta: na ordem em que
+ * **ela** escreveu. O que ela escreveu enquanto eu também escrevia entra antes do fim, e pelo lugar pareceria lido. A
+ * minha nunca é nova, nem a que já se apagou.
  */
 export function primeiraNaoLida(
   mensagens: readonly DmMessageDto[],
-  corte: { readonly ordSum: number; readonly authorKey: string } | undefined,
+  leuAte: number | undefined,
   euHex: string | null,
-): string | null {
-  if (corte === undefined) return null;
-  const eu = euHex?.toLowerCase() ?? null;
-  for (const m of mensagens) {
-    const autor = m.author.key.toLowerCase();
-    if (autor === eu) continue;
-    if (m.ordSum < corte.ordSum) continue;
-    if (m.ordSum === corte.ordSum && autor <= corte.authorKey.toLowerCase()) continue;
-    return m.id;
-  }
-  return null;
+): DmMessageDto | undefined {
+  if (leuAte === undefined) return undefined;
+  const eu = euHex?.toLowerCase();
+  return mensagens.find((m) => m.authorSeq > leuAte && !m.deleted && m.author.key.toLowerCase() !== eu);
 }
 
-export type FaixaDeCamera = {
-  readonly tone: "degraded";
-  readonly texto: string;
-};
+/* ─── §17.2 / §31.15 — câmera e tela numa conversa ────────────────────────── */
+
+export type AcaoDeVideo = "camera" | "tela";
 
 /**
- * A faixa de uma câmera que não ligou ou que caiu.
- *
- * Ela é **separada de `faixaDeChamada`** de propósito. A falha da chamada é de
- * conectividade, com o diagnóstico de rede de §99; uma câmera negada pelo sistema
- * operacional não tem nada com a rede, e misturar as duas mandaria a pessoa procurar
- * defeito no lugar errado. O motivo vem de
- * `motivoDoErroDeCamera` (§20.1), que já distingue autorizar, trocar de dispositivo e fechar
- * o outro aplicativo.
+ * Câmera e tela só com a outra pessoa na chamada e com o som passando, ou em vias de passar. Antes disso,
+ * e quando a ligação não fecha, o botão acenderia o dispositivo para mandar a imagem a lugar nenhum.
  */
-export function faixaDeCamera(erro: string | null): FaixaDeCamera | null {
-  return erro === null ? null : { tone: "degraded", texto: erro };
+export function acoesDeVideo(state: DmConvState, chamada: DmCallState, falha: string | null = null): AcaoDeVideo[] {
+  return state === "accepted" && chamada === "na-chamada" && falha === null ? ["camera", "tela"] : [];
 }
 
 /**
- * A faixa de uma captura de tela que não aconteceu. Separada de `faixaDeChamada` pela mesma
- * razão que `faixaDeCamera`: uma captura recusada não tem nada com a rede, e misturá-la ao
- * diagnóstico da chamada mandaria a pessoa procurar defeito no lugar errado.
+ * A tela que ocupa o painel de imagens. A da outra pessoa ganha da minha: a minha eu já vejo. E a minha
+ * nunca toca o som que leva, porque ele voltaria pelo microfone.
  */
-export function faixaDeTela(erro: string | null): FaixaDeCamera | null {
-  return erro === null ? null : { tone: "degraded", texto: erro };
-}
-
-/**
- * A faixa do microfone ausente: a chamada segue em somente-escuta, e a faixa é
- * o que pede a troca de dispositivo. `degraded` como as de câmera e tela — um
- * aviso, nunca a frase de conectividade de `faixaDeChamada`.
- */
-export function faixaDeMicrofone(erro: string | null): FaixaDeCamera | null {
-  return erro === null
-    ? null
-    : { tone: "degraded", texto: `${erro} Troque de microfone nas configurações para voltar a falar.` };
-}
-
-export type PalcoDeVideo = {
-  /** De quem é a tela em foco, ou `null` quando não há tela nenhuma. */
+export function palcoDeVideo(a: { readonly telaLigada: boolean; readonly parComTela: boolean }): {
   readonly tela: "eu" | "par" | null;
-  /**
-   * O `<video>` do palco toca o áudio que vier junto.
-   *
-   * §17.5 — a tela pode levar som, e ele viaja no m-line 3, agrupado com a imagem (§17.2,
-   * emenda de 2026-09-03). Duas razões para isto ser uma decisão nomeada e não um atributo
-   * no JSX:
-   *
-   * 1. **A minha própria tela nunca toca.** Tocá-la devolve o som que estou transmitindo —
-   *    o mesmo eco que o `<audio>` da voz evita não tocando a própria trilha.
-   * 2. **Numa DM não há outro jeito de calar o do par.** Não existe ensurdecer nem volume
-   *    por participante — os dois são superfície de uma chamada com mais de duas pessoas
-   *    (§31.15) —, então o que resta é o volume geral da máquina. Um `muted` fixo aqui
-   *    tornaria o m-line 3 inaudível **sempre**, que é transmitir som para ninguém.
-   */
   readonly comSom: boolean;
-};
-
-/**
- * Quem ocupa o palco do painel de vídeo de uma conversa direta.
- *
- * A tela do **par** ganha da minha: quem compartilha já vê a própria tela na máquina, e
- * ocupar o palco com ela esconderia a única imagem que a pessoa não tem de outro jeito. Não
- * há seletor de foco — ele é superfície de uma chamada com mais de duas pessoas.
- */
-export function palcoDeVideo(a: {
-  readonly telaLigada: boolean;
-  readonly parComTela: boolean;
-}): PalcoDeVideo {
+} {
   if (a.parComTela) return { tela: "par", comSom: true };
-  if (a.telaLigada) return { tela: "eu", comSom: false };
-  return { tela: null, comSom: false };
+  return { tela: a.telaLigada ? "eu" : null, comSom: false };
 }
 
 /* ─── Conversa a partir da comunidade (U-33, emenda de 2026-12-10) ─────────── */

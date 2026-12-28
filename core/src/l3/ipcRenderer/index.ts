@@ -14,7 +14,7 @@ type IpcFrame =
   | { t: 'evAck'; epoch: number; subId: number; evSeq: number }
   | { t: 'evStale'; epoch: number; subId: number; fromSeq: number; toSeq: number; dropped: number };
 
-type AuthClass = 'open' | 'standard' | 'main-confirmed' | 'dev';
+export type AuthClass = 'open' | 'standard' | 'main-confirmed' | 'dev';
 
 type Handler = (
   arg: unknown,
@@ -64,10 +64,9 @@ export class IpcServer {
    */
   readonly #escopoDeConfirmacao: (cmd: string, arg: unknown) => string | null;
   /**
-   * §20 (emenda de 2026-12-01, B65) — o catálogo é fonte única, e uma escrita que morre no
-   * armazenamento trazia o código cru (`SQLITE_FULL`) até a tela. Quem compõe traduz a falha
-   * de armazenamento para `E_STORAGE_FULL`/`E_INTERNAL` e põe o núcleo em `full`; o que não é
-   * falha de armazenamento volta `null` e segue como antes.
+   * §20 (emenda de 2026-12-01, B65) — o catálogo é fonte única: um erro que não é recusa nossa
+   * (`SQLITE_FULL`, um defeito) nunca chega à tela com o nome cru. Quem compõe reconhece a falta
+   * de espaço, e deixa no registro o que ninguém esperava.
    */
   readonly #classificarFalha: ((err: unknown) => Promise<string | null>) | undefined;
   readonly #handlers = new Map<string, { handler: Handler; authClass: AuthClass }>();
@@ -319,18 +318,14 @@ export class IpcServer {
         field?: string;
         details?: unknown;
         retryAfterMs?: number;
-      } = {
-        code: e.code ?? 'E_INTERNAL',
-        message: e.message ?? 'Erro interno',
-      };
-      // Só o que não é código do catálogo passa pela tradução: uma recusa nomeada
-      // (`E_STORAGE_FULL` do anexo, `E_VALIDATION`…) já disse o que tinha a dizer.
-      if (this.#classificarFalha !== undefined && !(e.code ?? '').startsWith('E_')) {
-        const traduzido = await this.#classificarFalha(err).catch(() => null);
-        if (traduzido !== null) {
-          errPayload.code = traduzido;
-          errPayload.message = traduzido === 'E_STORAGE_FULL' ? 'disk is full' : 'Erro interno';
-        }
+      } = { code: 'E_INTERNAL', message: 'Erro interno' };
+      // Uma recusa nomeada (`E_STORAGE_FULL` do anexo, `E_VALIDATION`…) já disse o que tinha a dizer.
+      if (typeof e.code === 'string' && e.code.startsWith('E_')) {
+        errPayload.code = e.code;
+        if (e.message !== undefined) errPayload.message = e.message;
+      } else if ((await this.#classificarFalha?.(err).catch(() => null)) === 'E_STORAGE_FULL') {
+        errPayload.code = 'E_STORAGE_FULL';
+        errPayload.message = 'disk is full';
       }
       if (e.field !== undefined) errPayload.field = e.field;
       if (e.details !== undefined) errPayload.details = e.details;

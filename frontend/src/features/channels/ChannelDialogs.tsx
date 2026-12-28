@@ -10,7 +10,7 @@ import { channelName } from "../../lib/channelName";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { motivoDaRecusa, motivoParada } from "../../live/recusas";
 import {
   selectCategories,
   selectCategory,
@@ -26,7 +26,6 @@ import {
 import { useMessageStore } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { useVoiceChannelCount, useVoiceStore } from "../../store/voiceStore";
 import { ChannelForm } from "./ChannelForm";
 import { PermissoesDoEscopo } from "./PermissoesDoEscopo";
@@ -53,9 +52,9 @@ import type { ChannelFormErrors, ChannelFormValue } from "./channelFormModel";
 import type { Category, Channel, Community } from "../../domain/types";
 
 /*
- * Estrutura é **confirma-depois-desenha** (A25, U-02): a op é síncrona, exige host online e
- * não enfileira. Nada aparece na tela antes de o núcleo aceitar, e o que aparece depois vem
- * do log pela reconsulta — não de um espelho local.
+ * Estrutura é **confirma-depois-desenha** (A25, U-02): a op é síncrona e não enfileira. Nada
+ * aparece na tela antes de o núcleo aceitar, e o que aparece depois vem do log pela reconsulta —
+ * não de um espelho local.
  */
 
 /**
@@ -102,10 +101,10 @@ function Painel({
   );
 }
 
-/** §10 3.4 — sem host a estrutura não muda; o motivo fica escrito junto do botão que ele desliga. */
-function useEstruturaParada(community: Community): string | null {
-  const status = useHostStatus(community);
-  return status === "online" ? null : `A estrutura de canais ${dicaSemHost(status)}.`;
+/** §10 3.4 — por que não dá para mexer agora; fica escrito junto do botão que o motivo desliga. */
+function estruturaParada(community: Community): string | null {
+  const motivo = motivoParada(community);
+  return motivo === null ? null : `${motivo}.`;
 }
 
 /** Categoria nova entra no fim da lista (§14): sem a última como dica, o núcleo a põe no topo. */
@@ -185,7 +184,7 @@ function CreateChannelModal({ community, categoryId }: CreateChannelModalProps) 
   const roles = useRoles(community.id);
   const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
   const existing = useExistingNames(community.id);
-  const parada = useEstruturaParada(community);
+  const parada = estruturaParada(community);
 
   const [digitado, setValue] = useState<ChannelFormValue>(() => ({
     type: "text",
@@ -377,7 +376,7 @@ function EditChannelModal({ community, channel }: EditChannelModalProps) {
   const categories = useCategories(community.id);
   const roles = useRoles(community.id);
   const canaisDeTexto = useTextChannelCount(community.id);
-  const parada = useEstruturaParada(community);
+  const parada = estruturaParada(community);
   const showToast = useToastStore((state) => state.showToast);
   const existing = useExistingNames(community.id, channel.id);
   // §10 3.4 (emenda de 2026-12-11) — Visão geral é de `gerenciar canais`; Permissões, de
@@ -658,7 +657,7 @@ function DeleteChannelDialog({
   const leaveVoice = useVoiceStore((state) => state.leave);
   const descartarCanal = useMessageStore((state) => state.descartarCanal);
   const euEstouNele = useVoiceStore((state) => state.channelId === channel.id);
-  const parada = useEstruturaParada(community);
+  const parada = estruturaParada(community);
   const [deleting, setDeleting] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
 
@@ -671,16 +670,12 @@ function DeleteChannelDialog({
     setRecusa(null);
     excluindoAqui.add(channel.id);
     try {
-      // §18: mensagem pendente num canal que deixou de existir é descartada com
-      // aviso nomeado — nunca some calada nem fica pendente para sempre. Quem
-      // CONTA agora é o núcleo (`droppedQueued`): a fila é dele. O descarte
-      // local continua, mas só para limpar o espelho da tela.
-      const r = await api.channelDelete({ communityId: community.id, channelId: channel.id });
+      await api.channelDelete({ communityId: community.id, channelId: channel.id });
       // Excluir o canal de voz derruba a chamada — inclusive a nossa (D15).
       if (euEstouNele) leaveVoice();
-      descartarCanal([channel.id]);
+      // §18: o que ainda esperava para sair neste canal não sai mais, e isso é dito.
+      const dropped = descartarCanal([channel.id]);
       await sincronizarComunidade(community.id);
-      const dropped = r.droppedQueued;
       showToast(
         dropped > 0
           ? `${label} foi excluído · ${dropped} ${dropped === 1 ? "mensagem não foi enviada" : "mensagens não foram enviadas"}`
@@ -754,7 +749,7 @@ function CategoryNameForm({
   onCancelar: () => void;
 }) {
   const categories = useCategories(community.id);
-  const parada = useEstruturaParada(community);
+  const parada = estruturaParada(community);
 
   /** `null` é "não mexi": o nome que outra pessoa der aparece aqui. */
   const [digitado, setName] = useState<string | null>(null);
@@ -1019,7 +1014,7 @@ function DeleteCategoryDialog({
   const categories = useCategories(community.id);
   const canais = useChannels(category?.channelIds ?? SEM_CANAIS);
   const canaisDeTexto = useTextChannelCount(community.id);
-  const parada = useEstruturaParada(community);
+  const parada = estruturaParada(community);
   const grupo = useId();
 
   const others = categories.filter((item) => item.id !== categoryId);
@@ -1162,7 +1157,7 @@ function DeleteCategoryDialog({
 function MoveChannelModal({ community, channel }: { community: Community; channel: Channel }) {
   const close = useUiStore((state) => state.closeChannelDialog);
   const categories = useCategories(community.id);
-  const parada = useEstruturaParada(community);
+  const parada = estruturaParada(community);
   const outras = categories.filter((item) => item.id !== channel.categoryId);
   const [escolhida, setDestino] = useState(outras[0]?.id ?? "");
   const destino = oQueResta(outras, escolhida) ?? "";

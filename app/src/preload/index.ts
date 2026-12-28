@@ -131,10 +131,6 @@ contextBridge.exposeInMainWorld('electron', {
     deepLinksPendentes.length = 0;
     return pendentes;
   },
-  // U-06 — o renderer mostrou o impacto de sair e a pessoa confirmou.
-  confirmExit: async (): Promise<void> => {
-    await ipcRenderer.invoke('confirmExit');
-  },
   /**
    * §15.3 — o token de uso único para um comando `main-confirmed`.
    *
@@ -149,7 +145,7 @@ contextBridge.exposeInMainWorld('electron', {
   /**
    * §17.5/`T-41` — declara para qual sessão de tela a próxima captura será pedida. O main
    * usa isto só como endereço da pergunta que fará ao núcleo (`capture.authorize`, §15.7);
-   * quem autoriza é o núcleo, contra o `captureToken` local. Chamado depois de
+   * quem autoriza é o núcleo, que sabe o que abriu. Chamado depois de
    * `share.start` responder e ANTES de `getDisplayMedia`, que é a ordem que §17.5 exige.
    */
   declareCaptureSession: async (arg: {
@@ -181,10 +177,6 @@ contextBridge.exposeInMainWorld('electron', {
   /** §17.2 — Previne a suspensão de energia pelo SO durante chamada de voz ativa. */
   setVoiceActive: async (active: boolean): Promise<void> => {
     await ipcRenderer.invoke('setVoiceActive', active);
-  },
-  /** U-06 — a pessoa desistiu de fechar. O main solta o prazo e volta a segurar o próximo. */
-  cancelExit: async (): Promise<void> => {
-    await ipcRenderer.invoke('cancelExit');
   },
   /** Atualizações automáticas (§25.7, T-42) */
   getUpdateStatus: async (): Promise<UpdateStatus> => {
@@ -224,9 +216,8 @@ contextBridge.exposeInMainWorld('electron', {
     // O `ipcRenderer` entrega `(event, ...args)` e o renderer não pode receber o `event`
     // (ele carrega `sender`, que atravessaria o contextIsolation). Daí o embrulho — e daí
     // o REGISTRO dele: `off` recebe o listener original, que nunca foi o que se inscreveu.
-    // Sem este mapa, `off` removia um listener que não existia e devolvia sem erro: cada
-    // reexecução do efeito de `AppShell` empilhava mais um `exit-impact` vivo, todos com
-    // um `hostedImpact` congelado no instante em que foram criados.
+    // Sem este mapa, `off` removeria um listener que não existe, sem erro, e cada reexecução
+    // de um efeito da tela empilharia mais um.
     let porCanal = embrulhos.get(channel);
     if (porCanal === undefined) {
       porCanal = new Map();
@@ -258,8 +249,6 @@ declare global {
         adicionar(): Promise<RespostaDeConta>;
         descartarNova(voltarPara?: string): Promise<RespostaDeConta>;
       };
-      confirmExit(): Promise<void>;
-      cancelExit(): Promise<void>;
       setVoiceActive(active: boolean): Promise<void>;
       requestAuthToken(cmd: string, arg?: unknown): Promise<{ ok: boolean; token?: string; code?: string }>;
       declareCaptureSession(arg: {

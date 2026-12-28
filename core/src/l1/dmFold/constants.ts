@@ -54,7 +54,7 @@ export const DM_MAX_UNKNOWN_TAGS = 8;
 
 // ─── Relógio (§31.6, RD-5) ─────────────────────────────────────────────────────────────
 //
-// **Não há `CLOCK_ACCEPT_MS` aqui, e a ausência é decisão de §31.6:** sem host não existe
+// **Não há `CLOCK_ACCEPT_MS` aqui, e a ausência é decisão de §31.6:** numa dupla não existe
 // carimbo neutro contra o qual comparar, e recusar por relógio daria a uma parte com relógio
 // quebrado o poder de destruir a conversa. R-2 não tem análogo. O que existe é o clamp de
 // RD-5 e a marca `clockSkewed`, que é uma impossibilidade **causal** — detectável sem
@@ -67,6 +67,12 @@ export const DM_MAX_UNKNOWN_TAGS = 8;
  * constante fica declarada para a UI de §6.7 e não participa de decisão nenhuma do `dmFold`.
  */
 export const DM_CLOCK_SKEW_MS = 60 * SEGUNDO;
+
+/**
+ * §31.6 — quantos horários de cada lado se guardam para `clockSkewed`. A consulta recua até quantos registros o outro
+ * lado escreveu sem que este lesse: mais do que isto escrito de uma vez, sem resposta, deixa só de marcar.
+ */
+export const DM_TS_WINDOW = 64;
 
 // ─── Gênese (RD-1) ─────────────────────────────────────────────────────────────────────
 

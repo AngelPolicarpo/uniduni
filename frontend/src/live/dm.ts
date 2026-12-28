@@ -1,4 +1,6 @@
 import { api, cliente } from "../ipc/api";
+import { ateResponder } from "./ateResponder";
+import { comExclusao, emConsulta } from "./consultas";
 import { desligar } from "./dmVoz";
 import { motivoDaRecusa } from "./recusas";
 import { TEXTO_CONVERSA_DESATUALIZADA, compararMensagens } from "../features/dm/dmRegras";
@@ -7,25 +9,29 @@ import { useDmStore } from "../store/dmStore";
 import { useSettingsStore } from "../store/settingsStore";
 import { useToastStore } from "../store/toastStore";
 import { notificarConversa } from "./sons";
-import type { DmMessageDto, DmMessagesPage, EvDmMessageUpdated, StagedAttachmentDto } from "../ipc/dto";
+import type {
+  DmMessageDto,
+  DmMessagesPage,
+  EvDmDelivered,
+  EvDmLate,
+  EvDmMessageUpdated,
+  EvDmReordered,
+  StagedAttachmentDto,
+} from "../ipc/dto";
 import type { MotivoResync } from "./sessao";
 
 /**
  * A ponte entre a superfície IPC-R de §31.16 e a store de DM — U-33 / B60.
  *
- * O contrato desta camada é o de §15.1 regra 5: **evento é sinal para reconsultar**,
- * nenhum deles aplica payload direto na store. Há uma exceção declarada, e ela é o
- * ponto todo de §31.13:
- *
- *   `dm.reordered` **não** é sinal opcional. A história mudou de ordem a partir de
- *   `fromOrdSum`, e a lista já renderizada deixou de ser a corrente. Aqui o payload é
- *   aplicado na hora — a faixa é descartada — e só depois vem a reconsulta. Tratá-lo
- *   como os outros onze deixaria a tela mostrando uma história que não existe mais até a
- *   query voltar.
+ * O contrato desta camada é o de §15.1 regra 5: **evento é sinal para reconsultar**. A conversa que está na tela é relida
+ * na hora; a que só está guardada, quando a pessoa volta a ela. A entrega (`dm.delivered`) é a exceção: o que ela traz é
+ * um número que só cresce, e aplicá-lo diz o mesmo que perguntar.
  */
 
 /** §31.16.1 — quantas mensagens a página traz. O núcleo tem o teto real de §31.18. */
 const PAGINA = 50;
+/** Quantas páginas se releem de uma vez. Além disto a conversa recomeça do fim. */
+const PAGINAS_RELIDAS = 40;
 
 /** §31.16.1 `dm.typing` — TTL de 5 s, e é o renderer quem o aplica. */
 const TYPING_TTL_MS = 5_000;
@@ -86,42 +92,22 @@ export async function sincronizarPrefsDm(): Promise<void> {
   useDmStore.getState().setContactPolicy(r.contactPolicy);
 }
 
-/**
- * Abre uma conversa: detalhe, primeira página e `dm.activate`.
- *
- * `dm.activate` não é cosmético — §31.16.1 o usa para decidir a **residência do
- * projetor**: a conversa em foco consome lote, as demais ficam montadas e paradas. Sem
- * ele, cada conversa aberta uma vez continuaria consumindo para sempre.
- */
+/** Abre uma conversa: detalhe, mensagens e `dm.activate`, que procura a outra pessoa já. */
 export async function abrirConversa(conversationId: string): Promise<void> {
   const store = useDmStore.getState();
   store.setAtiva(conversationId);
   store.setFalhouAoCarregar(conversationId, false);
-  await api.dmActivate(conversationId).catch(() => null);
-  const [, pagina] = await Promise.all([
-    recarregarDetalhe(conversationId),
-    carregarMensagens(conversationId),
-  ]);
-  // A28 — a marca de leitura é do topo da ordem canônica agora, e a contagem vira 0 por
-  // construção. Depois de carregar, senão marcaria como lido o que a tela ainda não tem.
-  //
-  // **E só se a tela realmente ficou com ela.** As duas guardas abaixo são o mesmo defeito
-  // em duas formas: `markRead` zera por watermark (§31.16.1), não por "o que apareceu", e
-  // zerar sem ter mostrado nada apaga o selo de mensagens que ninguém viu.
-  //
-  //   1. A página falhou (rede, IPC, conversa que sumiu). `carregarMensagens` engole a
-  //      recusa por desenho — a tela continua legível com o que já tinha —, mas engolir a
-  //      falha e marcar como lida é apagar o selo de uma conversa que não abriu.
-  //   2. Quem abriu já trocou de conversa. `recarregarDetalhe` sempre teve esta guarda; o
-  //      `markRead` não tinha, e clicar em A e logo em B zerava o selo de A.
-  if (!pagina) return;
-  if (useDmStore.getState().ativa !== conversationId) return;
-  await api.dmMarkRead(conversationId).catch(() => null);
+  void api.dmActivate(conversationId).catch(() => null);
+  await Promise.all([recarregarDetalhe(conversationId), relerConversa(conversationId)]);
 }
 
-export async function fecharConversa(): Promise<void> {
-  useDmStore.getState().setAtiva(null);
-  await api.dmActivate(null).catch(() => null);
+/**
+ * Quem sabe que se leu é a tela: a conversa no fim, com a janela na frente. O núcleo marca até a última que
+ * ele tem, e a contagem dele volta por `dm.unreadChanged`.
+ */
+export function marcarConversaLida(conversationId: string): void {
+  useDmStore.getState().marcarLida(conversationId);
+  void api.dmMarkRead(conversationId).catch(() => {});
 }
 
 /** Voltar às conversas volta à última aberta, como a comunidade volta ao último canal. */
@@ -150,62 +136,113 @@ function lerPagina(conversationId: string, cursor?: string): Promise<DmMessagesP
     .catch(() => null);
 }
 
-/** `true` quando a página chegou. A recusa é engolida (a tela segue legível), mas ela é **fato**. */
-export async function carregarMensagens(
-  conversationId: string,
-  cursor?: string,
-): Promise<boolean> {
-  const pagina = await lerPagina(conversationId, cursor);
-  if (pagina === null) {
-    if (cursor === undefined) useDmStore.getState().setFalhouAoCarregar(conversationId, true);
-    return false;
-  }
-  useDmStore.getState().aplicarPagina(conversationId, pagina.messages, {
-    ...(cursor !== undefined ? { cursor } : {}),
-    ...(pagina.nextCursor !== undefined ? { cursorAnterior: pagina.nextCursor } : {}),
-    temMais: pagina.hasMore,
-    // §31.16.3 (emenda de 2026-09-05) — o corte do divisor de "Novas mensagens" de U-33.
-    // Ele é **congelado na abertura** pela store: `dm.markRead` avança o watermark do
-    // núcleo logo em seguida, e um corte que seguisse o watermark sumiria no mesmo quadro
-    // em que apareceu.
-    corte: { ordSum: pagina.lastReadOrdSum, authorKey: pagina.lastReadAuthorKey },
-  });
-  return true;
+/**
+ * As conversas com algo a reler, e a partir de que lugar (`ordSum`) o que a tela guarda delas pode ter mudado: `Infinity`
+ * quando só chegou coisa no fim.
+ */
+const aReler = new Map<string, number>();
+const pedirReleitura = (conversationId: string, desde: number): void =>
+  void aReler.set(conversationId, Math.min(desde, aReler.get(conversationId) ?? Infinity));
+
+const leituraDe = (conversationId: string): string => `dm:${conversationId}`;
+const carregadas = (conversationId: string): readonly DmMessageDto[] =>
+  useDmStore.getState().porConversa[conversationId]?.mensagens ?? [];
+const paraTras = (p: DmMessagesPage) => ({ cursorAnterior: p.nextCursor, temMais: p.hasMore });
+
+/** Antes de `primeira` ainda há o que reler, do que a tela tem? */
+function faltaReler(naTela: readonly DmMessageDto[], primeira: DmMessageDto | undefined, mudouDesde: number): boolean {
+  const antiga = naTela[0];
+  const nova = naTela.at(-1);
+  if (antiga === undefined || nova === undefined || primeira === undefined) return false;
+  // Chegou mais que uma página de uma vez: sem alcançar o que estava na tela, ficaria um vão no meio.
+  if (compararMensagens(primeira, nova) > 0) return true;
+  return primeira.ordSum >= mudouDesde && compararMensagens(primeira, antiga) > 0;
 }
 
 /**
- * Relê o que está carregado, da mais nova até `ate`, para quando não se sabe QUAL mensagem mudou:
- * a entrega (§31.11) e os eventos perdidos (§15.2 4d). A página mais nova não alcança o que a
- * pessoa carregou rolando para cima, e lá o estado velho ficava na tela.
+ * Relê a conversa do fim até onde ela pode ter mudado, e troca de uma vez: quem olha nunca a vê pela metade. O lugar de
+ * uma mensagem não muda depois de escrita (§31.6); o que muda é o que entra entre elas e o que se faz com cada uma.
  */
-async function relerAte(conversationId: string, ate: DmMessageDto | undefined): Promise<void> {
-  if (ate === undefined) return;
-  let cursor: string | undefined;
-  do {
-    const pagina = await lerPagina(conversationId, cursor);
-    const primeira = pagina?.messages[0];
-    if (pagina === null || primeira === undefined) return;
-    useDmStore.getState().aplicarMensagens(conversationId, pagina.messages);
-    cursor = compararMensagens(primeira, ate) > 0 ? pagina.nextCursor : undefined;
-  } while (cursor !== undefined);
+export async function relerConversa(conversationId: string, desde = Infinity): Promise<void> {
+  pedirReleitura(conversationId, desde);
+  await comExclusao(leituraDe(conversationId), async () => {
+    const mudouDesde = aReler.get(conversationId) ?? Infinity;
+    aReler.delete(conversationId);
+    let relidas: readonly DmMessageDto[] = [];
+    let pagina: DmMessagesPage | null = null;
+    let falta = true;
+    for (let lidas = 0; falta && lidas < PAGINAS_RELIDAS; lidas += 1) {
+      pagina = await lerPagina(conversationId, pagina?.nextCursor);
+      if (pagina === null) break;
+      relidas = [...pagina.messages, ...relidas];
+      falta = pagina.hasMore && faltaReler(carregadas(conversationId), relidas[0], mudouDesde);
+    }
+    const { porConversa, setCarregada, avancarLeitura, avancarEntrega, setFalhouAoCarregar } = useDmStore.getState();
+    const naTela = porConversa[conversationId];
+    if (pagina === null) {
+      pedirReleitura(conversationId, mudouDesde);
+      // Com a conversa na tela, a releitura que falhou não apaga o que já se lê.
+      if (naTela === undefined) setFalhouAoCarregar(conversationId, true);
+      return;
+    }
+    const [primeira] = relidas;
+    // O que vem antes das relidas não mudou: fica, e o histórico continua a partir dali.
+    const antes =
+      falta || !pagina.hasMore || naTela === undefined || primeira === undefined
+        ? []
+        : naTela.mensagens.filter((m) => compararMensagens(m, primeira) < 0);
+    avancarLeitura(conversationId, pagina.readUpTo);
+    avancarEntrega(conversationId, pagina.deliveredUpTo);
+    setCarregada(
+      conversationId,
+      antes.length > 0 ? { ...naTela!, mensagens: [...antes, ...relidas] } : { mensagens: relidas, ...paraTras(pagina) },
+    );
+  });
 }
 
-/** A página mais nova, com o que chegou, e tudo o que já estava carregado acima dela. */
-async function relerConversa(conversationId: string): Promise<void> {
-  const maisAntiga = useDmStore.getState().porConversa[conversationId]?.mensagens[0];
-  if (await carregarMensagens(conversationId)) await relerAte(conversationId, maisAntiga);
+/** A página anterior ao que está na tela. `false`: ela não veio. */
+export async function carregarAnteriores(conversationId: string): Promise<boolean> {
+  const cursor = useDmStore.getState().porConversa[conversationId]?.cursorAnterior;
+  if (cursor === undefined) return true;
+  const pagina = await lerPagina(conversationId, cursor);
+  if (pagina === null) return false;
+  const { porConversa, setCarregada } = useDmStore.getState();
+  const naTela = porConversa[conversationId];
+  // A conversa andou enquanto esta página vinha: ela já não continua de onde a tela está.
+  if (naTela?.cursorAnterior === cursor) {
+    setCarregada(conversationId, { mensagens: [...pagina.messages, ...naTela.mensagens], ...paraTras(pagina) });
+  }
+  return true;
 }
 
-/** Relê UMA mensagem, esteja onde estiver no que já foi carregado. */
+/** Algo mudou de `desde` em diante. A que está na tela é relida já; a que só está guardada, quando se voltar a ela. */
+function conversaMudou(conversationId: string, desde = Infinity): Promise<void> {
+  const { ativa, porConversa } = useDmStore.getState();
+  if (ativa === conversationId) return relerConversa(conversationId, desde);
+  if (porConversa[conversationId] !== undefined) pedirReleitura(conversationId, desde);
+  return Promise.resolve();
+}
+
+/** Relê UMA mensagem das que a tela tem. */
 async function relerMensagem(conversationId: string, messageId: string): Promise<void> {
-  const cheia = await api.dmMessage({ conversationId, messageId }).catch(() => null);
-  if (cheia === null) return;
-  const { reactions, replyTo, attachment: _anexo, ...mensagem } = cheia;
-  useDmStore.getState().aplicarMensagens(conversationId, [mensagem]);
-  useDmStore.getState().setComplemento(messageId, { reactions, ...(replyTo !== undefined ? { replyTo } : {}) });
+  const naTela = carregadas(conversationId).find((m) => m.id === messageId);
+  if (naTela === undefined) return;
+  const m = await api.dmMessage({ conversationId, messageId }).catch(() => undefined);
+  if (m === undefined) pedirReleitura(conversationId, naTela.ordSum);
+  else if (m !== null) useDmStore.getState().aplicarMensagem(conversationId, m);
 }
 
-/* ─── Os doze eventos de §31.16.2 ─────────────────────────────────────────── */
+/** Esta mensagem mudou, e com ela o trecho que as respostas a ela mostram. */
+function mensagemMudou(conversationId: string, messageId: string): void {
+  const mudaram = carregadas(conversationId).filter((m) => m.id === messageId || m.replyTo?.messageId === messageId);
+  // Uma leitura no ar pode já ter passado por ela, com o que ela dizia antes.
+  const lendo = emConsulta(leituraDe(conversationId)) !== undefined;
+  if (lendo || useDmStore.getState().ativa !== conversationId) {
+    void conversaMudou(conversationId, mudaram[0]?.ordSum ?? (lendo ? 0 : Infinity));
+  } else for (const m of mudaram) void relerMensagem(conversationId, m.id);
+}
+
+/* ─── Os eventos de §31.16.2 ──────────────────────────────────────────────── */
 
 export function assinarDm(): void {
   const ativa = (): string | null => useDmStore.getState().ativa;
@@ -233,67 +270,35 @@ export function assinarDm(): void {
     cliente.subscribe(topico, () => void sincronizarEmComum());
   }
 
-  /**
-   * A conversa **em foco** não acumula não lidas, e é aqui que isso acontece.
-   *
-   * O núcleo conta por watermark (§31.12/A28): a mensagem que chega fica acima da marca e
-   * entra na contagem, tenha ou não uma tela mostrando-a. Sem remarcar, a conversa aberta
-   * ganhava selo de "1 não lida" sobre si mesma, e ele só sumia ao fechar e reabrir.
-   *
-   * `hasIncoming` é a guarda, e é para isto que §31.16.2 o declara (emenda de 2026-09-05):
-   * um lote só meu não tem o que marcar como lido, e remarcar nele seria uma escrita no
-   * manifest a cada tecla enviada. A ordem também é a de `abrirConversa` — carregar
-   * primeiro, marcar depois —, porque a marca é do topo da ordem canônica.
-   */
   cliente.subscribe("dm.appended", (d) => {
-    void sincronizarConversas();
     const ev = d as { conversationId: string; hasIncoming?: boolean };
-    // O aviso sonoro usa a MESMA guarda da remarcação, e pela mesma razão: um lote só meu
-    // não é notícia para mim. Ele fica **fora** do `daAtiva` de propósito — é justamente a
-    // conversa que não está aberta que precisa avisar (`frontend.md` §10 3.1a).
+    // Um lote só meu não é notícia para mim (§31.16.2).
     if (ev.hasIncoming === true) notificarConversa(ev.conversationId);
-    if (!daAtiva(d)) return;
-    void carregarMensagens(ev.conversationId).then((ok) => {
-      if (!ok || ev.hasIncoming !== true) return;
-      if (useDmStore.getState().ativa !== ev.conversationId) return;
-      return api.dmMarkRead(ev.conversationId).catch(() => null);
-    });
+    // Primeiro a mensagem, depois a contagem: a conversa aberta é lida quando as duas estão na tela.
+    void conversaMudou(ev.conversationId).then(sincronizarConversas);
   });
 
   cliente.subscribe("dm.messageUpdated", (d) => {
     const { conversationId, messageId, fields } = d as EvDmMessageUpdated;
-    const { porConversa, complementos } = useDmStore.getState();
-    // Com a conversa fechada também conta: o que já se leu dela fica guardado e volta à tela.
-    const guardada =
-      complementos[messageId] !== undefined ||
-      porConversa[conversationId]?.mensagens.some((m) => m.id === messageId) === true;
-    if (guardada) void relerMensagem(conversationId, messageId);
-    else if (daAtiva(d)) void carregarMensagens(conversationId);
+    mensagemMudou(conversationId, messageId);
     // A prévia da lista é a da última mensagem, e a edição dela não tem outro aviso. Reação não a muda.
     if (!fields?.every((campo) => campo === "reactions")) void sincronizarConversas();
-    // A citação vem da consulta de quem respondeu, e não da mensagem citada.
-    for (const [resposta, { replyTo }] of Object.entries(complementos)) {
-      if (replyTo?.messageId === messageId) void carregarComplemento(conversationId, resposta);
-    }
   });
 
-  /**
-   * A exceção. Descartar a faixa é síncrono e obrigatório (§31.13); a reconsulta vem
-   * depois. Ver o cabeçalho deste arquivo.
-   */
+  // §31.13 — as duas escreveram ao mesmo tempo, e o que chegou entrou antes do que já estava na tela.
   cliente.subscribe("dm.reordered", (d) => {
-    const ev = d as { conversationId: string; fromOrdSum: number };
-    useDmStore.getState().reordenar(ev.conversationId, ev.fromOrdSum);
-    if (ev.conversationId === ativa()) void carregarMensagens(ev.conversationId);
+    const { conversationId, fromOrdSum } = d as EvDmReordered;
+    void conversaMudou(conversationId, fromOrdSum);
+  });
+  // Quem lê no fim não rolaria até as que entraram no meio: a tela diz quantas são e leva até elas.
+  cliente.subscribe("dm.late", (d) => {
+    const { conversationId, messageIds } = d as EvDmLate;
+    void conversaMudou(conversationId).then(() => useDmStore.getState().avisarAtrasadas(conversationId, messageIds));
   });
 
-  // §31.11 — a entrega é derivada do `ack` do par, e muda o rótulo das MINHAS mensagens.
   cliente.subscribe("dm.delivered", (d) => {
-    const { conversationId } = d as { conversationId: string };
-    if (daAtiva(d)) void recarregarDetalhe(conversationId);
-    // Só há o que mudar da mais antiga ainda sem entrega para cá.
-    const carregadas = useDmStore.getState().porConversa[conversationId]?.mensagens;
-    void relerAte(conversationId, carregadas?.find((m) => m.delivery === "written"));
+    const { conversationId, deliveredUpTo } = d as EvDmDelivered;
+    useDmStore.getState().avancarEntrega(conversationId, deliveredUpTo);
   });
 
   cliente.subscribe("dm.sync", (d) => {
@@ -333,12 +338,9 @@ export function assinarDm(): void {
 /* ─── Os comandos (§31.16.1) ──────────────────────────────────────────────── */
 
 /**
- * §15.2 passo 5 (emenda de 2026-12-01, B18) — os dois códigos em que o comando pode ter sido
- * executado sem a resposta chegar: o núcleo reiniciou com ele em voo, ou a resposta estourou o
- * prazo e o núcleo seguiu processando (§15.1 r. 6). A conversa direta não tem fila nem
- * `clientRef` (§31.10) para dizer o que aconteceu; quem diz é a conversa relida — o reinício
- * a relê sozinho (§15.2 4d), e o evento do núcleo a relê no outro caso. Afirmar "não foi
- * escrita" ali era mentir na metade das vezes, e convidar a mandar a mesma mensagem duas vezes.
+ * §15.2 passo 5 — os dois códigos em que o comando pode ter sido executado sem a resposta chegar: o núcleo reiniciou com ele
+ * no ar, ou a resposta passou do prazo e o núcleo seguiu processando (§15.1 r. 6). O que se escreve na conversa se repete até
+ * ter resposta (`escreve`); nestes outros, quem diz o que aconteceu é a conversa relida.
  */
 const DESFECHO_INCERTO: Readonly<Record<string, string>> = {
   E_CORE_RESTARTED: "O Uniduni reiniciou antes de confirmar. Confira na conversa se aconteceu antes de repetir.",
@@ -477,6 +479,7 @@ export async function esquecerConversa(conversationId: string): Promise<boolean>
     await api.dmForget(conversationId);
     await encerrarChamadaDe(conversationId);
     useDmStore.getState().limpar(conversationId);
+    aReler.delete(conversationId);
     // B63(b) — o mudo morre com a conversa: sem isto o mapa cresceria com histórico.
     useSettingsStore.getState().setDmMuted(conversationId, false);
     // O nome que eu dei ao contato também: esquecer é apagar desta máquina (L-25), e um
@@ -491,14 +494,18 @@ export async function esquecerConversa(conversationId: string): Promise<boolean>
   }
 }
 
+/** Um pedido de escrita, com o mesmo nome até ter resposta: o núcleo pode cair com ele no ar. */
+function escreve<T>(pede: (clientRef: string) => Promise<T>): Promise<T> {
+  const clientRef = crypto.randomUUID();
+  return ateResponder(() => pede(clientRef));
+}
+
 /**
  * §31.10 — **síncrono, com o registro já no log**. Não há `opId`, não há desfecho por
- * evento e não há o que retentar: ou a promessa resolve e a mensagem é final, ou ela
- * rejeita e nada foi escrito — **exceto** quando a rejeição é a resposta perdida
- * (`E_CORE_RESTARTED`, `E_TIMEOUT`), em que o registro pode estar no log e quem diz é a
- * conversa relida (`DESFECHO_INCERTO`, B18). Por isso o erro vira toast e não uma linha
- * "falhou" na conversa — uma linha assim seria um estado de outbox, e §31.11 não declara
- * nenhum. O texto fica no compositor nos dois casos: apagá-lo perderia o que não foi escrito.
+ * evento e não há fila: ou a promessa resolve e a mensagem é final, ou ela rejeita e nada foi
+ * escrito. Por isso o erro vira toast e não uma linha "falhou" na conversa — uma linha assim
+ * seria um estado de outbox, e §31.11 não declara nenhum. O texto fica no compositor:
+ * apagá-lo perderia o que não foi escrito.
  */
 export async function enviarMensagem(
   conversationId: string,
@@ -507,13 +514,15 @@ export async function enviarMensagem(
   replyToId?: string,
 ): Promise<boolean> {
   try {
-    await api.dmSend({
+    await escreve((clientRef) => api.dmSend({
       conversationId,
       content,
       ...(anexo !== undefined ? { attachment: anexo } : {}),
       ...(replyToId !== undefined ? { replyToId } : {}),
-    });
-    await carregarMensagens(conversationId);
+      clientRef,
+    }));
+    // O aviso dela vem antes desta resposta, e a conversa já está sendo relida: o campo se esvazia com ela na tela.
+    await emConsulta(leituraDe(conversationId));
     return true;
   } catch (erro) {
     avisar(erro, "A mensagem não foi escrita");
@@ -531,7 +540,8 @@ export async function editarMensagem(
   content: string,
 ): Promise<boolean> {
   try {
-    await api.dmEdit({ conversationId, messageId, content });
+    await escreve((clientRef) => api.dmEdit({ conversationId, messageId, content, clientRef }));
+    // O editor dá lugar ao texto novo, e não ao antigo por um quadro.
     await relerMensagem(conversationId, messageId);
     return true;
   } catch (erro) {
@@ -545,8 +555,7 @@ export async function apagarMensagem(
   messageId: string,
 ): Promise<void> {
   try {
-    await api.dmDelete({ conversationId, messageId });
-    await relerMensagem(conversationId, messageId);
+    await escreve((clientRef) => api.dmDelete({ conversationId, messageId, clientRef }));
   } catch (erro) {
     avisar(erro, "Não foi possível apagar");
   }
@@ -559,8 +568,7 @@ export async function reagir(
   present: boolean,
 ): Promise<void> {
   try {
-    await api.dmReact({ conversationId, messageId, emoji, present });
-    await carregarComplemento(conversationId, messageId);
+    await escreve((clientRef) => api.dmReact({ conversationId, messageId, emoji, present, clientRef }));
   } catch (erro) {
     avisar(erro, "Não foi possível reagir");
   }
@@ -598,92 +606,26 @@ export async function avisarDigitacao(conversationId: string, on: boolean): Prom
   await api.dmSetTyping({ conversationId, on }).catch(() => undefined);
 }
 
-/* ─── §31.14 — anexos, reusando §13 sem alteração ─────────────────────────── */
-
-/*
- * **Não há `baixarAnexo` aqui**, e a ausência é a correção de 2026-09-05.
- *
- * Havia, e ele era metade do fluxo de §13.4: mandava `blob.download` e não escutava
- * `blob.progress`, `blob.completed`, `blob.peerLost`, `blob.unavailable` nem
- * `attachment.corrupt` — os cinco eventos que dizem o que aconteceu depois. Quem os escuta
- * é o `downloadStore` (§15.5, chaveado por `blobIdHex`), e §31.14 manda reutilizar o fluxo
- * de download **sem alteração**: o cartão da DM passou a usar o mesmo caminho do cartão da
- * comunidade, com o `conversationId` no slot do `communityId` (§31.1).
- */
-
 /**
- * §31.16.3 — o anexo completo mora em `query.dmMessage`; a lista traz só `hasAttachment`.
- *
- * O desfecho é sempre **gravado**, e é isso que muda em relação a antes: uma query que
- * falhava saía daqui sem escrever nada, e o efeito do cartão — cujas dependências não
- * mudaram — nunca rodava de novo. O cartão ficava no bloco pulsante para sempre, sem erro,
- * sem botão e sem nova tentativa. `hasAttachment` e a linha de `dm_attachments` saem da
- * mesma tabela e do mesmo lote do projetor, então "existe na lista e não existe na query"
- * não é estado de replicação: é falha de consulta, e ela agora se anuncia.
+ * §15.2 4d — o núcleo é outro, ou se perdeu um aviso de conversa direta. Não dá para saber o que mudou: relê-se a lista, a
+ * conversa que está na tela e, quando se voltar a elas, as que estão guardadas.
  */
-export async function carregarAnexo(
-  conversationId: string,
-  messageId: string,
-): Promise<void> {
-  const cheia = await api.dmMessage({ conversationId, messageId }).catch(() => null);
-  const anexo = cheia?.attachment ?? null;
-  useDmStore.getState().setAnexo(messageId, anexo);
-}
-
-/**
- * §31.16.3 — as reações e a citação, que a lista não traz. A linha pede as suas ao entrar na tela,
- * como a do canal faz com `query.message` (§15.6.1). A falha fica calada: a mensagem segue
- * legível, e o próximo evento dela pergunta de novo.
- */
-export async function carregarComplemento(
-  conversationId: string,
-  messageId: string,
-): Promise<void> {
-  const cheia = await api.dmMessage({ conversationId, messageId }).catch(() => null);
-  if (cheia === null) return;
-  useDmStore.getState().setComplemento(messageId, {
-    reactions: cheia.reactions,
-    ...(cheia.replyTo !== undefined ? { replyTo: cheia.replyTo } : {}),
-  });
-}
-
-/**
- * §15.2 4d — reconexão pós-crash e stale em tópicos de DM.
- *
- * Restabelece a residência do projetor ativo no núcleo novo via `dm.activate`
- * e reconsulta lista de conversas, preferências, detalhe e mensagens.
- */
-export async function resyncDm(motivo: MotivoResync): Promise<void> {
-  // O evento perdido pode ter sido uma reação: as linhas na tela perguntam de novo.
-  if (motivo.tipo === "epoch" || (motivo.tipo === "stale" && motivo.topic === "dm.messageUpdated")) {
-    useDmStore.setState({ complementos: {} });
-  }
-  if (motivo.tipo === "epoch") {
-    void sincronizarConversas();
+export function resyncDm(motivo: MotivoResync): void {
+  const outroNucleo = motivo.tipo === "epoch";
+  if (!outroNucleo && !(motivo.tipo === "stale" && motivo.topic.startsWith("dm."))) return;
+  void sincronizarConversas();
+  for (const id of Object.keys(useDmStore.getState().porConversa)) pedirReleitura(id, 0);
+  if (outroNucleo) {
     void sincronizarPrefsDm();
-    const ativa = useDmStore.getState().ativa;
-    if (ativa !== null) {
-      await api.dmActivate(ativa).catch(() => null);
-      void recarregarDetalhe(ativa);
-      void relerConversa(ativa);
-    }
-    for (const timer of temporizadoresDeDigitacao.values()) {
-      window.clearTimeout(timer);
-    }
+    for (const timer of temporizadoresDeDigitacao.values()) window.clearTimeout(timer);
     temporizadoresDeDigitacao.clear();
-    useDmStore.setState({ digitando: {} });
-  } else if (motivo.tipo === "stale" && motivo.topic.startsWith("dm.")) {
-    if (
-      motivo.topic === "dm.conversationChanged" ||
-      motivo.topic === "dm.requested" ||
-      motivo.topic === "dm.unreadChanged"
-    ) {
-      void sincronizarConversas();
-    } else {
-      const ativa = useDmStore.getState().ativa;
-      if (ativa !== null) {
-        void relerConversa(ativa);
-      }
-    }
+    // A marca que se fez com o núcleo caindo pode não ter chegado a ele: vale a que ele tem.
+    useDmStore.setState({ digitando: {}, leuAte: {} });
   }
+  const { ativa } = useDmStore.getState();
+  if (ativa === null) return;
+  // O núcleo novo ainda não sabe que a pessoa desta conversa é a que se quer encontrar já.
+  if (outroNucleo) void api.dmActivate(ativa).catch(() => null);
+  void recarregarDetalhe(ativa);
+  void relerConversa(ativa);
 }

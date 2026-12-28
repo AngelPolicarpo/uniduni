@@ -1,3 +1,4 @@
+import { tocarNaSaida } from "./dispositivos";
 import { useCommunityStore } from "../store/communityStore";
 import { useDmCallStore } from "../store/dmCallStore";
 import { useDmStore } from "../store/dmStore";
@@ -22,7 +23,7 @@ import sairDoCanalMp3 from "../assets/sons/sairDoCanal.mp3";
  * de aviso, e nada disto é preferência nova.
  *
  * **Por que os gatilhos não moram nas stores.** Som é efeito de dispositivo, como o
- * `<audio>` de par em `sincronizacao.ts` e a câmera em `cameraStreams.ts`: o padrão da
+ * `<audio>` de par em `chamada.ts` e a câmera em `cameraStreams.ts`: o padrão da
  * casa é a store guardar o estado e a camada `live/` observar a transição. Assinar as
  * stores daqui também é o que mantém `voiceStore`/`dmCallStore` testáveis sem áudio.
  *
@@ -72,7 +73,7 @@ const INTERVALO_MINIMO_MS = 1_500;
  *
  * Ancorar no DOM não é decoração: o Chromium suspende a reprodução de elemento solto
  * quando a janela está ocluída — é a mesma razão pela qual o áudio dos pares vive aqui.
- * O id é compartilhado com `sincronizacao.ts` de propósito: um container só.
+ * O container é um só, para os avisos e para a voz dos outros (`chamada.ts`).
  */
 export function obterContainerDeAudio(): HTMLElement | null {
   if (typeof document === "undefined") return null;
@@ -107,17 +108,8 @@ function elementoDe(nome: NomeDeSom): HTMLAudioElement | null {
  * *daquele par*, e um aviso do produto não é a voz de ninguém.
  */
 function aplicarSaida(el: HTMLAudioElement): void {
-  const ajustes = useSettingsStore.getState();
-  const saida = ajustes.outputId || "default";
-  // Mesmo cuidado de `aplicarSaidaDeAudio`: `setSinkId` com o id já aplicado é recusado
-  // por alguns Chromiums, então só troca quando muda.
-  if ((el.dataset.sinkId ?? "default") !== saida) {
-    el.dataset.sinkId = saida;
-    void el
-      .setSinkId(saida === "default" ? "" : saida)
-      .catch((e) => console.log("[sons] saída de áudio não aplicada:", (e as Error).message));
-  }
-  el.volume = Math.max(0, Math.min(100, ajustes.outputVolume)) / 100;
+  tocarNaSaida(el);
+  el.volume = Math.max(0, Math.min(100, useSettingsStore.getState().outputVolume)) / 100;
 }
 
 export function tocarSom(nome: NomeDeSom): void {
@@ -265,9 +257,9 @@ function janelaEmFoco(): boolean {
 /* ─── As transições que este módulo observa sozinho ──────────────────────── */
 
 /**
- * `null` enquanto a sessão de voz ainda não recebeu roster. A **primeira** lista que o
- * host publica é linha de base, nunca evento: quem já estava no canal quando eu entrei
- * não "entrou" — entrei eu, e disso já cuida `entrar-no-canal`.
+ * `null` enquanto a sala desta chamada ainda não disse quem está nela. A **primeira** lista serve de
+ * comparação e não é notícia: quem já estava no canal quando eu entrei não "entrou" — entrei eu, e
+ * disso já cuida `entrar-no-canal`.
  */
 let rosterConhecido: ReadonlySet<string> | null = null;
 
@@ -280,7 +272,7 @@ function ensurdecido(estado: ReturnType<typeof useVoiceStore.getState>): boolean
 function observarVoz(): () => void {
   return useVoiceStore.subscribe((estado, anterior) => {
     if (estado.channelId !== anterior.channelId) {
-      // Sessão nova (ou nenhuma): o roster desta não é o da anterior.
+      // Chamada nova (ou nenhuma): a lista desta não é a da anterior.
       rosterConhecido = null;
       if (!ensurdecido(estado)) {
         const sem = anterior.semChamada;
@@ -288,9 +280,8 @@ function observarVoz(): () => void {
         // Fechar a explicação de quem não chegou a entrar não é sair do canal (§11 B7).
         else if (sem === null || sem.por === "encerramento") tocarSom("sair-do-canal");
       }
-      // A lista SEMEADA por `join` (que é `voiceParticipantIds` de `query.structure`,
-      // possivelmente velha) não vira linha de base: quem a define é o primeiro roster
-      // publicado pelo host, no `set` seguinte.
+      // A lista com que `join` começa é a que a tela já mostrava, talvez velha: quem serve de
+      // comparação é a primeira da sala, no `set` seguinte.
       return;
     }
     if (estado.participants === anterior.participants) return;
@@ -303,18 +294,11 @@ function observarVoz(): () => void {
     );
     const antes = rosterConhecido;
     rosterConhecido = agora;
-    // **A reentrada de B43 não é gente saindo e voltando.** `retryJoin` derruba o roster
-    // local para só a identidade que está refazendo a chamada, e o host o republica
-    // inteiro logo depois — sob o diff cru, a sala inteira saía e entrava de novo, com
-    // dois avisos, por causa de um reinício do núcleo que ninguém viu.
-    //
-    // O discriminante é o `stage`: sobrar só eu com `connecting` é o `set` do `retryJoin`
-    // e nada mais. Quando as pessoas saem DE VERDADE e sobro sozinho, `aplicarRoster`
-    // resolve a chamada para `connected` (é a regra de "ficar sozinho não é falhar"), e
-    // o caso cai no diff normal, que é onde ele deve cair.
-    // §17.4 (B48) — a perda da sessão pelo host faz o mesmo recorte, com `reconnecting`: a
-    // sala não saiu, foi a chamada que caiu e vai voltar.
-    if (agora.size === 0 && (estado.stage === "connecting" || estado.stage === "reconnecting")) {
+    // **Refazer a chamada não é gente saindo e voltando.** `retryJoin` deixa na lista só quem está
+    // voltando, e a sala a devolve inteira logo depois. É o `stage` que separa os casos: sobrar só
+    // eu com `connecting` é dele e de mais ninguém. Quando todos saem de verdade, `aplicarRoster`
+    // já pôs `connected`.
+    if (agora.size === 0 && estado.stage === "connecting") {
       rosterConhecido = null;
       return;
     }
@@ -324,7 +308,7 @@ function observarVoz(): () => void {
     let saiu = false;
     for (const id of agora) if (!antes.has(id)) entrou = true;
     for (const id of antes) if (!agora.has(id)) saiu = true;
-    // Um roster que troca duas pessoas de uma vez toca os dois avisos, e é o certo: são
+    // Uma lista que troca duas pessoas de uma vez toca os dois avisos, e é o certo: são
     // dois fatos. O que não pode é tocar um por pessoa — daí os booleanos.
     if (entrou) tocarSom("alguem-entrou");
     if (saiu) tocarSom("alguem-saiu");
@@ -334,9 +318,8 @@ function observarVoz(): () => void {
 /**
  * A chamada de conversa direta (§31.15).
  *
- * **`chamando` não toca**, e a razão é a mesma pela qual `faixaDeChamada` diz "Chamando…"
- * e não "tocando no aparelho dele": deste lado não há atestado nenhum de que o outro
- * lado esteja tocando. O que toca é o que é fato local — **eu** estou recebendo.
+ * **`chamando` não toca**: deste lado não se sabe se o outro lado está tocando. O que toca é o que é
+ * fato daqui — **eu** estou recebendo.
  */
 function observarChamadaDeConversa(): () => void {
   return useDmCallStore.subscribe((estado, anterior) => {

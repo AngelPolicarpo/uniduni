@@ -1,0 +1,2008 @@
+{
+  "gate": "ordem própria",
+  "data": "2026-12-26",
+  "node": "v26.15.1",
+  "sistema": "linux 7.4.0-2-cachyos",
+  "processadores": 16,
+  "problemas": [],
+  "criterios": {
+    "c1": {
+      "conta": {
+        "ações": 27584,
+        "cortes": 5702,
+        "convergência máx. ms": 489,
+        "registros na ordem": 39059,
+        "banidos": 189,
+        "de saída": 757,
+        "guardiões no fim": 3691,
+        "cortes confirmados": 9300,
+        "reinterpretações": 346522,
+        "rodadas": 1008,
+        "segundos somados": 619.1,
+        "rodada mais longa máx. s": 1.4,
+        "sem direito de escrever": 4094
+      },
+      "falhas": []
+    },
+    "c2": [
+      {
+        "criterio": 2,
+        "semente": 1,
+        "quedas": 122,
+        "gravadas": 5244,
+        "encolheu": [],
+        "consertado na abertura": {},
+        "mensagens": 5269,
+        "maiorVoltaMs": 405,
+        "falhas": [],
+        "totalFalhas": 0
+      },
+      {
+        "criterio": 2,
+        "semente": 2,
+        "quedas": 122,
+        "gravadas": 5667,
+        "encolheu": [],
+        "consertado na abertura": {},
+        "mensagens": 5696,
+        "maiorVoltaMs": 455,
+        "falhas": [],
+        "totalFalhas": 0
+      },
+      {
+        "criterio": 2,
+        "semente": 3,
+        "quedas": 120,
+        "gravadas": 5338,
+        "encolheu": [],
+        "consertado na abertura": {
+          "fechou no meio de um corte": 1
+        },
+        "mensagens": 5358,
+        "maiorVoltaMs": 387,
+        "falhas": [],
+        "totalFalhas": 0
+      },
+      {
+        "criterio": 2,
+        "semente": 4,
+        "quedas": 119,
+        "gravadas": 5279,
+        "encolheu": [],
+        "consertado na abertura": {
+          "fechou no meio de um corte": 1
+        },
+        "mensagens": 5299,
+        "maiorVoltaMs": 394,
+        "falhas": [],
+        "totalFalhas": 0
+      }
+    ],
+    "c3": {
+      "cenarios": [
+        {
+          "criterio": 3,
+          "cenario": "banem-se",
+          "falhou": false,
+          "resultado": {
+            "todos concordam": "ok",
+            "um só foi banido": "ok (caio)"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "rebaixado-sem-rede",
+          "falhou": false,
+          "resultado": {
+            "rebaixamento confirmado sem ela": "ok",
+            "no computador dela parece ter dado certo": "ok",
+            "o cargo dado depois não vale": "ok",
+            "o banimento dado depois não vale": "ok",
+            "ela também vê que não valeu": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "corrida",
+          "falhou": false,
+          "resultado": {
+            "todos concordam": "ok",
+            "a confirmação precisou de mais um registro": false,
+            "tudo confirmado": "ok",
+            "o cargo dado na corrida ficou": false,
+            "a maioria confirmou antes de saber": false,
+            "o cargo dado na corrida só fica se foi confirmado antes": "ok",
+            "ela perdeu o cargo": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "banido-volta",
+          "falhou": false,
+          "resultado": {
+            "perde a escrita": "ok",
+            "a mensagem não aparece": "ok",
+            "não entra de novo com a mesma conta": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "falsificar",
+          "falhou": false,
+          "resultado": {
+            "repassar op alheia não vale": "ok",
+            "e não atrapalha a dona da op": "ok",
+            "entrar com o registro de outra pessoa não vale": "ok",
+            "vínculo falso não vale": "ok",
+            "o pedido verdadeiro vale": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "ultima-vaga",
+          "falhou": false,
+          "resultado": {
+            "separados, os dois entram": "ok",
+            "todos concordam": "ok",
+            "fica um só": "ok (xis)",
+            "quem sobrou perde a escrita": "ok",
+            "e a mensagem dele some": "ok (1 mensagem)"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "relogio",
+          "falhou": false,
+          "resultado": {
+            "dois guardiões com 10 anos de erro não mudam a hora": "ok (3 guardiões, erro 0 s)",
+            "silenciada não escapa adiantando o relógio": "ok",
+            "mensagem com hora errada não se perde": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "guardiao-banido",
+          "falhou": false,
+          "resultado": {
+            "a confirmação continua": "ok",
+            "outra pessoa assume": "ok (3 guardiões antes, 3 depois)",
+            "são eles que confirmam": "ok"
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "volta-no-tempo-e-ouve",
+          "falhou": false,
+          "resultado": {
+            "mensagens em cada um": "4 4 4 4",
+            "as quatro mensagens estão em todos": "ok",
+            "os outros seguem iguais": "ok",
+            "erros": []
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "volta-no-tempo-e-escreve",
+          "falhou": false,
+          "resultado": {
+            "quem voltou no tempo conseguiu escrever": "ok",
+            "as quatro mensagens estão em todos": "ok (4 4 4 4)",
+            "e voltou a escrever": "ok",
+            "todos seguem iguais": "ok",
+            "fatos": {
+              "parou um registro com duas versões": 1,
+              "começou outro registro": 1,
+              "trocou a versão de um registro": 1,
+              "regravou": 1
+            },
+            "erros": []
+          }
+        },
+        {
+          "criterio": 3,
+          "cenario": "copia-da-pasta",
+          "falhou": false,
+          "resultado": {
+            "os outros se juntam": "ok",
+            "nada se perdeu nem se repetiu, nas duas cópias": "ok",
+            "vezes": {
+              "antes da cópia": 1,
+              "versão um": 1,
+              "versão dois": 1,
+              "versão dois, de novo": 1,
+              "duda, dividida": 1,
+              "bia, dividida": 1
+            },
+            "só um computador continua escrevendo": "ok",
+            "todos iguais e confirmando": "ok",
+            "fatos": [
+              {
+                "parou um registro com duas versões": 1,
+                "começou outro registro": 1
+              },
+              {
+                "abriu outra rodada": 1,
+                "parou um registro com duas versões": 1,
+                "começou outro registro": 1,
+                "trocou a versão de um registro": 1,
+                "não se lembrava de ter votado": 1,
+                "regravou": 2
+              }
+            ],
+            "erros": []
+          }
+        }
+      ],
+      "corrida": {
+        "vezes": 12,
+        "o cargo ficou": 0,
+        "sem falha": 12,
+        "a confirmação precisou de mais um registro": 0
+      }
+    },
+    "c4": [
+      {
+        "criterio": 4,
+        "pessoas": 50,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 2.3,
+        "mandadas": 44,
+        "medidas": 2156,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 151,
+        "p95 ms": 240,
+        "pior ms": 300,
+        "gravar a própria ms": 1,
+        "cpu por pessoa %": 0.4,
+        "interpretações por registro": 1,
+        "confirmado": true,
+        "confirmar tudo ms": 26,
+        "iguais": true,
+        "guardioes": 3,
+        "cortes": 33,
+        "memoriaMB": 10,
+        "erros": []
+      },
+      {
+        "criterio": 4,
+        "pessoas": 50,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 2.4,
+        "mandadas": 55,
+        "medidas": 2695,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 141,
+        "p95 ms": 240,
+        "pior ms": 299,
+        "gravar a própria ms": 1,
+        "cpu por pessoa %": 0.5,
+        "interpretações por registro": 1.1,
+        "confirmado": true,
+        "confirmar tudo ms": 28,
+        "iguais": true,
+        "guardioes": 3,
+        "cortes": 29,
+        "memoriaMB": 10,
+        "erros": []
+      },
+      {
+        "criterio": 4,
+        "pessoas": 15,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 0.4,
+        "mandadas": 136,
+        "medidas": 1904,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 78,
+        "p95 ms": 147,
+        "pior ms": 205,
+        "gravar a própria ms": 1,
+        "cpu por pessoa %": 1.2,
+        "interpretações por registro": 1.1,
+        "confirmado": true,
+        "confirmar tudo ms": 13,
+        "iguais": true,
+        "guardioes": 5,
+        "cortes": 32,
+        "memoriaMB": 20,
+        "erros": []
+      },
+      {
+        "criterio": 4,
+        "pessoas": 50,
+        "vizinhos": 6,
+        "entraram": true,
+        "fora": [],
+        "recusadas": 0,
+        "entradaS": 2.3,
+        "mandadas": 91,
+        "medidas": 4459,
+        "sobraram": 0,
+        "naoChegou": 0,
+        "aparece p50 ms": 119,
+        "p95 ms": 241,
+        "pior ms": 320,
+        "gravar a própria ms": 1,
+        "cpu por pessoa %": 0.8,
+        "interpretações por registro": 1.2,
+        "confirmado": true,
+        "confirmar tudo ms": 938,
+        "iguais": true,
+        "guardioes": 5,
+        "cortes": 24,
+        "memoriaMB": 13,
+        "erros": []
+      }
+    ],
+    "c5": [
+      {
+        "criterio": 5,
+        "mensagens": 10000,
+        "modo": "rapido",
+        "receber: ms por mensagem, no começo": 1.397,
+        "receber: ms por mensagem, no fim": 1.67,
+        "na ordem": "10013 (10013 confirmados)",
+        "gravar uma ms": 0.471,
+        "juntou": true,
+        "juntar 200 + 200 ms": 196,
+        "maior travada ms": 14,
+        "refeitos": 399,
+        "abrir a cadeia ms": 89,
+        "reinterpretar tudo do zero ms": 593,
+        "mesmo estado": true,
+        "quem chega: tudo pronto ms": 1981,
+        "quem chega: mesmo estado": true,
+        "memória MB (7 computadores num processo)": 1050,
+        "erros": []
+      },
+      {
+        "criterio": 5,
+        "mensagens": 100000,
+        "modo": "rapido",
+        "receber: ms por mensagem, no começo": 1.588,
+        "receber: ms por mensagem, no fim": 1.794,
+        "na ordem": "100013 (100013 confirmados)",
+        "gravar uma ms": 0.377,
+        "juntou": true,
+        "juntar 200 + 200 ms": 201,
+        "maior travada ms": 20,
+        "refeitos": 1081,
+        "abrir a cadeia ms": 211,
+        "reinterpretar tudo do zero ms": 7061,
+        "mesmo estado": true,
+        "quem chega: tudo pronto ms": 17177,
+        "quem chega: mesmo estado": true,
+        "memória MB (7 computadores num processo)": 4480,
+        "erros": []
+      },
+      {
+        "criterio": 5,
+        "mensagens": 10000,
+        "modo": "atual",
+        "receber: ms por mensagem, no começo": 1.893,
+        "receber: ms por mensagem, no fim": 8.358,
+        "na ordem": "10013 (10013 confirmados)",
+        "gravar uma ms": 6.32,
+        "juntou": true,
+        "juntar 200 + 200 ms": 1188,
+        "maior travada ms": 188,
+        "refeitos": 266,
+        "abrir a cadeia ms": 87,
+        "reinterpretar tudo do zero ms": 3026,
+        "mesmo estado": true,
+        "quem chega: tudo pronto ms": 7073,
+        "quem chega: mesmo estado": true,
+        "memória MB (7 computadores num processo)": 3579,
+        "erros": []
+      }
+    ],
+    "c6": {
+      "regra": {
+        "criterio": 6,
+        "rodadas": 2000,
+        "saida": [
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "sem limite",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 39,
+            "pior 5% h": 114,
+            "trocas/mês": 3.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "sem limite",
+            "falsas": 20,
+            "tomadas %": 74.1,
+            "presas %": 0,
+            "espera mediana h": 23,
+            "pior 5% h": 47,
+            "trocas/mês": 5.6
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4 fixos",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 39,
+            "pior 5% h": 114,
+            "trocas/mês": 3.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4 fixos",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0,
+            "espera mediana h": 24,
+            "pior 5% h": 48,
+            "trocas/mês": 4.7
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4, cedem em 7d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 39,
+            "pior 5% h": 114,
+            "trocas/mês": 3.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4, cedem em 7d",
+            "falsas": 20,
+            "tomadas %": 43.7,
+            "presas %": 0,
+            "espera mediana h": 24,
+            "pior 5% h": 47,
+            "trocas/mês": 5.2
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4, cedem em 14d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 39,
+            "pior 5% h": 114,
+            "trocas/mês": 3.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4, cedem em 14d",
+            "falsas": 20,
+            "tomadas %": 25.3,
+            "presas %": 0,
+            "espera mediana h": 24,
+            "pior 5% h": 48,
+            "trocas/mês": 5
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 39,
+            "pior 5% h": 114,
+            "trocas/mês": 3.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0,
+            "espera mediana h": 24,
+            "pior 5% h": 48,
+            "trocas/mês": 4.7
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 39,
+            "pior 5% h": 114,
+            "trocas/mês": 3.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": false,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 20,
+            "tomadas %": 25.3,
+            "presas %": 0,
+            "espera mediana h": 24,
+            "pior 5% h": 48,
+            "trocas/mês": 5
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "sem limite",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 6,
+            "espera mediana h": 87,
+            "pior 5% h": 576,
+            "trocas/mês": 2.9
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "sem limite",
+            "falsas": 20,
+            "tomadas %": 93.8,
+            "presas %": 2.3,
+            "espera mediana h": 24,
+            "pior 5% h": 91,
+            "trocas/mês": 6.4
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4 fixos",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 6,
+            "espera mediana h": 87,
+            "pior 5% h": 576,
+            "trocas/mês": 2.9
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4 fixos",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 2.4,
+            "espera mediana h": 38,
+            "pior 5% h": 186,
+            "trocas/mês": 4.7
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4, cedem em 7d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 6,
+            "espera mediana h": 87,
+            "pior 5% h": 576,
+            "trocas/mês": 2.9
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4, cedem em 7d",
+            "falsas": 20,
+            "tomadas %": 53.4,
+            "presas %": 2.3,
+            "espera mediana h": 27,
+            "pior 5% h": 168,
+            "trocas/mês": 5.3
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4, cedem em 14d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 6,
+            "espera mediana h": 87,
+            "pior 5% h": 576,
+            "trocas/mês": 2.9
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4, cedem em 14d",
+            "falsas": 20,
+            "tomadas %": 27.3,
+            "presas %": 2.4,
+            "espera mediana h": 36,
+            "pior 5% h": 172,
+            "trocas/mês": 5
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 6,
+            "espera mediana h": 87,
+            "pior 5% h": 576,
+            "trocas/mês": 2.9
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 2.4,
+            "espera mediana h": 38,
+            "pior 5% h": 186,
+            "trocas/mês": 4.7
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 6,
+            "espera mediana h": 87,
+            "pior 5% h": 576,
+            "trocas/mês": 2.9
+          },
+          {
+            "comunidade": "4 amigos",
+            "criador some": true,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 20,
+            "tomadas %": 30.3,
+            "presas %": 2.4,
+            "espera mediana h": 36,
+            "pior 5% h": 172,
+            "trocas/mês": 5
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "sem limite",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.4,
+            "espera mediana h": 28,
+            "pior 5% h": 92,
+            "trocas/mês": 8.4
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "sem limite",
+            "falsas": 20,
+            "tomadas %": 27.4,
+            "presas %": 0.2,
+            "espera mediana h": 25,
+            "pior 5% h": 63,
+            "trocas/mês": 7
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4 fixos",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.8,
+            "espera mediana h": 38,
+            "pior 5% h": 97,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4 fixos",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0.3,
+            "espera mediana h": 28,
+            "pior 5% h": 93,
+            "trocas/mês": 5.4
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 7d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.6,
+            "espera mediana h": 33,
+            "pior 5% h": 95,
+            "trocas/mês": 7.3
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 7d",
+            "falsas": 20,
+            "tomadas %": 0.4,
+            "presas %": 0.4,
+            "espera mediana h": 27,
+            "pior 5% h": 76,
+            "trocas/mês": 6.3
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.9,
+            "espera mediana h": 38,
+            "pior 5% h": 98,
+            "trocas/mês": 6.8
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d",
+            "falsas": 20,
+            "tomadas %": 0.1,
+            "presas %": 0.5,
+            "espera mediana h": 28,
+            "pior 5% h": 93,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.5,
+            "espera mediana h": 28,
+            "pior 5% h": 90,
+            "trocas/mês": 7.9
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0.2,
+            "espera mediana h": 25,
+            "pior 5% h": 65,
+            "trocas/mês": 6.3
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.5,
+            "espera mediana h": 28,
+            "pior 5% h": 90,
+            "trocas/mês": 8
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0.1,
+            "presas %": 0.1,
+            "espera mediana h": 25,
+            "pior 5% h": 65,
+            "trocas/mês": 6.4
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "sem limite",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 3.3,
+            "espera mediana h": 47,
+            "pior 5% h": 234,
+            "trocas/mês": 9.3
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "sem limite",
+            "falsas": 20,
+            "tomadas %": 53.8,
+            "presas %": 2,
+            "espera mediana h": 37,
+            "pior 5% h": 162,
+            "trocas/mês": 7.9
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4 fixos",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 10,
+            "espera mediana h": 70,
+            "pior 5% h": 385,
+            "trocas/mês": 4.9
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4 fixos",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 9.4,
+            "espera mediana h": 70,
+            "pior 5% h": 362,
+            "trocas/mês": 4.6
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 7d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 4.6,
+            "espera mediana h": 67,
+            "pior 5% h": 217,
+            "trocas/mês": 6.4
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 7d",
+            "falsas": 20,
+            "tomadas %": 0.3,
+            "presas %": 4.2,
+            "espera mediana h": 64,
+            "pior 5% h": 190,
+            "trocas/mês": 5.8
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 5.3,
+            "espera mediana h": 69,
+            "pior 5% h": 268,
+            "trocas/mês": 5.9
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d",
+            "falsas": 20,
+            "tomadas %": 0.1,
+            "presas %": 4.7,
+            "espera mediana h": 69,
+            "pior 5% h": 242,
+            "trocas/mês": 5.4
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 3.8,
+            "espera mediana h": 47,
+            "pior 5% h": 193,
+            "trocas/mês": 7.1
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 3.5,
+            "espera mediana h": 45,
+            "pior 5% h": 168,
+            "trocas/mês": 5.7
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 3.6,
+            "espera mediana h": 47,
+            "pior 5% h": 197,
+            "trocas/mês": 7.6
+          },
+          {
+            "comunidade": "12 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0.1,
+            "presas %": 2.9,
+            "espera mediana h": 44,
+            "pior 5% h": 168,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "sem limite",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.1,
+            "espera mediana h": 25,
+            "pior 5% h": 69,
+            "trocas/mês": 6.9
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "sem limite",
+            "falsas": 20,
+            "tomadas %": 1.4,
+            "presas %": 0.1,
+            "espera mediana h": 25,
+            "pior 5% h": 69,
+            "trocas/mês": 6.8
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4 fixos",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.7,
+            "espera mediana h": 41,
+            "pior 5% h": 125,
+            "trocas/mês": 5.1
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4 fixos",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0.7,
+            "espera mediana h": 41,
+            "pior 5% h": 125,
+            "trocas/mês": 5
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 7d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 1.1,
+            "espera mediana h": 39,
+            "pior 5% h": 115,
+            "trocas/mês": 6.4
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 7d",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 1,
+            "espera mediana h": 39,
+            "pior 5% h": 115,
+            "trocas/mês": 6.4
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 1.1,
+            "espera mediana h": 41,
+            "pior 5% h": 125,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 1.1,
+            "espera mediana h": 41,
+            "pior 5% h": 125,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.2,
+            "espera mediana h": 25,
+            "pior 5% h": 50,
+            "trocas/mês": 6.1
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0.2,
+            "espera mediana h": 24,
+            "pior 5% h": 50,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 0.2,
+            "espera mediana h": 25,
+            "pior 5% h": 50,
+            "trocas/mês": 6.2
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": false,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 0.2,
+            "espera mediana h": 24,
+            "pior 5% h": 50,
+            "trocas/mês": 6
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "sem limite",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 1,
+            "espera mediana h": 27,
+            "pior 5% h": 115,
+            "trocas/mês": 8
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "sem limite",
+            "falsas": 20,
+            "tomadas %": 5.9,
+            "presas %": 1,
+            "espera mediana h": 27,
+            "pior 5% h": 115,
+            "trocas/mês": 7.7
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4 fixos",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 19.3,
+            "espera mediana h": 112,
+            "pior 5% h": 581,
+            "trocas/mês": 4.3
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4 fixos",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 19.3,
+            "espera mediana h": 112,
+            "pior 5% h": 581,
+            "trocas/mês": 4.3
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 7d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 7.9,
+            "espera mediana h": 93,
+            "pior 5% h": 435,
+            "trocas/mês": 5.7
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 7d",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 7.8,
+            "espera mediana h": 93,
+            "pior 5% h": 435,
+            "trocas/mês": 5.7
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 8,
+            "espera mediana h": 98,
+            "pior 5% h": 404,
+            "trocas/mês": 5.3
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 8,
+            "espera mediana h": 98,
+            "pior 5% h": 404,
+            "trocas/mês": 5.3
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 3,
+            "espera mediana h": 43,
+            "pior 5% h": 167,
+            "trocas/mês": 5.4
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4 fixos + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 3,
+            "espera mediana h": 43,
+            "pior 5% h": 167,
+            "trocas/mês": 5.3
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 0,
+            "tomadas %": 0,
+            "presas %": 2.4,
+            "espera mediana h": 43,
+            "pior 5% h": 167,
+            "trocas/mês": 5.6
+          },
+          {
+            "comunidade": "50 pessoas",
+            "criador some": true,
+            "regra": "4, cedem em 14d + 2 mods",
+            "falsas": 20,
+            "tomadas %": 0,
+            "presas %": 2.4,
+            "espera mediana h": 43,
+            "pior 5% h": 167,
+            "trocas/mês": 5.5
+          }
+        ]
+      },
+      "recomeco": [
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "simples",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "dois-ao-mesmo-tempo",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        },
+        {
+          "criterio": "6b",
+          "modo": "volta-com-novidade",
+          "saida": {
+            "cinco guardiões confirmam": true,
+            "sem a maioria, para de confirmar": true,
+            "recomeçou e voltou a confirmar": true,
+            "os antigos voltam na mesma ordem": true,
+            "está tudo lá": true,
+            "erros": []
+          }
+        }
+      ]
+    },
+    "c8": {
+      "rodadas": 300,
+      "repetições das que já falharam": 72,
+      "falhas": [],
+      "precisaram de mais conversa": 0,
+      "ms até o grupo se juntar": {
+        "mediana": 507,
+        "pior": 3597
+      },
+      "fatos": {
+        "parou um registro com duas versões": 1471,
+        "achou a diferença": 256,
+        "abriu outra rodada": 573,
+        "voltou atrás para outra cadeia": 176,
+        "trocou a versão de um registro": 645,
+        "começou outro registro": 220,
+        "regravou": 220,
+        "não se lembrava de ter votado": 180,
+        "entregou ao outro computador": 15,
+        "renumerou": 107,
+        "prova falsa recusada": 341,
+        "gravou a prova na ordem": 13,
+        "a cadeia mudou durante a leitura": 6,
+        "religou um registro parado": 24
+      }
+    },
+    "c9": {
+      "ataque": [
+        {
+          "ataque": 2,
+          "modo": "vistos",
+          "limite": "com",
+          "gravou antes (registros)": 20000,
+          "gravou antes (MB)": 0,
+          "cada um aceitou": [
+            1025,
+            1025,
+            1025,
+            1026
+          ],
+          "e baixou": [
+            1025,
+            1025,
+            1025,
+            1026
+          ],
+          "ordem (MB)": 0,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 66,
+          "pior ms": 97,
+          "processador (s)": 2.6,
+          "banir (ms)": 99,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 728,
+          "registros abertos": 6,
+          "memória (MB)": 276,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "lixo",
+          "limite": "com",
+          "gravou antes (registros)": 50000,
+          "gravou antes (MB)": 3.1,
+          "cada um aceitou": [
+            969,
+            969,
+            969,
+            969
+          ],
+          "e baixou": [
+            969,
+            969,
+            969,
+            969
+          ],
+          "ordem (MB)": 0.1,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 93,
+          "pior ms": 222,
+          "processador (s)": 4.2,
+          "banir (ms)": 180,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 716,
+          "registros abertos": 6,
+          "memória (MB)": 375,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "mensagens",
+          "limite": "com",
+          "gravou antes (registros)": 5000,
+          "gravou antes (MB)": 10.6,
+          "cada um aceitou": [
+            337,
+            337,
+            337,
+            337
+          ],
+          "e baixou": [
+            337,
+            337,
+            337,
+            337
+          ],
+          "ordem (MB)": 0.7,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 58,
+          "pior ms": 77,
+          "processador (s)": 3.8,
+          "banir (ms)": 345,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 436,
+          "registros abertos": 6,
+          "memória (MB)": 374,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "grandes",
+          "limite": "com",
+          "gravou antes (registros)": 2000,
+          "gravou antes (MB)": 120,
+          "cada um aceitou": [
+            19,
+            19,
+            19,
+            19
+          ],
+          "e baixou": [
+            19,
+            19,
+            19,
+            19
+          ],
+          "ordem (MB)": 1.1,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 55,
+          "pior ms": 160,
+          "processador (s)": 1.8,
+          "banir (ms)": 153,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 228,
+          "registros abertos": 6,
+          "memória (MB)": 456,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "gigante",
+          "limite": "com",
+          "gravou antes (registros)": 2,
+          "gravou antes (MB)": 16.8,
+          "cada um aceitou": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "e baixou": [
+            2,
+            2,
+            2,
+            2
+          ],
+          "ordem (MB)": 0,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 54,
+          "pior ms": 75,
+          "processador (s)": 0.7,
+          "banir (ms)": 65,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 205,
+          "registros abertos": 6,
+          "memória (MB)": 355,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "corte",
+          "limite": "com",
+          "propostas": 10,
+          "gravou antes (registros)": 2000,
+          "gravou antes (MB)": 120,
+          "cada um aceitou": [
+            20,
+            20,
+            20,
+            20
+          ],
+          "e baixou": [
+            20,
+            20,
+            20,
+            20
+          ],
+          "ordem (MB)": 1.1,
+          "mandadas": 65,
+          "naoChegou": 0,
+          "aparece p50 ms": 56,
+          "pior ms": 182,
+          "processador (s)": 8.3,
+          "banir (ms)": 241,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 243,
+          "registros abertos": 6,
+          "memória (MB)": 512,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "citacoes",
+          "limite": "com",
+          "gravou antes (registros)": 40,
+          "gravou antes (MB)": 3.7,
+          "cada um aceitou": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "e baixou": [
+            13,
+            13,
+            13,
+            13
+          ],
+          "ordem (MB)": 0,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 54,
+          "pior ms": 75,
+          "processador (s)": 0.5,
+          "banir (ms)": 65,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 205,
+          "registros abertos": 22,
+          "memória (MB)": 243,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "conversa",
+          "limite": "com",
+          "propostas": 6317,
+          "gravou antes (registros)": 0,
+          "gravou antes (MB)": 0,
+          "cada um aceitou": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "e baixou": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "ordem (MB)": 0,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 55,
+          "pior ms": 79,
+          "processador (s)": 5.3,
+          "banir (ms)": 63,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 206,
+          "registros abertos": 6,
+          "memória (MB)": 197,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "nada",
+          "limite": "com",
+          "gravou antes (registros)": 0,
+          "gravou antes (MB)": 0,
+          "cada um aceitou": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "e baixou": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "ordem (MB)": 0,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 52,
+          "pior ms": 82,
+          "processador (s)": 0.3,
+          "banir (ms)": 63,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 192,
+          "registros abertos": 6,
+          "memória (MB)": 132,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "lixo",
+          "limite": "sem",
+          "gravou antes (registros)": 50000,
+          "gravou antes (MB)": 3.1,
+          "cada um aceitou": [
+            10801,
+            10801,
+            10801,
+            10801
+          ],
+          "e baixou": [
+            10801,
+            10801,
+            10801,
+            10802
+          ],
+          "ordem (MB)": 1,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 105,
+          "pior ms": 129,
+          "processador (s)": 15.9,
+          "banir (ms)": 79,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 3658,
+          "registros abertos": 6,
+          "memória (MB)": 655,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "mensagens",
+          "limite": "sem",
+          "gravou antes (registros)": 5000,
+          "gravou antes (MB)": 10.6,
+          "cada um aceitou": [
+            5001,
+            5001,
+            5001,
+            5001
+          ],
+          "e baixou": [
+            5001,
+            5001,
+            5001,
+            5001
+          ],
+          "ordem (MB)": 10.8,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 82,
+          "pior ms": 405,
+          "processador (s)": 10,
+          "banir (ms)": 66,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 2481,
+          "registros abertos": 6,
+          "memória (MB)": 726,
+          "erros": []
+        },
+        {
+          "ataque": 2,
+          "modo": "grandes",
+          "limite": "sem",
+          "gravou antes (registros)": 2000,
+          "gravou antes (MB)": 120,
+          "cada um aceitou": [
+            2001,
+            2001,
+            2001,
+            2001
+          ],
+          "e baixou": [
+            2001,
+            2001,
+            2001,
+            2001
+          ],
+          "ordem (MB)": 120.1,
+          "mandadas": 15,
+          "naoChegou": 0,
+          "aparece p50 ms": 55,
+          "pior ms": 215,
+          "processador (s)": 10.3,
+          "banir (ms)": 62,
+          "parou de entrar": true,
+          "iguais": true,
+          "confirmando": true,
+          "quem chega depois (ms)": 1548,
+          "registros abertos": 6,
+          "memória (MB)": 1098,
+          "erros": []
+        }
+      ],
+      "gente honesta": [
+        {
+          "ataque": "2, gente honesta",
+          "modo": "viagem",
+          "limite": "com",
+          "mensagens": 10000,
+          "os presentes acompanharam": true,
+          "alcançou": true,
+          "ms": 3584,
+          "registros vistos": [
+            10001
+          ],
+          "de": 10001,
+          "conversa segue (ms)": 53
+        },
+        {
+          "ataque": "2, gente honesta",
+          "modo": "viagem",
+          "limite": "sem",
+          "mensagens": 10000,
+          "os presentes acompanharam": true,
+          "alcançou": true,
+          "ms": 3494,
+          "registros vistos": [
+            10001
+          ],
+          "de": 10001,
+          "conversa segue (ms)": 53
+        },
+        {
+          "ataque": "2, gente honesta",
+          "modo": "sozinho",
+          "limite": "com",
+          "mensagens": 1000,
+          "os presentes acompanharam": null,
+          "alcançou": false,
+          "ms": 30010,
+          "registros vistos": [
+            862,
+            863,
+            863,
+            863,
+            909
+          ],
+          "de": 1001,
+          "conversa segue (ms)": 61
+        }
+      ]
+    },
+    "c10": {
+      "troca-falsa": {
+        "rodadas": 20,
+        "falhas": []
+      },
+      "encurta": {
+        "rodadas": 20,
+        "falhas": []
+      },
+      "prova-falsa": {
+        "rodadas": 20,
+        "falhas": []
+      },
+      "recomeco-sozinho": {
+        "rodadas": 20,
+        "falhas": []
+      },
+      "presenca-falsa": {
+        "rodadas": 40,
+        "falhas": []
+      },
+      "hora-parada": {
+        "rodadas": 20,
+        "falhas": []
+      },
+      "longe": {
+        "rodadas": 12,
+        "falhas": []
+      },
+      "promessa-presa": {
+        "rodadas": 20,
+        "falhas": []
+      },
+      "recomeco-mentira": {
+        "rodadas": 60,
+        "falhas": []
+      },
+      "sumidos-mentira": {
+        "rodadas": 48,
+        "falhas": []
+      },
+      "propostas-juntas": {
+        "rodadas": 40,
+        "falhas": []
+      },
+      "partido": {
+        "rodadas": 24,
+        "falhas": []
+      },
+      "separados": {
+        "rodadas": 40,
+        "falhas": []
+      },
+      "reabre": {
+        "rodadas": 40,
+        "falhas": []
+      },
+      "atropela": {
+        "rodadas": 32,
+        "falhas": []
+      },
+      "queda": {
+        "rodadas": 80,
+        "falhas": []
+      }
+    },
+    "c7": [
+      {
+        "ensaio": "vistos",
+        "presentes": 1,
+        "segundos": 5,
+        "registros sem ninguém escrever": [
+          0
+        ],
+        "rodadas": [
+          1
+        ],
+        "na volta confirmou": true,
+        "em ms": 31
+      },
+      {
+        "ensaio": "vistos",
+        "presentes": 2,
+        "segundos": 5,
+        "registros sem ninguém escrever": [
+          0,
+          0
+        ],
+        "rodadas": [
+          2,
+          2
+        ],
+        "na volta confirmou": true,
+        "em ms": 31
+      },
+      {
+        "ensaio": "vistos",
+        "presentes": 3,
+        "segundos": 5,
+        "registros sem ninguém escrever": [
+          0,
+          0,
+          0
+        ],
+        "rodadas": [
+          0,
+          0,
+          0
+        ],
+        "na volta confirmou": true,
+        "em ms": 0
+      }
+    ],
+    "c11": [
+      {
+        "ensaio": "reconecta",
+        "semente": 1,
+        "voltas": 1547,
+        "escritas": 1967,
+        "perdidas": [],
+        "chega p50 ms": 10,
+        "p99 ms": 25,
+        "pior ms": 34,
+        "juntos": true,
+        "religou": 0,
+        "erros": []
+      },
+      {
+        "ensaio": "reconecta",
+        "semente": 2,
+        "voltas": 1546,
+        "escritas": 2012,
+        "perdidas": [],
+        "chega p50 ms": 10,
+        "p99 ms": 25,
+        "pior ms": 27,
+        "juntos": true,
+        "religou": 0,
+        "erros": []
+      },
+      {
+        "ensaio": "reconecta",
+        "semente": 3,
+        "voltas": 1529,
+        "escritas": 2008,
+        "perdidas": [],
+        "chega p50 ms": 10,
+        "p99 ms": 25,
+        "pior ms": 30,
+        "juntos": true,
+        "religou": 0,
+        "erros": []
+      },
+      {
+        "ensaio": "reconecta",
+        "semente": 4,
+        "voltas": 1505,
+        "escritas": 1943,
+        "perdidas": [],
+        "chega p50 ms": 12,
+        "p99 ms": 25,
+        "pior ms": 33,
+        "juntos": true,
+        "religou": 0,
+        "erros": []
+      }
+    ],
+    "c12": {
+      "rodadas": 144,
+      "falhas": [],
+      "mensagens da conta repetida": 2484,
+      "mensagens de todos": 9489,
+      "reaberturas": 214
+    }
+  }
+}

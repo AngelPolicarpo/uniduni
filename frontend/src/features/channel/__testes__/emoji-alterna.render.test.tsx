@@ -44,7 +44,7 @@ const noCanal = {
 } as unknown as Message;
 const naConversa = {
   id: "m1", ordSum: 1, conversationId: "cc", author: { key: EU, displayName: "Ana", handle: "@ana", avatarColor: 1 },
-  content: "oi", ts: 1_700_000_000_000, clockSkewed: false, ackAhead: false, hasAttachment: false, deleted: false,
+  content: "oi", ts: 1_700_000_000_000, clockSkewed: false, ackAhead: false, authorSeq: 1, reactions: [], deleted: false,
 } as unknown as DmMessageDto;
 
 it.each([

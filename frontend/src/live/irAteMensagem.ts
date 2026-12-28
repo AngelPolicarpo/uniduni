@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { carregarMensagens } from "./dm";
-import { carregarMensagensAnteriores, sincronizarMensagens } from "./sincronizacao";
+import { carregarAnteriores } from "./dm";
+import { canalDesatualizado, carregarMensagensAnteriores, sincronizarMensagens } from "./sincronizacao";
 import { useDmStore } from "../store/dmStore";
 import { trechoDaTela, useMessageStore } from "../store/messageStore";
 import { useToastStore } from "../store/toastStore";
@@ -36,16 +36,14 @@ export async function irAteMensagem(
   { ainda = () => true, aoChegar }: OpcoesDaIda = {},
 ): Promise<void> {
   const { communityId, channelId, messageId } = alvo;
+  const pagina = () => useMessageStore.getState().paginaPorCanal[channelId];
+  // O canal que nunca se abriu, ou em que chegou algo com ele fora da tela, ainda não tem as mais novas.
+  if (!mensagemCarregada(channelId, messageId) && (pagina()?.estado !== "ok" || canalDesatualizado(channelId))) {
+    await sincronizarMensagens(communityId, channelId);
+  }
   if (!mensagemCarregada(channelId, messageId)) {
-    const pagina = () => useMessageStore.getState().paginaPorCanal[channelId];
     // Com um trecho mais novo à espera, ela pode estar nele ou no meio: procura a partir dele.
     useMessageStore.getState().irParaAPaginaNova(channelId);
-    if (pagina()?.estado !== "ok") {
-      await sincronizarMensagens(communityId, channelId);
-      // Com a primeira leitura já a caminho (o link para o canal que abriu com o aplicativo), a
-      // chamada volta na hora: sem esperar por ela, a mensagem passava por “antiga demais”.
-      while (ainda() && pagina() === undefined) await new Promise((r) => setTimeout(r, 50));
-    }
     const anteriores = () => {
       const p = pagina();
       return p?.estado === "ok" ? p.anteriores : undefined;
@@ -76,7 +74,7 @@ async function irAteMensagemDireta(
   const carregada = () => conversa()?.mensagens.some((m) => m.id === messageId) === true;
   let veio = true;
   for (let i = 0; i < PAGINAS_NO_MAXIMO && veio && ainda() && !carregada() && conversa()?.temMais; i += 1) {
-    veio = await carregarMensagens(conversationId, conversa()?.cursorAnterior);
+    veio = await carregarAnteriores(conversationId);
   }
   if (!ainda()) return;
   aoChegar?.();

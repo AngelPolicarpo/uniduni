@@ -37,7 +37,7 @@ export interface MenuItem {
   /** Divisor antes deste item, para separar um grupo de escolha das ações. */
   divisorAntes?: boolean;
   /**
-   * Por que o item está desligado agora (um timeout, o host fora do ar): ele fica à vista, sem
+   * Por que o item está desligado agora (um timeout, a conta em uso em outro computador): ele fica à vista, sem
    * agir, e o menu diz o motivo uma vez, no topo. Falta de permissão não é isto: aí o item não vem.
    */
   parado?: string | undefined;

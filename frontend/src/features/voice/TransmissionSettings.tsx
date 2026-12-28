@@ -11,7 +11,7 @@ import { useVoiceStore, type ShareQuality } from "../../store/voiceStore";
  * Três coisas, e as três decidem o que sai desta máquina: resolução e taxa de quadros da
  * captura, que são `applyConstraints` na trilha local (a mesma natureza do mudo efetivo de
  * §17.4 L-12 — quem possui o dispositivo decide o que sai dele), e o perfil de qualidade de
- * §17.5, que é o teto de banda por espectador e passa pelo host.
+ * §17.5, que é o teto de banda por espectador.
  *
  * **A forma é menu, não formulário.** Quem apresenta mexe nisto no meio de uma conversa,
  * com a grade da chamada atrás: uma lista densa de linhas clicáveis lê e opera mais rápido

@@ -1,18 +1,10 @@
 /**
  * `sincronizarMembros` — o roster que decide permissão e hierarquia na tela.
  *
- * O que se afirma: cada membro entra no espelho com **todos** os cargos ativos dele, e não
- * só com o cargo do grupo (§15.6, emenda de 2026-09-06); e o roster é lido **até o fim**,
- * seguindo `nextCursor`.
- *
- * Os dois vêm do mesmo defeito, visto de dois ângulos. §9.2 define a permissão efetiva como
- * a UNIÃO dos cargos e R-3 exige o cargo base dentro de `member.setRoles`: com um cargo só,
- * a tela escondia ação que o `fold` autoriza e mandava `setRoles` sem o base
- * (`E_BASE_ROLE_REQUIRED` garantido). Com o roster truncado no primeiro lote, quem ficasse
- * de fora aparecia sem cargo nenhum, que é a mesma cegueira por outro caminho.
- *
- * Verificado por mutação: voltar a `roleIds: [roleId-do-grupo]` derruba o primeiro caso;
- * parar no primeiro lote derruba o segundo.
+ * Cada membro entra com **todos** os cargos dele, e não só com o do grupo em que aparece, e a lista é
+ * lida **até o fim**. A permissão de alguém é a soma dos cargos (§9.2), e `member.setRoles` exige o cargo
+ * de base (R-3): com um cargo só, ou sem quem ficou fora da primeira página, a tela esconderia o que a
+ * pessoa pode fazer.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,16 +79,6 @@ describe("sincronizarMembros — roster de §15.6", () => {
     expect(roster()[0]!.roleIds).toEqual(["veterano", "moderacao", "base"]);
   });
 
-  it("host antigo, sem roleIds na resposta, cai no cargo do grupo em vez de ficar sem cargo", async () => {
-    const antiga = entrada("ana", []);
-    delete (antiga as { roleIds?: string[] }).roleIds;
-    api.members.mockResolvedValue(pagina([antiga], "veterano"));
-
-    await sincronizarMembros(COM);
-
-    expect(roster()[0]!.roleIds).toEqual(["veterano"]);
-  });
-
   it("segue nextCursor até o fim: roster maior que um lote não fica pela metade", async () => {
     api.members
       .mockResolvedValueOnce(pagina([entrada("ana", ["base"])], "base", "cur1"))
@@ -112,7 +94,7 @@ describe("sincronizarMembros — roster de §15.6", () => {
   it("falha no meio do roster não substitui o espelho por meia lista", async () => {
     api.members
       .mockResolvedValueOnce(pagina([entrada("ana", ["base"])], "base", "cur1"))
-      .mockRejectedValueOnce(new Error("E_HOST_UNAVAILABLE"));
+      .mockRejectedValueOnce(new Error("sem resposta"));
 
     await sincronizarMembros(COM);
 

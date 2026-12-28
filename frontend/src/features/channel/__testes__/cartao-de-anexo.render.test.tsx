@@ -7,11 +7,12 @@
  * ficava sem ação nenhuma.
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AttachmentCard } from "../AttachmentCard";
 import { quemTem } from "../quemTem";
+import { IpcCommandError } from "../../../ipc/frames";
 import { useDownloadStore } from "../../../store/downloadStore";
 import type { Attachment } from "../../../domain/types";
 
@@ -30,8 +31,6 @@ function anexo(extra: Partial<Attachment> = {}): Attachment {
     sizeBytes: 1_240_000_000,
     kind: "video",
     downloadProgress: 0,
-    availablePeers: 0,
-    hostAvailable: false,
     revealMode: "open",
     origem: {
       communityId: "c1",
@@ -43,7 +42,7 @@ function anexo(extra: Partial<Attachment> = {}): Attachment {
 }
 
 const texto = () => document.body.textContent ?? "";
-const recusa = (code: string) => Object.assign(new Error(code), { code });
+const recusa = (code: string) => new IpcCommandError({ code, message: code });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -54,13 +53,8 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("quem tem o arquivo: conta pessoas, quem hospeda à parte, e não afirma nada sem saber de ninguém", () => {
-  const com = (availablePeers: number, hostAvailable: boolean) =>
-    quemTem(anexo({ availablePeers, hostAvailable }));
-  expect(com(0, false)).toBeNull();
-  expect(com(1, false)).toBe("1 pessoa conectada");
-  expect(com(1, true)).toBe("host conectado");
-  expect(com(2, true)).toBe("quem hospeda e mais 1 pessoa conectada");
+it("quem tem o arquivo: conta pessoas, e não afirma nada sem saber de ninguém", () => {
+  expect([undefined, 0, 1, 2].map(quemTem)).toEqual([null, null, "1 pessoa conectada", "2 pessoas conectadas"]);
 });
 
 describe("cartão de anexo", () => {
@@ -71,10 +65,9 @@ describe("cartão de anexo", () => {
     expect(api.blobDownload).toHaveBeenCalledTimes(1);
     expect(texto()).toContain("procurando quem tem o arquivo…");
 
-    useDownloadStore.getState().aplicarProgresso("b1", 62, 3, true);
+    useDownloadStore.getState().aplicarProgresso("b1", 62, 3);
     rerender(<AttachmentCard attachment={anexo()} />);
-    // O host já está entre os 3 que o núcleo contou.
-    expect(texto()).toContain("quem hospeda e mais 2 pessoas conectadas");
+    expect(texto()).toContain("3 pessoas conectadas");
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("62");
     expect(screen.queryByRole("button", { name: "Baixar" })).toBeNull();
 
@@ -85,12 +78,12 @@ describe("cartão de anexo", () => {
 
   it("alguém cai no meio: o aviso conta pessoas e some quando a contagem muda", () => {
     useDownloadStore.getState().iniciar(anexo());
-    useDownloadStore.getState().aplicarProgresso("b1", 30, 3, false);
+    useDownloadStore.getState().aplicarProgresso("b1", 30, 3);
     useDownloadStore.getState().aplicarPeerLost("b1", 2);
     const { rerender } = render(<AttachmentCard attachment={anexo()} />);
     expect(texto()).toContain("1 pessoa desconectou, continuando com 2");
 
-    useDownloadStore.getState().aplicarProgresso("b1", 40, 1, false);
+    useDownloadStore.getState().aplicarProgresso("b1", 40, 1);
     rerender(<AttachmentCard attachment={anexo()} />);
     expect(texto()).toContain("1 pessoa conectada");
     expect(texto()).not.toContain("desconectou");
@@ -98,7 +91,7 @@ describe("cartão de anexo", () => {
 
   it("100% com a conferência pendente não oferece abrir; concluído oferece", () => {
     useDownloadStore.getState().iniciar(anexo());
-    useDownloadStore.getState().aplicarProgresso("b1", 100, 1, false);
+    useDownloadStore.getState().aplicarProgresso("b1", 100, 1);
     const { rerender } = render(<AttachmentCard attachment={anexo()} />);
     expect(texto()).toContain("conferindo o arquivo…");
     expect(screen.queryByRole("button", { name: "Abrir" })).toBeNull();
@@ -111,7 +104,7 @@ describe("cartão de anexo", () => {
 
   it("corrompido depois do 100%: diz o que houve e deixa tentar novamente", () => {
     useDownloadStore.getState().iniciar(anexo());
-    useDownloadStore.getState().aplicarProgresso("b1", 100, 1, false);
+    useDownloadStore.getState().aplicarProgresso("b1", 100, 1);
     useDownloadStore.getState().aplicarCorrompido("b1", "hash");
     render(<AttachmentCard attachment={anexo()} />);
     expect(screen.getByRole("alert").textContent).toContain("corrompido");
@@ -120,21 +113,38 @@ describe("cartão de anexo", () => {
     expect(api.blobDownload).toHaveBeenCalledTimes(2);
   });
 
-  it("sem ninguém com o arquivo, o tamanho continua à vista e dá para tentar novamente", async () => {
-    api.blobDownload.mockRejectedValue(recusa("E_NO_PEERS"));
+  it("sem ninguém com o arquivo, o download espera sozinho: o tamanho continua à vista, e dá para desistir", async () => {
     render(<AttachmentCard attachment={anexo()} />);
     fireEvent.click(screen.getByRole("button", { name: "Baixar" }));
-    expect(await screen.findByText("Ninguém com este arquivo está online agora.")).toBeTruthy();
+    act(() => useDownloadStore.getState().aplicarIndisponivel("b1"));
+    expect(texto()).toContain("Ninguém com este arquivo está online agora. O download começa sozinho quando alguém aparecer.");
     expect(texto()).toContain("1,24 GB");
-    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
-    expect(texto()).not.toMatch(/peer/i);
+    expect(screen.queryByRole("button", { name: "Baixar" })).toBeNull();
+
+    // Alguém apareceu, sem ninguém clicar em nada.
+    act(() => useDownloadStore.getState().aplicarProgresso("b1", 10, 1));
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("10");
+
+    act(() => useDownloadStore.getState().aplicarIndisponivel("b1"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(api.blobCancel).toHaveBeenCalledTimes(1);
+    expect(texto()).toContain("Download cancelado");
   });
 
-  it("o núcleo recusa o download: o cartão diz que não começou, sem código", async () => {
-    api.blobDownload.mockRejectedValue(recusa("E_NOT_FOUND"));
+  it("ao reabrir o app, o que ficou esperando diz que espera", () => {
+    render(<AttachmentCard attachment={anexo({ esperando: true })} />);
+    expect(texto()).toContain("O download começa sozinho quando alguém aparecer.");
+    expect(screen.getByRole("button", { name: "Cancelar" })).toBeTruthy();
+  });
+
+  it.each([
+    ["E_NOT_FOUND", "Não foi possível baixar o arquivo."],
+    ["E_STORAGE_FULL", "Não há espaço em disco para este arquivo."],
+  ])("o núcleo recusa o download (%s): o cartão diz o que houve, sem código", async (code, frase) => {
+    api.blobDownload.mockRejectedValue(recusa(code));
     render(<AttachmentCard attachment={anexo()} />);
     fireEvent.click(screen.getByRole("button", { name: "Baixar" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Não foi possível começar o download.");
+    expect((await screen.findByRole("alert")).textContent).toBe(frase);
     expect(texto()).not.toContain("E_");
     expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
   });

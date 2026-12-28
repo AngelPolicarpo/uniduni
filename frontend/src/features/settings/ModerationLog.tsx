@@ -190,13 +190,13 @@ function Registro({ entry }: { entry: ModerationAction }) {
         {entry.reason && (
           <span className="block text-meta text-text-secondary">Motivo: {entry.reason}</span>
         )}
-        <time
-          dateTime={entry.timestamp}
-          title={formatFullTimestamp(quando)}
-          className="block w-fit text-meta text-text-tertiary"
-        >
-          {formatRelativeTime(entry.timestamp)}
-        </time>
+        <span className="block text-meta text-text-tertiary">
+          <time dateTime={entry.timestamp} title={formatFullTimestamp(quando)}>
+            {formatRelativeTime(entry.timestamp)}
+          </time>
+          {/* Já vale aqui. Se alguém sem conexão tiver feito antes algo que a impede, ela sai da lista. */}
+          {entry.confirming && " · Falta confirmar com os outros"}
+        </span>
       </span>
     </span>
   );

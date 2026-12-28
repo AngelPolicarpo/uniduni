@@ -13,6 +13,7 @@ import { useLeaveVoiceGuard } from "./leaveGuard";
 import { VoiceCallBanners } from "./VoiceCallBanners";
 import { VoiceControlBar } from "./VoiceControlBar";
 import { VoiceTile, VoiceTileSkeleton } from "./VoiceTile";
+import { conexaoDe } from "./conexaoDe";
 import { comporPalco } from "./palcoDaChamada";
 import { useReservaInferior } from "../../lib/reservaInferior";
 import { useIsMobile } from "../../lib/useMediaQuery";
@@ -26,7 +27,6 @@ import {
   useRotuloDeMembro,
 } from "../../store/communityStore";
 import { minhaTelaEmCurso, useVoiceStore } from "../../store/voiceStore";
-import type { MeshStatus } from "../../domain/types";
 
 /**
  * 2.3 Canal de voz — grade de participantes, fala ativa, mute/deafen e
@@ -84,9 +84,8 @@ export function VoiceOverlay() {
     channelId,
     "voice_mute_others",
   );
-  // §17.4 (emenda de 2026-08-28) — espelho local do gate do modo de fala. É conselho de
-  // UI; quem decide é o host, e o roster traz o estado final de volta. No modo fila o
-  // titular da fila (§16.4) é quem desmuta — o mesmo estado que a UI exibe.
+  // §17.4 — o modo de fala do canal, do que esta tela sabe. É conselho: quem decide é a regra
+  // da comunidade, que cada computador da sala aplica. No modo fila fala quem tem a vez (§16.4).
   const podeTransmitir = useCommunityStore((state) =>
     channelId ? selectCanTransmitIn(state, channelId, fila?.turn?.keyHex ?? null) : true,
   );
@@ -124,15 +123,15 @@ export function VoiceOverlay() {
   if (!channel || !community || !communityId || !localId) return null;
 
   const local = participants.find((p) => p.identityId === localId);
-  // Reconectando (B48) desenha como conectando: a grade é só quem está voltando.
-  const connecting = stage === "connecting" || stage === "reconnecting";
+  const connecting = stage === "connecting";
 
   // §9, 2.3 — quem não conecta comigo mas conecta com os outros: a chamada segue, e a
   // interface diz de quem se trata em vez de deixar a pessoa parecer calada (§11, B7). Quem
-  // ainda está conectando não entra: chegar numa chamada não é conexão ruim.
-  const pessoasCom = (estado: MeshStatus) =>
+  // ainda está conectando não entra: chegar numa chamada não é conexão ruim. Quem sumiu há
+  // pouco pode voltar a qualquer momento, e até lá é instável, e não perdido.
+  const pessoasCom = (estado: "failed" | "degraded") =>
     participants
-      .filter((p) => p.identityId !== localId && p.connectionToMe === estado)
+      .filter((p) => p.identityId !== localId && conexaoDe(p) === estado)
       .map((p) => rotuloDe(communityId, p.identityId) ?? "alguém da chamada");
 
   /** Mobile: lista vertical compacta; acima de 4, carrossel horizontal. */

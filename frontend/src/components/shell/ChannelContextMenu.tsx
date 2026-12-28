@@ -24,8 +24,8 @@ export interface ChannelContextMenuProps {
   canManage: boolean;
   /** §10 3.4 (emenda de 2026-12-11) — "Editar canal", pela aba Permissões, também com `gerenciar cargos`. */
   canManageRoles?: boolean;
-  /** Estrutura de canal só muda com o host conectado (§10, 3.4). */
-  hostOnline: boolean;
+  /** Por que não dá para mudar a estrutura agora (`motivoParada`); `null` quando dá. */
+  parada: string | null;
   open: boolean;
   onClose: () => void;
   /** Botão direito / long-press: abre no ponto do gesto; sem ele, sob a linha do canal. */
@@ -44,7 +44,7 @@ export function ChannelContextMenu({
   channel,
   canManage,
   canManageRoles = false,
-  hostOnline,
+  parada,
   open,
   onClose,
   ponto = null,
@@ -104,7 +104,7 @@ export function ChannelContextMenu({
     });
   }
 
-  if (canManage && hostOnline) {
+  if (canManage && parada === null) {
     // §10 3.4 (emenda de 2026-12-11) — o caminho de teclado e de toque para o arrasto de
     // §8 1.1. Cada item só existe quando há para onde ir.
     const ids = categories.find((c) => c.id === channel.categoryId)?.channelIds ?? [];
@@ -133,7 +133,7 @@ export function ChannelContextMenu({
       });
   }
 
-  if ((canManage || canManageRoles) && hostOnline) {
+  if ((canManage || canManageRoles) && parada === null) {
     items.push({
       id: "edit",
       label: "Editar canal",
@@ -143,7 +143,7 @@ export function ChannelContextMenu({
     });
   }
 
-  if (canManage && hostOnline) {
+  if (canManage && parada === null) {
     // Regra do último canal: a comunidade nunca fica sem nenhum de texto (§7, 0.4; R-7).
     if (channel.type !== "text" || canaisDeTexto > 1)
       items.push({

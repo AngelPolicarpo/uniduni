@@ -56,7 +56,7 @@ describe('§27.2 — o registro resolve, clampa e nomeia o que ajustou', () => {
     assert.equal(c.outboxMaxItems, 500);
     assert.equal(c.drainBudgetMs, 5_000);
     assert.equal(c.logLevel, 'info');
-    assert.deepEqual(c.inviteRatePerPeer, { max: 10, janelaMs: 60_000 });
+    assert.deepEqual(c.inviteRatePerPeer, { max: 30, janelaMs: 60_000 });
     assert.ok(Object.isFrozen(c));
   });
 

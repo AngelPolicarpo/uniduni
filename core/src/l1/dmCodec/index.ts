@@ -13,9 +13,8 @@
 //                payload = XChaCha20-Poly1305(dmContentKey, dmNonce(op),
 //                                             plaintext, aad = cabeçalho do DmOp)
 //
-// **Não há `HostRecord`, não há `hostTs`, não há `hostSig` e não há `flags`**: não existe
-// host para carimbar coisa nenhuma (§31.4, §31.10). O índice no core faz o papel que o `seq`
-// faz em §7.1, mas **não é ordem canônica** — a ordem canônica é §31.6, e mora no `dmFold`.
+// O índice no core **não é a ordem da conversa**: cada lado escreve no próprio core, e a ordem
+// dos dois juntos é §31.6, que mora no `dmFold`.
 //
 // Nenhuma função deste módulo lança: `decode*` e `open*` devolvem `null` (§31.7.1).
 

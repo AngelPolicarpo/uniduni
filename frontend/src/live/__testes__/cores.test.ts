@@ -14,7 +14,7 @@ import {
   numeroDaCor,
   numeroMaisProximo,
   tokenDaCor,
-  varDeCor,
+  varDoToken,
 } from "../../ipc/cores";
 import { contraste } from "../../lib/cor";
 import tokens from "../../styles/tokens.css?raw";
@@ -58,12 +58,8 @@ describe("catálogo de cores (§6.4.2)", () => {
     expect(numeroDaCor("azul-que-nao-existe")).toBeNull();
   });
 
-  it("`varDeCor` cai num fallback NOMEADO, nunca numa variável inexistente", () => {
-    expect(varDeCor(1)).toBe("var(--color-role-blue)");
-    expect(varDeCor(99)).toBe("var(--color-role-neutral)");
-    // A cor 7 é dado do log: tem variável própria, que a cor de destaque da conta não mexe.
-    expect(varDeCor(99, "accent")).toBe("var(--color-avatar-accent)");
-    expect(varDeCor(7)).toBe("var(--color-avatar-accent)");
+  it("a cor 7 é dado do log: tem variável própria, que a cor de destaque da conta não mexe", () => {
+    expect(CATALOGO.map(varDoToken).slice(-2)).toEqual(["var(--color-role-neutral)", "var(--color-avatar-accent)"]);
   });
 });
 

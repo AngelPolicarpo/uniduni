@@ -254,3 +254,59 @@ export function SettingsRow({
     </div>
   );
 }
+
+export interface SettingsChoiceProps<T extends string> {
+  /** O nome do grupo, para quem não vê a tela. */
+  label: string;
+  options: ReadonlyArray<{ id: T; titulo: string; detalhe: string }>;
+  value: T | null;
+  onChange: (id: T) => void;
+}
+
+/**
+ * Uma escolha entre poucas, com o efeito de cada uma ao lado do nome dela. Rádio nativo: já traz as
+ * setas e uma parada só de Tab, com o desenho do "Destino" de `ChannelDialogs`.
+ */
+export function SettingsChoice<T extends string>({ label, options, value, onChange }: SettingsChoiceProps<T>) {
+  const id = useId();
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-col gap-2">
+      {options.map((opcao) => {
+        const marcada = value === opcao.id;
+        return (
+          <label
+            key={opcao.id}
+            className={cn(
+              "flex cursor-pointer items-start gap-3 rounded-md border p-3",
+              "transition-colors duration-(--duration-fast) ease-out",
+              marcada
+                ? "border-accent-readable bg-accent-muted-bg"
+                : "border-border-default hover:border-border-strong",
+            )}
+          >
+            <input
+              type="radio"
+              name={id}
+              checked={marcada}
+              onChange={() => onChange(opcao.id)}
+              aria-labelledby={`${id}-${opcao.id}`}
+              aria-describedby={`${id}-${opcao.id}-efeito`}
+              className={cn(
+                "mt-0.5 size-4 shrink-0 cursor-pointer appearance-none rounded-full border border-border-strong bg-surface-primary",
+                "checked:border-[5px] checked:border-accent-default",
+              )}
+            />
+            <span className="min-w-0">
+              <span id={`${id}-${opcao.id}`} className="block text-body-emphasis text-text-primary">
+                {opcao.titulo}
+              </span>
+              <span id={`${id}-${opcao.id}-efeito`} className="mt-0.5 block text-meta text-text-secondary">
+                {opcao.detalhe}
+              </span>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}

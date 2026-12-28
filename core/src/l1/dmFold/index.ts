@@ -10,9 +10,9 @@
 // devolveria a posição e o índice do core deixaria de casar com `authorSeq` (RD-3).
 //
 // **O que este módulo não é.** Ele não é uma extensão do `fold` de §8 (§31.0): não usa o
-// catálogo de 38 `kind`s, não usa `opVersion`, não conhece `DecisionState`, não tem outbox,
-// não tem host e não tem `HostRecord`. São módulos irmãos, e §4 dá a este exatamente três
-// dependências: `dmCodec`, `idgen`, `errors`.
+// catálogo de `kind`s da comunidade, não usa `opVersion`, não conhece `DecisionState` e não tem
+// fila. São módulos irmãos, e §4 dá a este exatamente três dependências: `dmCodec`, `idgen`,
+// `errors`.
 //
 // **O que ele não precisa ter, e por quê:**
 //
@@ -21,7 +21,7 @@
 // | Estágio de duplicata           | Um Hypercore não tem duas entradas no mesmo índice e RD-3 amarra `authorSeq` ao índice; um envelope replicado para outro core cai no estágio 2 ou 3. **A deduplicação é estrutural** (§31.7.3) |
 // | Estágio de autorização         | Uma conversa tem exatamente dois participantes e cada um escreve o próprio log. Não há permissão, hierarquia nem membresia a conferir (§31.7.3) |
 // | Cota determinística (R-14/R-15)| O log de uma comunidade é compartilhado; aqui cada um escreve no próprio core, no próprio disco. Uma cota custaria estado e determinismo sem fechar ameaça (§31.18) |
-// | Recusa por relógio (R-2)       | Sem host não há carimbo neutro; recusar por relógio daria a uma parte com relógio quebrado o poder de destruir a conversa (§31.6) |
+// | Recusa por relógio (R-2)       | Numa dupla não há carimbo neutro; recusar por relógio daria a uma parte com relógio quebrado o poder de destruir a conversa (§31.6) |
 
 import {
   decodeDmEnvelope,
@@ -40,7 +40,7 @@ import {
 import type { ErrorCode } from '../errors/index.ts';
 
 import { applyDmKind, type DmContext, type DmKindCtx, type DmRejection } from './apply.ts';
-import { DM_MAX_ENVELOPE_BYTES, DM_MAX_ENVELOPE_BYTES_ATTACHMENT } from './constants.ts';
+import { DM_MAX_ENVELOPE_BYTES, DM_MAX_ENVELOPE_BYTES_ATTACHMENT, DM_TS_WINDOW } from './constants.ts';
 import type { DmEffect } from './effects.ts';
 import { clampAck, mergeRecords, ordSumOf, type DmOrdRef } from './order.ts';
 import {
@@ -48,6 +48,7 @@ import {
   otherSide,
   SEM_EFEITOS,
   type DmOrigin,
+  type DmSideState,
   type DmState,
 } from './state.ts';
 
@@ -79,6 +80,8 @@ export type DmFoldResult = {
   readonly ackAhead?: boolean;
   /** §31.6 — impossibilidade causal: `ts` menor que o do registro que o próprio `ack` reconhece. */
   readonly clockSkewed?: boolean;
+  /** §31.7.1 — a regra lançou, e a rede de segurança tratou o registro como `IGNORED`. Defeito nosso. */
+  readonly panico?: string;
   readonly effects: readonly DmEffect[];
   readonly next: DmState;
 };
@@ -93,51 +96,6 @@ export type DmRawRecord = Uint8Array;
  * decodifica registro** (§4).
  */
 type DmProbe = { kind?: number; author?: Buffer };
-
-/** Contadores de §31.7.1 e §24.3. Métrica de bug, **nunca** fluxo de controle. */
-export type DmFoldMetrics = {
-  panic: number;
-  tsClamped: number;
-  ackAhead: number;
-  clockSkewed: number;
-  idCollision: number;
-  applied: number;
-  rejected: number;
-  ignored: number;
-  rejectedBy: Map<string, number>;
-  ignoredBy: Map<string, number>;
-};
-
-export function newDmMetrics(): DmFoldMetrics {
-  return {
-    panic: 0,
-    tsClamped: 0,
-    ackAhead: 0,
-    clockSkewed: 0,
-    idCollision: 0,
-    applied: 0,
-    rejected: 0,
-    ignored: 0,
-    rejectedBy: new Map(),
-    ignoredBy: new Map(),
-  };
-}
-
-export function countDmResult(m: DmFoldMetrics, r: DmFoldResult): void {
-  if (r.tsClamped === true) m.tsClamped++;
-  if (r.ackAhead === true) m.ackAhead++;
-  if (r.clockSkewed === true) m.clockSkewed++;
-  if (r.reason === 'E_ID_COLLISION') m.idCollision++;
-  if (r.decision === 'APPLIED') {
-    m.applied++;
-    return;
-  }
-  const alvo = r.decision === 'REJECTED' ? m.rejectedBy : m.ignoredBy;
-  if (r.decision === 'REJECTED') m.rejected++;
-  else m.ignored++;
-  const k = r.reason ?? 'unknown';
-  alvo.set(k, (alvo.get(k) ?? 0) + 1);
-}
 
 // ─── `clockSkewed` (§31.6, RD-5) ────────────────────────────────────────────────────────
 
@@ -156,6 +114,13 @@ function tsReconhecido(state: DmState, origin: DmOrigin, ack: number): number | 
   const pos = ack - 1 - par.tsWindowBase;
   if (pos < 0 || pos >= par.tsWindow.length) return undefined;
   return par.tsWindow[pos];
+}
+
+/** O horário do registro que se acabou de ler, na janela do lado dele. */
+function anotarTs(side: DmSideState, ts: number): void {
+  const sobra = Math.max(0, side.tsWindow.length + 1 - DM_TS_WINDOW);
+  side.tsWindow = [...side.tsWindow.slice(sobra), ts];
+  side.tsWindowBase += sobra;
 }
 
 /**
@@ -235,7 +200,7 @@ function dmFoldRecordInner(
     side.lastAck = ack;
     side.lastTs = ts;
     // A janela de `ts` deste lado ganha o índice corrente; a do outro é podada pelo `ack`.
-    side.tsWindow = [...side.tsWindow, ts];
+    anotarTs(side, ts);
     podarJanela(draft, origin, ack);
 
     draft.setScalar('interpretedOrdSum', ordSum);
@@ -414,9 +379,8 @@ function dmFoldRecordInner(
  *
  * Uma exceção lançada de dentro do `dmFold` é **bug de implementação de severidade máxima**.
  * Ela não é o comportamento pretendido: existe para que um bug nunca vire perda de conversa.
- * O registro é tratado como `IGNORED`, `dmFold.panic{ordSum, kind}` é contado, e a
- * interpretação **continua**. É o critério 2 de G14 (§31.26), e o fuzzer de
- * `dm-fold-totality` é o ensaio dele: `panic` precisa ser 0.
+ * O registro é tratado como `IGNORED`, o resultado leva `panico`, e a interpretação **continua**. É o critério 2 de
+ * G14 (§31.26), e o fuzzer de `dm-fold-totality` é o ensaio dele: nenhum resultado pode trazer `panico`.
  */
 export function dmFoldRecord(
   prev: DmState,
@@ -424,22 +388,12 @@ export function dmFoldRecord(
   origin: DmOrigin,
   index: number,
   dm: DmContext,
-  metrics?: DmFoldMetrics,
 ): DmFoldResult {
   const probe: DmProbe = {};
   try {
-    const r = comProbe(dmFoldRecordInner(prev, rec, origin, index, dm, probe), probe);
-    if (metrics !== undefined) countDmResult(metrics, r);
-    return r;
+    return comProbe(dmFoldRecordInner(prev, rec, origin, index, dm, probe), probe);
   } catch (err) {
-    ultimoPanico = {
-      ordSum: ordSumOf(index, prev.sides[origin].lastAck),
-      err: err instanceof Error ? (err.stack ?? err.message) : String(err),
-    };
-    if (metrics !== undefined) {
-      metrics.panic++;
-      metrics.ignored++;
-    }
+    const panico = err instanceof Error ? (err.stack ?? err.message) : String(err);
     // O pânico não pode deixar o estado parado: sem avançar `interpretedOrdSum` e o
     // comprimento do lado, o mesmo registro voltaria para sempre. `IGNORED` é o desfecho, e a
     // contabilidade do estágio final acontece do mesmo jeito.
@@ -449,11 +403,11 @@ export function dmFoldRecord(
     const ordSum = ordSumOf(index, ack);
     side.length = Math.max(side.length, index + 1);
     side.lastAck = ack;
-    side.tsWindow = [...side.tsWindow, side.lastTs];
+    anotarTs(side, side.lastTs);
     seguro.setScalar('interpretedOrdSum', ordSum);
     seguro.touch();
     return comProbe(
-      { decision: 'IGNORED', reason: 'E_MALFORMED', ordSum, effects: SEM_EFEITOS, next: seguro.finish() },
+      { decision: 'IGNORED', reason: 'E_MALFORMED', ordSum, panico, effects: SEM_EFEITOS, next: seguro.finish() },
       probe,
     );
   }
@@ -470,12 +424,6 @@ function peekAck(rec: DmRawRecord): number | null {
 function comProbe(r: DmFoldResult, probe: DmProbe): DmFoldResult {
   if (probe.kind === undefined || probe.author === undefined) return r;
   return { ...r, kind: probe.kind, author: probe.author };
-}
-
-export let ultimoPanico: { ordSum: number; err: string } | null = null;
-
-export function limparPanico(): void {
-  ultimoPanico = null;
 }
 
 // ─── Interpretação dos dois logs na ordem canônica ──────────────────────────────────────
@@ -498,7 +446,6 @@ export function dmFoldLogs(
   loRecords: readonly DmRawRecord[],
   hiRecords: readonly DmRawRecord[],
   dm: DmContext,
-  metrics?: DmFoldMetrics,
 ): DmFoldLogsResult {
   const order = mergeRecords(loRecords, hiRecords);
   const results: DmFoldResult[] = [];
@@ -506,7 +453,7 @@ export function dmFoldLogs(
   for (const ref of order) {
     const rec = (ref.origin === 'lo' ? loRecords : hiRecords)[ref.index];
     if (rec === undefined) continue;
-    const r = dmFoldRecord(state, rec, ref.origin, ref.index, dm, metrics);
+    const r = dmFoldRecord(state, rec, ref.origin, ref.index, dm);
     results.push(r);
     state = r.next;
   }

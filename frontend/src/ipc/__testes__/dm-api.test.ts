@@ -59,9 +59,6 @@ describe("§31.16.1 — os comandos de conversa direta", () => {
     ]);
     expect(chamadas[0]?.arg).toEqual({ peerKey: "ab".repeat(32) });
     expect(chamadas[4]?.arg).toEqual({ conversationId: "conv-1", content: "oi", clientRef: "r1" });
-    // §31.16.1 — `dm.activate{null}` é "nenhuma conversa em foco", não ausência de argumento.
-    await api.dmActivate(null);
-    expect(chamadas[13]?.arg).toEqual({ conversationId: null });
     vi.restoreAllMocks();
   });
 

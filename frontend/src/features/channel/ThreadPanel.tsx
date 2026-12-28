@@ -9,13 +9,15 @@ import { MessageRow } from "./MessageRow";
 import { useSetasNasMensagens } from "../mensagens/useSetasNasMensagens";
 import { useHasChannelPermission } from "../../store/communityStore";
 import {
-  comoApagada,
+  comEscritaEmVoo,
+  ultimaSoAqui,
   useChannelMessages,
   THREAD_TEMPORARIA_PREFIXO,
   useThreadForRoot,
   useThreadReplies,
   useThreadLeitura,
   useMessageStore,
+  useSoAqui,
 } from "../../store/messageStore";
 import type { Channel, Message } from "../../domain/types";
 
@@ -48,20 +50,16 @@ export function ThreadPanel({
   const thread = useThreadForRoot(rootMessageId);
   const doCanal = useThreadReplies(channel.id, thread);
   const leitura = useThreadLeitura(thread?.id);
+  const soAqui = useSoAqui(channel.communityId);
   const hidratarThread = useMessageStore((state) => state.hidratarThread);
   const timeout = useMeuTimeout(channel.communityId);
   // §9 2.1 — sem `send_messages` no canal a caixa sai também daqui: a resposta seria recusada.
   const podeEnviar = useHasChannelPermission(channel.communityId, channel.id, "send_messages");
-  // A leitura de `query.thread` NÃO passa por `compose`: ela vem direto do núcleo.
-  // Sem estes dois, a resposta antiga que a pessoa acabou de apagar reaparecia
-  // inteira ao abrir a thread, e a editada voltava com o texto anterior.
+  // A leitura de `query.thread` vem direto do núcleo, sem passar por `compose`.
   const overrides = useMessageStore((state) => state.overrides);
-  const deletedIds = useMessageStore((state) => state.deletedIds);
-  // A raiz de `query.thread` também não passou por `compose`: apagada nesta sessão, ela
-  // precisa da mesma marca que o canal já mostra.
-  const rootDaLeitura =
-    leitura?.root !== undefined && deletedIds.includes(leitura.root.id) ? comoApagada(leitura.root) : leitura?.root;
-  const root = messages.find((message) => message.id === rootMessageId) ?? rootDaLeitura;
+  const root =
+    messages.find((message) => message.id === rootMessageId) ??
+    (leitura?.root && comEscritaEmVoo(leitura.root, overrides[leitura.root.id]));
 
   const threadIdReal = thread && !thread.id.startsWith(THREAD_TEMPORARIA_PREFIXO) ? thread.id : undefined;
   useEffect(() => {
@@ -81,7 +79,9 @@ export function ThreadPanel({
     return null;
   }
 
-  const respostas = mesclarRespostas(doCanal, leitura?.respostas, overrides, deletedIds);
+  const respostas = mesclarRespostas(doCanal, leitura?.respostas, overrides);
+  const espera = ultimaSoAqui([root, ...respostas], soAqui);
+  const esperaDe = (id: string) => (espera?.id === id ? espera.quantas : undefined);
 
   return (
     <SlidePanel title="Thread" onClose={onClose} width={320}>
@@ -97,6 +97,7 @@ export function ThreadPanel({
             readOnly={readOnly}
             onReply={() => undefined}
             naThread
+            soAqui={esperaDe(root.id)}
           />
         </div>
 
@@ -130,6 +131,7 @@ export function ThreadPanel({
               readOnly={readOnly}
               onReply={() => undefined}
               naThread
+              soAqui={esperaDe(reply.id)}
             />
           ))
         )}
@@ -180,29 +182,16 @@ function MensagensDaThread({ children }: { children: ReactNode }) {
  * `messages.appended`) e a leitura de `query.thread` (janela completa) —
  * mescladas sem duplicar, na ordem em que o log as aplicou.
  *
- * O que vem de `query.thread` recebe aqui o MESMO tratamento que `compose` dá à
- * página do canal: o apagado nesta sessão fica marcado (B75) e o override de
- * sessão manda. Ele não passa por
- * `compose` (é outra consulta, e as respostas antigas não estão na janela de 50),
- * então sem esta reconciliação a thread contradizia o canal.
+ * O que vem de `query.thread` recebe aqui o MESMO tratamento que `compose` dá à página do canal.
  */
 function mesclarRespostas(
   doCanal: Message[],
   daLeitura: Message[] | undefined,
   overrides: Record<string, Partial<Message>>,
-  deletedIds: string[],
 ): Message[] {
   if (daLeitura === undefined || daLeitura.length === 0) return doCanal;
-  const apagadas = new Set(deletedIds);
   const porId = new Map(doCanal.map((m) => [m.id, m]));
-  for (const m of daLeitura) {
-    if (porId.has(m.id)) continue;
-    if (apagadas.has(m.id)) {
-      porId.set(m.id, comoApagada(m));
-      continue;
-    }
-    const override = overrides[m.id];
-    porId.set(m.id, override ? { ...m, ...override } : m);
-  }
-  return [...porId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  for (const m of daLeitura) if (!porId.has(m.id)) porId.set(m.id, comEscritaEmVoo(m, overrides[m.id]));
+  // A ordem é a do núcleo; a bolha do que se acabou de escrever ainda não tem lugar nela.
+  return [...porId.values()].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity) || a.timestamp.localeCompare(b.timestamp));
 }

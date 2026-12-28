@@ -9,9 +9,8 @@ import { SettingsSection } from "./SettingsLayout";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { urlDaImagem } from "../../store/avatarStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { codePointsNormalizados } from "../../lib/texto";
 import { Recusa } from "../channels/Recusa";
@@ -34,20 +33,17 @@ import type { Community } from "../../domain/types";
  */
 export function CommunityIdentitySection({
   community,
-  semHost,
   rascunho,
   onRascunho,
   acompanhar,
 }: {
   community: Community;
-  /** Host offline: a op não sai daqui, e a tela diz por quê. */
-  semHost: boolean;
   /** Só os campos mexidos. Mora em `CommunitySettings`, que pergunta antes de fechar. */
   rascunho: RascunhoDaIdentidade | null;
   onRascunho: Dispatch<SetStateAction<RascunhoDaIdentidade | null>>;
   acompanhar: AcompanharEscrita;
 }) {
-  const dicaHost = dicaSemHost(useHostStatus(community));
+  const parada = motivoParada(community);
   const showToast = useToastStore((state) => state.showToast);
 
   const draft = {
@@ -121,8 +117,8 @@ export function CommunityIdentitySection({
 
       {recusa !== null ? (
         <Recusa texto={recusa} />
-      ) : semHost ? (
-        <p className="text-meta text-text-secondary">A identidade da comunidade {dicaHost}.</p>
+      ) : parada !== null ? (
+        <p className="text-meta text-text-secondary">{parada}.</p>
       ) : null}
 
       <div className="flex gap-2">
@@ -130,7 +126,7 @@ export function CommunityIdentitySection({
           size="sm"
           onClick={() => void salvarIdentidade()}
           loading={salvando}
-          disabled={!sujo || semHost || nomeCurto}
+          disabled={!sujo || parada !== null || nomeCurto}
         >
           Salvar alterações
         </Button>

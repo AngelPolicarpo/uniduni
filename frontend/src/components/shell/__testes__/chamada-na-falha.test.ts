@@ -29,7 +29,7 @@ import {
 const FORA_DM = { estado: "fora", mudo: false, cameraLigada: false, telaLigada: false } as const;
 const SEM_VOZ = {
   channelId: null,
-  stage: "connecting",
+  semChamada: null,
   localId: null,
   participants: [],
   selfMuted: false,
@@ -54,7 +54,6 @@ function vozEmChamada(over: Partial<Parameters<typeof chamadaNaFalha>[0]> = {}) 
   return {
     ...SEM_VOZ,
     channelId: "ch-voz",
-    stage: "connected" as const,
     localId: "aa11",
     participants: [participante()],
     ...over,
@@ -88,8 +87,9 @@ describe("chamadaNaFalha — o que a tela de falha enxerga", () => {
     expect(oQueContinua(c!)).toEqual(["microfone aberto", "câmera ligada", "tela compartilhada"]);
   });
 
-  it("chamada que falhou não é chamada viva — a malha já desistiu", () => {
-    expect(chamadaNaFalha(vozEmChamada({ stage: "failed" }), FORA_DM)).toBeNull();
+  it("a chamada que não existe mais não conta", () => {
+    const semChamada = { por: "encerramento" as const, adiantaTentar: true };
+    expect(chamadaNaFalha(vozEmChamada({ semChamada }), FORA_DM)).toBeNull();
   });
 
   it("conversa direta chamando ou em chamada conta; tocando do lado de cá não", () => {
@@ -114,6 +114,7 @@ describe("as ações da tela de falha vão pelos caminhos dos painéis", () => {
     useVoiceStore.setState({
       channelId: "ch-voz",
       stage: "connected",
+      semChamada: null,
       localId: "aa11",
       participants: [participante({ identityId: "aa11" })],
       selfMuted: false,

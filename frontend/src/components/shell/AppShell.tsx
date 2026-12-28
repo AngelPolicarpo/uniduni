@@ -14,10 +14,6 @@ import { ChannelView } from "../../features/channel/ChannelView";
 import { DmChamadaRecebida } from "../../features/dm/DmChamadaRecebida";
 import { DmDestino } from "../../features/dm/DmDestino";
 import { DmList } from "../../features/dm/DmList";
-import {
-  useBeforeUnloadWarning,
-  useHostedImpact,
-} from "../../features/host/hostExit";
 import { SearchPanel } from "../../features/search/SearchPanel";
 import { EmptyHub } from "../../features/hub/EmptyHub";
 import { JoinCommunityOverlay } from "../../features/invites/JoinCommunityOverlay";
@@ -32,12 +28,12 @@ import {
   useCommunityStore,
   useLocalMemberId,
 } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { desligar as desligarDm } from "../../live/dmVoz";
+import { motivoDaSalaFechada } from "./estadoDaComunidade";
 
 /**
  * 1.1 Shell principal — chrome persistente que hospeda toda a navegação
@@ -80,7 +76,6 @@ export function AppShell() {
       : false,
   );
 
-  const hostStatus = useHostStatus(activeCommunity);
   const localMemberId = useLocalMemberId(activeCommunityId ?? "");
   const joinVoice = useVoiceStore((state) => state.join);
   const voiceExpanded = useVoiceStore((state) => state.expanded);
@@ -88,15 +83,6 @@ export function AppShell() {
   const voiceChannelId = useVoiceStore((state) => state.channelId);
   const setVoiceExpanded = useVoiceStore((state) => state.setExpanded);
   const showToast = useToastStore((state) => state.showToast);
-
-  // §10, 3.5 — o navegador só permite a confirmação genérica dele; o modal
-  // é a decisão de produto, alcançável pelo afinador de §19.1.
-  const hostedImpact = useHostedImpact();
-  useBeforeUnloadWarning(hostedImpact.length > 0);
-
-  // U-06 — quem ATENDE o pedido de saída do main é o `HostExitListener`, montado na raiz
-  // (§92): fechar a janela numa tela anterior a este shell não pode custar os 10 s de
-  // prazo do main por falta de quem responda. Aqui fica só a superfície, abaixo.
 
   usePendingInviteOverlay();
   useActiveCommunityFallback();
@@ -145,19 +131,10 @@ export function AppShell() {
       setVoiceExpanded(true);
       return;
     }
-    // §11, B4 (exceções): voz precisa do host de pé — bloqueia com mensagem
-    // clara em vez de tentar e falhar em silêncio.
-    if (hostStatus !== "online") {
-      // §16.3 — com versões diferentes o host está online; dizer o contrário era o B15.
-      showToast(
-        hostStatus === "incompatible"
-          ? `Voz indisponível: você e quem hospeda ${activeCommunity?.name ?? "a comunidade"} usam versões diferentes do Uniduni.`
-          : hostStatus === "forked"
-            ? // §18.9 (emenda de 2026-12-02, B70) — o host pode estar de pé; "online" seria falso.
-              `Voz indisponível: as cópias de ${activeCommunity?.name ?? "a comunidade"} divergiram e esperam uma escolha.`
-            : `Voz precisa que ${activeCommunity?.name ?? "o host"} esteja online.`,
-        "error",
-      );
+    // Diz por que não dá, em vez de tentar e falhar em silêncio.
+    const fechada = motivoDaSalaFechada(activeCommunity);
+    if (fechada !== null) {
+      showToast(`${fechada}.`, "error");
       return;
     }
     const channel = selectChannel(useCommunityStore.getState(), channelId);

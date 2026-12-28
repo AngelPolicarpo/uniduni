@@ -18,7 +18,7 @@ import { useModerationStore } from "../../../store/moderationStore";
 import { ModerationTab } from "../ModerationTab";
 
 const C = "c1";
-const comunidade = { id: C, name: "Clã", iconColor: "accent", connectionHealth: { hostStatus: "online" } } as unknown as Community;
+const comunidade = { id: C, name: "Clã", iconColor: "accent", connection: { status: "connected", peers: 2 } } as unknown as Community;
 const entrada = (id: string, type: ModerationAction["type"], targetId: string, targetLabel: string): ModerationAction =>
   ({ id, communityId: C, type, targetId, targetLabel, authorId: "aa", authorLabel: "Ana", timestamp: new Date().toISOString() }) as ModerationAction;
 

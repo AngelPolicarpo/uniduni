@@ -3,9 +3,8 @@
  *
  * O que se afirma: cancelar avisa o núcleo com a origem do anexo, marca o card,
  * limpa progresso/peers e LIBERA o pedido — "baixar novamente" re-dispara
- * `blob.download`. Completo não se cancela; sem origem não há a quem pedir.
- * Verificado por mutação: remover `pedidos.delete` do `cancelar` derruba o caso
- * de re-download.
+ * `blob.download`. O último aviso do download cancelado não o traz de volta. Completo não
+ * se cancela; sem origem não há a quem pedir.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,8 +25,6 @@ function anexo(id: string, progresso = 40): Attachment {
     sizeBytes: 1200,
     kind: "document",
     downloadProgress: progresso,
-    availablePeers: 2,
-    hostAvailable: true,
     origem: {
       communityId: "c1",
       blobsCoreKey: "aa".repeat(32),
@@ -46,10 +43,9 @@ beforeEach(() => {
 describe("downloadStore.cancelar — §13.4", () => {
   it("avisa o núcleo, marca o cartão e limpa o progresso", async () => {
     const a = anexo("b1");
-    useDownloadStore.getState().aplicarProgresso("b1", 40, 2, true);
-    // O pedido em curso existe nesta sessão.
     useDownloadStore.getState().iniciar(a);
     expect(api.blobDownload).toHaveBeenCalledTimes(1);
+    useDownloadStore.getState().aplicarProgresso("b1", 40, 2);
 
     useDownloadStore.getState().cancelar(a);
 
@@ -59,8 +55,19 @@ describe("downloadStore.cancelar — §13.4", () => {
     });
     const s = useDownloadStore.getState();
     expect(s.canceladoById["b1"]).toBe(true);
-    expect(s.progressById["b1"]).toBeUndefined();
+    expect(s.emCursoById["b1"]).toBeUndefined();
+    expect(s.progressById["b1"]).toBe(0);
     expect(s.peersById["b1"]).toBeUndefined();
+  });
+
+  it("o aviso que já vinha a caminho não traz de volta o que se cancelou", () => {
+    const a = anexo("b1");
+    useDownloadStore.getState().iniciar(a);
+    useDownloadStore.getState().cancelar(a);
+    useDownloadStore.getState().aplicarProgresso("b1", 60, 2);
+    const s = useDownloadStore.getState();
+    expect(s.emCursoById["b1"]).toBeUndefined();
+    expect(s.progressById["b1"]).toBe(0);
   });
 
   it("baixar novamente re-dispara blob.download e sai do estado cancelado", async () => {

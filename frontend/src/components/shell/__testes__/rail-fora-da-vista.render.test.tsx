@@ -39,7 +39,7 @@ function montar(chegou: Record<number, { naoLidas?: number; mencoes?: number }>)
     remote: {
       ...ESPELHO_VAZIO,
       communities: Object.fromEntries(
-        ids.map((id) => [id, { id, name: id, iconColor: "accent", hostPeerId: "h", categoryIds: [`k${id}`], roleIds: [], connectionHealth: { hostStatus: "online" } } as unknown as Community]),
+        ids.map((id) => [id, { id, name: id, iconColor: "accent", categoryIds: [`k${id}`], roleIds: [], connection: { status: "connected", peers: 2 } } as unknown as Community]),
       ),
       categories: Object.fromEntries(ids.map((id) => [`k${id}`, { id: `k${id}`, communityId: id, name: "Geral", channelIds: [`t${id}`], collapsed: false }])),
       channels: Object.fromEntries(

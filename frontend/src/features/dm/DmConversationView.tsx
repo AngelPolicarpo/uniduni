@@ -101,15 +101,8 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
 
   const respondendoA = carregada?.mensagens.find((m) => m.id === respostaId) ?? null;
 
-  // Só há "falhou" a dizer sem página na tela. Com ela, a recusa de uma releitura não apaga o
-  // que se está lendo.
-  const falhou =
-    useDmStore((s) => s.falhouAoCarregar[conversa.conversationId] === true) &&
-    (carregada === undefined || carregada.recarregando);
-  const semMensagens =
-    falhou ||
-    carregada === undefined ||
-    (carregada.mensagens.length === 0 && !carregada.temMais && !carregada.recarregando);
+  const falhou = useDmStore((s) => s.falhouAoCarregar[conversa.conversationId] === true);
+  const semMensagens = carregada === undefined || (carregada.mensagens.length === 0 && !carregada.temMais);
 
   const sync = detalhe?.sync ?? conversa.sync;
   // Bloqueada, a conversa não sincroniza porque eu quis: "sem conexão com esta pessoa" diria
@@ -287,7 +280,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
         <SemMensagens
           conversa={conversa}
           nome={nome}
-          situacao={falhou ? "falhou" : carregada === undefined ? "carregando" : "vazia"}
+          situacao={carregada !== undefined ? "vazia" : falhou ? "falhou" : "carregando"}
           podeEscrever={podeEscrever}
         />
       ) : (

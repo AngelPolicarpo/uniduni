@@ -1,43 +1,34 @@
 /**
- * As threads de OUTRAS instalações (§61.4) que a página do canal revela.
+ * As threads de outras pessoas que a página do canal revela.
  *
- * O que se afirma: a função devolve os **ids** ainda desconhecidos, sem palpitar a
- * raiz. Palpitá-la como o menor `seq` da página era errado — a janela de 50 de §23.3
- * pode não conter a raiz, e o palpite ancorava o chip "N respostas" numa resposta,
- * de onde `conhecidas` nunca mais o tirava. Quem responde a raiz é `query.thread`.
- * Threads já conhecidas não são reemitidas (sobrescrever reverteria o assentamento da
- * temporária local) e mensagem sem `threadId` não revela thread nenhuma.
+ * O que se afirma: quem diz qual mensagem abriu a thread é o núcleo. Uma thread antiga tem a dela
+ * fora da página, e eleger a menor da página ancorava o "N respostas" numa resposta. As já
+ * conhecidas não são reemitidas (sobrescrever reverteria o assentamento da temporária local), e
+ * mensagem fora de thread não revela nenhuma.
  */
 
 import { describe, expect, it } from "vitest";
+import type { MessageDto } from "../../ipc/dto";
 import { threadsDaPagina } from "../adaptadores";
 
 const CANAL = "ch-1";
 
-function dto(id: string, seq: number, threadId?: string) {
-  return { id, seq, ...(threadId !== undefined ? { threadId } : {}), channelId: CANAL };
-}
+const dto = (id: string, thread?: { threadId: string; rootMessageId: string }): MessageDto =>
+  ({ id, channelId: CANAL, reactions: [], ...(thread === undefined ? {} : { thread }) }) as unknown as MessageDto;
+const daT1 = { threadId: "t1", rootMessageId: "raiz-fora-da-pagina" };
 
 describe("threadsDaPagina — a thread que o canal revela e a store não conhece", () => {
-  it("devolve o id, e NÃO elege raiz a partir da página", () => {
-    // A página desce de `before` e chega invertida; a raiz real pode nem estar aqui.
-    const ids = threadsDaPagina([dto("r3", 3, "t1"), dto("r7", 7, "t1"), dto("r5", 5, "t1")], new Set());
-    expect(ids).toEqual(["t1"]);
+  it("a mensagem que a abriu é a que o núcleo diz, mesmo fora da página", () => {
+    expect(threadsDaPagina([dto("r3", daT1), dto("r7", daT1)], {})).toEqual({
+      t1: { id: "t1", rootMessageId: "raiz-fora-da-pagina", channelId: CANAL },
+    });
   });
 
   it("thread já conhecida não é reemitida — assentarThreadReal é quem manda na local", () => {
-    expect(threadsDaPagina([dto("r1", 1, "t-conhecida")], new Set(["t-conhecida"]))).toEqual([]);
+    expect(threadsDaPagina([dto("r1", daT1)], { t1: { id: "t1", rootMessageId: "outra", channelId: CANAL } })).toEqual({});
   });
 
-  it("mensagem sem threadId não revela thread nenhuma", () => {
-    expect(threadsDaPagina([dto("r1", 1), dto("r2", 2)], new Set())).toEqual([]);
-  });
-
-  it("grupos distintos viram ids distintos, cada um uma vez só", () => {
-    const ids = threadsDaPagina(
-      [dto("a2", 2, "tA"), dto("a9", 9, "tA"), dto("b4", 4, "tB"), dto("b1", 1, "tB")],
-      new Set(),
-    );
-    expect(ids).toEqual(["tA", "tB"]);
+  it("mensagem fora de thread não revela nenhuma", () => {
+    expect(threadsDaPagina([dto("r1"), dto("r2")], {})).toEqual({});
   });
 });

@@ -21,16 +21,10 @@ describe("explicarFalha", () => {
     expect(console_).toHaveBeenCalledWith(expect.any(String), "E_NADA_DISSO");
   });
   it.each([
-    ["E_COMMUNITY_FORKED", "as cópias desta comunidade divergiram"],
+    ["E_LIMIT_EXCEEDED", "a comunidade já chegou ao máximo permitido"],
     ["E_NO_PORT", "o Uniduni ainda está se reconectando"],
   ])("%s tem duas frases, e só a primeira vai entre parênteses", (codigo, frase) => {
     expect(explicarFalha(codigo)).toBe(frase);
-  });
-  it("descarte de §11.7 vira frase; o motivo novo vai para o console", () => {
-    expect(explicarFalha("descartada (channel-deleted)")).toBe("o canal foi excluído");
-    const console_ = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(explicarFalha("descartada (outro)")).toBe("o envio foi descartado");
-    expect(console_).toHaveBeenCalledWith(expect.any(String), "outro");
   });
   it("texto que já é frase passa", () => {
     expect(explicarFalha(" o Uniduni reiniciou antes de registrar ")).toBe("o Uniduni reiniciou antes de registrar");

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * O canal excluído entre o desenho e o gesto: a recusa é nomeada como a do núcleo, e a linha diz
  * o que houve. Era um texto técnico nosso, com maiúscula, dentro dos parênteses.

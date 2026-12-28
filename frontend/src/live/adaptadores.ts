@@ -7,9 +7,8 @@
  *
  * Por que a tradução vive aqui e não nos componentes: `domain/types.ts` foi escrito para as
  * fixtures e é mais estreito que §15.6 em vários pontos (cor como token × `u8`, `position`
- * × `rank`, `HostStatus` de 3 × 9 valores). Espalhar essas conversões pelas telas colocaria
- * regra de fronteira dentro da UI e faria cada divergência ser resolvida de um jeito
- * diferente em cada arquivo.
+ * × `rank`). Espalhar essas conversões pelas telas colocaria regra de fronteira dentro da UI
+ * e faria cada divergência ser resolvida de um jeito diferente em cada arquivo.
  *
  * Regra desta fatia: **onde o mock não tem aparência para um valor do fio, escolhe-se o
  * vizinho mais conservador e a lacuna fica registrada** — nunca se inventa elemento de tela.
@@ -24,6 +23,7 @@ import type {
   Category,
   Channel,
   Community,
+  Connection,
   Identity,
   Member,
   Message,
@@ -35,7 +35,7 @@ import type {
   Role,
   RoleColor,
   Sobrescrita,
-  HostStatus as HostStatusMock,
+  Thread,
 } from "../domain/types";
 import type {
   AuditItem,
@@ -43,7 +43,7 @@ import type {
   ChannelDto,
   CommunityDetail,
   CommunityListItem,
-  HostStatus,
+  ConnectionDto,
   IdentityDto,
   MemberEntry,
   MessageDto,
@@ -99,34 +99,15 @@ export function presenca(p: Presence | undefined): PresenceStatus {
   return p ?? "offline";
 }
 
-/**
- * §15.6 `HostStatus` (nove valores) → o que a tela desenha (emenda de 2026-12-02, B15).
- *
- * - `unknown`/`connecting` são a primeira conexão da sessão: "Conectando". Antes caíam em
- *   `reconnecting`, e a abertura do app dizia "Reconectando…" sem ter havido perda.
- * - `incompatible` (§16.3) tem aparência própria: o host está de pé e fala outra versão. Antes
- *   caía em `offline`, e a tela dizia "está offline" com o compositor aberto.
- * - `forked` (§18.9, emenda de 2026-12-02, B70) também tem aparência própria: o log divergiu,
- *   e a tela pede uma escolha. Caindo em `offline`, dizia "está offline" a quem tem o host de pé.
- * - `ended` e `unauthorized` caem em `offline`: a explicação deles é o modo histórico, que
- *   chega por `endedAt`/`removedReason`.
- */
-export function statusDoHost(s: HostStatus | undefined): HostStatusMock {
-  switch (s) {
-    case "online":
-      return "online";
-    case "unknown":
-    case "connecting":
-      return "connecting";
-    case "reconnecting":
-      return "reconnecting";
-    case "incompatible":
-      return "incompatible";
-    case "forked":
-      return "forked";
-    default:
-      return "offline";
-  }
+/** A ligação do evento traz também a comunidade: aqui fica só o que é dela. */
+export function ligacao(c: ConnectionDto): Connection {
+  return {
+    status: c.status,
+    peers: c.peers,
+    ...(c.syncing !== undefined ? { syncing: c.syncing } : {}),
+    ...(c.outdatedPeers !== undefined ? { outdatedPeers: c.outdatedPeers } : {}),
+    ...(c.reason !== undefined ? { reason: c.reason } : {}),
+  };
 }
 
 /** §6 — `type` é numérico no fio; 1 é voz. */
@@ -176,14 +157,12 @@ export function membroDeRef(communityId: string, u: UserRef, extra?: Partial<Mem
 }
 
 /**
- * `roleId` é o cargo do GRUPO — o de maior rank. Ele só é usado quando um host mais antigo
- * responde sem `roleIds` (§15.6, emenda de 2026-09-06): o roster de hoje carrega o conjunto
- * inteiro, e é ele que vale, porque §9.2 é união e R-3 exige o base em `member.setRoles`.
+ * O roster traz o conjunto inteiro de cargos, e não só o do grupo: §9.2 é união e R-3 exige o
+ * base em `member.setRoles`.
  */
-export function membroDeEntrada(communityId: string, m: MemberEntry, roleId: string): Member {
-  const todos = Array.isArray(m.roleIds) && m.roleIds.length > 0 ? m.roleIds : [roleId];
+export function membroDeEntrada(communityId: string, m: MemberEntry): Member {
   return membroDeRef(communityId, m, {
-    roleIds: todos,
+    roleIds: m.roleIds,
     joinedAt: iso(m.joinedAt),
     presence: presenca(m.presence),
   });
@@ -217,23 +196,18 @@ export function comunidade(c: CommunityListItem, detalhe?: CommunityDetail, estr
     // lista do rail. Sem o detalhe, ficam ausentes; quem os traz é `sincronizarComunidade`.
     ...(detalhe?.description !== undefined ? { description: detalhe.description } : {}),
     ...(detalhe !== undefined ? { createdAt: iso(detalhe.createdAt) } : {}),
-    // `hostPeerId` do mock é identificação de quem hospeda; no fio isso é `hostRef.key`, que
-    // só `query.community` traz. Sem detalhe carregado, fica a própria comunidade.
-    hostPeerId: detalhe?.hostRef.key ?? c.id,
-    isHostedByMe: c.isHostedByMe,
+    ...(detalhe !== undefined ? { founderId: detalhe.founder.key } : {}),
+    isFounder: c.isFounder,
     memberCount: c.memberCount,
     categoryIds: (estrutura?.categories ?? []).map((cat) => cat.id),
     // Os cargos da comunidade vêm de query.roles e são populados por sincronizarComunidade
     roleIds: [],
-    connectionHealth: { hostStatus: statusDoHost(c.hostStatus) },
+    connection: ligacao(c.connection),
     // §18.4 passo 5 — o que faz a comunidade aparecer no rail em modo histórico.
     ...(c.removedReason !== undefined ? { removedReason: c.removedReason } : {}),
     ...(c.retainUntil !== undefined ? { retainUntil: c.retainUntil } : {}),
     // §18.5 / U-17 — encerrada tem aparência própria, e ela não depende de eu ter saído.
     ...(c.endedAt !== undefined ? { endedAt: c.endedAt } : {}),
-    // §7.2 regra 5 — o DTO sempre trouxe o booleano, e nenhuma tela o lia (B72).
-    ...(c.partialInterpretation ? { partialInterpretation: true } : {}),
-    // §11.4 — o relógio desta máquina atrás do log, só em comunidade hospedada aqui.
     ...(c.clockSkewMs !== undefined ? { clockSkewMs: c.clockSkewMs } : {}),
   };
 }
@@ -290,10 +264,9 @@ export function canal(communityId: string, categoryId: string, ch: ChannelDto): 
       ? { readOnlyForRoleIds: [...ch.readOnlyForRoleIds] }
       : {}),
     ...(ch.voice !== undefined
-      ? { voiceParticipantIds: ch.voice.first.map((u) => u.key), voiceParticipantCount: ch.voice.count }
+      ? { voiceParticipantIds: ch.voice.firstKeys, voiceParticipantCount: ch.voice.count }
       : {}),
-    // §6.6 (emenda de 2026-08-28) — o núcleo já devolve com os defaults aplicados; a
-    // conversão do número para o rótulo é a única tradução que cabe aqui.
+    // §6.6 (emenda de 2026-08-28) — o núcleo já devolve com os defaults aplicados.
     speechMode: modoDeFala(ch.speechMode),
     queueTurnSeconds: ch.queueTurnSeconds,
     ...(ch.maxParticipants !== undefined ? { maxParticipants: ch.maxParticipants } : {}),
@@ -310,7 +283,7 @@ function modoDeFala(n: number): Channel["speechMode"] {
   return n === 1 ? "queue" : n === 2 ? "admins" : "free";
 }
 
-export function mensagem(m: MessageDto, _euId: string | null): Message {
+export function mensagem(m: MessageDto, communityId: string, euId: string | null): Message {
   return {
     id: m.id,
     seq: m.seq,
@@ -335,7 +308,7 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
     edited: m.editedAt !== undefined,
     pinned: m.pinned,
     ...(m.replyTo !== undefined ? { replyToId: m.replyTo.messageId } : {}),
-    ...(m.ref !== undefined ? { ref: m.ref } : {}),
+    ref: m.ref,
     // A citação projetada. Sem `author` a citada não está projetada aqui, e não há o que
     // citar — o mesmo desfecho de antes, quando a UI procurava só no trecho carregado.
     ...(m.replyTo?.author !== undefined
@@ -350,19 +323,16 @@ export function mensagem(m: MessageDto, _euId: string | null): Message {
         }
       : {}),
     ...(m.threadId !== undefined ? { threadId: m.threadId } : {}),
-    ...(m.threadReplyCount !== undefined ? { threadReplyCount: m.threadReplyCount } : {}),
-    // Reações e anexo não estão no `MessageDto` (§15.6.1): vêm de `query.message`, sob
-    // demanda. A lista vazia é o estado antes de a linha ser detalhada, não uma afirmação
-    // de que não há reação.
-    reactions: [],
-    attachments: [],
+    ...(m.thread !== undefined ? { threadReplyCount: m.thread.replyCount } : {}),
+    reactions: reacoes(m.reactions, euId),
+    attachments: m.attachment === undefined ? [] : [anexo(m.attachment, communityId)],
     mentions: [
       ...m.mentions.identityKeys,
       ...m.mentions.roleIds,
       ...(m.mentions.everyone ? ["everyone"] : []),
     ],
-    // Mensagem projetada já está no log: entregue. A fila é da outbox, e é ela que produz
-    // `queued`/`sending`/`failed` — nunca esta função.
+    // Mensagem projetada já está gravada. A fila é da outbox, e é ela que produz
+    // `queued`/`failed` — nunca esta função.
     // m.mentionsMe está no DTO para destaques visuais se o domínio Message adotar o campo.
     deliveryState: "sent",
   };
@@ -377,34 +347,11 @@ export interface BolhaDaFila {
   opId: string;
   channelId: string;
   content: string;
-  /** ISO do `enqueuedAt` de §15.6 — o instante do enfileiramento, não o do log. */
+  /** ISO do `enqueuedAt` de §15.6 — o instante em que a pessoa a escreveu. */
   timestamp: string;
-  deliveryState: Message["deliveryState"];
-  /** B65 — a última tentativa voltou `E_STORAGE_FULL`: o host está sem espaço em disco. */
-  semEspaco: boolean;
-  /** `dropped` (§11.7): a op acabou, e a linha dela fica na fila para sempre. Ver `aplicarFila`. */
-  descartada: boolean;
-}
-
-/**
- * Estado de entrega da UI a partir do estado da outbox (§11.3). O mock tem quatro
- * estados; a outbox tem cinco. `awaiting-confirmation` (ACK recebido, ainda não
- * observado na réplica) não é entrega para o normativo — "sending" é o vizinho
- * honesto, e é a opacidade reduzida de §6 que a linha já sabe desenhar.
- */
-export function estadoDeEntrega(estado: string): Message["deliveryState"] | null {
-  switch (estado) {
-    case "queued":
-      return "queued";
-    case "sending":
-    case "awaiting-confirmation":
-      return "sending";
-    case "failed":
-      return "failed";
-    default:
-      // `dropped` não é estado de entrega: é o fim da op, e `bolhaDaFila` o marca à parte.
-      return null;
-  }
+  deliveryState: "queued" | "failed";
+  /** O código da recusa, só em `failed`. */
+  erro?: string;
 }
 
 /**
@@ -412,25 +359,20 @@ export function estadoDeEntrega(estado: string): Message["deliveryState"] | null
  * canal e preview de conteúdo viram bolha — são os que esta instalação enfileirou
  * pela UI (fecha F-16: "o preview é o que permite a UI redesenhar a fila ao
  * reabrir"). Reação/edição/thread têm `targetMessageId`, não conteúdo, e aplicam
- * sobre mensagens reais quando drenarem — nunca viram linha nova.
+ * sobre mensagens reais quando forem gravadas — nunca viram linha nova.
  */
 export function bolhaDaFila(item: OutboxItem): BolhaDaFila | null {
   if (item.clientRef === undefined || item.channelId === undefined) return null;
-  const content = item.preview.content;
+  const content = item.preview?.content;
   if (content === undefined) return null;
-  // `cancelled` é a própria pessoa descartando: não há falha a mostrar.
-  const descartada = item.state === "dropped" && item.droppedReason !== "cancelled";
-  const deliveryState = descartada ? "failed" : estadoDeEntrega(item.state);
-  if (deliveryState === null) return null;
   return {
     ref: item.clientRef,
     opId: item.opId,
     channelId: item.channelId,
     content,
     timestamp: iso(item.enqueuedAt),
-    deliveryState,
-    semEspaco: item.lastError === "E_STORAGE_FULL",
-    descartada,
+    deliveryState: item.state,
+    ...(item.state === "failed" && item.lastError !== undefined ? { erro: item.lastError } : {}),
   };
 }
 
@@ -446,31 +388,16 @@ export function reacoes(lista: ReadonlyArray<{ emoji: string; count: number; min
 }
 
 /**
- * Threads que a página do canal revela e a store ainda não conhece — as criadas em
- * OUTRAS instalações (§61.4). Devolve só os **ids**: a raiz NÃO é dedutível daqui.
- *
- * Deduzi-la como o registro de menor `seq` da página parece seguro por R-24 (o fold
- * só aceita resposta em thread existente), mas a página é a janela de 50 de §23.3 —
- * uma thread aberta há tempo tem a raiz FORA dela, e o palpite elegia uma resposta
- * como âncora. Pior: `conhecidas` então a dava por resolvida, e o indicador "N
- * respostas" ficava para sempre sob a mensagem errada. Quem sabe a raiz é
- * `query.thread` (`threads.root_message_id`); quem a pergunta é o sincronizador.
- *
- * Conhecidas não entram — quem assenta a temporária local é `assentarThreadReal`, e
- * sobrescrevê-la aqui a reverteria.
+ * As threads que estas mensagens revelam e a store ainda não conhece. Quem diz qual mensagem abriu cada
+ * uma é o núcleo: uma thread antiga tem a dela fora da página.
  */
-export function threadsDaPagina(
-  dtos: ReadonlyArray<{ id: string; seq: number; threadId?: string; channelId: string }>,
-  conhecidas: ReadonlySet<string>,
-): string[] {
-  const ids: string[] = [];
-  const vistas = new Set<string>();
-  for (const dto of dtos) {
-    if (dto.threadId === undefined || conhecidas.has(dto.threadId) || vistas.has(dto.threadId)) continue;
-    vistas.add(dto.threadId);
-    ids.push(dto.threadId);
+export function threadsDaPagina(dtos: readonly MessageDto[], conhecidas: Readonly<Record<string, Thread>>): Record<string, Thread> {
+  const novas: Record<string, Thread> = {};
+  for (const { thread, channelId } of dtos) {
+    if (thread === undefined || conhecidas[thread.threadId] !== undefined) continue;
+    novas[thread.threadId] = { id: thread.threadId, rootMessageId: thread.rootMessageId, channelId };
   }
-  return ids;
+  return novas;
 }
 
 /** Número do fio (§7.4.1 `u8 kind`) → token do domínio. A ordem É a de §13.6. */
@@ -482,6 +409,9 @@ const KINDS: Record<number, AttachmentKind> = {
   4: "other",
   5: "other",
 };
+
+/** O download que ficou pelo meio (§13.4): o núcleo volta a ele sem ninguém pedir. */
+const PELO_MEIO: ReadonlySet<string> = new Set(["queued", "downloading", "verifying", "unavailable"]);
 
 /**
  * Anexo de §15.6.1 → domínio. O `id` é o `blobIdHex` de §13.2 — os 16 primeiros bytes do
@@ -496,10 +426,9 @@ export function anexo(
     sizeBytes: number;
     kind: number;
     hash: string;
+    state?: string;
     progress: number;
-    availablePeers: number;
-    hostAvailable: boolean;
-    revealMode?: "open" | "folder" | "none";
+    revealMode: "open" | "folder" | "none";
   },
   communityId: string,
 ): Attachment {
@@ -510,12 +439,8 @@ export function anexo(
     kind: KINDS[dto.kind] ?? "other",
     // §15.6.1/§13.4 — o fio fala 0..1; o card fala 0..100.
     downloadProgress: Math.round(dto.progress * 100),
-    availablePeers: dto.availablePeers,
-    hostAvailable: dto.hostAvailable,
-    // §13.6 — quem decide é o núcleo. Um núcleo mais antigo não manda o campo; ler a
-    // ausência como `folder` é a leitura conservadora (mostrar na pasta nunca entrega
-    // arquivo a programa nenhum).
-    revealMode: dto.revealMode ?? "folder",
+    revealMode: dto.revealMode, // §13.6 — quem decide é o núcleo.
+    ...(dto.state !== undefined && PELO_MEIO.has(dto.state) ? { esperando: true as const } : {}),
     origem: {
       communityId,
       blobsCoreKey: dto.blobsCoreKey,
@@ -529,8 +454,7 @@ export function anexo(
 /**
  * Entrada do `query.auditLog` → domínio. O `type` é o `AuditType` fechado do fold
  * (§6.13/§7.4 coluna Aud.) e a união do domínio cobre os mesmos 22; um tipo
- * DESCONHEIDO (host mais novo que o renderer) não derruba a tela — descreve-se
- * pelo rótulo genérico, como as notificações de §16.3 já fazem.
+ * DESCONHECIDO não derruba a tela — descreve-se pelo rótulo genérico.
  */
 export function entradaDeAuditoria(
   item: AuditItem,
@@ -549,6 +473,7 @@ export function entradaDeAuditoria(
     ...(alvoHandle !== null ? { targetHandle: alvoHandle } : {}),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     timestamp: iso(item.at),
+    ...(item.confirming === true ? { confirming: true as const } : {}),
   };
 }
 
@@ -585,8 +510,8 @@ export function timeout(item: TimeoutItem, communityId: string): TimeoutRecord |
 /**
  * `query.search` (§23.1) → o que o painel desenha. O membro atravessa só com o que o fio diz
  * dele: a tela completa pelo roster, em vez de receber cor, presença e identificador inventados.
- * `partial`/`partialReason` atravessam sem tradução — as quatro causas são do fio, e a tela é
- * quem as nomeia.
+ * `partial`/`partialReason` atravessam sem tradução — as causas são do fio, e a tela é quem as
+ * nomeia.
  */
 export function resultadoDeBusca(dto: SearchResultDto): BuscaResults {
   return {

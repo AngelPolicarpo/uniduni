@@ -59,11 +59,11 @@ function montar({
     id: C,
     name: "Clã Teste",
     iconColor: "accent",
-    isHostedByMe: false,
+    isFounder: false,
     categoryIds: ["cat1", "cat2"],
     roleIds: ["r1"],
     memberCount: 1,
-    connectionHealth: { hostStatus: "online" },
+    connection: { status: "connected", peers: 2 },
   } as unknown as Community;
   const canais = [
     canal("geral", "cat1"),

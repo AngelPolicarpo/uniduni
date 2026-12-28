@@ -6,21 +6,17 @@ import {
   useFindMember,
   useHasPermission,
 } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
-import { dicaSemHost } from "../../live/recusas";
+import { motivoParada } from "../../live/recusas";
 
 /**
- * Se ainda se escreve nesta comunidade. Encerrada, deixada para trás ou escrita por uma versão
- * mais nova, o núcleo recusa tudo, e a ação some. Com o host fora do ar é só questão de momento:
- * a ação fica, desligada, com o `motivo` (U-02).
+ * Se ainda se escreve nesta comunidade. Encerrada ou deixada para trás, o núcleo recusa tudo, e a
+ * ação some. Nas outras paradas é só questão de momento: a ação fica, desligada, com o `motivo`
+ * (U-02).
  */
 export function useEscritaNaComunidade(communityId: string): { acabou: boolean; motivo: string | null } {
-  const acabou = useCommunityStore((state) => {
-    const suspensa = selectEscritaSuspensa(state, communityId);
-    return suspensa === "historico" || suspensa === "desatualizado";
-  });
-  const hostStatus = useHostStatus(useCommunityStore((state) => selectCommunity(state, communityId)));
-  return { acabou, motivo: hostStatus === "online" ? null : dicaSemHost(hostStatus) };
+  const acabou = useCommunityStore((state) => selectEscritaSuspensa(state, communityId) === "historico");
+  const motivo = useCommunityStore((state) => motivoParada(selectCommunity(state, communityId)));
+  return { acabou, motivo: acabou ? null : motivo };
 }
 
 /**
@@ -32,7 +28,7 @@ export function useEscritaNaComunidade(communityId: string): { acabou: boolean; 
 export function useModeracaoDe(communityId: string, identityId: string, banivelDeFora = false) {
   const eMembro = useFindMember()(communityId, identityId) !== undefined;
   const { acabou } = useEscritaNaComunidade(communityId);
-  // Só dá para moderar quem está abaixo de mim, e nunca o Fundador nem quem hospeda (§10).
+  // Só dá para moderar quem está abaixo de mim, e nunca o Fundador (§10).
   const alcanco = useCommunityStore((state) => selectCanModerate(state, communityId, identityId));
   const cargos = useHasPermission(communityId, "manage_roles");
   const timeout = useHasPermission(communityId, "timeout_members");

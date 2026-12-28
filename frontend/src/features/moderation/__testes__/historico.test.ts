@@ -16,9 +16,9 @@ describe("U-16 — o cabeçalho nomeado (§18.4 passo 5)", () => {
     expect(tituloDoModoHistorico("left", "Aula")).toBe("Você saiu de Aula");
   });
 
-  it.each(["banned", "kicked"] as const)("%s se diz igual no cabeçalho e na mensagem que não saiu", (causa) => {
-    const frase = tituloDoModoHistorico(causa, "esta comunidade");
-    expect(explicarFalha(`descartada (${causa})`)).toBe(frase.charAt(0).toLowerCase() + frase.slice(1));
+  it("o banimento se diz igual no cabeçalho e na mensagem que não saiu", () => {
+    const frase = tituloDoModoHistorico("banned", "esta comunidade");
+    expect(explicarFalha("E_BANNED")).toBe(frase.charAt(0).toLowerCase() + frase.slice(1));
   });
 
   it("a recusa do núcleo e a da chamada contam o banimento com a frase do cabeçalho", () => {
@@ -38,8 +38,7 @@ describe("U-16 — o cabeçalho nomeado (§18.4 passo 5)", () => {
   });
 
   it("`unauthorized` não vira 'banido' — os pares recusaram, e não há auditoria a citar", () => {
-    // §14.5: `E_NOT_AUTHORIZED_FOR_COMMUNITY` de todos os pares. Pode ser ban, pode ser
-    // fork, pode ser o host tendo trocado de comunidade. Dizer "banido" seria inventar.
+    // Dizer "banido" seria inventar.
     expect(tituloDoModoHistorico("unauthorized", "Aula")).toBe(
       "Seu acesso a Aula foi encerrado",
     );

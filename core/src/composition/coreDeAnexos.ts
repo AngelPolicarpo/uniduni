@@ -1,19 +1,17 @@
-// §13.1 (emenda de 2026-12-25) — qual core de anexos esta instalação escreve numa comunidade.
+// §13.1 — em que core de anexos esta instalação escreve numa comunidade.
 //
-// Um core de anexos só serve enquanto o começo dele está aqui: os blocos têm posição, e quem
-// baixou o bloco 0 não aceita outro bloco 0 na mesma chave. Reabrir a mesma chave num computador
-// que perdeu os blocos — é o que derivar a semente da identidade fazia depois de restaurar o
-// backup — produz anexos que os outros não conseguem baixar. Perdeu os blocos, a chave é outra.
-// Os anexos antigos não dependem disto: cada um leva a chave do core em que foi escrito.
-
+// Um core de anexos só serve enquanto o começo dele está aqui: os blocos têm posição, e quem baixou o bloco 0 não aceita
+// outro bloco 0 na mesma chave. Por isso a chave é sorteada, e nunca sai da identidade: quem restaura o backup, ou usa a
+// conta em outro computador, escreve em outra. Perdeu os blocos, a chave é outra. Os anexos antigos não dependem disto:
+// cada um leva a chave do core em que foi escrito.
 import crypto from 'node:crypto';
 
 import sodium from 'sodium-native';
 
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
-import { aeadOpenPacked, aeadSealPacked, memberBlobsKeyPairFor } from './community.ts';
 import type { BlobsWriterMedido } from './ports.ts';
+import { aeadOpenPacked, aeadSealPacked } from './segredos.ts';
 
 type Guarda = { readonly manifest: ManifestDb; readonly dataKey: Buffer; readonly communityId: string };
 
@@ -31,58 +29,44 @@ export function sementeDeAnexos(a: Guarda): { readonly publicKey: Buffer; readon
 export function novaSementeDeAnexos(a: Guarda): { readonly publicKey: Buffer; readonly seed: Buffer } {
   const seed = crypto.randomBytes(32);
   const publicKey = chaveDa(seed);
-  guardar(a, publicKey, seed);
-  // As faixas dos envios anteriores são do core que ficou para trás. A limpeza de §13.5 as apaga
-  // no core LOCAL da comunidade, que agora é este: levaria blocos de anexos novos.
+  a.manifest.setMemberBlobsCore({ communityId: a.communityId, coreKey: publicKey, secretSeedEnc: aeadSealPacked(seed, a.dataKey) });
+  // As faixas dos envios anteriores são do core que ficou para trás. A limpeza de §13.5 as apaga no core LOCAL da
+  // comunidade, que agora é este: levaria blocos de anexos novos.
   a.manifest.raw.prepare('UPDATE local_blob_staging SET blob_ranges = NULL WHERE community_id = ?').run(a.communityId);
   return { publicKey, seed };
 }
 
-/**
- * Abre o core de anexos em que esta instalação pode escrever: o guardado, se tem os blocos que
- * o log diz que ele tem, ou um novo. `null` só sem identidade e sem semente guardada.
- */
+/** A chave com que esta pessoa se apresenta na comunidade: a que já tem, ou uma sorteada agora. */
+export function chaveDeAnexos(a: Guarda): Buffer {
+  const s = sementeDeAnexos(a) ?? novaSementeDeAnexos(a);
+  s.seed.fill(0);
+  return s.publicKey;
+}
+
+/** Abre o core em que esta instalação pode escrever: o guardado, se tem os blocos que a comunidade diz que ele tem, ou um novo. */
 export async function abrirCoreDeAnexos(
-  a: Guarda & {
-    readonly view: ViewDb;
-    readonly identidade: { readonly publicKey: Buffer; readonly secretKey: Buffer } | null;
-    /** O log ainda não está aqui: não há como saber o que já foi escrito num core derivado. */
-    readonly logVazio: boolean;
-    openWriter(seed: Buffer): Promise<BlobsWriterMedido>;
-  },
-): Promise<BlobsWriterMedido | null> {
+  a: Guarda & { readonly view: ViewDb; readonly eu: Buffer; openWriter(seed: Buffer, escopo: string): Promise<BlobsWriterMedido> },
+): Promise<BlobsWriterMedido> {
   const guardada = sementeDeAnexos(a);
-  let seed = guardada?.seed ?? null;
-  // Sem semente legível, mas com o log aqui, ainda dá para reabrir o core em que a comunidade
-  // nasceu — a não ser que a linha diga que ele já tinha sido trocado.
-  if (seed === null && a.identidade !== null && !a.logVazio) {
-    const nascimento = memberBlobsKeyPairFor(a.identidade, a.communityId);
-    const linha = a.manifest.getMemberBlobsCore(a.communityId);
-    if (linha === null || nascimento.publicKey.equals(Buffer.from(linha.coreKey))) seed = nascimento.seed;
-  }
-  if (seed !== null) {
-    const writer = await a.openWriter(seed);
-    const serve = a.identidade === null || temOsBlocos(a.view, a.communityId, a.identidade.publicKey, writer);
-    if (serve && guardada === null) guardar(a, writer.key, seed);
-    seed.fill(0);
-    if (serve) return writer;
+  if (guardada !== null) {
+    const writer = await a.openWriter(guardada.seed, a.communityId);
+    guardada.seed.fill(0);
+    if (temOsBlocos(a.view, a.communityId, a.eu, writer)) return writer;
     await writer.close().catch(() => {});
   }
-  if (a.identidade === null) return null;
   const nova = novaSementeDeAnexos(a);
   try {
-    return await a.openWriter(nova.seed);
+    return await a.openWriter(nova.seed, a.communityId);
   } finally {
     nova.seed.fill(0);
   }
 }
 
 /**
- * Os anexos desta pessoa que o log mostra neste core cabem nele, e nenhum ocupa o lugar de outro?
- * Sobreposição é o rastro de um core que já recomeçou do zero (versões até a 1.8.0). Só contam os
- * anexos da própria pessoa: a chave é pública, e outro membro pode citá-la com qualquer faixa.
+ * Os anexos desta pessoa que a comunidade mostra neste core cabem nele, e nenhum ocupa o lugar de outro? Só contam os da
+ * própria pessoa: a chave é pública, e outro membro pode citá-la com qualquer faixa.
  */
-function temOsBlocos(view: ViewDb, communityId: string, eu: Buffer, core: { readonly key: Buffer; readonly length: number }): boolean {
+export function temOsBlocos(view: ViewDb, communityId: string, eu: Buffer, core: { readonly key: Buffer; readonly length: number }): boolean {
   const linhas = view
     .prepare('SELECT DISTINCT blob_id AS blobId, hash FROM attachments WHERE community_id = ? AND blobs_core_key = ? AND owner_key = ?')
     .all(communityId, core.key, eu) as Array<{ blobId: string }>;
@@ -95,10 +79,6 @@ function temOsBlocos(view: ViewDb, communityId: string, eu: Buffer, core: { read
     livre = f.blockOffset + f.blockLength;
   }
   return livre <= core.length;
-}
-
-function guardar(a: Guarda, coreKey: Buffer, seed: Buffer): void {
-  a.manifest.setMemberBlobsCore({ communityId: a.communityId, coreKey, secretSeedEnc: aeadSealPacked(seed, a.dataKey) });
 }
 
 function chaveDa(seed: Buffer): Buffer {

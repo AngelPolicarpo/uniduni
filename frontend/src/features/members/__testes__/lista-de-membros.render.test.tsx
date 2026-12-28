@@ -12,8 +12,8 @@ import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore"
 import { MembersPanel } from "../MembersPanel";
 
 const comunidade = {
-  id: "c", name: "Oficina", iconColor: "accent", hostPeerId: "host", isHostedByMe: false, memberCount: 4,
-  categoryIds: [], roleIds: ["mod", "base"], connectionHealth: { hostStatus: "online" },
+  id: "c", name: "Oficina", iconColor: "accent", isFounder: false, memberCount: 4,
+  categoryIds: [], roleIds: ["mod", "base"], connection: { status: "connected", peers: 2 },
 } as Community;
 const base = {
   id: "base", communityId: "c", name: "Membro", color: "role-neutral", position: 0, permissions: [],

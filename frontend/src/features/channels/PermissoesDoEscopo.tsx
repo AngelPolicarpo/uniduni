@@ -10,7 +10,7 @@ import { corDoCargoComoFundo } from "../../lib/role";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { CARGO_SUMIU, dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { CARGO_SUMIU, motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { PERMISSION_GROUPS } from "../../mocks/dataset";
 import { PROIBIDAS_NO_BASE, permissoesNoCanal } from "../../domain/permissoes";
 import {
@@ -20,7 +20,6 @@ import {
   useCommunityStore,
   useRoles,
 } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { useShallow } from "zustand/react/shallow";
 import { rotuloDoCanal } from "./channelFormModel";
@@ -67,13 +66,11 @@ export interface PermissoesDoEscopoProps {
  */
 export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido, onCancelar }: PermissoesDoEscopoProps) {
   const roles = useRoles(community.id);
-  const hostStatus = useHostStatus(community);
   const showToast = useToastStore((state) => state.showToast);
   const categoria = useCategory(escopo.tipo === "canal" ? escopo.channel.categoryId : escopo.category.id);
   const meusCargos = useCommunityStore(useShallow((state) => selectLocalMemberRoleIds(state, community.id)));
   const meuTopo = useCommunityStore((state) => selectLocalTopPosition(state, community.id));
-  const semHost = hostStatus !== "online";
-  const motivoSemHost = semHost ? `A estrutura de canais ${dicaSemHost(hostStatus)}.` : null;
+  const parada = motivoParada(community);
 
   const canal = escopo.tipo === "canal" ? escopo.channel : null;
   const sincronizado = canal !== null && canal.permissionsSynced !== false;
@@ -119,7 +116,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
   const nomeDoEscopo = canal === null ? (escopo.tipo === "categoria" ? escopo.category.name : "") : rotuloDoCanal(canal);
   const nomeDaCategoria = categoria?.name ?? "a categoria";
   const acimaDoMeu = selecionado !== undefined && meuTopo <= selecionado.position;
-  const leitura = semHost || acimaDoMeu;
+  const leitura = parada !== null || acimaDoMeu;
 
   // O resultado para quem tem só o cargo base e o escolhido, com o rascunho aplicado.
   const resultado = useMemo(() => {
@@ -198,7 +195,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
                 setRecusa(null);
                 setConfirmandoSync(true);
               }}
-              disabled={semHost || salvando}
+              disabled={parada !== null || salvando}
             >
               Sincronizar com {nomeDaCategoria}
             </Button>
@@ -244,7 +241,7 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
               </li>
             ))}
           </ul>
-          {disponiveis.length > 0 && !semHost && (
+          {disponiveis.length > 0 && parada === null && (
             <div className="relative">
               <Button
                 variant="ghost"
@@ -329,14 +326,14 @@ export function PermissoesDoEscopo({ community, escopo, onRascunho, onConcluido,
         )}
       </div>
 
-      <AcoesComMotivo recusa={recusa} motivo={motivoSemHost} className="mt-auto">
+      <AcoesComMotivo recusa={recusa} motivo={parada === null ? null : `${parada}.`} className="mt-auto">
         <Button variant="secondary" onClick={onCancelar} disabled={salvando}>
           Cancelar
         </Button>
         <Button
           onClick={() => void salvar()}
           loading={salvando && !confirmandoSync}
-          disabled={mudados.length === 0 || semHost}
+          disabled={mudados.length === 0 || parada !== null}
         >
           Salvar permissões
         </Button>

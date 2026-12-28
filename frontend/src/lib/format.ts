@@ -97,8 +97,6 @@ export function displayDate(date: Date, now = new Date()): Date {
   return isClockAhead(date, now) ? now : date;
 }
 
-export const CLOCK_AHEAD_HINT = "O relógio de quem enviou está adiantado";
-
 /** Data completa para o `title` do carimbo: "12 de março de 2026 às 09:14". */
 export function formatFullTimestamp(date: Date): string {
   return `${longDate.format(date)} às ${clock.format(date)}`;

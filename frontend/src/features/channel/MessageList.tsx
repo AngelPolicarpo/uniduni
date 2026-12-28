@@ -3,20 +3,25 @@ import type { ReactNode } from "react";
 import { AlertTriangle, Hash } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { carregarMensagensAnteriores, marcarCanalLido, sincronizarMensagens } from "../../live/sincronizacao";
+import { ChegaramNoMeio } from "../mensagens/ChegaramNoMeio";
 import { DivisorDeNovas, SeparadorDeDia } from "../mensagens/Divisores";
 import { EsqueletoDeMensagens } from "../mensagens/EsqueletoDeMensagens";
 import { InicioDaConversa } from "../mensagens/InicioDaConversa";
 import { TopoDoHistorico } from "../mensagens/TopoDoHistorico";
 import { VoltarAoFim } from "../mensagens/VoltarAoFim";
+import { useLeitura } from "../mensagens/useLeitura";
 import { PERTO_DO_TOPO, useRolagemDaConversa } from "../mensagens/useRolagemDaConversa";
 import { useSetasNasMensagens } from "../mensagens/useSetasNasMensagens";
 import { MessageRow } from "./MessageRow";
 import { MESSAGE_GROUP_WINDOW_MS, isSameDay } from "../../lib/format";
 import {
   trechoDaTela,
+  ultimaSoAqui,
+  useAtrasadas,
   useChannelMessages,
   useMessageStore,
   useNaoLidasPorThread,
+  useSoAqui,
   useThreadRoots,
 } from "../../store/messageStore";
 import { cn } from "../../lib/cn";
@@ -103,6 +108,8 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   const highlightedId = useUiStore((state) => state.highlightedMessageId);
   const showToast = useToastStore((state) => state.showToast);
   const euId = useLocalMemberId(channel.communityId);
+  const soAqui = useSoAqui(channel.communityId);
+  const atrasadas = useAtrasadas(channel.id);
   // §9 2.1 — a primeira leitura do canal: carregando (skeleton) ou falhou ("Tentar de novo").
   // Sem isto, o canal que não carregou dizia "Ninguém enviou mensagem neste canal ainda".
   const pagina = useMessageStore((state) => state.paginaPorCanal[channel.id]);
@@ -151,36 +158,21 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     }
   }
 
-  /**
-   * §6.15 — o canal aberto, rolado até o fim e com a janela à vista está lido: é o que
-   * avança `lastReadSeq` no núcleo. Janela atrás de outra não lê nada — a mensagem que chega
-   * aí continua não lida até a pessoa voltar.
-   */
-  const temNaoLidas = channel.unreadCount > 0 || channel.pendingMentions > 0;
-  /** Esta abertura do canal já marcou como lido — ver o corte do divisor, abaixo. */
-  const jaLeu = useRef(false);
-  function lerSeNoFim() {
-    if (semPagina || !noFim.current || !temNaoLidas) return;
-    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-    jaLeu.current = true;
-    marcarCanalLido(channel.communityId, channel.id);
-  }
-  const lerRef = useRef(lerSeNoFim);
-  lerRef.current = lerSeNoFim;
-  // Antes da pintura: a mensagem que chega no canal que se está lendo passa por "não lida"
-  // entre o evento e esta leitura, e num efeito comum a lista de canais piscava a cada uma.
-  useLayoutEffect(() => {
-    lerRef.current();
-  }, [channel.id, channel.unreadCount, channel.pendingMentions, semPagina, messages.length]);
-  useEffect(() => {
-    const aoVoltar = () => lerRef.current();
-    window.addEventListener("focus", aoVoltar);
-    document.addEventListener("visibilitychange", aoVoltar);
-    return () => {
-      window.removeEventListener("focus", aoVoltar);
-      document.removeEventListener("visibilitychange", aoVoltar);
-    };
-  }, []);
+  // §6.15 — é a leitura no fim que avança `lastReadSeq` no núcleo.
+  const { primeiraNova, lerSeNoFim } = useLeitura({
+    conversa: channel.id,
+    pronta: !semPagina,
+    naoLidas: channel.unreadCount + channel.pendingMentions,
+    mensagens: messages.length,
+    noFim,
+    marcar: () => marcarCanalLido(channel.communityId, channel.id),
+    parouEm: channel.firstUnreadSeq,
+    acha: (seq) => {
+      const primeira = messages.find((m) => m.seq === seq);
+      if (primeira !== undefined) return { id: primeira.id, em: Date.parse(primeira.timestamp) };
+      return seq > (messages.findLast((m) => m.seq !== undefined)?.seq ?? Infinity) ? "a-caminho" : undefined;
+    },
+  });
 
   // §8 1.1 / §19.4 — `Esc` com o canal aberto e rolado até o fim marca como lido. Uma camada
   // por `Esc`: com menu, diálogo, autocomplete ou painel aberto, o `Esc` é deles.
@@ -195,28 +187,6 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     document.addEventListener("keydown", aoTeclar);
     return () => document.removeEventListener("keydown", aoTeclar);
   }, [channel.communityId, channel.id, painelAberto, noFim]);
-
-  /**
-   * O divisor "Novas mensagens" fica onde a leitura parou AO ABRIR o canal: marcar como lido
-   * logo em seguida tira o `firstUnreadSeq` do núcleo, e um divisor que o seguisse sumia no
-   * mesmo quadro em que apareceu (o mesmo corte congelado da conversa direta, U-33).
-   */
-  const [corte, setCorte] = useState<{ canal: string; seq: number | undefined }>({
-    canal: channel.id,
-    seq: channel.firstUnreadSeq,
-  });
-  if (corte.canal !== channel.id) {
-    jaLeu.current = false;
-    setCorte({ canal: channel.id, seq: channel.firstUnreadSeq });
-  } else if (
-    corte.seq === undefined &&
-    channel.firstUnreadSeq !== undefined &&
-    // A contagem que chegou depois da abertura vale; a mensagem que chega enquanto a pessoa
-    // lê no fim, não — ela é lida na hora, e um divisor acima dela seria ruído.
-    (!jaLeu.current || !noFim.current)
-  ) {
-    setCorte({ canal: channel.id, seq: channel.firstUnreadSeq });
-  }
 
   async function tentarDeNovo() {
     setTentando(true);
@@ -260,7 +230,7 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   }, [highlightedId, channel.id, messages, temAdiante, irParaAPaginaNova, paginaFalhou, showToast]);
 
   const { indoPara, ir } = useIrAteMensagem();
-  const irAteCitada = (messageId: string) => ir({ communityId: channel.communityId, channelId: channel.id, messageId });
+  const irAte = (messageId: string) => ir({ communityId: channel.communityId, channelId: channel.id, messageId });
 
   const byId = new Map(messages.map((message) => [message.id, message]));
   // Quantas mensagens cada thread tem; a raiz é uma delas (§9, 2.2).
@@ -273,6 +243,7 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     );
   }
 
+  const espera = ultimaSoAqui(messages, soAqui);
   const rows: ReactNode[] = [];
   let previous: Message | undefined;
 
@@ -280,10 +251,7 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
     const date = new Date(message.timestamp);
     const newDay =
       previous === undefined || !isSameDay(date, new Date(previous.timestamp));
-    // §15.6 `firstUnreadSeq` — o divisor ancora na POSIÇÃO do log, não num id: o id da
-    // primeira não lida não existe antes de a página chegar, e o campo de id que estava aqui
-    // não tinha escritor nenhum — o divisor nunca aparecia.
-    const unreadHere = corte.seq !== undefined && message.seq === corte.seq;
+    const unreadHere = message.id === primeiraNova;
 
     if (newDay) rows.push(<SeparadorDeDia key={`day-${message.id}`} data={date} />);
     if (unreadHere) rows.push(<DivisorDeNovas key={`unread-${message.id}`} />);
@@ -297,8 +265,9 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
         repliedTo={message.replyToId ? byId.get(message.replyToId) : undefined}
         readOnly={readOnly}
         onReply={onReply}
-        aoIrAteCitada={irAteCitada}
+        aoIrAteCitada={irAte}
         indoPara={indoPara}
+        soAqui={espera?.id === message.id ? espera.quantas : undefined}
         threadReplies={
           message.threadId &&
           threadRoots.get(message.threadId) === message.id
@@ -369,6 +338,13 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
         </div>
       </div>
 
+      <ChegaramNoMeio
+        lista={rolagem.lista}
+        mensagens={messages}
+        atrasadas={atrasadas}
+        tirar={(ids) => useMessageStore.getState().tirarAtrasadas(channel.id, ids)}
+        aoIr={irAte}
+      />
       <VoltarAoFim
         key={channel.id}
         lista={rolagem.lista}

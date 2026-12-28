@@ -1,437 +1,206 @@
-// Canais, categorias e metadados da comunidade — a metade de **escrita** de §15.4 para a
-// estrutura. Raiz de composição (§4): a regra continua no `fold` (R-6, R-7, R-20, R-26 e os
-// limites de §8.6); o que mora aqui é a tradução da fronteira para a op, e nada mais.
+// Canais, categorias, permissões por canal e a cara da comunidade: a metade de **escrita** de §15.4 para a estrutura. A
+// regra continua no `fold` (R-6, R-7, R-20, R-26 e os limites de §8.6); o que mora aqui é a tradução da fronteira:
 //
-// Três coisas justificam este arquivo existir:
-//
-//   1. §15.4 endereça posição por **id** (`afterChannelId`, `afterCategoryId`) e a op de §7.4
-//      carrega **rank** (`afterRank`/`beforeRank`). Converter um no outro exige ler o DS, que
-//      é o que a raiz de composição pode fazer e o `opCodec` não;
-//   2. as respostas de §15.4 trazem `channelId`/`categoryId` e `rank`: o id é derivável na
-//      hora (§7.3, do `authorSeq` que a submissão consumiu), e o `rank` é do `fold` — quem o
-//      quer, espera a projeção;
-//   3. `channel.delete` responde `droppedQueued`, que é efeito **local** sobre a outbox
-//      (§11.7 motivo `channel-deleted`), fora do alcance de qualquer módulo de camada.
-
+//   1. §15.4 endereça posição por **id** (`afterChannelId`) e a op de §7.4 carrega **rank** (`afterRank`/`beforeRank`):
+//      converter um no outro exige ler o estado;
+//   2. a resposta traz o id do que nasceu, que sai do número que a ação levou (§7.3).
+import {
+  CHANNEL_MAX_PARTICIPANTS_MAX, CHANNEL_MAX_PARTICIPANTS_MIN, CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE,
+  checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isAvatarImage, isSpeechMode,
+} from '../l1/fold/index.ts';
 import { entityId } from '../l1/idgen/index.ts';
-import { CHANNEL_MAX_PARTICIPANTS_MAX, CHANNEL_MAX_PARTICIPANTS_MIN, CHANNEL_TYPE, QUEUE_TURN_MAX_SECONDS, QUEUE_TURN_MIN_SECONDS, SPEECH_MODE, checkCategoryName, checkChannelName, checkChannelTopic, checkCommunityDescription, checkCommunityName, checkIconEmoji, isAvatarImage, isSpeechMode } from '../l1/fold/index.ts';
-import { memberHasPermission } from '../l2/voiceCoordinator/host.ts';
-import { CHANNEL_PERMISSIONS, PERMISSIONS, permissionNumber, type Permission } from '../l1/permissions/index.ts';
-import type { ManifestDb } from '../l0/manifest/index.ts';
-import type { OpenCommunity } from './boot.ts';
-import type { InviteSurfaceDeps } from './community.ts';
+import { CHANNEL_PERMISSIONS, PERMISSIONS, memberHasPermission, permissionNumber, type Permission } from '../l1/permissions/index.ts';
+import type { Feito, Recusado } from '../l2/escrita/index.ts';
+import type { Comunidade } from './comunidade.ts';
+import type { Comunidades } from './comunidades.ts';
 
-export type StructureDeps = InviteSurfaceDeps & {
-  /** Prazo para a projeção local alcançar o `seq` respondido pelo host (`rank`, contagens). */
-  readonly projectionWaitMs?: number;
-};
+export type StructureDeps = { readonly comunidades: Comunidades };
+export type Gravado = { readonly ok: true; readonly seq: number };
 
-export type StructureError = { readonly ok: false; readonly code: string; readonly field?: string };
+const nao = (code: string, field?: string): Recusado => ({ ok: false, code, ...(field === undefined ? {} : { field }) });
+export const gravado = (r: Feito | Recusado): Gravado | Recusado => (r.ok ? { ok: true, seq: r.seq } : r);
 
-/** As permissões de §7.4 que a fronteira confere de forma advisória antes de submeter. */
-export type PermissaoSuperficie =
-  | 'manage_channels'
-  | 'manage_community'
-  | 'manage_roles'
-  | 'kick_members'
-  | 'ban_members'
-  | 'timeout_members';
-
-type Aberta = { readonly c: OpenCommunity; readonly selfHex: string };
-
-const ESPERA_PADRAO_MS = 2_000;
-
-/** Preâmbulo comum: comunidade aberta, viva, e permissão de §7.4 sobre o DS local (§8.7). */
-export function abrir(deps: StructureDeps, communityId: string, permissao: PermissaoSuperficie): Aberta | StructureError {
-  const identity = deps.selfKey();
-  if (identity === null) return { ok: false, code: 'E_NO_IDENTITY' };
-  const c = deps.runtime.get(communityId);
-  if (c === undefined || !c.projector.ds.community.exists) return { ok: false, code: 'E_NOT_FOUND' };
-  if (c.projector.ds.community.endedAt !== undefined) return { ok: false, code: 'E_COMMUNITY_ENDED' };
-  const selfHex = identity.publicKey.toString('hex');
-  // Advisória (§8.7): quem decide de verdade é o `fold`, contra o DS do host no `hostTs`.
-  if (!memberHasPermission(c.projector.ds, selfHex, permissao)) return { ok: false, code: 'E_PERMISSION_DENIED' };
-  return { c, selfHex };
+/** A comunidade em que se quer mexer, se ainda se pode mexer nela. */
+export function viva(comunidades: Comunidades, communityId: string): Comunidade | Recusado {
+  const c = comunidades.de(communityId);
+  if (c === undefined || c.estado === 'saindo') return nao('E_NOT_FOUND');
+  if (!c.ds.community.exists) return nao('E_NOT_READY');
+  return c.ds.community.endedAt === undefined ? c : nao('E_COMMUNITY_ENDED');
 }
-
-export function ehErro(v: Aberta | StructureError): v is StructureError {
-  return (v as StructureError).ok === false;
+/** O mesmo, com a permissão conferida antes de gravar. Quem decide de verdade é o `fold` (§8.7). */
+export function abrir(deps: StructureDeps, communityId: string, permissao: Permission): Comunidade | Recusado {
+  const c = viva(deps.comunidades, communityId);
+  return 'ok' in c || memberHasPermission(c.ds, c.eu, permissao) ? c : nao('E_PERMISSION_DENIED');
 }
+/** O id que o `fold` deu ao que esta ação criou (§7.3). */
+export const idDoNovo = (t: 'channel' | 'category' | 'role', c: Comunidade, r: Feito): string => entityId(t, c.key, c.ordem.par.publicKey, r.authorSeq, 'community');
 
+type Item = { readonly id: string; readonly rank: string };
 /**
- * §15.4 endereça posição por **id** (`afterChannelId`, `afterCategoryId`, `afterRoleId`) e a
- * op de §7.4 carrega **rank** (`afterRank`/`beforeRank`). Converter um no outro exige ler o
- * DS, que é o que a raiz de composição pode fazer e o `opCodec` não. "Depois de X" é o par
- * `(rank de X, rank de quem vem logo depois de X)` — é isso que faz o item novo cair **entre
- * os dois** em vez de no fim do escopo, e é exatamente o que `rankBetween` (R-20) espera
- * receber.
+ * "Depois de X" vira o par `(rank de X, rank de quem vem logo depois de X)`: é isso que faz o item cair **entre os dois**
+ * em vez de no fim, e é o que `rankBetween` (R-20) espera. Uma referência que não existe é dica inútil: sem ela, o `fold`
+ * escolhe o lugar sozinho (§8.5).
  */
-export function dicasDeRank(itens: ReadonlyArray<{ readonly id: string; readonly rank: string }>, afterId: string | undefined): { afterRank?: string; beforeRank?: string } {
+export function dicasDeRank(itens: readonly Item[], afterId: string | undefined): { afterRank?: string; beforeRank?: string } {
   if (afterId === undefined) return {};
-  const ordenado = [...itens].sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
-  const i = ordenado.findIndex((x) => x.id === afterId);
-  // Referência que não existe (ou já foi apagada) é dica inútil: o `fold` põe no fim do
-  // escopo, que é o mesmo que não ter mandado dica nenhuma (§8.5 — normaliza, não recusa).
+  const v = [...itens].sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
+  const i = v.findIndex((x) => x.id === afterId);
   if (i < 0) return {};
-  const seguinte = ordenado[i + 1];
-  return { afterRank: ordenado[i]!.rank, ...(seguinte !== undefined ? { beforeRank: seguinte.rank } : {}) };
+  const seguinte = v[i + 1];
+  return { afterRank: v[i]!.rank, ...(seguinte === undefined ? {} : { beforeRank: seguinte.rank }) };
 }
+const canaisDe = (c: Comunidade, categoryId: string): Item[] => [...c.ds.channels].filter(([, x]) => x.deletedAt === undefined && x.categoryId === categoryId).map(([id, x]) => ({ id, rank: x.rank }));
+const categoriasDe = (c: Comunidade): Item[] => [...c.ds.categories].filter(([, x]) => x.deletedAt === undefined).map(([id, x]) => ({ id, rank: x.rank }));
 
-function canaisAtivosDaCategoria(c: OpenCommunity, categoryId: string): Array<{ id: string; rank: string }> {
-  const out: Array<{ id: string; rank: string }> = [];
-  for (const [id, ch] of c.projector.ds.channels) {
-    if (ch.deletedAt === undefined && ch.categoryId === categoryId) out.push({ id, rank: ch.rank });
+// ── Canais ──────────────────────────────────────────────────────────────────────────────
+
+const limiteValido = (n: number): boolean => Number.isInteger(n) && n >= CHANNEL_MAX_PARTICIPANTS_MIN && n <= CHANNEL_MAX_PARTICIPANTS_MAX;
+const vezValida = (n: number): boolean => Number.isInteger(n) && n >= QUEUE_TURN_MIN_SECONDS && n <= QUEUE_TURN_MAX_SECONDS;
+
+type CamposDeCanal = {
+  readonly name?: string;
+  readonly topic?: string;
+  readonly readOnlyForRoleIds?: readonly string[];
+  readonly speechMode?: number;
+  readonly queueTurnSeconds?: number;
+  readonly maxParticipants?: number | null;
+};
+/** O que há de errado nos campos, para um canal deste tipo que hoje está neste modo. */
+function erroDoCanal(a: CamposDeCanal, tipo: number, modoDeAgora: number): Recusado | null {
+  if (a.name !== undefined) {
+    const nome = checkChannelName(a.name, tipo);
+    if (!nome.ok) return nome.empty ? nao('E_CHANNEL_NAME_EMPTY') : nao('E_VALIDATION', 'name');
   }
-  return out;
+  if (a.topic !== undefined && (tipo !== CHANNEL_TYPE.text || !checkChannelTopic(a.topic).ok)) return nao('E_VALIDATION', 'topic');
+  if (a.speechMode !== undefined && !isSpeechMode(a.speechMode)) return nao('E_VALIDATION', 'speechMode');
+  if (a.queueTurnSeconds !== undefined && ((a.speechMode ?? modoDeAgora) !== SPEECH_MODE.queue || !vezValida(a.queueTurnSeconds))) return nao('E_VALIDATION', 'queueTurnSeconds');
+  // O `fold` ignora o que não faz sentido em vez de recusar (extensão de §7.2): quem barra o engano é esta fronteira.
+  if (a.maxParticipants !== undefined && (tipo !== CHANNEL_TYPE.voice || (a.maxParticipants !== null && !limiteValido(a.maxParticipants)))) return nao('E_VALIDATION', 'maxParticipants');
+  return null;
 }
-
-function categoriasAtivas(c: OpenCommunity): Array<{ id: string; rank: string }> {
-  const out: Array<{ id: string; rank: string }> = [];
-  for (const [id, cat] of c.projector.ds.categories) if (cat.deletedAt === undefined) out.push({ id, rank: cat.rank });
-  return out;
-}
-
-/**
- * Espera a projeção local alcançar o `seq` que o host confirmou. É o que permite responder
- * `rank` e as contagens de `category.delete` com o número que o `fold` calculou — nunca com
- * um recalculado aqui, que seria a mesma regra escrita duas vezes. Prazo vencido devolve
- * `false`, e o chamador responde sem o campo derivado: a UI o obtém no `query.structure`
- * seguinte.
- */
-/**
- * Espera a projeção local alcançar o `seq` que o host confirmou. É o que permite responder
- * `rank` e os campos derivados (`affectedMembers`, contagens) com o número que o `fold`
- * calculou — nunca com um recalculado aqui, que seria a mesma regra escrita duas vezes.
- * Prazo vencido devolve `false`, e o chamador responde sem o campo derivado: a UI o obtém
- * na consulta seguinte. Compartilhado por toda a superfície ⏱ de §15.4 (estrutura,
- * cargos e moderação).
- */
-export async function esperarProjecao(deps: StructureDeps, c: OpenCommunity, seq: number): Promise<boolean> {
-  const limite = deps.now() + (deps.projectionWaitMs ?? ESPERA_PADRAO_MS);
-  while (c.projector.interpretedSeq < seq) {
-    if (deps.now() >= limite) return c.projector.interpretedSeq >= seq;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  return true;
-}
-
-/** O id que o `fold` vai derivar para a entidade criada por esta op (§7.3). */
-function idDerivado(t: 'channel' | 'category', communityId: string, author: Buffer, authorSeq: number): string {
-  return entityId(t, Buffer.from(communityId, 'hex'), author, authorSeq, 'community');
-}
-
-// ─── Canais (§15.4 "Canais e categorias", todas ⏱) ──────────────────────────────────────
-
-/** §8.6 (B38) — inteiro dentro da faixa de representação de `maxParticipants`. */
-function limiteValido(n: number): boolean {
-  return Number.isInteger(n) && n >= CHANNEL_MAX_PARTICIPANTS_MIN && n <= CHANNEL_MAX_PARTICIPANTS_MAX;
-}
+const camposDoFio = (a: CamposDeCanal): Record<string, unknown> => ({
+  ...(a.name === undefined ? {} : { name: a.name }),
+  ...(a.topic === undefined ? {} : { topic: a.topic }),
+  ...(a.readOnlyForRoleIds === undefined ? {} : { readOnlyForRoleIds: [...a.readOnlyForRoleIds] }),
+  ...(a.speechMode === undefined ? {} : { speechMode: a.speechMode }),
+  ...(a.queueTurnSeconds === undefined ? {} : { queueTurnSeconds: a.queueTurnSeconds }),
+  // `null` tira o limite; no fio, é o zero.
+  ...(a.maxParticipants === undefined ? {} : { maxParticipants: a.maxParticipants ?? 0 }),
+});
+const existe = (c: Comunidade, channelId: string) => { const x = c.ds.channels.get(channelId); return x === undefined || x.deletedAt !== undefined ? undefined : x; };
+const existeCategoria = (c: Comunidade, categoryId: string): boolean => { const x = c.ds.categories.get(categoryId); return x !== undefined && x.deletedAt === undefined; };
 
 export async function channelCreate(
   deps: StructureDeps,
-  a: { communityId: string; categoryId: string; type: number; name: string; topic?: string; readOnlyForRoleIds?: readonly string[]; speechMode?: number; queueTurnSeconds?: number; maxParticipants?: number; afterChannelId?: string },
-): Promise<{ ok: true; channelId: string; seq: number; rank?: string } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const { c } = aberta;
-  if (a.type !== CHANNEL_TYPE.text && a.type !== CHANNEL_TYPE.voice) return { ok: false, code: 'E_VALIDATION', field: 'type' };
-  const nome = checkChannelName(a.name, a.type);
-  if (!nome.ok) return { ok: false, code: nome.empty ? 'E_CHANNEL_NAME_EMPTY' : 'E_VALIDATION', ...(nome.empty ? {} : { field: 'name' }) };
-  if (a.topic !== undefined) {
-    if (a.type !== CHANNEL_TYPE.text) return { ok: false, code: 'E_VALIDATION', field: 'topic' };
-    if (!checkChannelTopic(a.topic).ok) return { ok: false, code: 'E_VALIDATION', field: 'topic' };
-  }
-  // R-29 é do fold; a conferência aqui é só a faixa (§8.7) — o modo que o canal fica é
-  // `speechMode ?? free` (§6.6).
-  if (a.speechMode !== undefined && !isSpeechMode(a.speechMode)) return { ok: false, code: 'E_VALIDATION', field: 'speechMode' };
-  if (a.queueTurnSeconds !== undefined && (a.speechMode ?? SPEECH_MODE.free) !== SPEECH_MODE.queue) {
-    return { ok: false, code: 'E_VALIDATION', field: 'queueTurnSeconds' };
-  }
-  // §6.6 (B38) — o `fold` ignora o que não faz sentido em vez de recusar (extensão de §7.2
-  // regra 1); quem barra o cliente honesto é esta fronteira.
-  if (a.maxParticipants !== undefined && (a.type !== CHANNEL_TYPE.voice || !limiteValido(a.maxParticipants))) {
-    return { ok: false, code: 'E_VALIDATION', field: 'maxParticipants' };
-  }
-  const cat = c.projector.ds.categories.get(a.categoryId);
-  if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
-
-  const payload: Record<string, unknown> = {
-    categoryId: a.categoryId,
-    type: a.type,
-    name: a.name,
-    readOnlyForRoleIds: [...(a.readOnlyForRoleIds ?? [])],
-    ...dicasDeRank(canaisAtivosDaCategoria(c, a.categoryId), a.afterChannelId),
-  };
-  if (a.topic !== undefined) payload['topic'] = a.topic;
-  if (a.speechMode !== undefined) payload['speechMode'] = a.speechMode;
-  if (a.queueTurnSeconds !== undefined) payload['queueTurnSeconds'] = a.queueTurnSeconds;
-  if (a.maxParticipants !== undefined) payload['maxParticipants'] = a.maxParticipants;
-
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'channel.create', payload });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  const identity = deps.selfKey()!;
-  const channelId = idDerivado('channel', a.communityId, identity.publicKey, r.authorSeq);
-  await esperarProjecao(deps, c, r.seq);
-  const criado = c.projector.ds.channels.get(channelId);
-  return { ok: true, channelId, seq: r.seq, ...(criado !== undefined ? { rank: criado.rank } : {}) };
+  a: Omit<CamposDeCanal, 'name' | 'maxParticipants'> & { readonly communityId: string; readonly categoryId: string; readonly type: number; readonly name: string; readonly maxParticipants?: number; readonly afterChannelId?: string },
+): Promise<(Gravado & { readonly channelId: string }) | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  if (a.type !== CHANNEL_TYPE.text && a.type !== CHANNEL_TYPE.voice) return nao('E_VALIDATION', 'type');
+  const erro = erroDoCanal(a, a.type, SPEECH_MODE.free);
+  if (erro !== null) return erro;
+  if (!existeCategoria(c, a.categoryId)) return nao('E_CATEGORY_NOT_FOUND');
+  const r = await c.escrita.faz('channel.create', {
+    categoryId: a.categoryId, type: a.type, ...camposDoFio({ readOnlyForRoleIds: [], ...a }), ...dicasDeRank(canaisDe(c, a.categoryId), a.afterChannelId),
+  });
+  return r.ok ? { ok: true, seq: r.seq, channelId: idDoNovo('channel', c, r) } : r;
 }
 
-export async function channelUpdate(
-  deps: StructureDeps,
-  a: { communityId: string; channelId: string; name?: string; topic?: string; readOnlyForRoleIds?: readonly string[]; speechMode?: number; queueTurnSeconds?: number; maxParticipants?: number | null },
-): Promise<{ ok: true; seq: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const ch = aberta.c.projector.ds.channels.get(a.channelId);
-  if (ch === undefined || ch.deletedAt !== undefined) return { ok: false, code: 'E_CHANNEL_NOT_FOUND' };
-  if (a.name === undefined && a.topic === undefined && a.readOnlyForRoleIds === undefined && a.speechMode === undefined && a.queueTurnSeconds === undefined && a.maxParticipants === undefined) {
-    return { ok: false, code: 'E_VALIDATION' };
-  }
-  if (a.name !== undefined) {
-    const nome = checkChannelName(a.name, ch.type);
-    if (!nome.ok) return { ok: false, code: nome.empty ? 'E_CHANNEL_NAME_EMPTY' : 'E_VALIDATION', ...(nome.empty ? {} : { field: 'name' }) };
-  }
-  if (a.topic !== undefined) {
-    if (ch.type !== CHANNEL_TYPE.text) return { ok: false, code: 'E_VALIDATION', field: 'topic' };
-    if (!checkChannelTopic(a.topic).ok) return { ok: false, code: 'E_VALIDATION', field: 'topic' };
-  }
-  // R-29 é do fold (que lê o modo corrente do DS); aqui só a faixa de §8.6 (§8.7).
-  if (a.speechMode !== undefined && !isSpeechMode(a.speechMode)) return { ok: false, code: 'E_VALIDATION', field: 'speechMode' };
-  if (a.queueTurnSeconds !== undefined) {
-    if (!Number.isInteger(a.queueTurnSeconds) || a.queueTurnSeconds < QUEUE_TURN_MIN_SECONDS || a.queueTurnSeconds > QUEUE_TURN_MAX_SECONDS) {
-      return { ok: false, code: 'E_VALIDATION', field: 'queueTurnSeconds' };
-    }
-    if ((a.speechMode ?? ch.speechMode) !== SPEECH_MODE.queue) {
-      return { ok: false, code: 'E_VALIDATION', field: 'queueTurnSeconds' };
-    }
-  }
-  // §6.6 (B38) — `null` remove o limite (no fio, `0`); um número o define.
-  if (a.maxParticipants !== undefined) {
-    if (ch.type !== CHANNEL_TYPE.voice) return { ok: false, code: 'E_VALIDATION', field: 'maxParticipants' };
-    if (a.maxParticipants !== null && !limiteValido(a.maxParticipants)) return { ok: false, code: 'E_VALIDATION', field: 'maxParticipants' };
-  }
-  const payload: Record<string, unknown> = { channelId: a.channelId };
-  if (a.name !== undefined) payload['name'] = a.name;
-  if (a.topic !== undefined) payload['topic'] = a.topic;
-  if (a.readOnlyForRoleIds !== undefined) payload['readOnlyForRoleIds'] = [...a.readOnlyForRoleIds];
-  if (a.speechMode !== undefined) payload['speechMode'] = a.speechMode;
-  if (a.queueTurnSeconds !== undefined) payload['queueTurnSeconds'] = a.queueTurnSeconds;
-  if (a.maxParticipants !== undefined) payload['maxParticipants'] = a.maxParticipants ?? 0;
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'channel.update', payload });
-  return r.ok ? { ok: true, seq: r.seq } : { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
+export async function channelUpdate(deps: StructureDeps, a: CamposDeCanal & { readonly communityId: string; readonly channelId: string }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  const canal = existe(c, a.channelId);
+  if (canal === undefined) return nao('E_CHANNEL_NOT_FOUND');
+  const campos = camposDoFio(a);
+  if (Object.keys(campos).length === 0) return nao('E_VALIDATION');
+  return erroDoCanal(a, canal.type, canal.speechMode) ?? gravado(await c.escrita.faz('channel.update', { channelId: a.channelId, ...campos }));
 }
 
-export async function channelMove(
-  deps: StructureDeps,
-  a: { communityId: string; channelId: string; categoryId: string; afterChannelId?: string },
-): Promise<{ ok: true; seq: number; rank?: string } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const { c } = aberta;
-  const ch = c.projector.ds.channels.get(a.channelId);
-  if (ch === undefined || ch.deletedAt !== undefined) return { ok: false, code: 'E_CHANNEL_NOT_FOUND' };
-  const cat = c.projector.ds.categories.get(a.categoryId);
-  if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
-  // A dica é lida no escopo de DESTINO — mover é reposicionar lá, não aqui.
-  const payload: Record<string, unknown> = {
-    channelId: a.channelId,
-    categoryId: a.categoryId,
-    ...dicasDeRank(
-      canaisAtivosDaCategoria(c, a.categoryId).filter((x) => x.id !== a.channelId),
-      a.afterChannelId,
-    ),
-  };
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'channel.move', payload });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  await esperarProjecao(deps, c, r.seq);
-  const movido = c.projector.ds.channels.get(a.channelId);
-  return { ok: true, seq: r.seq, ...(movido !== undefined ? { rank: movido.rank } : {}) };
+export async function channelMove(deps: StructureDeps, a: { readonly communityId: string; readonly channelId: string; readonly categoryId: string; readonly afterChannelId?: string }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  if (existe(c, a.channelId) === undefined) return nao('E_CHANNEL_NOT_FOUND');
+  if (!existeCategoria(c, a.categoryId)) return nao('E_CATEGORY_NOT_FOUND');
+  // A posição é a de lá, e não a de onde ele saiu.
+  const la = canaisDe(c, a.categoryId).filter((x) => x.id !== a.channelId);
+  return gravado(await c.escrita.faz('channel.move', { channelId: a.channelId, categoryId: a.categoryId, ...dicasDeRank(la, a.afterChannelId) }));
 }
 
-export async function channelDelete(
-  deps: StructureDeps,
-  a: { communityId: string; channelId: string },
-): Promise<{ ok: true; seq: number; droppedQueued: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const { c } = aberta;
-  const ch = c.projector.ds.channels.get(a.channelId);
-  if (ch === undefined || ch.deletedAt !== undefined) return { ok: false, code: 'E_CHANNEL_NOT_FOUND' };
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'channel.delete', payload: { channelId: a.channelId } });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  // §11.7 — o canal foi tombstonado: o que estava na fila para ele não tem mais destino, e
-  // some com motivo nomeado em vez de virar `E_CHANNEL_NOT_FOUND` no host, um por um.
-  const droppedQueued = c.outbox?.discardForChannel(a.channelId) ?? 0;
-  return { ok: true, seq: r.seq, droppedQueued };
+export async function channelDelete(deps: StructureDeps, a: { readonly communityId: string; readonly channelId: string }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  return existe(c, a.channelId) === undefined ? nao('E_CHANNEL_NOT_FOUND') : gravado(await c.escrita.faz('channel.delete', { channelId: a.channelId }));
 }
 
-// ─── Categorias ─────────────────────────────────────────────────────────────────────────
+// ── Categorias ──────────────────────────────────────────────────────────────────────────
 
-export async function categoryCreate(
-  deps: StructureDeps,
-  a: { communityId: string; name: string; afterCategoryId?: string },
-): Promise<{ ok: true; categoryId: string; seq: number; rank?: string } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const { c } = aberta;
-  if (!checkCategoryName(a.name).ok) return { ok: false, code: 'E_VALIDATION', field: 'name' };
-  const payload: Record<string, unknown> = { name: a.name, ...dicasDeRank(categoriasAtivas(c), a.afterCategoryId) };
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'category.create', payload });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  const identity = deps.selfKey()!;
-  const categoryId = idDerivado('category', a.communityId, identity.publicKey, r.authorSeq);
-  await esperarProjecao(deps, c, r.seq);
-  const criada = c.projector.ds.categories.get(categoryId);
-  return { ok: true, categoryId, seq: r.seq, ...(criada !== undefined ? { rank: criada.rank } : {}) };
+export async function categoryCreate(deps: StructureDeps, a: { readonly communityId: string; readonly name: string; readonly afterCategoryId?: string }): Promise<(Gravado & { readonly categoryId: string }) | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  if (!checkCategoryName(a.name).ok) return nao('E_VALIDATION', 'name');
+  const r = await c.escrita.faz('category.create', { name: a.name, ...dicasDeRank(categoriasDe(c), a.afterCategoryId) });
+  return r.ok ? { ok: true, seq: r.seq, categoryId: idDoNovo('category', c, r) } : r;
 }
 
-/**
- * `category.move` (emenda de 2026-12-11, §15.4) — "depois de X" vira o par de `rank`s no
- * escopo de categorias **sem a própria**, como `channelMove` faz no escopo de canais. Sem
- * `afterCategoryId` não há dica, e o `fold` põe a categoria no topo (§6.4.1).
- */
-export async function categoryMove(
-  deps: StructureDeps,
-  a: { communityId: string; categoryId: string; afterCategoryId?: string },
-): Promise<{ ok: true; seq: number; rank?: string } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const { c } = aberta;
-  const cat = c.projector.ds.categories.get(a.categoryId);
-  if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
-  const payload: Record<string, unknown> = {
-    categoryId: a.categoryId,
-    ...dicasDeRank(
-      categoriasAtivas(c).filter((x) => x.id !== a.categoryId),
-      a.afterCategoryId,
-    ),
-  };
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'category.move', payload });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  await esperarProjecao(deps, c, r.seq);
-  const movida = c.projector.ds.categories.get(a.categoryId);
-  return { ok: true, seq: r.seq, ...(movida !== undefined ? { rank: movida.rank } : {}) };
+/** Sem `afterCategoryId` não há dica, e o `fold` põe a categoria no topo (§6.4.1). */
+export async function categoryMove(deps: StructureDeps, a: { readonly communityId: string; readonly categoryId: string; readonly afterCategoryId?: string }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  if (!existeCategoria(c, a.categoryId)) return nao('E_CATEGORY_NOT_FOUND');
+  const outras = categoriasDe(c).filter((x) => x.id !== a.categoryId);
+  return gravado(await c.escrita.faz('category.move', { categoryId: a.categoryId, ...dicasDeRank(outras, a.afterCategoryId) }));
 }
 
-/**
- * Nomes de permissão de canal → números de §9.1, para `overwrite.set`. Nome desconhecido ou
- * de comunidade é recusa aqui, no campo, antes de assinar (§9.6): o `fold` recusaria igual.
- */
+export async function categoryRename(deps: StructureDeps, a: { readonly communityId: string; readonly categoryId: string; readonly name: string }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  if (!existeCategoria(c, a.categoryId)) return nao('E_CATEGORY_NOT_FOUND');
+  return checkCategoryName(a.name).ok ? gravado(await c.escrita.faz('category.rename', { categoryId: a.categoryId, name: a.name })) : nao('E_VALIDATION', 'name');
+}
+
+/** Os canais mudam de categoria ou vão junto: pedir as duas coisas é entrada incoerente, não escolha. */
+export async function categoryDelete(deps: StructureDeps, a: { readonly communityId: string; readonly categoryId: string; readonly moveChannelsTo?: string; readonly deleteChannels?: boolean }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_channels');
+  if ('ok' in c) return c;
+  const deleteChannels = a.deleteChannels === true;
+  if (deleteChannels && a.moveChannelsTo !== undefined) return nao('E_VALIDATION', 'moveChannelsTo');
+  if (!existeCategoria(c, a.categoryId) || (a.moveChannelsTo !== undefined && !existeCategoria(c, a.moveChannelsTo))) return nao('E_CATEGORY_NOT_FOUND');
+  return gravado(await c.escrita.faz('category.delete', { categoryId: a.categoryId, deleteChannels, ...(a.moveChannelsTo === undefined ? {} : { moveChannelsTo: a.moveChannelsTo }) }));
+}
+
+// ── Permissões por canal (§9.6) ─────────────────────────────────────────────────────────
+
+/** Nome desconhecido, ou de permissão que não é de canal, é recusado aqui, no campo: o `fold` recusaria igual. */
 function permissoesDeCanal(nomes: readonly string[]): number[] | null {
-  const out: number[] = [];
+  const v: number[] = [];
   for (const nome of nomes) {
-    if (!(nome in PERMISSIONS) || !CHANNEL_PERMISSIONS.has(nome as Permission)) return null;
-    out.push(permissionNumber(nome as Permission));
+    if (!Object.hasOwn(PERMISSIONS, nome) || !CHANNEL_PERMISSIONS.has(nome as Permission)) return null;
+    v.push(permissionNumber(nome as Permission));
   }
-  return out;
+  return v;
 }
-
-/**
- * `overwrite.set` (§15.4, §9.6, emenda de 2026-12-11) — a entrada de um cargo num canal ou
- * numa categoria; `allow` e `deny` vazios a removem.
- */
+/** A entrada inteira de um cargo num canal ou numa categoria; `allow` e `deny` vazios a removem. */
 export async function overwriteSet(
   deps: StructureDeps,
-  a: {
-    communityId: string;
-    scope: 'channel' | 'category';
-    scopeId: string;
-    roleId: string;
-    allow: readonly string[];
-    deny: readonly string[];
-  },
-): Promise<{ ok: true; seq: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_roles');
-  if (ehErro(aberta)) return aberta;
+  a: { readonly communityId: string; readonly scope: 'channel' | 'category'; readonly scopeId: string; readonly roleId: string; readonly allow: readonly string[]; readonly deny: readonly string[] },
+): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_roles');
+  if ('ok' in c) return c;
   const allow = permissoesDeCanal(a.allow);
-  if (allow === null) return { ok: false, code: 'E_VALIDATION', field: 'allow' };
+  if (allow === null) return nao('E_VALIDATION', 'allow');
   const deny = permissoesDeCanal(a.deny);
-  if (deny === null) return { ok: false, code: 'E_VALIDATION', field: 'deny' };
-  const payload: Record<string, unknown> = {
-    scope: a.scope === 'channel' ? 0 : 1,
-    scopeId: a.scopeId,
-    roleId: a.roleId,
-    allow,
-    deny,
-  };
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'overwrite.set', payload });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  await esperarProjecao(deps, aberta.c, r.seq);
-  return { ok: true, seq: r.seq };
+  if (deny === null) return nao('E_VALIDATION', 'deny');
+  return gravado(await c.escrita.faz('overwrite.set', { scope: a.scope === 'channel' ? 0 : 1, scopeId: a.scopeId, roleId: a.roleId, allow, deny }));
+}
+/** O canal volta a seguir a categoria. */
+export async function channelSyncPermissions(deps: StructureDeps, a: { readonly communityId: string; readonly channelId: string }): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_roles');
+  return 'ok' in c ? c : gravado(await c.escrita.faz('channel.syncPermissions', { channelId: a.channelId }));
 }
 
-/** `channel.syncPermissions` (§15.4, §9.6) — o canal volta a seguir a categoria. */
-export async function channelSyncPermissions(
-  deps: StructureDeps,
-  a: { communityId: string; channelId: string },
-): Promise<{ ok: true; seq: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_roles');
-  if (ehErro(aberta)) return aberta;
-  const r = await deps.runtime.client.submitSync(a.communityId, {
-    kindName: 'channel.syncPermissions',
-    payload: { channelId: a.channelId },
-  });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-  await esperarProjecao(deps, aberta.c, r.seq);
-  return { ok: true, seq: r.seq };
-}
+// ── A comunidade ────────────────────────────────────────────────────────────────────────
 
-export async function categoryRename(
-  deps: StructureDeps,
-  a: { communityId: string; categoryId: string; name: string },
-): Promise<{ ok: true; seq: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const cat = aberta.c.projector.ds.categories.get(a.categoryId);
-  if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
-  if (!checkCategoryName(a.name).ok) return { ok: false, code: 'E_VALIDATION', field: 'name' };
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'category.rename', payload: { categoryId: a.categoryId, name: a.name } });
-  return r.ok ? { ok: true, seq: r.seq } : { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-}
-
-export async function categoryDelete(
-  deps: StructureDeps,
-  a: { communityId: string; categoryId: string; moveChannelsTo?: string; deleteChannels?: boolean },
-): Promise<{ ok: true; seq: number; movedChannels: number; deletedChannels: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_channels');
-  if (ehErro(aberta)) return aberta;
-  const { c } = aberta;
-  const cat = c.projector.ds.categories.get(a.categoryId);
-  if (cat === undefined || cat.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
-  const apagarCanais = a.deleteChannels === true;
-  // §15.4 dá as duas formas do comando, e só as duas: ou os canais mudam de casa, ou vão
-  // junto. Pedir as duas coisas ao mesmo tempo é entrada incoerente, não escolha.
-  if (apagarCanais && a.moveChannelsTo !== undefined) return { ok: false, code: 'E_VALIDATION', field: 'moveChannelsTo' };
-  if (a.moveChannelsTo !== undefined) {
-    const destino = c.projector.ds.categories.get(a.moveChannelsTo);
-    if (destino === undefined || destino.deletedAt !== undefined) return { ok: false, code: 'E_CATEGORY_NOT_FOUND' };
-  }
-  const antes = canaisAtivosDaCategoria(c, a.categoryId).map((x) => x.id);
-  const payload: Record<string, unknown> = { categoryId: a.categoryId, deleteChannels: apagarCanais };
-  if (a.moveChannelsTo !== undefined) payload['moveChannelsTo'] = a.moveChannelsTo;
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'category.delete', payload });
-  if (!r.ok) return { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-
-  await esperarProjecao(deps, c, r.seq);
-  // As contagens são LIDAS do estado projetado, nunca recalculadas: quem decidiu o destino
-  // de cada canal foi o `fold` (R-7 pode ter recusado a operação inteira).
-  let movedChannels = 0;
-  let deletedChannels = 0;
-  for (const id of antes) {
-    const ch = c.projector.ds.channels.get(id);
-    if (ch === undefined) continue;
-    if (ch.deletedAt !== undefined) deletedChannels += 1;
-    else if (ch.categoryId !== a.categoryId) movedChannels += 1;
-  }
-  return { ok: true, seq: r.seq, movedChannels, deletedChannels };
-}
-
-// ─── Comunidade (§15.4 "Comunidade") ────────────────────────────────────────────────────
-
-/**
- * §6.4.2 (emenda de 2026-12-24) — a imagem da comunidade chega em base64 (a IPC-R é JSON) e sai
- * no formato fechado de §8.6. `null` = fora da forma; quem chama responde `E_VALIDATION`.
- */
+/** A imagem chega em base64 (a fronteira é JSON) e sai no formato fechado de §8.6. `null`: fora da forma. */
 export function imagemDeBase64(base64: string): Buffer | null {
   const bytes = Buffer.from(base64, 'base64');
   return isAvatarImage(bytes) ? bytes : null;
@@ -439,63 +208,24 @@ export function imagemDeBase64(base64: string): Buffer | null {
 
 export async function communityUpdate(
   deps: StructureDeps,
-  a: { communityId: string; name?: string; iconEmoji?: string; iconColor?: number; description?: string; iconImage?: string | null },
-): Promise<{ ok: true; seq: number } | StructureError> {
-  const aberta = abrir(deps, a.communityId, 'manage_community');
-  if (ehErro(aberta)) return aberta;
-  if (a.name === undefined && a.iconEmoji === undefined && a.iconColor === undefined && a.description === undefined && a.iconImage === undefined) {
-    return { ok: false, code: 'E_VALIDATION' };
-  }
-  if (a.name !== undefined && !checkCommunityName(a.name).ok) return { ok: false, code: 'E_VALIDATION', field: 'name' };
-  if (a.iconEmoji !== undefined && !checkIconEmoji(a.iconEmoji).ok) return { ok: false, code: 'E_VALIDATION', field: 'iconEmoji' };
-  if (a.iconColor !== undefined && (!Number.isInteger(a.iconColor) || a.iconColor < 0 || a.iconColor > 255)) {
-    return { ok: false, code: 'E_VALIDATION', field: 'iconColor' };
-  }
-  if (a.description !== undefined && !checkCommunityDescription(a.description).ok) return { ok: false, code: 'E_VALIDATION', field: 'description' };
-  // `null` e `''` removem: no fio, `iconImage` de zero bytes (§6.4.2).
-  let imagem: Buffer | undefined;
-  if (a.iconImage === null || a.iconImage === '') imagem = Buffer.alloc(0);
-  else if (a.iconImage !== undefined) {
-    const bytes = imagemDeBase64(a.iconImage);
-    if (bytes === null) return { ok: false, code: 'E_VALIDATION', field: 'iconImage' };
-    imagem = bytes;
-  }
-  const payload: Record<string, unknown> = {};
-  if (a.name !== undefined) payload['name'] = a.name;
-  if (a.iconEmoji !== undefined) payload['iconEmoji'] = a.iconEmoji;
-  if (a.iconColor !== undefined) payload['iconColor'] = a.iconColor;
-  if (a.description !== undefined) payload['description'] = a.description;
-  if (imagem !== undefined) {
-    payload['iconImage'] = imagem;
-    // §6.4.2 regra 1 — a extensão nunca viaja sozinha: um binário anterior leria um
-    // `community.update` sem campo nenhum. A cor vai junto, a de agora quando não muda.
-    payload['iconColor'] ??= aberta.c.projector.ds.community.iconColor;
-  }
-  const r = await deps.runtime.client.submitSync(a.communityId, { kindName: 'community.update', payload });
-  return r.ok ? { ok: true, seq: r.seq } : { ok: false, code: r.code, ...(r.field !== undefined ? { field: r.field } : {}) };
-}
-
-// ─── community.activate (§15.4, §8.1) ─────────────────────────────────────────────────────
-
-/**
- * `community.activate {communityId | null}` — a troca de residência do DS. É escolha
- * LOCAL (nunca trafega): a regra de §8.1 deriva `full` para a comunidade ativa e para toda
- * hospedada, `light` para as demais; o comando é quem FIXA a ativa. A carga sob demanda de
- * `messages`/`rootOfThread` para comunidades `light` ainda não existe no projector (§8.1,
- * a medir em G9) — pendência registrada; hoje a escolha é persistida e consultável.
- */
-export function communityActivate(
-  deps: StructureDeps & { manifest: ManifestDb },
-  communityId: string | null,
-): { ok: true; residency: 'full' | 'light' } | StructureError {
-  if (communityId === null) {
-    deps.manifest.setResidencyActive(null);
-    return { ok: true, residency: 'light' };
-  }
-  const row = deps.manifest.getCommunity(communityId) as { left_at: number | null; removed_reason: string | null } | null;
-  if (row === null || row.left_at !== null || row.removed_reason !== null) {
-    return { ok: false, code: 'E_NOT_FOUND' };
-  }
-  deps.manifest.setResidencyActive(communityId);
-  return { ok: true, residency: 'full' };
+  a: { readonly communityId: string; readonly name?: string; readonly iconEmoji?: string; readonly iconColor?: number; readonly description?: string; readonly iconImage?: string | null },
+): Promise<Gravado | Recusado> {
+  const c = abrir(deps, a.communityId, 'manage_community');
+  if ('ok' in c) return c;
+  if (a.name !== undefined && !checkCommunityName(a.name).ok) return nao('E_VALIDATION', 'name');
+  if (a.iconEmoji !== undefined && !checkIconEmoji(a.iconEmoji).ok) return nao('E_VALIDATION', 'iconEmoji');
+  if (a.iconColor !== undefined && (!Number.isInteger(a.iconColor) || a.iconColor < 0 || a.iconColor > 255)) return nao('E_VALIDATION', 'iconColor');
+  if (a.description !== undefined && !checkCommunityDescription(a.description).ok) return nao('E_VALIDATION', 'description');
+  // `null` e `''` tiram a imagem: no fio, zero bytes (§6.4.2).
+  const iconImage = a.iconImage === undefined ? undefined : a.iconImage === null || a.iconImage === '' ? Buffer.alloc(0) : imagemDeBase64(a.iconImage);
+  if (iconImage === null) return nao('E_VALIDATION', 'iconImage');
+  const campos = {
+    ...(a.name === undefined ? {} : { name: a.name }),
+    ...(a.iconEmoji === undefined ? {} : { iconEmoji: a.iconEmoji }),
+    ...(a.iconColor === undefined ? {} : { iconColor: a.iconColor }),
+    ...(a.description === undefined ? {} : { description: a.description }),
+    // A imagem nunca vai sozinha (§6.4.2 regra 1): a cor de agora vai junto quando não muda.
+    ...(iconImage === undefined ? {} : { iconImage, iconColor: a.iconColor ?? c.ds.community.iconColor }),
+  };
+  return Object.keys(campos).length === 0 ? nao('E_VALIDATION') : gravado(await c.escrita.faz('community.update', campos));
 }

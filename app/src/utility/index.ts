@@ -64,8 +64,8 @@ let iniciando = false;
 let drenando = false;
 /**
  * O dreno inteiro tem orçamento, e o orçamento é menor que a rede de segurança do main
- * (8 s). Sem ele, um `stop()` de transporte que não resolve — host com conexões abertas é
- * justamente o caso — deixava `finally` inalcançável: o lock não era liberado e o
+ * (8 s). Sem ele, um `stop()` de transporte que não resolve deixava `finally` inalcançável: o
+ * lock não era liberado e o
  * `process.exit(0)` não acontecia. O main matava o processo de qualquer forma, mas por
  * cima, sem snapshot e sem soltar o lock pelo caminho limpo. Perder o dreno é aceitável;
  * perder o desligamento não é.
@@ -76,10 +76,12 @@ let drenando = false;
  */
 let orcamentoDeDreno = 5_000;
 let runtime: {
-  shutdown(a?: { budgetMs?: number }): Promise<{ drainedMs: number; pendingOps: number; replicatedTo: number }>;
+  shutdown(a?: { budgetMs?: number }): Promise<{ drainedMs: number; pendingOps: number }>;
   close(): Promise<void>;
   phase: string;
-  /** §15.7/§17.4 emendado — resolvido só contra o estado local; nunca vai ao host. */
+  /** §14.3(4) — quem a rede deixa chegar, pelo que as comunidades abertas sabem de cada pessoa. */
+  firewall: { commonCommunityIds(peerKeyHex: string): readonly string[]; bannedIn(peerKeyHex: string, communityId: string): boolean };
+  /** §15.7/§17.4 — resolvido só contra o estado deste computador. */
   authorizeCapture(a: { sessionId: string; kind?: 'screen' | 'music'; audio?: boolean }): { allowed: boolean; reason?: string; sourceTypes: readonly string[]; audio: boolean };
 } | null = null;
 let liberarLock: (() => void) | null = null;
@@ -117,7 +119,7 @@ function caminhoCoreDist(): string {
 async function loadCore(): Promise<Record<string, unknown>> {
   const raiz = caminhoCoreDist();
   const sub = fs.existsSync(path.join(raiz, 'composition/boot.js')) ? '' : 'src/';
-  const [boot, ipcMain, keystoreMod, identidadeMod, manifestMod, viewMod, swarmMod, hyperswarmMod, transporteMod, wipeMod, identityL0Mod, corestoreMod, foldBuildIdMod, configMod] = await Promise.all([
+  const [boot, ipcMain, keystoreMod, identidadeMod, manifestMod, viewMod, swarmMod, hyperswarmMod, transporteMod, wipeMod, identityL0Mod, foldBuildIdMod, configMod] = await Promise.all([
     import(path.join(raiz, `${sub}composition/boot.js`)),
     import(path.join(raiz, `${sub}l3/ipcMain/index.js`)),
     import(path.join(raiz, `${sub}l0/keystore/index.js`)),
@@ -129,9 +131,6 @@ async function loadCore(): Promise<Record<string, unknown>> {
     import(path.join(raiz, `${sub}composition/transport.js`)),
     import(path.join(raiz, `${sub}composition/wipe.js`)),
     import(path.join(raiz, `${sub}l0/identity/index.js`)),
-    // §5.2/§17.3 — a derivação de 'ns/hostturn/1' é do núcleo (o node:crypto do Electron
-    // não tem blake2b512; achado do smoke de §59).
-    import(path.join(raiz, `${sub}l0/corestore/index.js`)),
     // §10.6 — o hash do binário do `fold`, calculado sobre o L1 deste mesmo build.
     import(path.join(raiz, `${sub}composition/foldBuildId.js`)),
     // §27.2 — o registro da configuração operacional e a leitura do `config.json`.
@@ -149,7 +148,6 @@ async function loadCore(): Promise<Record<string, unknown>> {
     ...(transporteMod as object),
     ...(wipeMod as object),
     ...(identityL0Mod as object),
-    ...(corestoreMod as object),
     ...(foldBuildIdMod as object),
     ...(configMod as object),
   };
@@ -280,8 +278,6 @@ async function boot(): Promise<void> {
     p2pBuildChannel: 'prod' | 'dev';
     drainBudgetMs: number;
     swarmMaxConnections: number;
-    hostMaxPeers: number;
-    bgRotationMs: number;
     preMemberConnBudget: number;
     invalid: ReadonlyArray<{ key: string; used: string }>;
   };
@@ -293,12 +289,7 @@ async function boot(): Promise<void> {
 
   const resumePendingWipe = core.resumePendingWipe as (deps: Record<string, unknown>) => Promise<boolean>;
   const swarm = new (core.Swarm as new (o: unknown) => unknown)({
-    budget: {
-      swarmMaxConnections: config.swarmMaxConnections,
-      hostMaxPeers: config.hostMaxPeers,
-      bgRotationMs: config.bgRotationMs,
-      preMemberBudget: config.preMemberConnBudget,
-    },
+    budget: { swarmMaxConnections: config.swarmMaxConnections, preMemberBudget: config.preMemberConnBudget },
   });
 
   // §18.6 emendado — **sem `releaseLock` aqui.** A retomada acontece no meio do boot e o
@@ -388,9 +379,8 @@ async function boot(): Promise<void> {
   // §5.4 — UMA Data Key por instalação, e a leitura vem **depois** do `load()`: uma
   // instalação no formato antigo (`identity.enc`/`datakey.wrapped` soltos) grava
   // `secrets.data_key` durante o carregamento, com a mesma chave que abriu a semente. Ler
-  // antes disso não achava linha nenhuma e sorteava uma Data Key nova, enquanto
-  // `communities.community_seed_enc` seguia selado pela original — o host não derivava a
-  // própria chave de escrita.
+  // antes disso não achava linha nenhuma e sorteava uma Data Key nova, que não abre nada do
+  // que já estava guardado.
   const wrapped = manifest.getSecret('data_key')?.ciphertext.toString('utf8').trim() ?? null;
   const dataKeyB64 =
     wrapped !== null && wrapped.length > 0
@@ -413,34 +403,14 @@ async function boot(): Promise<void> {
   const ligarBackendAoSwarm = (par: { publicKey: Buffer; secretKey: Buffer }): void => {
     if (backendSwarm !== null) return;
     const BackendCtor = core.HyperswarmBackend as new (o?: unknown) => { destroy(): Promise<void> };
-    // §14.3(4) — o firewall de conexão sobre as DUAS metades, ambas lidas do runtime
-    // na hora da conexão (o boot ainda não terminou quando o backend nasce): "em
-    // comum" são as comunidades abertas aqui cujo DS conhece o par como membro, e
-    // `bannedIn` é o estado do próprio fold. A regra que combina as duas é a pura
-    // `firewallShouldRejectConnection`, dentro do backend; §14.3(5) — convite ativo
-    // hospedado — faz o firewall ceder, e quem assina isso é o serviço de admissão.
-    const runtimeRede = (): {
-      communities(): ReadonlyArray<{ communityId: string; projector: { ds: { community: { exists: boolean }; members: Map<string, { state: string }> } } }>;
-      get(communityId: string): unknown;
-    } | null => runtime as never;
+    // §14.3(4) — quem pode chegar é lido do runtime na hora da conexão: o boot ainda não
+    // terminou quando o backend nasce, e até lá ninguém é recusado.
     backendSwarm = new BackendCtor({
       ...(bootstrapDaRede !== undefined ? { bootstrap: bootstrapDaRede } : {}),
       keyPair: par,
       firewall: {
-        commonCommunityIds: (peerKeyHex: string): readonly string[] => {
-          const rt = runtimeRede();
-          if (rt === null) return [];
-          return rt
-            .communities()
-            .filter((c) => c.projector.ds.community.exists && c.projector.ds.members.get(peerKeyHex) !== undefined)
-            .map((c) => c.communityId);
-        },
-        bannedIn: (peerKeyHex: string, communityId: string): boolean => {
-          const rt = runtimeRede();
-          if (rt === null) return false;
-          const c = rt.get(communityId) as { projector: { ds: { members: Map<string, { state: string }> } } } | undefined;
-          return c !== undefined && c.projector.ds.members.get(peerKeyHex)?.state === 'banned';
-        },
+        commonCommunityIds: (peerKeyHex: string): readonly string[] => runtime?.firewall.commonCommunityIds(peerKeyHex) ?? [],
+        bannedIn: (peerKeyHex: string, communityId: string): boolean => runtime?.firewall.bannedIn(peerKeyHex, communityId) ?? false,
       },
     });
     (swarm as { attachBackend(b: unknown): void }).attachBackend(backendSwarm);
@@ -452,6 +422,17 @@ async function boot(): Promise<void> {
   authTokenStore = new (core.AuthTokenStore as new () => { issue(cmd: string, escopo: string | null): string })();
   comandoConfirmado = core.comandoConfirmado as (cmd: string) => unknown | null;
   canonicalizarEscopo = core.canonicalizarEscopo as (v: unknown) => string | null;
+
+  let transporteRede: { stop(): Promise<void> } | null = null;
+  /** Só com identidade: é por ela que os outros reconhecem este computador. Chamar de novo não faz nada. */
+  const ligarRede = (): void => {
+    const par = manager.getKeyPair();
+    if (transporteRede !== null || runtime === null || par === null) return;
+    ligarBackendAoSwarm(par);
+    const StartTransporte = core.startCommunityTransport as (d: Record<string, unknown>) => { stop(): Promise<void> };
+    transporteRede = StartTransporte({ runtime, swarm });
+    log('rede P2P anexada ao runtime');
+  };
 
   const bootCoreFn = core.bootCore as (deps: Record<string, unknown>) => Promise<object>;
   runtime = (await bootCoreFn({
@@ -485,13 +466,6 @@ async function boot(): Promise<void> {
         );
       },
     },
-    // §17.3 — segredo do serviço TURN desta instalação, derivado por namespace de §5.2
-    // (emenda de 2026-08-23: 'ns/hostturn/1' ‖ dataKey ‖ communityId). A derivação é do
-    // núcleo (BLAKE2b via sodium): o `node:crypto` do Electron não tem blake2b512 e a
-    // criação de comunidade morria em E_INTERNAL (achado do smoke de §59). Nunca sai do
-    // processo.
-    hostTurnSecret: (communityId: string) =>
-      (core.hostTurnSecretFrom as (d: Buffer, c: string) => Buffer)(dataKey, communityId),
     keystore: cofre.keystore,
     pickFile: async (communityId: string) => {
       try {
@@ -510,12 +484,10 @@ async function boot(): Promise<void> {
       ),
     readFile: async () => {
       try {
-        const b64 = await perguntarAoMain<string>('file.read', {});
-        return Buffer.from(b64, 'base64');
+        return Buffer.from(await perguntarAoMain<string>('file.read', {}), 'base64');
       } catch (err) {
-        const code = (err as { code?: string }).code;
-        if (code === 'E_CANCELLED') return null;
-        return null;
+        if ((err as { code?: string }).code === 'E_CANCELLED') return null;
+        throw err;
       }
     },
     lock: { release: () => lock.release() },
@@ -543,38 +515,12 @@ async function boot(): Promise<void> {
     // §15.7 `account.identity` — o resumo vai ao main a cada mudança; `null` é o wipe concluído.
     aoMudarIdentidade: (resumo: unknown) => {
       process.parentPort?.postMessage({ e: 'account.identity', resumo });
+      // A conta acabou de nascer, ou de ser restaurada: a rede sobe já.
+      if (resumo !== null) ligarRede();
     },
   })) as typeof runtime;
-
-  // Rede: anexa agora se já há identidade; senão, observa a chegada dela (identity.create
-  // acontece dentro do núcleo, sem retorno para este processo) e anexa na hora.
-  let transporteRede: { stop(): Promise<void> } | null = null;
-  let vigiaIdentidade: ReturnType<typeof setInterval> | null = null;
-  const ligarRede = (): boolean => {
-    if (transporteRede !== null) return true;
-    const par = manager.getKeyPair();
-    if (par === null) return false;
-    ligarBackendAoSwarm(par);
-    const StartTransporte = core.startCommunityTransport as (d: Record<string, unknown>) => { stop(): Promise<void> };
-    transporteRede = StartTransporte({ runtime, swarm });
-    log('rede P2P anexada ao runtime');
-    return true;
-  };
-  if (!ligarRede()) {
-    vigiaIdentidade = setInterval(() => {
-      if (ligarRede() && vigiaIdentidade !== null) {
-        clearInterval(vigiaIdentidade);
-        vigiaIdentidade = null;
-      }
-    }, 1_000);
-  }
-  pararRede = async () => {
-    if (vigiaIdentidade !== null) {
-      clearInterval(vigiaIdentidade);
-      vigiaIdentidade = null;
-    }
-    await transporteRede?.stop().catch(() => {});
-  };
+  ligarRede();
+  pararRede = async () => { await transporteRede?.stop().catch(() => {}); };
 
   /*
    * §15.7 `account.identity` no `ready` — o resumo desta conta, para o registro de §3.6, e se
@@ -683,9 +629,9 @@ process.parentPort?.on('message', (e) => {
   // e o `postMessage` do main o alimentava, então §3.5(2) era escrita sem efeito nas duas
   // pontas. Quem precisa saber do link é quem o transforma em tela.
   if (data.kind === 'capture.authorize' && portaM !== null) {
-    // §15.7 `capture.authorize` → `capture.decision`, e §17.4 emendado: quem cunhou o
-    // `captureToken` é o núcleo do apresentador e quem o verifica é ele mesmo. Falha
-    // fechada — núcleo ainda subindo, ou sessão que não existe aqui, não concede captura.
+    // §15.7 `capture.authorize` → `capture.decision`: quem abriu a transmissão foi este núcleo,
+    // e é ele quem diz se ela existe. Falha fechada — núcleo ainda subindo, ou sessão que não
+    // existe aqui, não concede captura.
     const sessionId = String((data as { sessionId?: unknown }).sessionId ?? '');
     const kindBruto = (data as { captureKind?: unknown }).captureKind;
     const kind = kindBruto === 'music' ? 'music' as const : 'screen' as const;
@@ -719,21 +665,9 @@ function comPrazo<T>(promessa: Promise<T> | undefined, ms: number, oQue: string)
 }
 
 /**
- * **A rede sai por último, e isso é §18.7 passo 2, não estilo.**
- *
- * A ordem anterior era `pararRede()` → `runtime.shutdown()`, e ela tornava o dreno
- * impossível de cumprir: `stop()` do transporte fecha os canais, esquece os muxes e chama
- * `backend.destroy()`, então quando o `shutdown` chegava não havia par nenhum. A barreira
- * de §18.7 conta **pares que confirmaram a cabeça** (`replicationConfirmations`, que lê o
- * bitfield por par do replicador) e o `outbox.flush()` do primeiro giro precisa de canal
- * vivo: sem rede, a contagem é fixa em zero, o alvo `min(3, memberCount − 1)` nunca é
- * alcançado, e a espera consumia o orçamento inteiro para devolver `replicatedTo = 0`
- * — o host saía do swarm ANTES de replicar, que é exatamente o que o passo 2 proíbe
- * ("o host permanece no swarm até que … pares confirmem").
- *
- * Invertido, cada etapa fica com o que precisa: o `shutdown` corre com a rede de pé e
- * devolve um `replicatedTo` que quer dizer alguma coisa; a parada do transporte vem depois,
- * com o resto do orçamento, e o `finally` continua garantindo lock solto e saída.
+ * **A rede sai por último (§18.7).** O que a pessoa acabou de escrever e só existe aqui ainda precisa chegar a alguém, e
+ * os outros precisam ouvir que ela saiu: as duas coisas pedem as conexões de pé. Só depois disso a rede para, com o que
+ * sobrou do prazo, e o `finally` garante a pasta solta e a saída.
  */
 async function drenarESair(): Promise<void> {
   if (drenando) return;
@@ -745,10 +679,7 @@ async function drenarESair(): Promise<void> {
       const orcamento = sobra();
       const resumo = await comPrazo(runtime.shutdown({ budgetMs: orcamento }), orcamento, 'dreno do núcleo');
       if (resumo !== null) {
-        log(
-          `draining: ${resumo.pendingOps} op(s) pendente(s), ${resumo.replicatedTo} par(es) com a cabeça,` +
-            ` ${resumo.drainedMs} ms`,
-        );
+        log(`draining: ${resumo.pendingOps} ação(ões) que ninguém mais tem, ${resumo.drainedMs} ms`);
       }
       await comPrazo(pararRede?.(), sobra(), 'parada da rede');
       process.parentPort?.postMessage({ e: 'drained', summary: resumo });

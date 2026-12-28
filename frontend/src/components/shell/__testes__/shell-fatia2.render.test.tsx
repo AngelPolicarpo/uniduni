@@ -23,9 +23,9 @@ const comunidade = {
   id: C,
   name: "Clã Teste",
   iconColor: "accent",
-  isHostedByMe: true,
+  isFounder: true,
   categoryIds: [],
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 const canal = {
   id: "ch1",

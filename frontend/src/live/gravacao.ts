@@ -1,11 +1,7 @@
-// Épico 4 — gravação LOCAL do canal (§17.2: mídia nunca toca o núcleo, então gravação é
-// assunto do renderer). O que se grava é o que ESTA máquina ouve: os streams de áudio de
-// cada par + o próprio microfone, somados num destino único do Web Audio e codificados
-// pelo MediaRecorder em Opus/WebM.
-//
-// **Local é a palavra.** A gravação não sobe, não sinaliza, não consulta o host — e é por
-// isso que a UI a trata como escolha pessoal visível só a quem grava (o ícone na barra de
-// controles), não como estado de chamada.
+/**
+ * A gravação local da sala (§17.2): o que este computador ouve e o próprio microfone, somados num arquivo
+ * só. Ela não sai daqui, e ninguém é avisado: é uma escolha de quem grava, e só essa pessoa a vê.
+ */
 
 export interface GravadorDeCanal {
   /**
@@ -16,13 +12,8 @@ export interface GravadorDeCanal {
   /** Para e devolve o arquivo; `null` se nada foi gravado (sem trilhas, sem dados). */
   parar(): Promise<Blob | null>;
   /**
-   * Descarta o gravador e **fecha o `AudioContext`**. Depois disto a instância não serve
-   * de novo — é o fim de vida, não uma pausa.
-   *
-   * `parar()` sozinho não bastava: ele encerra o `MediaRecorder` e deixa de pé o contexto,
-   * o destino e uma `MediaStreamSource` por par. Um contexto de áudio é recurso do
-   * processo (thread de renderização, buffers), e o navegador limita quantos existem por
-   * documento — acumulá-los é o vazamento que só aparece depois de algumas horas de uso.
+   * O fim de vida, e não uma pausa: fecha o `AudioContext`, que é recurso do processo e que o navegador
+   * limita por documento.
    */
   encerrar(): Promise<void>;
   readonly gravando: boolean;
@@ -36,8 +27,7 @@ export function gravacaoSuportada(): boolean {
 export function criarGravadorDeCanal(): GravadorDeCanal | null {
   if (!gravacaoSuportada()) return null;
   const ctx = new AudioContext();
-  // Gravar de um contexto suspenso é gravar silêncio — o mesmo defeito de
-  // ativação que o misturador do Modo Música tinha (§17.5).
+  // Gravar de um contexto suspenso é gravar silêncio.
   void ctx.resume().catch(() => undefined);
   const destino = ctx.createMediaStreamDestination();
   const fontes = new Map<MediaStreamTrack, MediaStreamAudioSourceNode>();
@@ -109,15 +99,8 @@ export function criarGravadorDeCanal(): GravadorDeCanal | null {
 /* ─── O gravador do processo ─────────────────────────────────────── */
 
 /**
- * O gravador **não mora no React**, pela mesma razão que os `<audio>` da voz e os
- * `MediaStream` de tela não moram: ele possui recursos do processo (um `AudioContext`, um
- * `MediaRecorder`, uma fonte por par) que não sobrevivem a uma remontagem e não se
- * reconstroem sozinhos.
- *
- * O botão vivia em `VoiceControlBar`, que está dentro da grade expandida — e a grade
- * desmonta quando se recolhe a chamada para a barra persistente (§9, 2.3.1). Cada
- * recolhimento durante uma gravação abandonava o `AudioContext` aberto **e** perdia o
- * arquivo em silêncio: o botão voltava apagado, sem download nenhum.
+ * O gravador não mora no React: o botão dele está na grade, que desmonta quando a chamada é recolhida
+ * (§9, 2.3.1), e a gravação continua.
  */
 let gravador: GravadorDeCanal | null = null;
 

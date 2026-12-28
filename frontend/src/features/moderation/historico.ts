@@ -27,9 +27,8 @@ export function diasAte(retainUntil: number | undefined, agora: number): number 
 }
 
 /**
- * A frase do cabeçalho. `unauthorized` é o caso a não estragar: §14.5 o produz quando
- * TODOS os pares recusam esta réplica, e isso pode ser ban, fork ou host que trocou de
- * comunidade. Dizer "banido" ali afirmaria mais do que se sabe.
+ * A frase do cabeçalho. `unauthorized` é o caso a não estragar: §14.5 o produz quando os outros
+ * dizem que esta pessoa está fora, sem dizer por quê. "Banido" ali afirmaria mais do que se sabe.
  */
 export function tituloDoModoHistorico(
   reason: Community["removedReason"],

@@ -7,10 +7,9 @@ import { TextField } from "../../components/ui/TextField";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { copiarTexto } from "../../lib/copiar";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { sincronizarConvites } from "../../live/sincronizacao";
 import { linkDeConvite } from "../../mocks/dataset";
-import { useHostStatus } from "../../store/connectionStore";
 import type { Community } from "../../domain/types";
 import { AcoesComMotivo } from "../channels/Recusa";
 import { TEXTO_U05, validadeDoConvite } from "./textosDoConvite";
@@ -39,8 +38,7 @@ interface ConvitePronto {
  * convite é a única porta de entrada da comunidade, e o link aparecia só num aviso de 4 s.
  */
 export function CriarConviteModal({ community, onClose }: { community: Community; onClose: () => void }) {
-  const hostStatus = useHostStatus(community);
-  const semHost = hostStatus !== "online";
+  const parada = motivoParada(community);
   const [expiry, setExpiry] = useState("0");
   const [uses, setUses] = useState("0");
   const [criando, setCriando] = useState(false);
@@ -53,7 +51,7 @@ export function CriarConviteModal({ community, onClose }: { community: Community
 
   /** §15.4 `invite.create` — confirma-depois-desenha (U-02): nada de convite otimista. */
   async function criar() {
-    if (semHost || ocupado.current) return;
+    if (parada !== null || ocupado.current) return;
     ocupado.current = true;
     setCriando(true);
     setRecusa(null);
@@ -105,12 +103,12 @@ export function CriarConviteModal({ community, onClose }: { community: Community
           <AcoesComMotivo
             className="mt-6"
             recusa={recusa}
-            motivo={semHost ? `A lista de convites ${dicaSemHost(hostStatus)}.` : null}
+            motivo={parada === null ? null : `${parada}.`}
           >
             <Button variant="secondary" onClick={onClose} disabled={criando}>
               Cancelar
             </Button>
-            <Button loading={criando} disabled={semHost} onClick={() => void criar()}>
+            <Button loading={criando} disabled={parada !== null} onClick={() => void criar()}>
               Criar convite
             </Button>
           </AcoesComMotivo>

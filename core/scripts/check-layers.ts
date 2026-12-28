@@ -49,6 +49,8 @@ const REGISTRY: Record<string, Module> = {
   manifest: { layer: 'l0', deps: ['config'] },
   view: { layer: 'l0', deps: ['config'] },
   corestore: { layer: 'l0', deps: ['config', 'manifest'] },
+  // A cadeia de cortes confirmados de uma comunidade, em SQLite.
+  cadeia: { layer: 'l0', deps: [] },
   swarm: { layer: 'l0', deps: ['config'] },
 
   // ── L1 domínio ──────────────────────────────────────────────────────────────────────
@@ -57,6 +59,8 @@ const REGISTRY: Record<string, Module> = {
   idgen: { layer: 'l1', deps: [] },
   permissions: { layer: 'l1', deps: [] },
   fold: { layer: 'l1', deps: ['opCodec', 'permissions', 'idgen', 'errors'] },
+  // A ordem comum da comunidade, sem host: só contas. Quem lê disco e rede é `consenso` (L2).
+  ordem: { layer: 'l1', deps: ['fold', 'opCodec', 'permissions'] },
   // §31 (emenda de 2026-09-01) — a conversa direta. `dmCodec` e `dmFold` são **irmãos** de
   // `opCodec` e `fold`, não extensões deles: registro, registry e versão próprios (§31.0,
   // §31.4). A coluna "Depende de" de `dmCodec` é vazia, como a de `opCodec`, e a de `dmFold`
@@ -66,7 +70,7 @@ const REGISTRY: Record<string, Module> = {
   dmFold: { layer: 'l1', deps: ['dmCodec', 'idgen', 'errors'] },
   // `opCodec` entrou em §4 para dar escritor a `meta.op_version` (§10.3.1): a constante mora
   // em L1 e `view` (L0) não pode importá-la. Só a constante — decodificar registro é proibido.
-  projector: { layer: 'l1', deps: ['fold', 'opCodec', 'view', 'corestore'] },
+  projector: { layer: 'l1', deps: ['fold', 'opCodec', 'view', 'ordem'] },
   // §4, linha `dmProjector` — irmão do `projector`, com a mesma forma e outra lista: `dmFold`
   // no lugar de `fold`, `dmCodec` no lugar de `opCodec`. A proibição também é a mesma, e é a
   // que importa: **decodificar registro**. O `kind` de `dm_rejected_records` chega pelo
@@ -75,21 +79,16 @@ const REGISTRY: Record<string, Module> = {
   dmProjector: { layer: 'l1', deps: ['dmFold', 'dmCodec', 'view', 'corestore'] },
 
   // ── L2 aplicação ────────────────────────────────────────────────────────────────────
-  communityHost: {
-    layer: 'l2',
-    deps: ['fold', 'corestore'],
-    portaImplementadaPor: ['rpcServer'],
-  },
-  communityClient: {
-    layer: 'l2',
-    deps: ['swarm', 'corestore', 'projector', 'outbox'],
-  },
-  outbox: { layer: 'l2', deps: ['manifest'], portaImplementadaPor: ['rpcClient'] },
-  invites: { layer: 'l2', deps: ['swarm', 'identity', 'communityHost', 'manifest', 'fold', 'opCodec'] },
-  blobs: { layer: 'l2', deps: ['corestore', 'swarm', 'manifest'] },
-  presence: { layer: 'l2', deps: ['swarm', 'clock'] },
-  voiceCoordinator: { layer: 'l2', deps: ['communityHost', 'communityClient', 'permissions'] },
-  shareStar: { layer: 'l2', deps: ['voiceCoordinator'] },
+  // Quem conversa com os outros computadores e guarda a ordem em disco. As contas são de `ordem` (L1).
+  consenso: { layer: 'l2', deps: ['ordem', 'opCodec', 'fold', 'cadeia'] },
+  // O que esta pessoa faz numa comunidade: assina, grava e acompanha até chegar.
+  escrita: { layer: 'l2', deps: ['consenso', 'ordem', 'opCodec', 'idgen', 'fold', 'manifest'] },
+  // Os recados que não ficam guardados: quem está ligado, quem digita, quem está na sala de voz.
+  viva: { layer: 'l2', deps: ['ordem'] },
+  // Voz, câmera, tela e fila de karaokê, sem ninguém no comando.
+  sala: { layer: 'l2', deps: ['viva', 'permissions', 'fold', 'ordem'] },
+  invites: { layer: 'l2', deps: ['identity', 'manifest', 'fold', 'opCodec', 'ordem'] },
+  blobs: { layer: 'l2', deps: ['manifest'] },
   relay: { layer: 'l2', deps: ['swarm', 'config'] },
   search: { layer: 'l2', deps: ['view'] },
   // §4, linha `directMessages` — o ciclo de vida da conversa direta (§31.8, §31.9, §31.13).

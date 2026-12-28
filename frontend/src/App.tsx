@@ -5,7 +5,6 @@ import { RootRoute } from "./routes/RootRoute";
 import { Sincronizador } from "./live/Sincronizador";
 import { assinarDeepLinks } from "./live/deeplink";
 import { DeepLinkMensagem } from "./features/channel/DeepLinkMensagem";
-import { HostExitListener } from "./features/host/HostExitGuard";
 import { UpdateNotificationBanner } from "./components/shell/UpdateNotificationBanner";
 import { DiscoCheioBanner } from "./components/shell/DiscoCheioBanner";
 import { TitleBar } from "./components/shell/TitleBar";
@@ -35,7 +34,7 @@ function App() {
    * silêncio, e o teste de unidade não pegava porque chamava `receber()` direto.
    *
    * Fica aqui, e não dentro do `Sincronizador`: um link pode chegar enquanto o núcleo
-   * ainda conecta, e é o mesmo motivo pelo qual o `HostExitListener` mora na raiz (§92).
+   * ainda conecta.
    */
   useEffect(() => assinarDeepLinks(), []);
 
@@ -56,23 +55,16 @@ function App() {
         <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
           {/*
             Fora do `Sincronizador`, de propósito: ele não renderiza os filhos nos estados
-            `inicial`/`conectando`/`falhou`/`sem-shell`, e o que precisa sobreviver a esses
-            estados não pode depender deles.
-
-            - U-06: o main segura o fechamento e espera resposta. Sem ouvinte montado, fechar
-              a janela durante a conexão inicial custava os 10 s de prazo do main (§92) —
-              exatamente o defeito que mover o listener para a raiz devia ter fechado, e não
-              fechou enquanto ele continuou **dentro** do guarda de conexão.
-            - §3.5: um deep link que chega durante a conexão precisa de tela para esperar.
+            `inicial`/`conectando`/`falhou`/`sem-shell`, e um deep link (§3.5) que chega durante a
+            conexão precisa de tela para esperar.
           */}
-          <HostExitListener />
           <DeepLinkMensagem />
 
           {/*
             O limite de erro fica AQUI, e não em volta de `App`: a janela é `frameless` e
             quem fecha e arrasta é a `TitleBar` acima. Envolvê-la trocaria a tela preta por
-            uma janela que também não fecha. `HostExitListener` e `DeepLinkMensagem` ficam
-            de fora pela mesma razão — precisam sobreviver à falha da tela.
+            uma janela que também não fecha. `DeepLinkMensagem` fica de fora pela mesma razão —
+            precisa sobreviver à falha da tela.
           */}
           <LimiteDeErro>
             <Sincronizador>

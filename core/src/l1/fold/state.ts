@@ -4,17 +4,12 @@
 // `manifest.db` (§1.3 regra 1): recebe o `DS` como argumento e devolve o próximo.
 //
 // §8.0 exige que `next`, quando o desfecho não é `APPLIED`, difira de `prev` apenas em
-// `interpretedSeq`, `lastAuthorSeq` e `partialInterpretation`. Pagar O(estado) por registro
+// `interpretedSeq`, `lastAuthorSeq` e `lastHostTs`. Pagar O(estado) por registro
 // para garantir isso seria inviável num log de 200 000 mensagens, então a mutação é
 // copy-on-write por container e por entidade (`Draft`): `prev` fica intacto e `next`
 // compartilha tudo que não mudou.
 
-import {
-  MAX_UNKNOWN_TAGS,
-  QUOTA_BYTES_PER_WINDOW,
-  QUOTA_OPS_PER_WINDOW,
-  QUOTA_WINDOW_SEQS,
-} from './constants.ts';
+import { MapaPersistente } from './mapa.ts';
 import type { OverwriteEntry } from '../permissions/index.ts';
 
 export type Id = string;
@@ -22,67 +17,6 @@ export type KeyHex = string;
 
 /** §6.3 — ciclo do membro. `left` cobre saída e expulsão. */
 export type MemberState = 'active' | 'left' | 'banned';
-
-// ─── R-15 — cota determinística por autor ───────────────────────────────────────────────
-
-/**
- * §8.1 declara o campo com o tipo `RingCounter`; R-15 define a **função**, e diz
- * explicitamente que `RingCounter` é implementação, não contrato — *"qualquer estrutura que
- * compute o mesmo par (ops, bytes) sobre a mesma janela é conforme"*.
- *
- * A janela é sobre `seq`, **não sobre tempo**: `J = {r : r.author = autor, S −
- * QUOTA_WINDOW_SEQS < seq(r) ≤ S}`. Entram em `J` os registros do autor que **alcançaram o
- * estágio 10**, `APPLIED` ou não — recusar num estágio posterior não devolve a cota, pela
- * mesma razão de §7.5: sem isso um autor inunda o log com ops que falham tarde e não paga
- * nada.
- */
-export type RingCounter = {
-  /** Pares `(seq, bytes)` dentro da janela, em ordem crescente de `seq`. */
-  readonly entries: readonly { readonly seq: number; readonly bytes: number }[];
-  readonly ops: number;
-  readonly bytes: number;
-};
-
-export function emptyRing(): RingCounter {
-  return { entries: [], ops: 0, bytes: 0 };
-}
-
-function pruneRing(r: RingCounter, seq: number): RingCounter {
-  const piso = seq - QUOTA_WINDOW_SEQS;
-  const primeiro = r.entries[0];
-  if (primeiro === undefined || primeiro.seq > piso) return r;
-  let i = 0;
-  let ops = r.ops;
-  let bytes = r.bytes;
-  while (i < r.entries.length) {
-    const e = r.entries[i];
-    if (e === undefined || e.seq > piso) break;
-    ops -= 1;
-    bytes -= e.bytes;
-    i++;
-  }
-  return { entries: r.entries.slice(i), ops, bytes };
-}
-
-/**
- * R-15 — o registro corrente **conta na própria verificação**. Devolve `null` quando cabe,
- * ou qual dos dois tetos estourou.
- */
-export function ringWouldExceed(
-  r: RingCounter,
-  seq: number,
-  bytes: number,
-): 'ops' | 'bytes' | null {
-  const p = pruneRing(r, seq);
-  if (p.ops + 1 > QUOTA_OPS_PER_WINDOW) return 'ops';
-  if (p.bytes + bytes > QUOTA_BYTES_PER_WINDOW) return 'bytes';
-  return null;
-}
-
-export function ringAdd(r: RingCounter, seq: number, bytes: number): RingCounter {
-  const p = pruneRing(r, seq);
-  return { entries: [...p.entries, { seq, bytes }], ops: p.ops + 1, bytes: p.bytes + bytes };
-}
 
 // ─── As entidades de §8.1 ───────────────────────────────────────────────────────────────
 
@@ -120,13 +54,6 @@ export type Member = {
    */
   preBan?: true;
   storageUsedBytes: number;
-  /**
-   * §8.1 declara `opBudget` e `byteBudget` como dois `RingCounter`, e R-15 descreve **uma**
-   * janela com **dois** tetos. Um contador só já carrega ops e bytes, então os dois campos
-   * do schema apontam para a mesma janela — leitura de G1, mantida aqui.
-   */
-  opBudget: RingCounter;
-  byteBudget: RingCounter;
 };
 
 export type Role = {
@@ -169,7 +96,7 @@ export type Channel = {
   queueTurnSeconds?: number;
   /**
    * §6.6 (emenda de 2026-12-01, B38): limite de participantes escolhido por quem administra.
-   * Ausente = sem limite. Só canal de voz; quem aplica é o host no `voiceJoin` (§17.4).
+   * Ausente = sem limite. Só canal de voz; cada um na sala aplica a mesma conta (§17.4).
    */
   maxParticipants?: number;
   /**
@@ -216,18 +143,10 @@ export type Invite = {
   revokedAt?: number;
 };
 
-export type Relay = {
-  relayPublicKey: Buffer;
-  expiresAt: number;
-  withdrawnAt?: number;
-};
-
 export type CommunityMeta = {
   exists: boolean;
-  hostKey: Buffer;
-  /** Imutável: autor do lote de gênese (R-27). */
+  /** Imutável: autor do lote de gênese (R-27). Quem criou é o dono, e é só isso: não hospeda nada. */
   founderKey: Buffer;
-  blobsKey: Buffer;
   name: string;
   iconEmoji?: string;
   iconColor: number;
@@ -245,15 +164,6 @@ export type DecisionState = {
   readonly communityKey: Buffer;
   interpretedSeq: number;
   opVersionSeen: number;
-  partialInterpretation: boolean;
-  /**
-   * §7.2 regra 5 (emenda de 2026-11-30, B72) — o **conteúdo** de
-   * `community.partialInterpretation`: os `kind` e as versões que esta réplica viu e não soube
-   * interpretar, ordenados e limitados a `MAX_UNKNOWN_TAGS`. Diagnóstico, nunca fluxo de
-   * controle: quem bloqueia a escrita é `partialInterpretation`.
-   */
-  unknownKinds: readonly number[];
-  unknownVersions: readonly number[];
   /** R-27: gênese fora da forma. **Absorvente** — a partir daí todo registro é `REJECTED`. */
   communityInvalid: boolean;
   /** Monotonicidade de R-1. */
@@ -266,21 +176,23 @@ export type DecisionState = {
   channels: Map<Id, Channel>;
   /** Unicidade de R-6, chaveado por `${type}:${name}`. */
   channelNameIndex: Map<string, Id>;
-  messages: Map<Id, MessageMeta>;
+  messages: Mapa<Id, MessageMeta>;
   /**
    * §8.1 — `threadId → id da mensagem raiz`. O nome antigo (`threadsByRoot`) dizia o inverso
    * do que o schema declarado sustenta: R-8 precisa resolver `threadId → canal` em O(1), e
    * R-24 ("uma thread por raiz") já é O(1) pelo `threadId` que a própria `MessageMeta`
    * carrega. Indexar por raiz deixaria R-8 varrendo o mapa (fecha `A-04`).
    */
-  rootOfThread: Map<Id, Id>;
+  rootOfThread: Mapa<Id, Id>;
   invites: Map<KeyHex, Invite>;
   /** R-9, chaveado por `${invitePkHex}:${candidateHex}`. */
   joinedByInvite: Set<string>;
   /** §7.5 — idempotência sem janela, chave `${authorHex}\0${sequenceScope}`. */
-  lastAuthorSeq: Map<KeyHex, number>;
-  relays: Map<KeyHex, Relay>;
+  lastAuthorSeq: Mapa<KeyHex, number>;
 };
+
+/** Os três mapas que crescem com a conversa. Ver `mapa.ts`. */
+type Mapa<K extends string, V> = MapaPersistente<V, K>;
 
 const ZERO32 = Buffer.alloc(32);
 
@@ -291,16 +203,11 @@ export function emptyState(communityKey: Buffer, communityId?: string): Decision
     communityKey,
     interpretedSeq: -1,
     opVersionSeen: 0,
-    partialInterpretation: false,
-    unknownKinds: [],
-    unknownVersions: [],
     communityInvalid: false,
     lastHostTs: 0,
     community: {
       exists: false,
-      hostKey: ZERO32,
       founderKey: ZERO32,
-      blobsKey: ZERO32,
       name: '',
       iconColor: 0,
       createdAt: 0,
@@ -310,12 +217,11 @@ export function emptyState(communityKey: Buffer, communityId?: string): Decision
     categories: new Map(),
     channels: new Map(),
     channelNameIndex: new Map(),
-    messages: new Map(),
-    rootOfThread: new Map(),
+    messages: new MapaPersistente(),
+    rootOfThread: new MapaPersistente(),
     invites: new Map(),
     joinedByInvite: new Set(),
-    lastAuthorSeq: new Map(),
-    relays: new Map(),
+    lastAuthorSeq: new MapaPersistente(),
   };
 }
 
@@ -330,13 +236,11 @@ type MapContainer =
   | 'messages'
   | 'rootOfThread'
   | 'lastAuthorSeq'
-  | 'invites'
-  | 'relays';
+  | 'invites';
 
 type Scalar =
   | 'interpretedSeq'
   | 'opVersionSeen'
-  | 'partialInterpretation'
   | 'lastHostTs'
   | 'communityInvalid';
 
@@ -368,8 +272,8 @@ export class Draft {
     if (!this.#cloned.has(name)) {
       // O `Map` é homogêneo por container; a união de `DecisionState[T]` é o que o
       // construtor genérico não consegue estreitar sozinho.
-      const origem = this.#s[name] as ReadonlyMap<unknown, unknown>;
-      this.#s[name] = new Map(origem) as DecisionState[T];
+      const origem = this.#s[name] as ReadonlyMap<unknown, unknown> | MapaPersistente<unknown>;
+      this.#s[name] = (origem instanceof MapaPersistente ? origem.copia() : new Map(origem)) as DecisionState[T];
       this.#cloned.add(name);
       this.#dirty = true;
     }
@@ -391,31 +295,17 @@ export class Draft {
   channelNameIndex(): Map<string, Id> {
     return this.#ensure('channelNameIndex');
   }
-  messages(): Map<Id, MessageMeta> {
+  messages(): Mapa<Id, MessageMeta> {
     return this.#ensure('messages');
   }
-  rootOfThread(): Map<Id, Id> {
+  rootOfThread(): Mapa<Id, Id> {
     return this.#ensure('rootOfThread');
   }
-  lastAuthorSeq(): Map<KeyHex, number> {
+  lastAuthorSeq(): Mapa<KeyHex, number> {
     return this.#ensure('lastAuthorSeq');
   }
   invites(): Map<KeyHex, Invite> {
     return this.#ensure('invites');
-  }
-  relays(): Map<KeyHex, Relay> {
-    return this.#ensure('relays');
-  }
-
-  /**
-   * §7.2 regra 5 — acrescenta `n` à lista, se ainda não estiver nela e houver vaga. Passado
-   * de `MAX_UNKNOWN_TAGS` a lista para de crescer (ver `constants.ts`).
-   */
-  addUnknown(qual: 'unknownKinds' | 'unknownVersions', n: number): void {
-    const atual = this.#s[qual];
-    if (atual.includes(n) || atual.length >= MAX_UNKNOWN_TAGS) return;
-    this.#s[qual] = [...atual, n].sort((a, b) => a - b);
-    this.#dirty = true;
   }
 
   joinedByInvite(): Set<string> {
@@ -439,7 +329,7 @@ export class Draft {
   }
 
   #mut<T extends object>(
-    container: Map<string, T>,
+    container: { get(k: string): T | undefined; set(k: string, v: T): unknown },
     tag: string,
     id: string,
     clone: (v: T) => T,

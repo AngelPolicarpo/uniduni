@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { aoMudarDispositivos, tocarNaSaida } from "../../live/dispositivos";
 import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
+import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
 /**
@@ -22,11 +24,35 @@ export interface ShareVideoParams {
   phase: string;
   /** Volume que esta máquina deu a quem apresenta (§9, 2.3). */
   volume: number;
-  /** §10, 3.1 (B47) — saída e volume GERAIS desta máquina. */
-  outputId: string;
-  outputVolume: number;
   /** §9 (2.3) — ensurdecimento local cala todo áudio entrante, incluindo tela alheia. */
   surdo?: boolean;
+}
+
+/**
+ * O som de um `<video>`: mudo ou não, no volume e na saída que valem neste computador (§10, 3.1). É por
+ * propriedade do elemento porque `volume` não existe como prop dele. `montado`: o `<video>` está na tela.
+ */
+export function useSomDoVideo(
+  videoRef: RefObject<HTMLVideoElement | null>,
+  { mudo, volume = 100, montado = true }: { mudo: boolean; volume?: number; montado?: boolean },
+): void {
+  const outputId = useSettingsStore((state) => state.outputId);
+  const outputVolume = useSettingsStore((state) => state.outputVolume);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el === null) return;
+    el.muted = mudo;
+    el.volume = mudo ? 0 : Math.max(0, Math.min(100, volume * (outputVolume / 100))) / 100;
+  }, [videoRef, mudo, volume, outputVolume, montado]);
+
+  useEffect(() => {
+    const acerta = (): void => {
+      if (videoRef.current !== null) tocarNaSaida(videoRef.current);
+    };
+    acerta();
+    return aoMudarDispositivos(acerta);
+  }, [videoRef, outputId, montado]);
 }
 
 /**
@@ -40,9 +66,7 @@ export function useShareVideoElement({
   presenterId,
   phase,
   volume,
-  outputId,
-  outputVolume,
-  surdo,
+  surdo = false,
 }: ShareVideoParams) {
   // O aviso de que há `MediaStream` de tela novo ou atualizado fora do React.
   const telaSeq = useVoiceStore((state) => state.telaSeq);
@@ -88,28 +112,8 @@ export function useShareVideoElement({
     };
   }, [videoRef]);
 
-  // Propriedade do elemento, não atributo: `volume` não existe como prop do `<video>` e
-  // um `srcObject` novo não a reaplica. O volume GERAL de saída (§10, 3.1, B47) multiplica
-  // o volume por participante — é o que faz o slider de ajustes valer também para o som da
-  // tela, que toca no `<video>` e não nos `<audio>` da voz.
-  // Ensurdecer (§9, 2.3) ou ser o próprio apresentador zera o volume e ativa o muted imperativamente.
-  useEffect(() => {
-    const el = videoRef.current;
-    if (el === null) return;
-    const mutado = isPresenter || Boolean(surdo);
-    el.muted = mutado;
-    el.volume = mutado ? 0 : Math.max(0, Math.min(100, volume * (outputVolume / 100))) / 100;
-  }, [videoRef, isPresenter, surdo, volume, outputVolume, phase]);
-
-  // §10, 3.1 (B47) — a SAÍDA de áudio escolhida em ajustes vale para o som da tela também:
-  // sem o `setSinkId`, o `<video>` tocava sempre no dispositivo padrão do sistema.
-  useEffect(() => {
-    const el = videoRef.current;
-    if (el === null || typeof el.setSinkId !== "function") return;
-    if ((el.dataset.sinkId ?? "default") === outputId) return;
-    el.dataset.sinkId = outputId;
-    void el.setSinkId(outputId === "default" ? "" : outputId).catch(() => undefined);
-  }, [videoRef, outputId, phase]);
+  // Quem apresenta não ouve a própria tela: o som voltaria pelo microfone. Ensurdecer cala a dos outros também.
+  useSomDoVideo(videoRef, { mudo: isPresenter || surdo, volume });
 }
 
 /**

@@ -1,52 +1,23 @@
-// `rpcClient` — L3. Lado cliente do transporte RPC P2P (§16, §4: "Transporte e tradução de
-// erro"). É a implementação da porta que a `outbox` declara (§4: "porta de cliente RPC,
-// implementada por rpcClient").
+// `rpcClient` — L3. O lado que pergunta no transporte RPC P2P (§16, §4: "Transporte e tradução de erro").
 //
 // Contrato de §16.1 aplicado aqui:
-//   - timeout de request: 15 000 ms membro / 10 000 ms pré-membro (redeem usa 30 000 ms);
+//   - timeout de request: 15 000 ms membro / 10 000 ms pré-membro;
 //   - requests em voo: orçamento de 8 membro / 2 pré-membro — chamadas além do orçamento
 //     esperam em fila (backpressure), não há código de recusa catalogado para isso;
-//   - frame máximo antes do envio: 64 KiB / 4 KiB — acima disso a chamada falha localmente
-//     com `E_PAYLOAD_TOO_LARGE`, sem tocar a rede;
-//   - reconexão: a conexão caiu → requests em voo falham com `E_HOST_UNAVAILABLE` e voltam
-//     à outbox (§11.6); o mesmo código cobre timeout sem resposta.
+//   - frame máximo antes do envio: acima dele a chamada falha localmente com
+//     `E_PAYLOAD_TOO_LARGE`, sem tocar a rede;
+//   - a conexão caiu, ou ninguém respondeu no prazo → `E_PEER_UNREACHABLE`.
 //
 // Só `{code}` do catálogo de §20.2 cruza a fronteira — nunca texto de domínio (§3.4).
 
-export type RpcProtocolName = 'community' | 'admission' | 'dm';
+export type RpcProtocolName = 'admission' | 'dm';
 
 /**
  * Transcrição local dos tetos de §16.1 e da tabela fechada de métodos de §16.2 — igual à
  * cópia canônica em `rpcServer`. As duas tabelas NÃO podem divergir: a paridade é conferida
- * por teste (`integracao.test.ts`). A duplicação existe porque §4 não declara importação
- * lateral entre módulos de L3 e a barreira quebra o build.
+ * por teste. A duplicação existe porque §4 não declara importação lateral entre módulos de L3.
  */
 const PROTOCOL_TABLE: Record<RpcProtocolName, { frameMaxBytes: number; methods: ReadonlySet<string> }> = {
-  community: {
-    frameMaxBytes: 64 * 1024,
-    methods: new Set([
-      'hello',
-      'submitOp',
-      'submitOps',
-      'voiceJoin',
-      'voiceLeave',
-      'voiceState',
-      'voiceTicket',
-      'voiceMute',
-      'voiceSignal',
-      // §16.4 (emenda de 2026-08-28) — a fila de karaokê do modo fila.
-      'voiceQueueJoin',
-      'voiceQueueLeave',
-      'voiceQueueModerate',
-      'shareStart',
-      'shareJoin',
-      'shareLeave',
-      'shareQuality',
-      'shareReport',
-      'presencePublish',
-      'subscribeChannel',
-    ]),
-  },
   admission: {
     frameMaxBytes: 4 * 1024,
     methods: new Set(['admissionHello', 'inviteResolve', 'inviteRedeem']),
@@ -55,49 +26,22 @@ const PROTOCOL_TABLE: Record<RpcProtocolName, { frameMaxBytes: number; methods: 
   // `accepted` sobe para 64 KiB por conexão, via `maxFrameBytes`.
   dm: {
     frameMaxBytes: 4 * 1024,
-    methods: new Set(['dmHello']),
+    methods: new Set(['dmHello', 'dmHave']),
   },
 };
 
 export const PROTOCOL_PARITY_SOURCE = PROTOCOL_TABLE;
 
-/**
- * §16.3 — notificações que o host empurra. Cópia da tabela de `rpcServer`, pela mesma razão
- * de §4 que duplica a tabela de métodos; a paridade é conferida por teste. Tópico fora dela
- * é **descartado em silêncio**: um host mais novo pode empurrar o que este cliente não
- * entende, e isso nunca pode derrubar a conexão.
- */
-export const RPC_NOTIFICATIONS: ReadonlySet<string> = new Set([
-  'voice.roster',
-  'voice.revoked',
-  /** §19.8/§15.5, emenda de 2026-08-26 — o encerramento nomeado da sessão inteira. */
-  'voice.failed',
-  'voice.signal',
-  'share.started',
-  'share.stopped',
-  'share.viewersChanged',
-  /** §15.5, emenda de 2026-08-26 — a revogação de UM espectador (§17.5). */
-  'share.failed',
-  'share.health',
-  /** §15.5/§17.6, emenda de 2026-08-26 — a ocupação do canal, a todos os membros conectados. */
-  'voice.occupancyChanged',
-  // §16.4 (emenda de 2026-08-28) — a fila de karaokê mudou; nível, não sequência.
-  'voice.queueChanged',
-  'presence.changed',
-  'typing.changed',
-]);
-
 /** §31.8 — a tabela de `p2p-dm/1`. Espelha `RPC_NOTIFICATIONS_DM` do servidor. */
 export const RPC_NOTIFICATIONS_DM: ReadonlySet<string> = new Set([
   'dm.typing',
-  /** §31.15, emenda de 2026-09-02 (§109) — SDP e ICE da chamada de dois, sem host no meio. */
+  /** §31.15, emenda de 2026-09-02 (§109) — SDP e ICE da chamada de dois. */
   'dm.signal',
   /** §31.15 — "o outro está na chamada", com o STUN/TURN que ele serve (§17.3 simétrico). */
   'dm.call',
 ]);
 
 const NOTIFICATIONS_BY_PROTOCOL: Record<RpcProtocolName, ReadonlySet<string>> = {
-  community: RPC_NOTIFICATIONS,
   admission: new Set(),
   dm: RPC_NOTIFICATIONS_DM,
 };
@@ -112,9 +56,7 @@ export interface RpcTransportPort {
 
 export const RPC_TIMEOUT_MEMBER_MS = 15_000;
 export const RPC_TIMEOUT_PRE_MEMBER_MS = 10_000;
-export const RPC_TIMEOUT_REDEEM_MS = 30_000;
 const IN_FLIGHT: Record<RpcProtocolName, { member: number; preMember: number }> = {
-  community: { member: 8, preMember: 2 },
   admission: { member: 2, preMember: 2 },
   // §31.18 — 8 em voo para o par com conversa `accepted`, 2 para o desconhecido. O papel
   // `member`/`pre-member` é a coluna da tabela, e quem o escolhe é quem abre o canal.
@@ -142,7 +84,7 @@ function encodeRequest(id: number, method: string, body: Uint8Array): Uint8Array
 /**
  * Cliente RPC por conexão. Uma instância por par/protocolo; quando a conexão cai, os
  * pedidos em voo falham e uma nova instância (ou `reattach`) retoma na próxima conexão —
- * nada é reenviado automaticamente (§16.1), quem decide reenvio é a outbox (§11.6).
+ * nada é reenviado automaticamente (§16.1), quem decide reenvio é quem chamou.
  */
 export class RpcClient {
   readonly #protocol: RpcProtocolName;
@@ -203,7 +145,7 @@ export class RpcClient {
   }
 
   detach(): void {
-    this.failPending('E_HOST_UNAVAILABLE');
+    this.failPending('E_PEER_UNREACHABLE');
     this.#transport = null;
   }
 
@@ -218,10 +160,9 @@ export class RpcClient {
         resolve({ ok: false, code: 'E_UNKNOWN_COMMAND' });
         return;
       }
-      // Sem transporte não há fila que ajude: §16.1 manda o pedido de volta à outbox, e é
-      // ela que retenta com backoff — não este cliente.
+      // Sem cabo não há fila que ajude: quem chamou é que sabe se vale tentar de novo.
       if (this.#transport === null) {
-        resolve({ ok: false, code: 'E_HOST_UNAVAILABLE' });
+        resolve({ ok: false, code: 'E_PEER_UNREACHABLE' });
         return;
       }
       this.#queue.push({ method, body, ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), resolve });
@@ -230,8 +171,8 @@ export class RpcClient {
   }
 
   /**
-   * §16.3 — notificações empurradas pelo host. Sem ACK e sem retentativa: quem consome trata
-   * como sinal (§15.1 regra 5), nunca como fonte de verdade.
+   * §16.3 — o que o outro lado empurra. Sem ACK e sem retentativa: quem consome trata como
+   * sinal (§15.1 regra 5), nunca como fonte de verdade.
    */
   onNotify(cb: (topic: string, body: Uint8Array) => void): () => void {
     this.#notifyListeners.add(cb);
@@ -239,7 +180,7 @@ export class RpcClient {
   }
 
   /** Falha tudo que está em voo e na fila — queda de conexão ou desanexo (§16.1). */
-  failPending(code: string = 'E_HOST_UNAVAILABLE'): void {
+  failPending(code: string = 'E_PEER_UNREACHABLE'): void {
     for (const [, pending] of this.#pending) {
       clearTimeout(pending.timer);
       pending.resolve({ ok: false, code });
@@ -251,13 +192,11 @@ export class RpcClient {
   #wire(transport: RpcTransportPort): void {
     transport.onFrame((raw) => this.#handleFrame(raw));
     transport.onDown(() => {
-      // §16.1 — requests em voo falham com `E_HOST_UNAVAILABLE` e voltam à outbox. O
-      // transporte que caiu também DEIXA de ser o destino: sem isto, o que chegava depois
-      // da queda entrava na fila para um cabo morto — o `send` descartava em silêncio e o
-      // pedido esperava os 15 s do teto para só então devolver o mesmo erro. Um blip de
-      // rede vira 15 s de chamada zumbi, e no modo membro é `voice.failed` espúrio.
+      // O que estava em voo falha já, e o cabo que caiu DEIXA de ser o destino: sem isto, o
+      // que chegasse depois da queda entrava na fila para um cabo morto e esperava os 15 s
+      // do teto para só então devolver o mesmo erro.
       this.#transport = null;
-      this.failPending('E_HOST_UNAVAILABLE');
+      this.failPending('E_PEER_UNREACHABLE');
     });
   }
 
@@ -306,8 +245,8 @@ export class RpcClient {
       const timeoutMs =
         item.timeoutMs ?? (this.#role === 'member' ? RPC_TIMEOUT_MEMBER_MS : RPC_TIMEOUT_PRE_MEMBER_MS);
       const timer = setTimeout(() => {
-        // host não respondeu dentro do contrato — indistinguível de indisponível
-        if (this.#pending.delete(id)) item.resolve({ ok: false, code: 'E_HOST_UNAVAILABLE' });
+        // não respondeu dentro do contrato — indistinguível de fora do ar
+        if (this.#pending.delete(id)) item.resolve({ ok: false, code: 'E_PEER_UNREACHABLE' });
         this.#pump();
       }, timeoutMs);
       this.#pending.set(id, { resolve: item.resolve, timer });

@@ -18,7 +18,7 @@ export type DmPrimitive = string | number | null | Buffer;
 /**
  * As tabelas de conteúdo de DM em `view.db` (§31.12) alcançadas pelos 6 `kind`s de §31.5.
  *
- * `dm_ds_snapshot` não está aqui: ela é do projetor, não de efeito. `dm_rejected_records`
+ * `dm_pontos` não está aqui: ela é do projetor, não de efeito. `dm_rejected_records`
  * também não: ela é diagnóstico e o projetor a escreve a partir do `DmFoldResult`, pelo mesmo
  * arranjo que `rejected_records` já usa em §10.3.
  */

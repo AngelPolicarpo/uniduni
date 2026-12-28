@@ -5,31 +5,32 @@
  * tela usa seria superfície morta, e superfície morta envelhece divergindo da tabela.
  *
  * Três coisas o invólucro carrega e a tela não repete:
- *  - o **timeout** certo: 10 s por default, 30 s nas ⏱ de §15.4 que dependem do host;
+ *  - o **timeout** certo: 10 s por default, 30 s no que espera por outra pessoa ou pela rede;
  *  - o **token** de §15.3 nas `main-confirmed`, pedido ao main antes da chamada;
  *  - o tipo da resposta, transcrito de §15.6 em `dto.ts`.
  */
 
-import { IpcClient, SEM_PRAZO_MS, TIMEOUT_HOST_MS } from "./client";
+import { IpcClient, PRAZO_LONGO_MS, SEM_PRAZO_MS } from "./client";
 import { pedirToken } from "./bridge";
 import type {
+  AjudaNasChamadas,
   AttachmentDto,
   StagedAttachmentDto,
   DmConversationDetail,
   DmConversationItem,
   SharedCommunity,
   DmConvState,
-  DmMessageFull,
+  DmMessageDto,
   DmMessagesPage,
   Key,
   AuditItem,
   BanItem,
   CommunityDetail,
   CommunityListItem,
+  ConnectionDetail,
   CoreStatus,
   EstadoDoEspaco,
   FileItem,
-  HostStatusDto,
   IdentityDto,
   InviteItem,
   InvitePreview,
@@ -37,7 +38,6 @@ import type {
   MemberDetail,
   MembersPage,
   MessageDto,
-  MessageFull,
   MessagesPage,
   OutboxDto,
   Pagina,
@@ -56,6 +56,9 @@ import type {
 } from "./dto";
 
 export const cliente = new IpcClient();
+
+/** O que uma escrita responde: já está gravada no meu registro, ou espera para ser. */
+export type EstadoDaEscrita = "accepted" | "queued";
 
 /**
  * **Cor é `u8` na escrita** (§6.4.2): ela entra em material assinado, então o número é
@@ -83,41 +86,33 @@ async function reqConfirmado<T>(cmd: string, arg?: unknown, timeoutMs?: number):
 
 /* ── Formas de voz (§15.4 "Mídia", §17.4) ─────────────────────────────────────── */
 
-/** §17.3 — servidores que o HOST serve; a lista vai vazia quando ele não é alcançável (L-11). */
+/** §17.3 — um caminho para chegar a **uma** pessoa da sala: a lista é por pessoa (`voice.iceFor`). */
 export interface IceServerDto {
   urls: string;
   username?: string;
   credential?: string;
   /**
-   * §17.2/§99.13 — esta entrada é de terceiro (não servida por quem hospeda)?
-   *
-   * Quem carimba é o `MediaHost`, e só ele sabe: a lista é `[...doHost, ...terceiros]` e
-   * `doHost` é vazio quando não há endereço público observado, então POSIÇÃO não identifica
-   * nada — sob L-11 o terceiro É a primeira entrada. É o que a coleta em duas fases de
-   * `live/voz.ts` usa para não entregar o terceiro ao agente antes de o host falhar, e o
-   * que o aviso de §17.2 usa para não ficar calado justamente nessa chamada.
+   * §17.2 — esta entrada é de um servidor de fora (não é deste computador nem de alguém da
+   * comunidade). É o que a coleta em duas fases de `live/voz.ts` usa para só recorrer a ele
+   * quando o resto falha, e o que o aviso de §17.2 usa para dizer que ele entrou.
    *
    * Aditivo e opcional; uma propriedade a mais num `RTCIceServer` é ignorada pelo WebIDL,
    * e a lista é repassada ao `RTCPeerConnection` sem filtro.
    */
   terceiro?: boolean;
+  /**
+   * O caminho passa pelo computador de uma terceira pessoa, esta, que ajuda as duas a se falarem.
+   * Serve para voz e câmera; a tela não vai por ele, que é pesada demais para quem está ajudando.
+   */
+  ajuda?: Key;
+  /** Não há conexão com o computador que serve por aqui: só vale quando ela vier. */
+  espera?: true;
 }
 
-/**
- * §17.4 — o ticket assinado pelo host. Sem um válido para `(sessionId, este par)`, o cliente
- * recusa a sinalização e **não inicia DTLS** (passos 3–4 de A22).
- *
- * As chaves e a assinatura chegam como `Uint8Array`, não hex: a IPC-R é `postMessage`, que é
- * structured clone, e o `Buffer` do núcleo atravessa como bytes. É diferente do fio de §16.2,
- * que é JSON e leva hex — o núcleo tem um codec só para aquela travessia.
- */
-export interface MediaTicketDto {
-  sessionId: string;
-  channelId: string;
-  peerA: Uint8Array;
-  peerB: Uint8Array;
-  expiresAt: number;
-  sig: Uint8Array;
+/** Alguém se ligou a este computador, ou se soltou dele, ou mudou quem está ligado a quem está na minha sala. */
+export interface CaminhosDto {
+  ligou: Key[];
+  caiu: Key[];
 }
 
 /**
@@ -137,9 +132,9 @@ export const SHARE_QUALITY_KBPS: Readonly<Record<ShareQualityDto, number>> = {
 /**
  * §17.5 — saúde por espectador, como `share.health` a entrega ao apresentador.
  *
- * `rttMs`/`lossPct` são **opcionais**: quem acabou de ser autorizado pelo host aparece na
- * lista antes de ter sido medido, e o evento é justamente como o apresentador descobre a
- * quem servir. Zerá-los faria a UI mostrar "0 ms · 0,0%" como se fosse medida.
+ * `rttMs`/`lossPct` são **opcionais**: quem acabou de chegar aparece na lista antes de ter
+ * sido medido, e o evento é justamente como o apresentador descobre a quem servir. Zerá-los
+ * faria a UI mostrar "0 ms · 0,0%" como se fosse medida.
  */
 export interface ShareViewerHealthDto {
   key: string;
@@ -148,7 +143,7 @@ export interface ShareViewerHealthDto {
   quality: ShareQualityDto;
 }
 
-/** §17.6 — o roster que o host publica; `keyHex` é a identidade de §5.5. */
+/** §17.6 — quem está na sala, como este computador vê; `keyHex` é a identidade de §5.5. */
 export interface VoiceRosterEntry {
   keyHex: string;
   muted: boolean;
@@ -156,6 +151,12 @@ export interface VoiceRosterEntry {
   sharing: boolean;
   cameraOn?: boolean;
   speaking?: boolean;
+  /** A sala não deixa esta pessoa falar agora: quem recebe não toca a voz dela, diga o app dela o que disser. */
+  semVez?: true;
+  /** Só na minha linha: quem modera fechou o meu microfone, e eu posso abri-lo de novo. */
+  calado?: true;
+  /** Está na sala, e não se ouve nada dela há pouco: pode ter caído. */
+  semSinal?: true;
 }
 
 export const api = {
@@ -203,7 +204,8 @@ export const api = {
   members: (arg: { communityId: string; limit?: number; cursor?: string }) =>
     req<MembersPage>("query.members", arg),
 
-  hostStatus: (communityId: string) => req<HostStatusDto>("query.hostStatus", { communityId }),
+  /** §15.6 — como está a ligação com as outras pessoas, e o que só existe neste computador. */
+  connection: (communityId: string) => req<ConnectionDetail>("query.connection", { communityId }),
 
   outbox: (communityId?: string) =>
     req<OutboxDto>("query.outbox", communityId === undefined ? {} : { communityId }),
@@ -226,9 +228,9 @@ export const api = {
      * poderia apontar a mensagem para qualquer blob do mundo.
      */
     attachment?: { ticketId: string };
-  }) => req<{ opId: string; state: string }>("message.send", arg),
+  }) => req<{ opId: string; state: EstadoDaEscrita }>("message.send", arg),
 
-  /** §15.1 r. 7 — "tentar de novo" reenvia o MESMO `opId`, nunca constrói op nova. */
+  /** §15.1 r. 7 — "tentar de novo" repete a MESMA ação, nunca constrói outra. */
   messageRetry: (opId: string) => req<{ state: string }>("message.retry", { opId }),
 
   messageCancelQueued: (opId: string) => req<Record<string, never>>("message.cancelQueued", { opId }),
@@ -238,10 +240,6 @@ export const api = {
   channelMarkRead: (arg: { communityId: string; channelId: string }) =>
     req<{ unreadCount: number; pendingMentions: number }>("channel.markRead", arg),
 
-  /** §17.6 + emenda de §15.4: quem abre canal assina o typing dele. */
-  channelSubscribeTyping: (arg: { communityId: string; channelId: string; on: boolean }) =>
-    req<Record<string, never>>("channel.subscribeTyping", arg),
-
   /**
    * §17.6 (emenda de 2026-09-06 em §15.4) — publica o próprio "digitando…". Efêmero: sem
    * log e sem fila. `E_RATE_LIMITED` (teto de 1 / 2 s por canal) é desfecho normal.
@@ -249,7 +247,11 @@ export const api = {
   channelTyping: (arg: { communityId: string; channelId: string }) =>
     req<Record<string, never>>("channel.typing", arg),
 
-  navSetActive: (arg: { communityId?: string; channelId?: string }) =>
+  /**
+   * §6.15/DR-32 — onde a pessoa está, por inteiro: o que não vem é "em lugar nenhum". O núcleo cuida
+   * mais da comunidade aberta, e abre primeiro a que se via por último.
+   */
+  navSetActive: (arg: { communityId?: string | null; channelId?: string | null }) =>
     req<Record<string, never>>("nav.setActive", arg),
 
   /* ── Comunidade (§15.4 "Comunidade", §8.1, §18.8) ─────────────────────────── */
@@ -258,118 +260,107 @@ export const api = {
   communityCreate: (arg: { name: string; iconEmoji?: string; iconColor: number; description?: string; iconImage?: string }) =>
     req<{ communityId: string; defaultChannelId: string }>("community.create", arg),
 
-  /** §8.1 — fixa a residência `full` na ativa; `null` devolve todas ao `light`. */
-  communityActivate: (communityId: string | null) =>
-    req<{ residency: string }>("community.activate", { communityId }),
+  /**
+   * §15.4 main-confirmed — só quem criou. `delivered: false`: ninguém estava ligado para receber;
+   * o encerramento vale aqui e chega aos outros quando alguém se ligar.
+   */
+  communityEnd: (arg: { communityId: string; reason?: string }) =>
+    reqConfirmado<{ seq: number; delivered: boolean }>("community.end", arg, PRAZO_LONGO_MS),
 
   /**
-   * §15.4 — main-confirmed; apaga a réplica local de uma comunidade `left`/`removed` antes
-   * do `retain_until`. Comunidade ainda participada é `E_VALIDATION` (emenda de 2026-08-23):
-   * sair vem primeiro.
+   * §15.4 main-confirmed — apaga a cópia local de uma comunidade de que não faço mais parte, ou
+   * que foi encerrada. Da que ainda participo é `E_VALIDATION`: sair vem primeiro.
    */
-  /** §15.4 ⏱ main-confirmed — só o host corrente; a resposta diz o que ainda não replicou. */
-  communityEnd: (arg: { communityId: string; reason?: string }) =>
-    reqConfirmado<{ seq: number; replicatedTo: number }>("community.end", arg, TIMEOUT_HOST_MS),
-
   communityForget: (communityId: string) => reqConfirmado<Record<string, never>>("community.forget", { communityId }),
 
-  /** §18.9 (emenda de 2026-12-02, B70) — esta cópia fica: para quem hospeda, de vez. */
-  communityKeepCopy: (communityId: string) => req<Record<string, never>>("community.keepCopy", { communityId }),
+  /** Vale já neste computador, mesmo sem ninguém ligado; os outros ficam sabendo quando der. */
+  communityLeave: (communityId: string) => req<Record<string, never>>("community.leave", { communityId }),
 
-  communityLeave: (communityId: string) =>
-    req<{ leftLocally: true; opId: string; droppedQueued: number }>("community.leave", { communityId }),
+  /** Esta conta escreve noutro computador (`elsewhere`), e a pessoa quer voltar a escrever neste. */
+  communityUseHere: (communityId: string) => req<Record<string, never>>("community.useHere", { communityId }),
 
   /* ── Voz (§15.4 "Mídia", §17.2–§17.4) ─────────────────────────────────────── */
 
-  /**
-   * §17.4 — o host decide. A resposta traz o roster, os `iceServers` que ELE serve (§17.3) e
-   * um ticket por par: sem ticket válido o cliente não aceita sinalização nem inicia DTLS.
-   */
-  /**
-   * §17.5 (emenda de 2026-08-28) — Modo Música: autorização LOCAL de captura de áudio do
-   * sistema. O núcleo resolve contra a sessão de voz corrente ("voz é uma só").
-   */
-  /** §16.4 (emenda de 2026-08-28) — a fila de karaokê. */
+  /** §16.4 (emenda de 2026-08-28) — a fila de karaokê. Quem conduz a fila é outra pessoa da sala. */
   voiceQueueJoin: (arg: { communityId: string; channelId: string }) =>
-    req<Record<string, never>>("voice.queueJoin", arg, TIMEOUT_HOST_MS),
+    req<Record<string, never>>("voice.queueJoin", arg, PRAZO_LONGO_MS),
   voiceQueueLeave: (arg: { communityId: string; channelId: string }) =>
-    req<Record<string, never>>("voice.queueLeave", arg, TIMEOUT_HOST_MS),
+    req<Record<string, never>>("voice.queueLeave", arg, PRAZO_LONGO_MS),
   voiceQueueModerate: (arg: { communityId: string; channelId: string; action: "promote" | "skip" | "remove" | "addTime" | "open" | "close"; targetKey?: string; seconds?: number }) =>
-    req<Record<string, never>>("voice.queueModerate", arg, TIMEOUT_HOST_MS),
+    req<Record<string, never>>("voice.queueModerate", arg, PRAZO_LONGO_MS),
   /** §15.6 — a leitura que reconstrói o evento; `null` quando não há fila conhecida. */
   voiceQueue: (arg: { communityId: string; channelId: string }) =>
-    req<{ open: boolean; items: Array<{ keyHex: string; displayName: string; queuedAt: number }>; turn: { keyHex: string; displayName: string; endsAt: number } | null } | null>("query.voiceQueue", arg, TIMEOUT_HOST_MS),
+    req<{ open: boolean; items: Array<{ keyHex: string; displayName: string; queuedAt: number }>; turn: { keyHex: string; displayName: string; endsAt: number } | null } | null>("query.voiceQueue", arg),
 
-  musicStart: (arg: { communityId: string }) =>
-    req<{ sessionId: string; captureToken: string; expiresAt: number }>("music.start", arg, TIMEOUT_HOST_MS),
+  /**
+   * §17.5 (emenda de 2026-08-28) — Modo Música: pede ao núcleo para capturar o som do computador
+   * na sala em que estou. O `sessionId` é o que `declareCaptureSession` leva.
+   */
+  musicStart: () => req<{ sessionId: string }>("music.start"),
 
-  voiceJoin: (arg: { communityId: string; channelId: string }) =>
-    req<{
-      sessionId: string;
-      roster: VoiceRosterEntry[];
-      iceServers: IceServerDto[];
-      tickets: MediaTicketDto[];
-      turnCredential?: { username: string; password: string; expiresAt: number };
-    }>("voice.join", arg, TIMEOUT_HOST_MS),
+  /**
+   * §17.4 — a sala não é de ninguém: entrar vale na hora, e a resposta traz quem já está nela. Por
+   * onde chegar a cada pessoa é outra pergunta (`voiceIceFor`), feita quando a conexão com ela abre.
+   * `muted`/`deafened` vão junto para que ninguém me veja falando antes de eu dizer que não estou.
+   */
+  voiceJoin: (arg: { communityId: string; channelId: string; muted?: boolean; deafened?: boolean }) =>
+    req<{ sessionId: string; channelId: string; roster: VoiceRosterEntry[] }>("voice.join", arg),
 
-  /** §15.4 — "voz é uma só": não leva sessão, porque a instalação tem no máximo uma. */
-  voiceLeave: () => req<Record<string, never>>("voice.leave", {}),
+  /** Com a sessão, só sai se ainda for ela: um "sair" atrasado não derruba a chamada seguinte. */
+  voiceLeave: (sessionId?: string) =>
+    req<Record<string, never>>("voice.leave", sessionId === undefined ? {} : { sessionId }),
+
+  /** §17.3 — por onde chegar a uma pessoa da minha sala, agora. As credenciais vencem: peça de novo ao reabrir. */
+  /** `semCaminho`: a ligação com ela caiu, e vale tudo o que possa levar até ela. */
+  voiceIceFor: (peerKey: string, semCaminho = false) =>
+    req<{ iceServers: IceServerDto[] }>("voice.iceFor", { peerKey, ...(semCaminho ? { semCaminho } : {}) }),
 
   voiceSetSelf: (arg: { muted?: boolean; deafened?: boolean; cameraOn?: boolean; speaking?: boolean }) =>
     req<Record<string, never>>("voice.setSelf", arg),
 
-  voiceMuteParticipant: (arg: { communityId: string; identityKey: string; muted: boolean }) =>
+  /** Silencia alguém da sala em que estou, para todos. */
+  voiceMuteParticipant: (arg: { identityKey: string; muted: boolean }) =>
     req<Record<string, never>>("voice.muteParticipant", arg),
 
   /**
-   * §17.4 passo 3 — SDP e ICE viajam pelo núcleo, com o `ticketId` que autoriza o par. A
-   * mídia NÃO passa por aqui: quando a negociação fecha, o fluxo é DTLS-SRTP ponta a ponta e
-   * o núcleo deixa de ver qualquer coisa (§17.2).
+   * §17.4 passo 3 — SDP e ICE viajam pelo núcleo, pela conexão autenticada com a pessoa: é ela que
+   * diz de quem veio. A mídia NÃO passa por aqui: quando a negociação fecha, o fluxo é DTLS-SRTP
+   * ponta a ponta e o núcleo deixa de ver qualquer coisa (§17.2).
    */
-  voiceSignal: (arg: { peerKey: string; ticketId: string; sdp?: string; ice?: string }) =>
+  voiceSignal: (arg: { peerKey: string; sdp?: string; ice?: string }) =>
     req<Record<string, never>>("voice.signal", arg),
 
   /* ── Tela (§15.4 "Mídia", §17.5) ──────────────────────────────────────────── */
 
   /**
-   * §17.5 — o host decide: `voice_share_screen`, canal de voz, apresentador dentro da
-   * chamada, e **uma sessão por apresentador** (`E_ALREADY_SHARING`). O canal aceita
-   * várias transmissões ao mesmo tempo desde 2026-08-26; o que não se repete é a minha,
-   * porque a captura de tela desta instalação é uma só.
+   * §17.5 — transmitir pede `voice_share_screen`, canal de voz, estar na chamada, e **uma
+   * transmissão por pessoa** (`E_ALREADY_SHARING`). O canal aceita várias ao mesmo tempo; o que
+   * não se repete é a minha, porque a captura de tela desta instalação é uma só.
    *
-   * A resposta traz `captureToken` porque esta é a **IPC-R**: o token é capacidade LOCAL
-   * (§17.4 emendado), cunhada pelo núcleo desta máquina no instante em que o host autorizou.
-   * Ele NÃO trafega — a resposta de `shareStart` em §16.2 é só `{sessionId}`. Quem o verifica
-   * é o mesmo núcleo, por `capture.authorize` (§15.7), e é isso que faz a ordem de `T-41`
-   * valer: `share.start` → host autoriza → `captureToken` → `getDisplayMedia`.
+   * O `sessionId` é o que autoriza a captura: quem a pede ao sistema é o processo principal, e ele
+   * pergunta ao núcleo se esta transmissão está aberta (`capture.authorize`, §15.7). A ordem de
+   * `T-41` vale por isso: `share.start` → `declareCaptureSession` → `getDisplayMedia`.
    */
-  shareStart: (arg: { communityId: string; channelId: string; quality?: ShareQualityDto }) =>
-    req<{ sessionId: string; captureToken: { token: string; sessionId: string; expiresAt: number } }>(
-      "share.start",
-      arg,
-      TIMEOUT_HOST_MS,
-    ),
+  shareStart: (arg: { channelId: string; quality?: ShareQualityDto }) => req<{ sessionId: string }>("share.start", arg),
 
   shareStop: (arg: { sessionId: string }) => req<Record<string, never>>("share.stop", arg),
 
   /**
-   * §17.5 papel **apresentador** (emenda de 2026-08-26 — era espectador): o teto de banda
-   * da transmissão inteira. O host realinha todos os espectadores e o apresentador aprende
-   * o perfil de cada um por `share.health`.
+   * §17.5 papel **apresentador** — o teto de banda da transmissão inteira. O perfil de cada
+   * espectador chega por `share.health`.
    */
   shareSetQuality: (arg: { sessionId: string; quality: ShareQualityDto }) =>
-    req<{ applied: boolean }>("share.setQuality", arg),
+    req<Record<string, never>>("share.setQuality", arg),
 
   /** §17.5 — entrar como espectador. Audiência é a chamada; não há teto (§90). */
-  shareJoin: (arg: { sessionId: string }) =>
-    req<{ ticketId: string; presenterKey: string }>("share.join", arg, TIMEOUT_HOST_MS),
+  shareJoin: (arg: { sessionId: string }) => req<{ presenterKey: string }>("share.join", arg),
 
   /**
    * §15.4 `share.leave` — **emenda de 2026-12-07 (B37)**. O espectador sai da audiência e
    * quem apresenta para de enviar a ele: é o "Ocultar" de quem assiste.
    */
   shareLeave: (arg: { sessionId: string }) =>
-    req<Record<string, never>>("share.leave", arg, TIMEOUT_HOST_MS),
+    req<Record<string, never>>("share.leave", arg),
 
   /**
    * §15.4 `share.report` — **emenda de 2026-08-25**. O apresentador relata o que mediu no
@@ -382,32 +373,37 @@ export const api = {
 
   /* ── Convites e deep link (§12.3, §3.5) ───────────────────────────────────── */
 
-  inviteResolve: (codeOrLink: string) => req<InvitePreview>("invite.resolve", { codeOrLink }, TIMEOUT_HOST_MS),
+  inviteResolve: (codeOrLink: string) => req<InvitePreview>("invite.resolve", { codeOrLink }, PRAZO_LONGO_MS),
 
+  /**
+   * §12.4 — `pending`: ninguém que possa me receber respondeu a tempo. O pedido fica guardado, a
+   * comunidade aparece como "entrando", e o desfecho vem por evento (`community.joined` ou
+   * `community.joinFailed`). Até lá não há canal para abrir.
+   */
   inviteRedeem: (arg: { codeOrLink: string; displayName?: string }) =>
-    req<{ communityId: string; defaultChannelId: string; seq: number }>("invite.redeem", arg, TIMEOUT_HOST_MS),
+    req<{ communityId: string; pending: boolean; defaultChannelId: string | null; seq: number }>("invite.redeem", arg, PRAZO_LONGO_MS),
 
   /* ── Mensagem: ações — todas **A**, o desfecho vem por evento (§15.4) ──────── */
 
   messageEdit: (arg: { communityId: string; messageId: string; content: string; clientRef?: string }) =>
-    req<{ opId: string; state: string }>("message.edit", arg),
+    req<{ opId: string; state: EstadoDaEscrita }>("message.edit", arg),
 
   messageDelete: (arg: { communityId: string; messageId: string; reason?: string; clientRef?: string }) =>
-    req<{ opId: string; state: string }>("message.delete", arg),
+    req<{ opId: string; state: EstadoDaEscrita }>("message.delete", arg),
 
   messagePin: (arg: { communityId: string; messageId: string; pinned: boolean; clientRef?: string }) =>
-    req<{ opId: string; state: string }>("message.pin", arg),
+    req<{ opId: string; state: EstadoDaEscrita }>("message.pin", arg),
 
   messageReact: (arg: { communityId: string; messageId: string; emoji: string; present: boolean; clientRef?: string }) =>
-    req<{ opId: string; state: string }>("message.react", arg),
+    req<{ opId: string; state: EstadoDaEscrita }>("message.react", arg),
 
   threadCreate: (arg: { communityId: string; rootMessageId: string; clientRef?: string }) =>
-    req<{ opId: string; state: string }>("thread.create", arg),
+    req<{ opId: string; state: EstadoDaEscrita }>("thread.create", arg),
 
   /* ── Leitura por mensagem, thread e painéis do canal (§15.6) ──────────────── */
 
   message: (arg: { communityId: string; messageId: string }) =>
-    req<MessageFull | null>("query.message", arg),
+    req<MessageDto | null>("query.message", arg),
 
   thread: (arg: { communityId: string; threadId: string; cursor?: string; limit?: number }) =>
     req<ThreadDto | null>("query.thread", arg),
@@ -457,7 +453,7 @@ export const api = {
     permissions: string[];
     mentionable: boolean;
     afterRoleId?: string;
-  }) => req<{ roleId: string; seq: number; rank?: string }>("role.create", arg, TIMEOUT_HOST_MS),
+  }) => req<{ roleId: string; seq: number }>("role.create", arg),
 
   roleUpdate: (arg: {
     communityId: string;
@@ -468,34 +464,34 @@ export const api = {
     colorRgb?: number;
     permissions?: string[];
     mentionable?: boolean;
-  }) => req<{ seq: number }>("role.update", arg, TIMEOUT_HOST_MS),
+  }) => req<{ seq: number }>("role.update", arg),
 
   roleMove: (arg: { communityId: string; roleId: string; afterRoleId?: string; beforeRoleId?: string }) =>
-    req<{ seq: number; rank?: string }>("role.move", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("role.move", arg),
 
   roleDelete: (arg: { communityId: string; roleId: string }) =>
-    req<{ seq: number; affectedMembers: number; clearedChannelRefs: number }>("role.delete", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("role.delete", arg),
 
   memberSetRoles: (arg: { communityId: string; targetKey: string; roleIds: string[] }) =>
-    req<{ seq: number; appliedRoleIds?: string[] }>("member.setRoles", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("member.setRoles", arg),
 
   memberSetNickname: (arg: { communityId: string; nickname: string | null }) =>
-    req<{ seq: number }>("member.setNickname", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("member.setNickname", arg),
 
   modKick: (arg: { communityId: string; targetKey: string; reason?: string }) =>
-    req<{ seq: number }>("mod.kick", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("mod.kick", arg),
 
   modBan: (arg: { communityId: string; targetKey: string; reason?: string }) =>
-    req<{ seq: number; hiddenMessages: number; revokedInvites: number }>("mod.ban", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("mod.ban", arg),
 
   modRevokeBan: (arg: { communityId: string; targetKey: string }) =>
-    req<{ seq: number; restoredMessages: number }>("mod.revokeBan", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("mod.revokeBan", arg),
 
   modTimeout: (arg: { communityId: string; targetKey: string; until: number; reason?: string }) =>
-    req<{ seq: number }>("mod.timeout", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("mod.timeout", arg),
 
   modRemoveTimeout: (arg: { communityId: string; targetKey: string }) =>
-    req<{ seq: number }>("mod.removeTimeout", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("mod.removeTimeout", arg),
 
   /** §15.6 — exigem `view_audit_log` (ou `ban_members`); sem ela é `E_PERMISSION_DENIED`. */
   bans: (arg: { communityId: string; cursor?: string; limit?: number }) => req<Pagina<BanItem>>("query.bans", arg),
@@ -518,7 +514,7 @@ export const api = {
     description?: string;
     /** §6.4.2 (emenda de 2026-12-24) — WebP em base64; `null` remove. */
     iconImage?: string | null;
-  }) => req<{ seq: number }>("community.update", arg, TIMEOUT_HOST_MS),
+  }) => req<{ seq: number }>("community.update", arg),
 
   channelCreate: (arg: {
     communityId: string;
@@ -532,7 +528,7 @@ export const api = {
     /** §6.6 (B38) — limite de participantes; ausente = sem limite. */
     maxParticipants?: number;
     afterChannelId?: string;
-  }) => req<{ channelId: string; seq: number; rank?: string }>("channel.create", arg, TIMEOUT_HOST_MS),
+  }) => req<{ channelId: string; seq: number }>("channel.create", arg),
 
   channelUpdate: (arg: {
     communityId: string;
@@ -544,26 +540,23 @@ export const api = {
     queueTurnSeconds?: number;
     /** §6.6 (B38) — `null` tira o limite. */
     maxParticipants?: number | null;
-  }) => req<{ seq: number }>("channel.update", arg, TIMEOUT_HOST_MS),
+  }) => req<{ seq: number }>("channel.update", arg),
 
   channelMove: (arg: { communityId: string; channelId: string; categoryId: string; afterChannelId?: string }) =>
-    req<{ seq: number; rank?: string }>("channel.move", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("channel.move", arg),
 
   channelDelete: (arg: { communityId: string; channelId: string }) =>
-    req<{ seq: number; droppedQueued: number }>("channel.delete", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("channel.delete", arg),
 
   categoryCreate: (arg: { communityId: string; name: string; afterCategoryId?: string }) =>
-    req<{ categoryId: string; seq: number; rank?: string }>("category.create", arg, TIMEOUT_HOST_MS),
+    req<{ categoryId: string; seq: number }>("category.create", arg),
 
   categoryRename: (arg: { communityId: string; categoryId: string; name: string }) =>
-    req<{ seq: number }>("category.rename", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("category.rename", arg),
 
-  /**
-   * §15.4 (emenda de 2026-12-11) — reordenar categoria pelo vizinho de cima; sem ele, o topo.
-   * Host num binário anterior recusa com `E_UNKNOWN_KIND` (§7.4).
-   */
+  /** §15.4 (emenda de 2026-12-11) — reordenar categoria pelo vizinho de cima; sem ele, o topo. */
   categoryMove: (arg: { communityId: string; categoryId: string; afterCategoryId?: string }) =>
-    req<{ seq: number; rank?: string }>("category.move", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("category.move", arg),
 
   /**
    * §15.4 e §9.6 (emenda de 2026-12-11) — a entrada **inteira** de um cargo num canal ou numa
@@ -577,18 +570,18 @@ export const api = {
     roleId: string;
     allow: string[];
     deny: string[];
-  }) => req<{ seq: number }>("overwrite.set", arg, TIMEOUT_HOST_MS),
+  }) => req<{ seq: number }>("overwrite.set", arg),
 
   /** §15.4 e §9.6 — o canal descarta a lista própria e volta a seguir a categoria. */
   channelSyncPermissions: (arg: { communityId: string; channelId: string }) =>
-    req<{ seq: number }>("channel.syncPermissions", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("channel.syncPermissions", arg),
 
   /** §15.4 — exatamente DUAS formas; pedir as duas na mesma chamada é `E_VALIDATION`. */
   categoryDelete: (
     arg:
       | { communityId: string; categoryId: string; moveChannelsTo?: string }
       | { communityId: string; categoryId: string; deleteChannels: true },
-  ) => req<{ seq: number; movedChannels: number; deletedChannels: number }>("category.delete", arg, TIMEOUT_HOST_MS),
+  ) => req<{ seq: number }>("category.delete", arg),
 
   /* ── Convites (§12, §15.4) ────────────────────────────────────────────────── */
 
@@ -598,13 +591,12 @@ export const api = {
     req<{ invitePublicKey: string; code: string; expiresAt?: number; maxUses?: number; seq: number }>(
       "invite.create",
       arg,
-      TIMEOUT_HOST_MS,
     ),
 
   inviteRevoke: (arg: { communityId: string; invitePublicKey: string }) =>
-    req<{ seq: number }>("invite.revoke", arg, TIMEOUT_HOST_MS),
+    req<{ seq: number }>("invite.revoke", arg),
 
-  /* ── Preferências locais — sem host, sem fila (§15.4) ─────────────────────── */
+  /* ── Preferências locais — só deste computador (§15.4) ────────────────────── */
 
   preferences: () => req<PreferencesDto>("query.preferences"),
 
@@ -620,12 +612,19 @@ export const api = {
   settingsSetVolume: (arg: { kind: "input" | "output"; value: number }) =>
     req<Record<string, never>>("settings.setVolume", arg),
 
+  settingsSetParticipantVolume: (arg: { communityId: string; identityKey: string; volume: number }) =>
+    req<Record<string, never>>("settings.setParticipantVolume", arg),
+
   settingsSetNotifications: (arg: { enabled?: boolean; communityId?: string; level?: string }) =>
     req<Record<string, never>>("settings.setNotifications", arg),
 
   /** §17.2/§15.4 (emenda de 2026-12-01, B29) — a chave do STUN de terceiro da aba Rede. */
   settingsSetThirdPartyStun: (arg: { enabled: boolean }) =>
     req<Record<string, never>>("settings.setThirdPartyStun", arg),
+
+  /** Quando este computador leva a chamada de duas pessoas que não conseguem se ligar direto. */
+  settingsSetCallHelp: (mode: AjudaNasChamadas) =>
+    req<Record<string, never>>("settings.setCallHelp", { mode }),
 
   /* ── Identidade: o resto de §15.4 "Identidade e app" ──────────────────────── */
 
@@ -678,34 +677,26 @@ export const api = {
     }
   },
 
-  /* ── Diagnóstico e impacto de saída (§15.4, §18.7) ────────────────────────── */
-
-  hostExitImpact: () =>
-    req<Array<{ communityId: string; name: string; onlineCount: number; inCallCount: number; pendingReplication: number }>>(
-      "host.exitImpact",
-    ),
+  /* ── Diagnóstico (§15.4) ──────────────────────────────────────────────────── */
 
   diagSnapshot: () => req<Record<string, unknown>>("diag.snapshot"),
 
-  /** §18.7 — main-confirmed: congela o núcleo enquanto reabre o estado a partir do log. */
+  /**
+   * main-confirmed: lê de novo tudo o que está guardado da comunidade. Sem prazo: quanto demora
+   * depende do tamanho dela, e o andamento vem por `core.reprojecting`.
+   */
   coreReproject: (communityId?: string) =>
-    reqConfirmado<Record<string, never>>(
-      "core.reproject",
-      communityId === undefined ? {} : { communityId },
-      TIMEOUT_HOST_MS,
-    ),
+    reqConfirmado<Record<string, never>>("core.reproject", communityId === undefined ? {} : { communityId }, SEM_PRAZO_MS),
 
   diagRun: () =>
     req<{ natType: string; peerCount: number; relayAvailable: boolean; stunReachable: boolean; ranAt: number }>(
       "diag.run",
       {},
-      TIMEOUT_HOST_MS,
+      PRAZO_LONGO_MS,
     ),
 
-  relayRespondConsent: (a: { communityId: string; accept: boolean; remember?: boolean }) =>
-    req<Record<string, never>>("relay.respondConsent", a),
-
-  coreShutdown: () => req<{ drainedMs: number; pendingOps: number; replicatedTo: number }>("core.shutdown", {}, TIMEOUT_HOST_MS),
+  /** `pendingOps`: o que escrevi e ninguém mais tem. Sai na próxima vez que o app abrir. */
+  coreShutdown: () => req<{ drainedMs: number; pendingOps: number }>("core.shutdown", {}, PRAZO_LONGO_MS),
 
   /* ── Conversa direta (§31.16) ───────────────────────────────────────────────
    *
@@ -743,13 +734,13 @@ export const api = {
   }) =>
     req<{ messageId: string; ordSum: number; state: "written"; clientRef?: string }>("dm.send", arg),
 
-  dmEdit: (arg: { conversationId: string; messageId: string; content: string }) =>
+  dmEdit: (arg: { conversationId: string; messageId: string; content: string; clientRef?: string }) =>
     req<{ ordSum: number }>("dm.edit", arg),
 
-  dmDelete: (arg: { conversationId: string; messageId: string }) =>
+  dmDelete: (arg: { conversationId: string; messageId: string; clientRef?: string }) =>
     req<{ ordSum: number }>("dm.delete", arg),
 
-  dmReact: (arg: { conversationId: string; messageId: string; emoji: string; present: boolean }) =>
+  dmReact: (arg: { conversationId: string; messageId: string; emoji: string; present: boolean; clientRef?: string }) =>
     req<{ ordSum: number }>("dm.react", arg),
 
   dmSetProfile: (arg: { conversationId: string; displayName?: string; avatarColor?: number }) =>
@@ -772,36 +763,33 @@ export const api = {
   /* ── §31.15 — mídia numa conversa direta ──────────────────────────────────── */
 
   /**
-   * `dm.callJoin` — a chamada de dois. Repare no que a resposta **não** tem: sem `roster`
-   * (numa dupla o roster é a conversa), sem `tickets` (§31.15 remove o ticket de §17.4: a
-   * `remotePublicKey` do Noise é a autorização) e sem `turnCredential` própria — a que eu uso
-   * foi emitida pelo PAR, com o segredo dele, e chega em `dm.callState`.
-   *
-   * `peerOnCall` pode nascer `false`: chamar antes de o outro atender é o caso normal, e é o
-   * `dm.callState` que diz quando ele entrou.
+   * Chamar, ou atender. `peerOnCall` pode ser `false`: chamar antes de a outra pessoa atender é o caso
+   * normal, e é `dm.callState` que diz quando ela entrou. Já na chamada, pedir de novo só conta do microfone.
    */
-  dmCallJoin: (conversationId: string) =>
-    req<{
-      sessionId: string;
-      peerKey: string;
-      iceServers: IceServerDto[];
-      peerOnCall: boolean;
-    }>("dm.callJoin", { conversationId }),
+  dmCallJoin: (conversationId: string, muted: boolean) =>
+    req<{ sessionId: string; peerKey: string; peerOnCall: boolean; peerMuted: boolean }>("dm.callJoin", { conversationId, muted }),
 
-  /** §31.15 — o que encerra é sair, cair ou bloquear. Não há revogação por moderação. */
+  /** O microfone daqui abriu ou fechou, e a outra pessoa vê. */
+  dmCallSetSelf: (conversationId: string, muted: boolean) =>
+    req<Record<string, never>>("dm.callSetSelf", { conversationId, muted }),
+
+  /** §17.3 — por onde chegar à outra pessoa, agora. As credenciais vencem: peça de novo ao reabrir. */
+  dmCallIceFor: (conversationId: string, semCaminho = false) =>
+    req<{ iceServers: IceServerDto[] }>("dm.callIceFor", { conversationId, ...(semCaminho ? { semCaminho } : {}) }),
+
+  /** Desligar, que é contado à outra pessoa, ou recusar, que não é (L-28). */
   dmCallLeave: (conversationId: string) =>
     req<Record<string, never>>("dm.callLeave", { conversationId }),
 
   /**
-   * §31.15 — SDP e ICE pelo próprio `p2p-dm/1`. **Sem `ticketId` e sem `toPeerKey`**: há um
-   * par só do outro lado, e quem ele é o Noise já autenticou. A mídia não passa por aqui —
+   * §31.15 — SDP e ICE pelo próprio `p2p-dm/1`. **Sem `peerKey`**: há um par só do outro
+   * lado, e quem ele é o Noise já autenticou. A mídia não passa por aqui —
    * quando a negociação fecha, o fluxo é DTLS-SRTP ponta a ponta (§17.2).
    */
   dmSignal: (arg: { conversationId: string; sdp?: string; ice?: string }) =>
     req<Record<string, never>>("dm.signal", arg),
 
-  dmActivate: (conversationId: string | null) =>
-    req<{ residency: string }>("dm.activate", { conversationId }),
+  dmActivate: (conversationId: string) => req<Record<string, never>>("dm.activate", { conversationId }),
 
   dmConversations: () => req<{ conversations: DmConversationItem[] }>("query.dmConversations"),
 
@@ -812,7 +800,7 @@ export const api = {
     req<DmMessagesPage>("query.dmMessages", arg),
 
   dmMessage: (arg: { conversationId: string; messageId: string }) =>
-    req<DmMessageFull | null>("query.dmMessage", arg),
+    req<DmMessageDto | null>("query.dmMessage", arg),
 
   dmPrefs: () => req<{ contactPolicy: "anyone" | "shared-community" }>("query.dmPrefs"),
 

@@ -61,14 +61,11 @@ export interface RolagemDaConversa {
 export function useRolagemDaConversa({
   conversa,
   enviada,
-  suspensa = false,
 }: {
   /** Trocar de conversa sempre leva ao fim. */
   conversa: string;
   /** A última mensagem, quando é a que a pessoa acabou de enviar: leva até ela. */
   enviada?: string | undefined;
-  /** A lista está sendo refeita: a posição guardada espera as mensagens voltarem. */
-  suspensa?: boolean;
 }): RolagemDaConversa {
   const lista = useRef<HTMLDivElement>(null);
   const conteudo = useRef<HTMLDivElement>(null);
@@ -79,7 +76,7 @@ export function useRolagemDaConversa({
 
   function aoRolar() {
     const node = lista.current;
-    if (node === null || suspensa) return;
+    if (node === null) return;
     noFim.current = distanciaDoFim(node) <= PERTO_DO_FIM;
     ancora.current = noFim.current ? null : linhaNoAlto(node);
     posicao.current = node.scrollTop;
@@ -95,7 +92,7 @@ export function useRolagemDaConversa({
 
   function assentar() {
     const node = lista.current;
-    if (node === null || suspensa) return;
+    if (node === null) return;
     if (node.scrollTop !== posicao.current) return aoRolar();
     if (noFim.current) return irAoFim();
     const guardada = ancora.current;
@@ -107,14 +104,11 @@ export function useRolagemDaConversa({
     aoRolar();
   }
 
-  const antes = useRef({ conversa, enviada, suspensa });
+  const antes = useRef({ conversa, enviada });
   useLayoutEffect(() => {
-    const { conversa: anterior, enviada: ultima, suspensa: parada } = antes.current;
-    // Na lista que está sendo refeita a última some e volta: não é envio novo.
-    antes.current = { conversa, enviada: suspensa ? ultima : enviada, suspensa };
-    if (anterior !== conversa || (!suspensa && enviada !== undefined && enviada !== ultima)) return irAoFim();
-    // A lista encolheu e voltou: a posição que mudou nesse meio não foi escolha de quem lê.
-    if (parada && lista.current !== null) posicao.current = lista.current.scrollTop;
+    const { conversa: anterior, enviada: ultima } = antes.current;
+    antes.current = { conversa, enviada };
+    if (anterior !== conversa || (enviada !== undefined && enviada !== ultima)) return irAoFim();
     assentar();
   });
 

@@ -1,24 +1,22 @@
 /**
  * Ponte entre o ciclo do núcleo e a árvore de componentes do produto.
  *
- * Não desenha interface do produto: as telas são as do mock, intactas. O que este componente
- * faz é (a) subir a sessão IPC-R, (b) manter o espelho das stores em dia conforme a
- * comunidade e o canal ativos mudam, e (c) segurar a árvore enquanto não há núcleo — porque
- * mostrar o shell sem dado nenhum seria pior que dizer que ainda está conectando.
+ * O que este componente faz é (a) subir a sessão IPC-R, (b) manter o espelho das stores em dia
+ * conforme a comunidade e o canal ativos mudam, e (c) segurar a árvore enquanto não há núcleo —
+ * porque mostrar o shell sem dado nenhum seria pior que dizer que ainda está conectando.
  *
- * O gate de primeiro uso **não** é daqui: `identityStore.identity === null` já leva o
- * `RootRoute` do mock ao Onboarding, e é o `query.identity` que decide isso agora.
+ * O gate de primeiro uso **não** é daqui: `identityStore.identity === null` leva a rota `/` às
+ * boas-vindas.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
 import { UniduniMark } from "../components/brand/UniduniMark";
 import { useSessao } from "./sessao";
 import {
+  abrirCanal,
   abrirComunidade,
-  assinarTypingDoCanal,
   iniciarSincronizacao,
   reconectarSincronizacao,
-  sincronizarMensagens,
 } from "./sincronizacao";
 import { useCommunityStore } from "../store/communityStore";
 import { contaAberta, useContasDoComputador } from "../features/contas/contasDoComputador";
@@ -67,11 +65,7 @@ function Aviso({
   );
 }
 
-/**
- * §15.2 — o núcleo pode voltar depois de a tela desistir de esperar, e antes deste botão a
- * única saída era recarregar a janela inteira (que, por §15.2, é o caminho MAIS caro:
- * derruba as conexões P2P e paga a barreira de §18.7).
- */
+/** §15.2 — o núcleo pode voltar depois de a tela desistir de esperar. */
 function BotaoDeReconectar() {
   const [tentando, setTentando] = useState(false);
   return (
@@ -116,14 +110,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
   }, [pronto, communityId]);
 
   useEffect(() => {
-    if (pronto && communityId !== null && channelId !== null) void sincronizarMensagens(communityId, channelId);
-  }, [pronto, communityId, channelId]);
-
-  // §17.6/§15.4 — o interesse em "digitando…" é declarado por quem abre o canal, e desfeito
-  // por quem o fecha. Sem isto o host não tinha a quem mandar `typing.changed`.
-  useEffect(() => {
-    if (!pronto || communityId === null) return;
-    assinarTypingDoCanal(communityId, channelId);
+    if (pronto) abrirCanal(communityId, channelId);
   }, [pronto, communityId, channelId]);
 
   if (estado === "sem-shell") {
@@ -157,7 +144,7 @@ export function Sincronizador({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full w-full flex-col">
       {estado === "reconectando" && (
-        <StatusBanner tone="reconnecting">Reconectando… Você pode continuar lendo.</StatusBanner>
+        <StatusBanner tone="reconnecting">Reconectando… Você pode continuar lendo e escrevendo.</StatusBanner>
       )}
       <div className="min-h-0 flex-1">{children}</div>
     </div>

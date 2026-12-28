@@ -53,7 +53,8 @@ function dto(seq: number, content = `m${seq}`): MessageDto {
     pinned: false,
     mentions: { identityKeys: [], roleIds: [], everyone: false },
     mentionsMe: false,
-    hasAttachment: false,
+    reactions: [],
+    ref: "r",
     deleted: false,
     hiddenByBan: false,
   } as MessageDto;
@@ -104,13 +105,13 @@ describe("a página nova e o trecho que se carregou rolando", () => {
     expect(useMessageStore.getState().paginaPorCanal[CH]).toMatchObject({ cursorAnterior: "c-1" });
   });
 
-  it("o ban relê só a página nova: o trecho velho mostraria o que §18.2 ocultou", async () => {
+  it("fora da tela, o que mudou lá atrás deixa só a página nova: o resto se relê ao rolar", async () => {
     api.messages.mockResolvedValueOnce({ messages: faixa(51, 100), nextCursor: "c-51", hasMore: true });
     await sincronizarMensagens(C, CH);
     api.messages.mockResolvedValueOnce({ messages: faixa(1, 50), hasMore: false });
     await carregarMensagensAnteriores(C, CH);
     api.messages.mockResolvedValueOnce({ messages: faixa(51, 100), nextCursor: "c-51", hasMore: true });
-    await sincronizarMensagens(C, CH, { soAPaginaNova: true });
+    await sincronizarMensagens(C, CH, 0);
     expect(seqs()[0]).toBe(51);
     expect(useMessageStore.getState().paginaPorCanal[CH]).toMatchObject({ cursorAnterior: "c-51", temMais: true });
   });
@@ -134,12 +135,12 @@ describe("mais mensagens novas de uma vez do que cabe numa página", () => {
   };
   const abrirCanal = () =>
     useCommunityStore.setState({ activeCommunityId: C, activeChannelByCommunity: { [C]: CH } });
-  async function ler(de: number, ate: number, opcoes?: { soAPaginaNova?: boolean }) {
+  async function ler(de: number, ate: number) {
     api.messages.mockResolvedValueOnce({
       messages: faixa(de, ate),
       ...(de > 1 ? { nextCursor: `c-${de}`, hasMore: true } : { hasMore: false }),
     });
-    await sincronizarMensagens(C, CH, opcoes);
+    await sincronizarMensagens(C, CH);
   }
   async function rolarParaCima(de: number, ate: number) {
     api.messages.mockResolvedValueOnce({
@@ -232,13 +233,28 @@ describe("mais mensagens novas de uma vez do que cabe numa página", () => {
     expect(pagina()).toMatchObject({ cursorAnterior: "c-151", temMais: true });
   });
 
-  it("o ban não espera: o trecho antigo mostraria o que §18.2 ocultou", async () => {
+  it("o que mudou lá atrás não espera: tudo o que a tela mostra é relido de uma vez, e o vão se fecha", async () => {
     abrirCanal();
     await ler(1, 40);
     await ler(81, 130);
-    await ler(81, 130, { soAPaginaNova: true });
-    expect(seqs()).toEqual(sequencia(81, 130));
-    expect(naTela()).toEqual(sequencia(81, 130));
+    api.messages.mockResolvedValueOnce({ messages: faixa(81, 130), nextCursor: "c-81", hasMore: true });
+    api.messages.mockResolvedValueOnce({ messages: faixa(31, 80), nextCursor: "c-31", hasMore: true });
+    api.messages.mockResolvedValueOnce({ messages: faixa(1, 30), hasMore: false });
+    await sincronizarMensagens(C, CH, 0);
+    expect(naTela()).toEqual(sequencia(1, 130));
+    expect(pagina()).toMatchObject({ temMais: false });
+  });
+
+  it("a que entrou no meio aparece no lugar dela, e o que vem antes não é pedido de novo", async () => {
+    abrirCanal();
+    await ler(51, 100);
+    await rolarParaCima(1, 50);
+    const pedidos = api.messages.mock.calls.length;
+    api.messages.mockResolvedValueOnce({ messages: [...faixa(52, 98), dto(98.5, "atrasada"), ...faixa(99, 100)], nextCursor: "c-52", hasMore: true });
+    await sincronizarMensagens(C, CH, 98);
+    expect(api.messages.mock.calls.length).toBe(pedidos + 1);
+    expect(useMessageStore.getState().remoteMessages[CH]!.map((m) => m.content).slice(96, 100)).toEqual(["m97", "m98", "atrasada", "m99"]);
+    expect(naTela()[0]).toBe(1);
   });
 
   it("ir a uma mensagem do meio procura a partir da página nova, não para trás do trecho", async () => {
@@ -272,7 +288,7 @@ describe("mais mensagens novas de uma vez do que cabe numa página", () => {
     useMessageStore.getState().irParaAPaginaNova(CH);
     const s = useMessageStore.getState();
     const linhas = trechoDaTela(
-      compose([CH], s.sentByChannel, {}, {}, [], s.remoteMessages, s.aceitasRefs, {}),
+      compose([CH], s.sentByChannel, {}, {}, s.remoteMessages, s.aceitasRefs),
       s.paginaPorCanal[CH],
     );
     expect(linhas.map((m) => m.id).slice(-2)).toEqual(["m130", "enviando"]);
@@ -321,20 +337,6 @@ describe("§6.15 — o lido chega ao núcleo", () => {
     marcarCanalLido(C, CH);
     expect(markChannelRead).toHaveBeenCalledWith(CH);
     expect(api.channelMarkRead).toHaveBeenCalledWith({ communityId: C, channelId: CH });
-  });
-});
-
-describe("§11.7 — o descarte a pedido não é falha", () => {
-  it("message.dropped com cancelled tira a bolha; outro motivo a deixa com o motivo", () => {
-    assinarSincronizacao();
-    const tirarBolha = vi.fn();
-    const marcarFalha = vi.fn();
-    useMessageStore.setState({ tirarBolha, marcarFalha });
-    ouvintes.get("message.dropped")!({ opId: "op-1", clientRef: "b-1", reason: "cancelled" });
-    expect(tirarBolha).toHaveBeenCalledWith("b-1");
-    expect(marcarFalha).not.toHaveBeenCalled();
-    ouvintes.get("message.dropped")!({ opId: "op-2", clientRef: "b-2", reason: "expired" });
-    expect(marcarFalha).toHaveBeenCalledWith("b-2", "descartada (expired)");
   });
 });
 

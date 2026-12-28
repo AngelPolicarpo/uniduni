@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { AlertTriangle } from "lucide-react";
+import { Users } from "lucide-react";
 import { AvatarPicker } from "../../components/ui/AvatarPicker";
 import { Button } from "../../components/ui/Button";
 import { AcoesDoModal, Modal } from "../../components/ui/Modal";
@@ -38,11 +38,10 @@ function validate(rawName: string): string | undefined {
 }
 
 /**
- * 0.4 Criar comunidade / virar host — fluxo A3.
+ * 0.4 Criar comunidade — fluxo A3.
  *
- * A decisão de produto mais importante desta tela é o aviso permanente: a
- * comunidade depende desta máquina continuar rodando. Ele não é toast, não
- * é tooltip e não é dispensável.
+ * O que a tela diz antes de criar é o que a pessoa não teria como adivinhar: não há servidor, a
+ * comunidade mora no computador de quem participa, e quem participa vê o endereço dos outros.
  */
 export function CreateCommunityModal() {
   const closeOverlay = useUiStore((state) => state.closeOverlay);
@@ -179,18 +178,21 @@ export function CreateCommunityModal() {
             disabled={phase !== "editing"}
           />
 
-          {/* Aviso permanente e não-dispensável (§7, 0.4). */}
-          <div className="flex items-start gap-3 rounded-md border border-feedback-warning/25 bg-feedback-warning/5 p-4">
-            <AlertTriangle
+          {/* Permanente (§7, 0.4). */}
+          <div className="flex items-start gap-3 rounded-md border border-border-default bg-surface-sidebar p-4">
+            <Users
               size={20}
               strokeWidth={2}
-              className="mt-px shrink-0 text-conn-degraded"
+              className="mt-px shrink-0 text-text-tertiary"
               aria-hidden="true"
             />
-            <p className="text-meta text-text-secondary">
-              A comunidade fica hospedada neste computador. Se ele ficar offline,
-              ninguém envia mensagens novas até você voltar.
-            </p>
+            <div className="flex flex-col gap-1 text-meta text-text-secondary">
+              <p>
+                A comunidade fica no computador de cada membro, e continua funcionando quando você
+                não estiver.
+              </p>
+              <p>As pessoas se ligam direto umas às outras, e podem ver o endereço de internet (IP) deste computador.</p>
+            </div>
           </div>
 
           {falha !== undefined && (

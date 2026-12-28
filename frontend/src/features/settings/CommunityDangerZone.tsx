@@ -11,21 +11,21 @@ import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidades } from "../../live/sincronizacao";
 import { motivoDaRecusa } from "../../live/recusas";
+import { soEu } from "../../components/shell/estadoDaComunidade";
+import { useToastStore } from "../../store/toastStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { Community } from "../../domain/types";
 
 /**
- * Sair e encerrar (§10, 3.1b) — coisas diferentes no fio. Sair é `SairDaComunidadeModal`;
- * `community.end` é main-confirmed e só o host corrente pode; o `reqConfirmado` cuida do
+ * Sair e encerrar (§10, 3.1b) — coisas diferentes no fio. Sair é `SairDaComunidadeModal`, e todo
+ * mundo pode; `community.end` é main-confirmed e só quem criou pode; o `reqConfirmado` cuida do
  * diálogo nativo.
  */
 export function CommunityDangerZone({
   community,
-  semHost,
   onClose,
 }: {
   community: Community;
-  semHost: boolean;
   onClose: () => void;
 }) {
   const [confirmando, setConfirmando] = useState<"sair" | "encerrar" | null>(null);
@@ -33,42 +33,26 @@ export function CommunityDangerZone({
   return (
     <>
       <DangerZone>
-        {community.isHostedByMe ? (
-          <>
-            <p className="text-body text-text-secondary">
-              Quem hospeda não pode sair da comunidade, só encerrá-la. Encerrar é permanente e
-              vale para todos os membros.
-            </p>
-            <Button
-              variant="danger"
-              size="sm"
-              className="self-start"
-              onClick={() => setConfirmando("encerrar")}
-            >
+        <p className="text-body text-text-secondary">
+          {community.isFounder
+            ? "Se você sair, a comunidade continua com as outras pessoas. Encerrar é permanente e vale para todos."
+            : "Para voltar, você vai precisar de um convite novo."}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="danger" size="sm" onClick={() => setConfirmando("sair")}>
+            Sair da comunidade
+          </Button>
+          {community.isFounder && (
+            <Button variant="danger" size="sm" onClick={() => setConfirmando("encerrar")}>
               Encerrar comunidade
             </Button>
-          </>
-        ) : (
-          <>
-            <p className="text-body text-text-secondary">
-              Para voltar, você vai precisar de um convite novo.
-            </p>
-            <Button
-              variant="danger"
-              size="sm"
-              className="self-start"
-              onClick={() => setConfirmando("sair")}
-            >
-              Sair da comunidade
-            </Button>
-          </>
-        )}
+          )}
+        </div>
       </DangerZone>
 
       {confirmando === "sair" && (
         <SairDaComunidadeModal
           community={community}
-          semHost={semHost}
           onClose={() => setConfirmando(null)}
           onSaiu={onClose}
         />
@@ -87,7 +71,7 @@ export function CommunityDangerZone({
 /**
  * A dupla confirmação de encerrar (§10, 3.1b): digitar o nome aqui, e depois o diálogo nativo do
  * main. Eram dois botões, um no lugar do outro, e um duplo clique passava pelos dois. O nome
- * também é o que separa duas comunidades hospedadas na mesma conta.
+ * também é o que separa duas comunidades criadas pela mesma conta.
  */
 function EncerrarComunidadeModal({
   community,
@@ -99,6 +83,7 @@ function EncerrarComunidadeModal({
   onEncerrou: () => void;
 }) {
   const leaveVoice = useVoiceStore((state) => state.leave);
+  const showToast = useToastStore((state) => state.showToast);
   const voiceCommunityId = useVoiceStore((state) => state.communityId);
   const [digitado, setDigitado] = useState("");
   const [encerrando, setEncerrando] = useState(false);
@@ -113,10 +98,11 @@ function EncerrarComunidadeModal({
     setEncerrando(true);
     setRecusa(null);
     try {
-      await api.communityEnd({ communityId: community.id });
-      // Sair da comunidade que hospeda a chamada encerra a chamada junto.
+      const { delivered } = await api.communityEnd({ communityId: community.id });
       if (voiceCommunityId === community.id) leaveVoice();
       await sincronizarComunidades();
+      if (!delivered && !soEu(community))
+        showToast("Comunidade encerrada. As outras pessoas ficam sabendo quando o seu Uniduni encontrar o de alguma delas.", "info");
       onEncerrou();
     } catch (e) {
       // §15.3 — cancelar o diálogo nativo é desfecho normal, não falha: a pessoa desistiu

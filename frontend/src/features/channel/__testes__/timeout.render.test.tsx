@@ -48,7 +48,7 @@ const canal = {
   muted: false, myPermissions: ["send_messages", "add_reactions", "pin_messages", "manage_messages"],
 } as unknown as Channel;
 const comunidade = {
-  id: C, name: "Clã", iconColor: "accent", categoryIds: ["cat1"], roleIds: [], connectionHealth: { hostStatus: "online" },
+  id: C, name: "Clã", iconColor: "accent", categoryIds: ["cat1"], roleIds: [], connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 
 function mensagem(id: string, extra: Partial<Message> = {}): Message {

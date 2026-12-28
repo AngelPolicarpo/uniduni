@@ -35,7 +35,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error — JS sem declaração, por decisão.
 import { IpcServer } from "../../../../core/dist/src/l3/ipcRenderer/index.js";
 // @ts-expect-error — idem.
-import { registerCoreCommands } from "../../../../core/dist/src/l3/ipcRenderer/commands.js";
+import { registraComandos } from "../../../../core/dist/src/l3/ipcRenderer/commands.js";
 // @ts-expect-error — idem.
 import { registerDmCommands } from "../../../../core/dist/src/l3/ipcRenderer/dmCommands.js";
 import { api, cliente } from "../../ipc/api";
@@ -124,18 +124,37 @@ function parDePortasComFila(): { nucleo: { postMessage(f: unknown): void; onMess
   };
 }
 
-beforeAll(() => {
-  const portas = parDePortas();
-  const server = new (IpcServer as unknown as new (o: unknown) => { sendHello(): void })({
+interface Servidor {
+  sendHello(): void;
+  register(cmd: string, ...resto: unknown[]): void;
+}
+
+/** O roteador do núcleo, com os comandos todos e o esboço no lugar de quem os faz. */
+function servidor(port: unknown, registrados: Set<string>): Servidor {
+  const server = new (IpcServer as unknown as new (o: unknown) => Servidor)({
     epoch: 1,
-    port: portas.nucleo,
+    port,
     // O token é sempre válido aqui: a confirmação nativa é do main, e não é o que se mede.
     tokenVerifier: { consume: () => true },
     identityStatus: { isLoaded: true },
     buildChannel: "prod",
   });
-  (registerCoreCommands as unknown as (s: unknown, d: unknown) => void)(server, esboco());
+  const registra = server.register.bind(server);
+  server.register = (cmd, ...resto) => {
+    registrados.add(cmd);
+    registra(cmd, ...resto);
+  };
+  (registraComandos as unknown as (s: unknown, faz: unknown, pronta: unknown) => void)(server, esboco(), () => undefined);
   (registerDmCommands as unknown as (s: unknown, d: unknown) => void)(server, esboco());
+  return server;
+}
+
+/** Os comandos que o núcleo atende. */
+const doNucleo = new Set<string>();
+
+beforeAll(() => {
+  const portas = parDePortas();
+  const server = servidor(portas.nucleo, doNucleo);
 
   // `main-confirmed` passa pelo `window.electron` do preload; aqui ele é um duplo.
   (globalThis as unknown as { window: unknown }).window = {
@@ -166,7 +185,8 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["core.storageCheck", () => api.coreStorageCheck()],
   ["query.identity", () => api.identity()],
   ["identity.create", () => api.identityCreate({ displayName: "Ana", avatarColor: 1 })],
-  ["identity.update", () => api.identityUpdate({ displayName: "Ana", avatarColor: 2 })],
+  ["identity.update", () => api.identityUpdate({ displayName: "Ana", avatarColor: 2, avatarRgb: 0x112233, avatarImage: "UklGRg==" })],
+  ["identity.update (tirar a foto e a cor livre)", () => api.identityUpdate({ avatarRgb: null, avatarImage: null })],
   ["identity.setPresence", () => api.identitySetPresence("online")],
   ["identity.acceptInsecureKeystore", () => api.identityAcceptInsecureKeystore()],
   ["identity.import", () => api.identityImport({ passphrase: "x".repeat(12) })],
@@ -174,6 +194,7 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["identity.wipe", () => api.identityWipe()],
   ["query.communities", () => api.communities()],
   ["query.community", () => api.community(COMUNIDADE)],
+  ["query.connection", () => api.connection(COMUNIDADE)],
   ["query.structure", () => api.structure(COMUNIDADE)],
   [
     "query.messages",
@@ -206,12 +227,12 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["query.timeouts", () => api.timeouts({ communityId: COMUNIDADE, cursor: "c1", limit: 20 })],
   [
     "query.auditLog",
-    () => api.auditLog({ communityId: COMUNIDADE, type: "mod.ban", byKey: CHAVE, cursor: "c1", limit: 20 }),
+    () => api.auditLog({ communityId: COMUNIDADE, type: "mod.ban", byKey: CHAVE, from: 1, cursor: "c1", limit: 20 }),
   ],
   ["query.invites", () => api.invites(COMUNIDADE)],
   ["query.outbox", () => api.outbox(COMUNIDADE)],
   ["query.preferences", () => api.preferences()],
-  ["query.hostStatus", () => api.hostStatus(COMUNIDADE)],
+  ["query.avatarImage", () => api.avatarImage(CHAVE)],
   ["query.selfModeration", () => api.selfModeration(COMUNIDADE)],
   ["query.resolveMessageLink", () => api.resolveMessageLink("A".repeat(86))],
   [
@@ -251,13 +272,18 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["message.cancelQueued", () => api.messageCancelQueued("op-1")],
   ["channel.markRead", () => api.channelMarkRead({ communityId: COMUNIDADE, channelId: "ch" })],
   ["thread.markRead", () => api.threadMarkRead({ communityId: COMUNIDADE, threadId: "th" })],
-  ["channel.subscribeTyping", () => api.channelSubscribeTyping({ communityId: COMUNIDADE, channelId: "ch", on: true })],
   ["channel.typing", () => api.channelTyping({ communityId: COMUNIDADE, channelId: "ch" })],
   ["channel.setMuted", () => api.channelSetMuted({ communityId: COMUNIDADE, channelId: "ch", muted: true })],
   ["category.setCollapsed", () => api.categorySetCollapsed({ communityId: COMUNIDADE, categoryId: "cat", collapsed: true })],
   ["nav.setActive", () => api.navSetActive({ communityId: COMUNIDADE, channelId: "ch" })],
+  ["nav.setActive (em lugar nenhum)", () => api.navSetActive({ communityId: null, channelId: null })],
   ["settings.setDevice", () => api.settingsSetDevice({ kind: "microphone", deviceId: "dev" })],
   ["settings.setVolume", () => api.settingsSetVolume({ kind: "input", value: 80 })],
+  [
+    "settings.setParticipantVolume",
+    () => api.settingsSetParticipantVolume({ communityId: COMUNIDADE, identityKey: CHAVE, volume: 80 }),
+  ],
+  ["settings.setCallHelp", () => api.settingsSetCallHelp("sempre")],
   ["settings.setNotifications", () => api.settingsSetNotifications({ enabled: true })],
   [
     "settings.setNotifications (comunidade)",
@@ -266,18 +292,18 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["settings.setThirdPartyStun", () => api.settingsSetThirdPartyStun({ enabled: true })],
   [
     "community.create",
-    () => api.communityCreate({ name: "Nova", iconEmoji: "🎲", iconColor: 1, description: "d" }),
+    () => api.communityCreate({ name: "Nova", iconEmoji: "🎲", iconColor: 1, description: "d", iconImage: "UklGRg==" }),
   ],
   [
     "community.update",
-    () => api.communityUpdate({ communityId: COMUNIDADE, name: "N", iconEmoji: "🎲", iconColor: 2, description: "d" }),
+    () =>
+      api.communityUpdate({ communityId: COMUNIDADE, name: "N", iconEmoji: "🎲", iconColor: 2, description: "d", iconImage: "UklGRg==" }),
   ],
-  ["community.activate", () => api.communityActivate(COMUNIDADE)],
-  ["community.activate (null)", () => api.communityActivate(null)],
+  ["community.update (tirar a imagem)", () => api.communityUpdate({ communityId: COMUNIDADE, iconImage: null })],
   ["community.leave", () => api.communityLeave(COMUNIDADE)],
   ["community.end", () => api.communityEnd({ communityId: COMUNIDADE, reason: "fim" })],
   ["community.forget", () => api.communityForget(COMUNIDADE)],
-  ["community.keepCopy", () => api.communityKeepCopy(COMUNIDADE)],
+  ["community.useHere", () => api.communityUseHere(COMUNIDADE)],
   [
     "channel.create",
     () =>
@@ -336,6 +362,7 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
         communityId: COMUNIDADE,
         name: "Mod",
         color: 6,
+        colorRgb: 0x112233,
         permissions: ["kick_members"],
         mentionable: false,
         afterRoleId: "r0",
@@ -344,20 +371,32 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   [
     "role.update",
     () =>
-      api.roleUpdate({ communityId: COMUNIDADE, roleId: "r1", name: "Mod", color: 3, permissions: ["kick_members"], mentionable: true }),
+      api.roleUpdate({
+        communityId: COMUNIDADE,
+        roleId: "r1",
+        name: "Mod",
+        color: 3,
+        colorRgb: 0x112233,
+        permissions: ["kick_members"],
+        mentionable: true,
+      }),
   ],
   ["role.move", () => api.roleMove({ communityId: COMUNIDADE, roleId: "r1", afterRoleId: "r2" })],
   ["role.move (antes)", () => api.roleMove({ communityId: COMUNIDADE, roleId: "r1", beforeRoleId: "r2" })],
   ["role.delete", () => api.roleDelete({ communityId: COMUNIDADE, roleId: "r1" })],
   ["member.setRoles", () => api.memberSetRoles({ communityId: COMUNIDADE, targetKey: CHAVE, roleIds: ["r1"] })],
   ["member.setNickname", () => api.memberSetNickname({ communityId: COMUNIDADE, nickname: "Aninha" })],
-  ["voice.join", () => api.voiceJoin({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["voice.leave", () => api.voiceLeave()],
+  ["member.setNickname (tirar)", () => api.memberSetNickname({ communityId: COMUNIDADE, nickname: null })],
+  ["voice.join", () => api.voiceJoin({ communityId: COMUNIDADE, channelId: "ch", muted: true, deafened: false })],
+  ["voice.leave", () => api.voiceLeave("s1")],
+  ["voice.leave (a que houver)", () => api.voiceLeave()],
+  ["voice.iceFor", () => api.voiceIceFor(CHAVE)],
+  ["voice.iceFor (sem caminho)", () => api.voiceIceFor(CHAVE, true)],
   ["voice.setSelf", () => api.voiceSetSelf({ muted: true, deafened: false, cameraOn: true, speaking: false })],
-  ["voice.muteParticipant", () => api.voiceMuteParticipant({ communityId: COMUNIDADE, identityKey: CHAVE, muted: true })],
-  ["voice.signal", () => api.voiceSignal({ peerKey: CHAVE, ticketId: "t1", sdp: "v=0" })],
-  ["voice.signal (ice)", () => api.voiceSignal({ peerKey: CHAVE, ticketId: "t1", ice: "{}" })],
-  ["music.start", () => api.musicStart({ communityId: COMUNIDADE })],
+  ["voice.muteParticipant", () => api.voiceMuteParticipant({ identityKey: CHAVE, muted: true })],
+  ["voice.signal", () => api.voiceSignal({ peerKey: CHAVE, sdp: "v=0" })],
+  ["voice.signal (ice)", () => api.voiceSignal({ peerKey: CHAVE, ice: "{}" })],
+  ["music.start", () => api.musicStart()],
   ["voice.queueJoin", () => api.voiceQueueJoin({ communityId: COMUNIDADE, channelId: "ch" })],
   ["voice.queueLeave", () => api.voiceQueueLeave({ communityId: COMUNIDADE, channelId: "ch" })],
   [
@@ -365,7 +404,7 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
     () => api.voiceQueueModerate({ communityId: COMUNIDADE, channelId: "ch", action: "addTime", targetKey: CHAVE, seconds: 30 }),
   ],
   ["query.voiceQueue", () => api.voiceQueue({ communityId: COMUNIDADE, channelId: "ch" })],
-  ["share.start", () => api.shareStart({ communityId: COMUNIDADE, channelId: "ch", quality: "balanced" })],
+  ["share.start", () => api.shareStart({ channelId: "ch", quality: "balanced" })],
   ["share.stop", () => api.shareStop({ sessionId: "s1" })],
   ["share.setQuality", () => api.shareSetQuality({ sessionId: "s1", quality: "low" })],
   ["share.join", () => api.shareJoin({ sessionId: "s1" })],
@@ -388,13 +427,11 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["blob.download", () => api.blobDownload({ communityId: COMUNIDADE, blobsCoreKey: CHAVE, blobId: BLOB_ID })],
   ["blob.cancel", () => api.blobCancel({ blobsCoreKey: CHAVE, blobId: BLOB_ID })],
   ["blob.reveal", () => api.blobReveal({ blobsCoreKey: CHAVE, blobId: BLOB_ID, mode: "folder" })],
-  ["relay.respondConsent", () => api.relayRespondConsent({ communityId: COMUNIDADE, accept: true, remember: true })],
-  ["host.exitImpact", () => api.hostExitImpact()],
   ["diag.run", () => api.diagRun()],
   ["diag.snapshot", () => api.diagSnapshot()],
   ["core.reproject", () => api.coreReproject(COMUNIDADE)],
   ["core.shutdown", () => api.coreShutdown()],
-  // §31.16 — a conversa direta. `registerDmCommands` é a outra metade da fronteira.
+  // §31.16 — a conversa direta.
   ["dm.open", () => api.dmOpen(CHAVE)],
   ["dm.accept", () => api.dmAccept(CONVERSA)],
   ["dm.block", () => api.dmBlock(CONVERSA)],
@@ -418,12 +455,14 @@ const CHAMADAS: Array<[string, () => Promise<unknown>]> = [
   ["dm.setTyping", () => api.dmSetTyping({ conversationId: CONVERSA, on: true })],
   ["dm.setContactPolicy", () => api.dmSetContactPolicy("shared-community")],
   ["dm.forget", () => api.dmForget(CONVERSA)],
-  ["dm.callJoin", () => api.dmCallJoin(CONVERSA)],
+  ["dm.callJoin", () => api.dmCallJoin(CONVERSA, true)],
+  ["dm.callSetSelf", () => api.dmCallSetSelf(CONVERSA, true)],
+  ["dm.callIceFor", () => api.dmCallIceFor(CONVERSA)],
+  ["dm.callIceFor (sem caminho)", () => api.dmCallIceFor(CONVERSA, true)],
   ["dm.callLeave", () => api.dmCallLeave(CONVERSA)],
   ["dm.signal", () => api.dmSignal({ conversationId: CONVERSA, sdp: "v=0" })],
   ["dm.signal (ice)", () => api.dmSignal({ conversationId: CONVERSA, ice: "{}" })],
   ["dm.activate", () => api.dmActivate(CONVERSA)],
-  ["dm.activate (null)", () => api.dmActivate(null)],
   ["query.dmConversations", () => api.dmConversations()],
   ["query.dmConversation", () => api.dmConversation(CONVERSA)],
   ["query.dmMessages", () => api.dmMessages({ conversationId: CONVERSA, cursor: "c1", limit: 50, direction: "before" })],
@@ -439,6 +478,18 @@ describe("o roteador real aceita a forma dos argumentos que a UI monta", () => {
       expect(c === null || !RECUSA_DE_FORMA.has(c), `${nome} recusado na fronteira com ${c}`).toBe(true);
     });
   }
+});
+
+describe("a lista cobre os dois lados", () => {
+  it("toda chamada que a tela sabe fazer está aqui", () => {
+    const corpos = CHAMADAS.map(([, chamada]) => String(chamada)).join("\n");
+    expect(Object.keys(api).filter((nome) => !new RegExp(`\\b${nome}\\)?\\(`).test(corpos))).toEqual([]);
+  });
+
+  it("e todo comando do núcleo tem quem o chame", () => {
+    const usados = new Set(CHAMADAS.map(([nome]) => nome.split(" ")[0]));
+    expect([...doNucleo].filter((cmd) => !usados.has(cmd))).toEqual([]);
+  });
 });
 
 describe("o teste tem dente", () => {
@@ -624,15 +675,7 @@ describe("a ordem que o smoke de §59 pegou: `hello` postado antes do attach", (
   // ser o PRIMEIRO quadro de todo canal, uma vez só.
   async function canalComHelloAntecipado(): Promise<{ renderer: RendererPort }> {
     const portas = parDePortasComFila();
-    const servidor = new (IpcServer as unknown as new (o: unknown) => { sendHello(): void })({
-      epoch: 1,
-      port: portas.nucleo,
-      tokenVerifier: { consume: () => true },
-      identityStatus: { isLoaded: true },
-      buildChannel: "prod",
-    });
-    (registerCoreCommands as unknown as (s: unknown, d: unknown) => void)(servidor, esboco());
-    servidor.sendHello();
+    servidor(portas.nucleo, new Set()).sendHello();
     return portas;
   }
 

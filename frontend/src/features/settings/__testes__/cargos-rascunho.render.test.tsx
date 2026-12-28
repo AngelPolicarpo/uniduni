@@ -50,8 +50,8 @@ const CARGOS = [
 const pessoa = (id: string, displayName: string, roleIds: string[]) =>
   ({ identityId: id, communityId: C, displayName, handle: "@x", avatarColor: "accent", roleIds, joinedAt: "", presence: "online", banned: false }) as Member;
 const comunidade = {
-  id: C, name: "Oficina", description: "", iconColor: "accent", isHostedByMe: false, memberCount: 3,
-  categoryIds: [], roleIds: CARGOS.map((r) => r.id), connectionHealth: { hostStatus: "online" },
+  id: C, name: "Oficina", description: "", iconColor: "accent", isFounder: false, memberCount: 3,
+  categoryIds: [], roleIds: CARGOS.map((r) => r.id), connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 
 const inicial = { comunidade: useCommunityStore.getState(), toast: useToastStore.getState() };

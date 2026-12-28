@@ -40,7 +40,7 @@ it("no Hub vazio, o avatar é o único botão da barra e abre a conta pelo tecla
 it("na barra compacta, os controles de áudio acompanham a chamada direta", () => {
   render(<UserBar compacta />);
   const chamada = useDmCallStore.getState();
-  act(() => chamada.recebendo({ conversationId: "dm", peerKey: "bb".repeat(32) }));
+  act(() => chamada.recebendo("dm"));
   expect(screen.getAllByRole("button")).toHaveLength(1);
   act(() => chamada.conectou());
   expect(screen.getByRole("button", { name: "Silenciar microfone" })).toBeTruthy();

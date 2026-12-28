@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { Attachment, AttachmentKind, Message, Reaction, Thread } from "../domain/types";
 import { codigoDoErro } from "../ipc/frames";
+import type { BolhaDaFila } from "../live/adaptadores";
 import { useIdentityStore } from "./identityStore";
 import { explicarFalha } from "../live/recusas";
 import { useToastStore } from "./toastStore";
@@ -28,8 +29,6 @@ function anexoDaBolha(attachment: { nome: string; tamanho: number; kind: number;
     sizeBytes: attachment.tamanho,
     kind: KINDS_DE_FIO[attachment.kind] ?? "other",
     downloadProgress: 100,
-    availablePeers: 0,
-    hostAvailable: false,
   };
 }
 
@@ -59,7 +58,7 @@ function clientRef(): string {
 
 /**
  * O canal de escrita injetado pelo sincronizador. Cada método devolve o `opId`
- * da op enfileirada (§15.4 responde `{opId, state}`), ou `{ cancelado: true }`
+ * da op (§15.4 responde `{opId, state}`), ou `{ cancelado: true }`
  * quando o gesto do usuário abortou antes do quadro — cancelar não é falha.
  * Quem resolve `communityId` a partir do canal é o sincronizador; a store não
  * conhece o mapeamento nem o transporte.
@@ -86,8 +85,6 @@ export interface CanalDeEscrita {
   fixar(entrada: { channelId: string; messageId: string; pinned: boolean; clientRef: string }): Promise<{ opId: string }>;
   reagir(entrada: { channelId: string; messageId: string; emoji: string; present: boolean; clientRef: string }): Promise<{ opId: string }>;
   abrirThread(entrada: { channelId: string; rootMessageId: string; clientRef: string }): Promise<{ opId: string }>;
-  /** Hidratação de reações (`query.message` → `MessageFull.reactions`, §15.6.1). */
-  observarReacoes(channelId: string, messageId: string): void;
   /** §15.6 `query.reactors` (DR-47) — QUEM reagiu; o fio da lista só diz quantos. */
   observarReatores(channelId: string, messageId: string, emoji: string): void;
   /** Hidratação de thread (`query.thread` → respostas além da janela do canal, §15.6). */
@@ -139,7 +136,7 @@ interface HistoricoDoCanal {
   inicioDaPaginaNova?: number;
   /**
    * O trecho na tela, em `seq`: de `desde` até antes de `ate`. O que a store guarda fora dele
-   * está do outro lado de mensagens que ainda não vieram (`paginaEncosta`).
+   * está do outro lado de mensagens que ainda não vieram.
    */
   desde?: number;
   ate?: number;
@@ -189,13 +186,8 @@ interface MessageState {
    * fila some daqui, porque ou virou mensagem projetada ou saiu com motivo.
    */
   filaPorCanal: Record<string, Message[]>;
-  /** Mudanças de sessão sobre qualquer mensagem, por id. */
+  /** O que se mandou fazer com uma mensagem e o núcleo ainda não disse se valeu, por id. */
   overrides: Record<string, Partial<Message>>;
-  /**
-   * Mensagens que esta sessão mandou apagar. A linha continua, marcada (`comoApagada`) —
-   * é o que a projeção mostra quando o tombstone chega (B75). Sai daqui só na recusa.
-   */
-  deletedIds: string[];
   /** Threads abertas nesta sessão; as que vieram do log estão em `remoteThreads`. */
   createdThreads: Record<string, Thread>;
   /** Quem está digitando agora, por canal (§9, 2.1). */
@@ -204,22 +196,22 @@ interface MessageState {
   opIdPorRef: Record<string, string>;
   /** Desfecho feliz: `clientRef → messageId` observado na réplica (§11.6 passo 8). */
   aceitasRefs: Record<string, string>;
-  /** Última recusa/descarte por bolha — o código nomeado de §20, para a linha mostrar. */
+  /** Última recusa por bolha — o código nomeado de §20, para a linha mostrar. */
   errosPorRef: Record<string, string>;
   /**
-   * B65 (emenda de 2026-12-01) — bolhas da fila cuja última tentativa voltou com
-   * `E_STORAGE_FULL`: o host recusou por disco cheio e a op segue enfileirada (§11.9). A
-   * linha diz isso em vez de "será enviada quando voltar", que acusaria o host de sumir.
-   * Trocado a cada `aplicarFila`, como a própria fila.
+   * Por comunidade, as mensagens minhas já gravadas aqui e que ainda não chegaram a ninguém
+   * (`community.delivery`): não havia mais ninguém ligado quando as escrevi.
    */
-  semEspacoPorRef: Record<string, true>;
+  naoChegaram: Record<string, ReadonlySet<string>>;
+  aplicarEntrega: (communityId: string, pendentes: readonly string[]) => void;
   /**
-   * Reações projetadas que `MessageDto` não carrega — vêm de `query.message`
-   * por demanda (§15.6.1) e servem de base ao toggle otimista.
+   * Por canal, as que chegaram agora e entraram antes de outras que já estavam na tela
+   * (`messages.late`): quem as escreveu estava longe. Sem aviso, ninguém rolaria até elas.
    */
-  remoteReactions: Record<string, Reaction[]>;
-  /** Anexo de §15.6.1 hidratado por `query.message`, por mensagem — o fio traz no máximo um. */
-  anexosRemotos: Record<string, Attachment>;
+  atrasadasPorCanal: Record<string, readonly string[]>;
+  avisarAtrasadas: (channelId: string, messageIds: readonly string[]) => void;
+  /** Estas já foram vistas. */
+  tirarAtrasadas: (channelId: string, messageIds: readonly string[]) => void;
   /**
    * Quem reagiu, por `messageId\u0000emoji` (§15.6 `query.reactors`).
    *
@@ -246,21 +238,11 @@ interface MessageState {
   /**
    * O pedido de envio que originou cada bolha, até o aceite.
    *
-   * Sem `opId` — o comando falhou antes da resposta, ou o núcleo descartou a op (§11.7) — não
-   * existe envelope para `message.retry` reenviar (§11.3), e o botão "Tentar de novo" da
-   * linha ficava clicando no vazio. Guardar o pedido é o que dá a esse botão o único
-   * significado possível ali: enviar de novo.
+   * Sem `opId` — o comando foi recusado, ou a mensagem valeu e deixou de valer (`desfazerAceita`)
+   * — não há nada na fila para `message.retry` repetir, e guardar o pedido é o que dá ao "Tentar
+   * de novo" o único significado possível ali: enviar de novo.
    */
   envioPorRef: Record<string, SendMessageInput>;
-
-  /**
-   * §15.2 passo 5 (emenda de 2026-12-01, B18) — escritas cujo comando falhou sem dizer se
-   * chegou à fila: o núcleo reiniciou com ele em voo (`E_CORE_RESTARTED`) ou a resposta
-   * estourou o prazo (`E_TIMEOUT`, e o núcleo segue processando). Não são recusa nem aceite:
-   * o otimismo fica, sem aviso, até uma leitura da fila feita DEPOIS da falha (`marca`)
-   * decidir pelo `clientRef`. `motivo` é o que se mostra se a resposta for "nunca entrou".
-   */
-  emAbertoPorRef: Record<string, { marca: number; channelId: string; motivo: string }>;
 
   /** O transporte corrente; `null` é "sem núcleo". Injetado pelo sincronizador. */
   escrita: CanalDeEscrita | null;
@@ -286,12 +268,6 @@ interface MessageState {
 
   /* ─── Leitura sob demanda e reconciliação fina — chamadas por telas/sincronizador ─── */
 
-  /** Pede ao sincronizador as reações projetadas de uma mensagem (`query.message`). */
-  hidratarReacoes: (channelId: string, messageId: string) => void;
-  /** Mescla reações vindas de `query.message` na base sob o override otimista. */
-  aplicarReacoesRemotas: (messageId: string, reactions: Reaction[]) => void;
-  /** Guarda o anexo que `query.message` trouxe para uma mensagem (§15.6.1). */
-  aplicarAnexoRemoto: (messageId: string, anexo: Attachment) => void;
   /** Pede ao sincronizador quem reagiu com um emoji (`query.reactors`). */
   hidratarReatores: (channelId: string, messageId: string, emoji: string) => void;
   /** Guarda o que `query.reactors` respondeu para um chip. */
@@ -307,54 +283,38 @@ interface MessageState {
 
   /** `message.accepted` — casa pelo `clientRef` e assenta na posição de `seq`. */
   assentarAceita: (ref: string, messageId: string) => void;
-  /** `message.failed`/`message.dropped` — a bolha fica visível COM o motivo. */
+  /** `message.failed` — a bolha fica visível COM o motivo. */
   marcarFalha: (ref: string, motivo: string) => void;
+  /**
+   * `op.undone` de uma mensagem — ela valia aqui, e a ordem de todos a recusou: quando a escrevi
+   * longe dos outros, alguém já tinha excluído o canal ou tirado a minha permissão. A linha saiu
+   * do canal, e o texto volta como o de qualquer mensagem que não saiu. `podeReenviar: false` é a
+   * que levava um anexo, que teria de ser escolhido de novo.
+   */
+  desfazerAceita: (messageId: string, entrada: SendMessageInput, motivo: string, podeReenviar: boolean) => void;
   /**
    * Redesenho da fila a partir de `query.outbox`, que se lê uma comunidade por vez: troca o que
    * havia em `canais`, os dela, e não mexe nas pendentes das outras.
    */
-  aplicarFila: (
-    bolhas: Array<{
-      ref: string;
-      opId: string;
-      channelId: string;
-      content: string;
-      timestamp: string;
-      deliveryState: Message["deliveryState"];
-      semEspaco?: boolean;
-      descartada?: boolean;
-    }>,
-    canais: ReadonlySet<string>,
-  ) => void;
+  aplicarFila: (bolhas: readonly BolhaDaFila[], canais: ReadonlySet<string>) => void;
   /**
    * O desfecho que o evento não entregou, lido da fila (§11.6, emenda de 2026-09-06).
    *
-   * `message.accepted`/`failed`/`dropped` são a via rápida, e ela tem buraco: um `evStale`
-   * (§15.1 r. 4) ou um reinício do núcleo no instante errado descartam o quadro, e nada
-   * mais casava a bolha com a linha real — ela ficava viva ao lado da mensagem já
-   * projetada, duplicada na tela para sempre, ou presa em "enviando" contra uma op morta.
+   * `message.accepted`/`failed` são a via rápida, e ela tem buraco: um `evStale` (§15.1 r. 4)
+   * ou um reinício do núcleo no instante errado descartam o quadro, e nada mais casava a bolha
+   * com a linha real — ela ficava viva ao lado da mensagem já projetada, duplicada na tela para
+   * sempre, ou presa em "enviando" contra uma op morta.
    *
-   * `query.outbox` fecha isso sem heurística: a op **saiu** da fila sem descarte ⇒ foi
-   * observada na réplica (é o único caminho de remoção de §11.6) ⇒ aceite. A op está lá
-   * como `dropped` ⇒ descarte, com o motivo nomeado de §11.7.
+   * `query.outbox` fecha isso sem heurística: a op **saiu** da fila ⇒ foi gravada ⇒ aceite. A op
+   * está lá como `failed` ⇒ recusa, com o motivo.
    */
   reconciliarPelaFila: (a: {
-    /** Refs presentes na resposta, em qualquer estado que não `dropped`. */
+    /** Refs que ainda esperam na resposta. */
     vivas: ReadonlySet<string>;
-    /** `dropped`/`failed` terminal, com o motivo a mostrar. */
-    desfeitas: ReadonlyArray<{ ref: string; motivo: string }>;
+    /** Refs recusados, com o motivo a mostrar. */
+    recusadas: ReadonlyArray<{ ref: string; motivo: string }>;
     /** Canais da comunidade consultada — o recorte do que esta resposta pode julgar. */
     canais: ReadonlySet<string>;
-    /** `clientRef → opId` de TODO item da resposta, pendente ou descartado (B18). */
-    opIds?: ReadonlyMap<string, string>;
-    /** §15.6 `accepted` — os aceites que o núcleo lembra (B18). */
-    aceitas?: ReadonlyArray<{ clientRef: string; messageId?: string }>;
-    /**
-     * A marca tirada com `marcarLeituraDaFila()` ANTES de a consulta sair. Só a escrita que
-     * ficou em aberto antes dela é julgada: a resposta de uma consulta mais velha não sabe
-     * da falha. Sem marca, nada em aberto é julgado.
-     */
-    lidaEm?: number;
   }) => void;
   /**
    * Bolhas de canais que deixaram de existir na réplica local (§18) — devolve
@@ -390,25 +350,6 @@ function semAlvo(alvoPorRef: MessageState["alvoPorRef"], ref: string): MessageSt
   return resto;
 }
 
-/** Tira o `ref` de `emAbertoPorRef` — devolve o MESMO objeto quando ele não estava lá. */
-function semEmAberto(emAberto: MessageState["emAbertoPorRef"], ref: string): MessageState["emAbertoPorRef"] {
-  if (emAberto[ref] === undefined) return emAberto;
-  const resto = { ...emAberto };
-  delete resto[ref];
-  return resto;
-}
-
-/**
- * §15.2 passo 5 (emenda de 2026-12-01, B18) — os códigos em que o comando de escrita pode ter
- * chegado à fila sem a resposta chegar à tela, com o motivo a mostrar se a fila disser depois
- * que ele nunca entrou. Os outros códigos são a recusa ou a falha que dizem ser: `E_NO_PORT`,
- * por exemplo, é pedido que nem saiu daqui.
- *
- * Antes, os dois caíam na recusa comum: a reação sumia com "Não foi possível reagir", e a op
- * que tinha entrado na fila era entregue depois — todo mundo via a reação, menos quem reagiu.
- * No envio era pior: "Tentar de novo" sem `opId` mandava uma mensagem NOVA, e a comunidade
- * recebia duas.
- */
 /**
  * B65 (emenda de 2026-12-01) — a recusa SÍNCRONA de uma escrita com fila só sai por
  * `E_STORAGE_FULL` quando o disco desta máquina não aceitou nem o enfileiramento; o texto do
@@ -425,26 +366,6 @@ function motivoDaFalha(e: unknown): string {
   return FALHA_NOMEADA[codigo] ?? codigo;
 }
 
-/** O motivo que `live/sincronizacao.ts` guarda para uma op que o núcleo descartou (§11.7). */
-const ehDescarte = (motivo: string | undefined): boolean => motivo?.startsWith("descartada (") === true;
-
-const DESFECHO_EM_ABERTO: Readonly<Record<string, string>> = {
-  E_CORE_RESTARTED: "o Uniduni reiniciou antes de registrar",
-  E_TIMEOUT: "a resposta demorou e a ação não foi registrada",
-};
-
-/** O relógio que ordena "ficou em aberto" contra "a fila foi lida". Só cresce. */
-let relogioDaFila = 0;
-
-/**
- * Marca o instante de uma leitura de `query.outbox`, para `reconciliarPelaFila` saber que
- * escritas em aberto ela pode julgar. Chame ANTES de a consulta sair.
- */
-export function marcarLeituraDaFila(): number {
-  relogioDaFila += 1;
-  return relogioDaFila;
-}
-
 /** Remove campos de um override; a chave inteira sai quando não sobra nada. */
 function semCampos(
   overrides: Record<string, Partial<Message>>,
@@ -459,6 +380,25 @@ function semCampos(
   if (Object.keys(resto).length === 0) delete proximo[messageId];
   else proximo[messageId] = resto;
   return proximo;
+}
+
+/**
+ * Uma escrita sobre a mensagem teve desfecho: os campos que ela segurava voltam a ser os do núcleo,
+ * menos os que outra, ainda sem desfecho, também segura. Duas reações seguidas são duas escritas no
+ * mesmo campo, e o aceite da primeira não pode tirar a segunda da tela.
+ */
+function soltarCampos(
+  state: MessageState,
+  ref: string,
+  messageId: string,
+  campos: ReadonlyArray<keyof Message>,
+): Pick<MessageState, "overrides"> {
+  const presos = new Set(
+    Object.entries(state.alvoPorRef)
+      .filter(([outra, alvo]) => outra !== ref && alvo.messageId === messageId)
+      .flatMap(([, alvo]) => alvo.campos),
+  );
+  return { overrides: semCampos(state.overrides, messageId, campos.filter((c) => !presos.has(c))) };
 }
 
 /** Estado de entrega efetivo: o override manda sobre o da mensagem. */
@@ -517,7 +457,6 @@ export const useMessageStore = create<MessageState>()((set, get) => {
    */
   function despachar(
     ref: string,
-    channelId: string,
     chamada: (canal: CanalDeEscrita) => Promise<{ opId: string }>,
   ): void {
     const canal = get().escrita;
@@ -527,23 +466,30 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     }
     chamada(canal)
       .then((r) => set((s) => ({ opIdPorRef: { ...s.opIdPorRef, [ref]: r.opId } })))
-      .catch((e: unknown) => {
-        if (deixouEmAberto(ref, channelId, e)) return;
-        get().marcarFalha(ref, motivoDaFalha(e));
-      });
+      .catch((e: unknown) => get().marcarFalha(ref, motivoDaFalha(e)));
   }
 
   /**
-   * §15.2 passo 5 (emenda de 2026-12-01, B18) — a falha que não diz se a op entrou na fila
-   * deixa a escrita em aberto, com o otimismo de pé; quem decide é `reconciliarPelaFila`.
+   * Escrita sobre uma mensagem que já existe: o resultado aparece na hora, e o desfecho dela
+   * devolve os campos ao núcleo — com um aviso, se foi recusa.
    */
-  function deixouEmAberto(ref: string, channelId: string, e: unknown): boolean {
-    const motivo = DESFECHO_EM_ABERTO[codigoDoErro(e)];
-    if (motivo === undefined) return false;
-    relogioDaFila += 1;
-    const marca = relogioDaFila;
-    set((s) => ({ emAbertoPorRef: { ...s.emAbertoPorRef, [ref]: { marca, channelId, motivo } } }));
-    return true;
+  function escreverSobre(
+    message: Message,
+    acao: string,
+    mudanca: Partial<Message>,
+    chamada: (canal: CanalDeEscrita, clientRef: string) => Promise<{ opId: string }>,
+  ): void {
+    const ref = clientRef();
+    const campos = Object.keys(mudanca) as Array<keyof Message>;
+    set((s) => ({
+      ...withOverride(s, message.id, mudanca),
+      ...comAlvo(s, ref, message, campos),
+      undoPorRef: {
+        ...s.undoPorRef,
+        [ref]: { acao, desfazer: () => set((s2) => soltarCampos(s2, ref, message.id, campos)) },
+      },
+    }));
+    despachar(ref, (canal) => chamada(canal, ref));
   }
 
   /**
@@ -589,9 +535,6 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       // Com envelope na fila, o retry passa a ser o de §11.3 (o MESMO envelope).
       set((state) => ({ opIdPorRef: { ...state.opIdPorRef, [ref]: r.opId } }));
     } catch (e) {
-      // A bolha segue "enviando": dizer "falhou" aqui ofereceria "Tentar de novo" sobre uma
-      // op que pode estar na fila, e tentar de novo sem `opId` é mandar uma mensagem nova.
-      if (deixouEmAberto(ref, entrada.channelId, e)) return;
       set((state) => ({
         ...withOverride(state, ref, { deliveryState: "failed" }),
         errosPorRef: { ...state.errosPorRef, [ref]: motivoDaFalha(e) },
@@ -609,7 +552,31 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     if (atual?.estado === "ok" && atual.adiante !== undefined) get().marcarPagina(channelId, atual.adiante);
   },
   remoteThreads: {},
-  aplicarRemoto: (patch) => set(patch),
+  aplicarRemoto: (patch) =>
+    set((state) => {
+      if (patch.remoteMessages === undefined) return patch;
+      // A bolha cuja linha real chegou à base cumpriu o papel dela. Só escondê-la não basta: quando
+      // o trecho antigo do canal é esquecido, ela voltaria a aparecer no fim da conversa.
+      const sentByChannel = { ...state.sentByChannel };
+      const chegaram: string[] = [];
+      for (const [channelId, base] of Object.entries(patch.remoteMessages)) {
+        const bolhas = sentByChannel[channelId];
+        if (bolhas === undefined || bolhas.length === 0 || base === state.remoteMessages[channelId]) continue;
+        const presentes = new Set(base.map((m) => m.id));
+        const restam = bolhas.filter((m) => !presentes.has(state.aceitasRefs[m.id] ?? ""));
+        if (restam.length === bolhas.length) continue;
+        sentByChannel[channelId] = restam;
+        for (const { id } of bolhas) if (!restam.some((m) => m.id === id)) chegaram.push(id);
+      }
+      if (chegaram.length === 0) return patch;
+      const overrides = { ...state.overrides };
+      const opIdPorRef = { ...state.opIdPorRef };
+      for (const ref of chegaram) {
+        delete overrides[ref];
+        delete opIdPorRef[ref];
+      }
+      return { ...patch, sentByChannel, overrides, opIdPorRef };
+    }),
   threadLeituras: {},
   naoLidasPorThread: {},
   aplicarNaoLidasDeThreads(channelId, porThread) {
@@ -618,20 +585,36 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   sentByChannel: {},
   filaPorCanal: {},
   overrides: {},
-  deletedIds: [],
   createdThreads: {},
   typingByChannel: {},
   opIdPorRef: {},
   aceitasRefs: {},
   errosPorRef: {},
-  semEspacoPorRef: {},
-  remoteReactions: {},
-  anexosRemotos: {},
+  naoChegaram: {},
+  aplicarEntrega: (communityId, pendentes) =>
+    set((state) => {
+      if (pendentes.length === 0 && state.naoChegaram[communityId] === undefined) return state;
+      return { naoChegaram: { ...state.naoChegaram, [communityId]: new Set(pendentes) } };
+    }),
+  atrasadasPorCanal: {},
+  avisarAtrasadas: (channelId, messageIds) =>
+    set((state) => ({
+      atrasadasPorCanal: {
+        ...state.atrasadasPorCanal,
+        [channelId]: [...new Set([...(state.atrasadasPorCanal[channelId] ?? []), ...messageIds])],
+      },
+    })),
+  tirarAtrasadas: (channelId, messageIds) =>
+    set((state) => {
+      const { [channelId]: antes, ...atrasadasPorCanal } = state.atrasadasPorCanal;
+      const restam = antes?.filter((id) => !messageIds.includes(id)) ?? [];
+      if (restam.length === (antes?.length ?? 0)) return state;
+      return { atrasadasPorCanal: restam.length === 0 ? atrasadasPorCanal : { ...atrasadasPorCanal, [channelId]: restam } };
+    }),
   reatoresPorChip: {},
   undoPorRef: {},
   alvoPorRef: {},
   envioPorRef: {},
-  emAbertoPorRef: {},
 
   escrita: null,
   configurarEscrita(canal) {
@@ -688,9 +671,6 @@ export const useMessageStore = create<MessageState>()((set, get) => {
           id: tempId,
           rootMessageId: rootMessage.id,
           channelId: rootMessage.channelId,
-          replyIds: [],
-          participantIds: [rootMessage.authorId],
-          unreadCount: 0,
         },
       },
       overrides: {
@@ -717,7 +697,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         },
       },
     }));
-    despachar(ref, rootMessage.channelId, (canal) =>
+    despachar(ref, (canal) =>
       canal.abrirThread({ channelId: rootMessage.channelId, rootMessageId: rootMessage.id, clientRef: ref }),
     );
     return tempId;
@@ -727,20 +707,10 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     const state = get();
     const opId = state.opIdPorRef[ref];
     if (opId === undefined) {
-      // Sem `opId` não há envelope para reenviar (§11.3: retry reenvia o MESMO):
-      // a op nunca chegou à outbox — núcleo inacessível, recusa na entrada, ou a fila
-      // disse que a escrita em aberto não entrou (B18; enquanto em aberto, a bolha
-      // nem mostra o botão). Aqui "tentar de novo" só pode significar ENVIAR de novo, e é
-      // isso que o botão faz; devolver em silêncio o deixava morto na tela.
+      // Sem `opId` não há nada na fila para repetir: foi recusada na entrada. Aqui "tentar de
+      // novo" só pode significar ENVIAR de novo.
       const entrada = state.envioPorRef[ref];
       if (entrada === undefined) return;
-      if (ehDescarte(state.errosPorRef[ref])) {
-        // A linha descartada fica na fila com este `ref` (§11.2), e a leitura seguinte condenaria
-        // de novo a bolha: o que sai agora é outra mensagem.
-        get().tirarBolha(ref);
-        void get().send(entrada);
-        return;
-      }
       set((s) => ({
         ...withOverride(s, ref, { deliveryState: "sending" }),
         errosPorRef: Object.fromEntries(Object.entries(s.errosPorRef).filter(([id]) => id !== ref)),
@@ -766,9 +736,6 @@ export const useMessageStore = create<MessageState>()((set, get) => {
     const state = get();
     const opId = state.opIdPorRef[ref];
     if (opId === undefined) {
-      // B18 — em aberto, a op pode estar na fila sem `opId` aqui: descartar só a bolha
-      // deixaria a mensagem sair depois, sem ninguém na tela para dizer.
-      if (state.emAbertoPorRef[ref] !== undefined) return;
       get().tirarBolha(ref);
       return;
     }
@@ -785,7 +752,7 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         useToastStore
           .getState()
           .showToast(
-            codigo === "E_ALREADY_SENT"
+            codigo === "E_NOT_FOUND"
               ? "A mensagem já saiu daqui e não pode mais ser descartada."
               : `Não foi possível descartar: ${explicarFalha(motivoDaFalha(e))}.`,
             "error",
@@ -814,108 +781,28 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   },
 
   toggleReaction: (message, emoji, userId) => {
-    const state = get();
-    // Base mesclada: o que `query.message` trouxe por cima da lista vazia de §15.6.1,
-    // e por fim o próprio override — reações em voo mandam até serem observadas.
-    const base =
-      state.overrides[message.id]?.reactions ??
-      (message.reactions.length > 0 ? message.reactions : state.remoteReactions[message.id] ?? []);
-    const atual = base.find((reaction) => reaction.emoji === emoji);
-    const present = !(atual?.userIds.includes(userId) ?? false);
-    const overrideAntes = state.overrides[message.id];
-    const ref = clientRef();
-    set((s) => ({
-      ...withOverride(s, message.id, { reactions: toggled(base, emoji, userId) }),
-      ...comAlvo(s, ref, message, ["reactions"]),
-      undoPorRef: {
-        ...s.undoPorRef,
-        [ref]: {
-          acao: "reagir à mensagem",
-          desfazer: () =>
-            useMessageStore.setState((s2) => {
-              const overrides = { ...s2.overrides };
-              if (overrideAntes === undefined) delete overrides[message.id];
-              else overrides[message.id] = overrideAntes;
-              return { overrides };
-            }),
-        },
-      },
-    }));
-    despachar(ref, message.channelId, (canal) =>
-      canal.reagir({ channelId: message.channelId, messageId: message.id, emoji, present, clientRef: ref }),
+    // A reação sem desfecho ainda manda sobre a que o núcleo mostrou.
+    const base = get().overrides[message.id]?.reactions ?? message.reactions;
+    const present = !(base.find((r) => r.emoji === emoji)?.userIds.includes(userId) ?? false);
+    escreverSobre(message, "reagir à mensagem", { reactions: toggled(base, emoji, userId) }, (canal, clientRef) =>
+      canal.reagir({ channelId: message.channelId, messageId: message.id, emoji, present, clientRef }),
     );
   },
 
-  setPinned: (message, pinned) => {
-    const overrideAntes = get().overrides[message.id];
-    const ref = clientRef();
-    set((s) => ({
-      ...withOverride(s, message.id, { pinned }),
-      ...comAlvo(s, ref, message, ["pinned"]),
-      undoPorRef: {
-        ...s.undoPorRef,
-        [ref]: {
-          acao: pinned ? "fixar a mensagem" : "desafixar a mensagem",
-          desfazer: () =>
-            useMessageStore.setState((s2) => {
-              const overrides = { ...s2.overrides };
-              if (overrideAntes === undefined) delete overrides[message.id];
-              else overrides[message.id] = overrideAntes;
-              return { overrides };
-            }),
-        },
-      },
-    }));
-    despachar(ref, message.channelId, (canal) =>
-      canal.fixar({ channelId: message.channelId, messageId: message.id, pinned, clientRef: ref }),
-    );
-  },
+  setPinned: (message, pinned) =>
+    escreverSobre(message, pinned ? "fixar a mensagem" : "desafixar a mensagem", { pinned }, (canal, clientRef) =>
+      canal.fixar({ channelId: message.channelId, messageId: message.id, pinned, clientRef }),
+    ),
 
-  editMessage: (message, content) => {
-    // Rollback EXATO: restaura o override como estava (ou remove a chave se não havia).
-    const overrideAntes = get().overrides[message.id];
-    const ref = clientRef();
-    set((s) => ({
-      ...withOverride(s, message.id, { content, edited: true }),
-      ...comAlvo(s, ref, message, ["content", "edited"]),
-      undoPorRef: {
-        ...s.undoPorRef,
-        [ref]: {
-          acao: "editar a mensagem",
-          desfazer: () =>
-            useMessageStore.setState((s2) => {
-              const overrides = { ...s2.overrides };
-              if (overrideAntes === undefined) delete overrides[message.id];
-              else overrides[message.id] = overrideAntes;
-              return { overrides };
-            }),
-        },
-      },
-    }));
-    despachar(ref, message.channelId, (canal) =>
-      canal.editar({ channelId: message.channelId, messageId: message.id, content, clientRef: ref }),
-    );
-  },
+  editMessage: (message, content) =>
+    escreverSobre(message, "editar a mensagem", { content, edited: true }, (canal, clientRef) =>
+      canal.editar({ channelId: message.channelId, messageId: message.id, content, clientRef }),
+    ),
 
-  deleteMessage: (message) => {
-    const ref = clientRef();
-    set((s) => ({
-      deletedIds: [...s.deletedIds, message.id],
-      undoPorRef: {
-        ...s.undoPorRef,
-        [ref]: {
-          acao: "apagar a mensagem",
-          desfazer: () =>
-            useMessageStore.setState((s2) => ({
-              deletedIds: s2.deletedIds.filter((id) => id !== message.id),
-            })),
-        },
-      },
-    }));
-    despachar(ref, message.channelId, (canal) =>
-      canal.apagar({ channelId: message.channelId, messageId: message.id, clientRef: ref }),
-    );
-  },
+  deleteMessage: (message) =>
+    escreverSobre(message, "apagar a mensagem", { deleted: true }, (canal, clientRef) =>
+      canal.apagar({ channelId: message.channelId, messageId: message.id, clientRef }),
+    ),
 
   setTyping: (channelId, identityIds) =>
     set((state) => ({
@@ -934,7 +821,6 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         envioPorRef: Object.fromEntries(Object.entries(state.envioPorRef).filter(([id]) => id !== ref)),
         undoPorRef,
         alvoPorRef: semAlvo(state.alvoPorRef, ref),
-        emAbertoPorRef: semEmAberto(state.emAbertoPorRef, ref),
       };
       if (alvo === undefined) {
         // `ref` de bolha própria: ela some quando a linha real entra na base, e até
@@ -943,25 +829,14 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       }
       // Escrita sobre mensagem real: o otimismo cumpriu o papel dele. Aposenta os
       // campos que ele segurava — daqui em diante manda a projeção, e é ela que
-      // carrega a edição, o tombstone ou a fixação de QUALQUER pessoa (§11.6 passo 8).
-      //
-      // Reação é o caso em que a projeção não responde sozinha: §15.6.1 não põe
-      // reação na lista do canal. Por isso o override dela sai só quando a
-      // hidratação relida chegar — quem a pede é a linha abaixo.
-      const campos = alvo.campos.filter((c) => c !== "reactions");
-      return {
-        ...base,
-        ...(campos.length > 0 ? { overrides: semCampos(state.overrides, alvo.messageId, campos) } : {}),
-      };
+      // carrega a edição, o tombstone, a fixação ou a reação de QUALQUER pessoa (§11.6 passo 8).
+      return { ...base, ...soltarCampos(state, ref, alvo.messageId, alvo.campos) };
     });
-    if (alvo !== undefined && alvo.campos.includes("reactions")) {
-      get().escrita?.observarReacoes(alvo.channelId, alvo.messageId);
-    }
   },
 
   marcarFalha(ref, motivo) {
     const undo = get().undoPorRef[ref];
-    set((state) => ({ alvoPorRef: semAlvo(state.alvoPorRef, ref), emAbertoPorRef: semEmAberto(state.emAbertoPorRef, ref) }));
+    set((state) => ({ alvoPorRef: semAlvo(state.alvoPorRef, ref) }));
     if (undo !== undefined) {
       // Escrita sobre mensagem real (editar/apagar/fixar/reagir/thread): a recusa
       // desfaz o otimismo e avisa nomeado — nunca fica aplicada em silêncio.
@@ -974,40 +849,58 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       });
       return;
     }
+    set((state) => ({
+      ...withOverride(state, ref, { deliveryState: "failed" }),
+      errosPorRef: { ...state.errosPorRef, [ref]: motivo },
+    }));
+  },
+
+  desfazerAceita(messageId, entrada, motivo, podeReenviar) {
     set((state) => {
-      // §11.7 — `dropped` é o fim da op: reenviar ou cancelar esse `opId` só devolve
-      // `E_NOT_FOUND`, e a bolha ficava presa na tela, sem sair nem se deixar descartar.
-      const opIdPorRef = { ...state.opIdPorRef };
-      if (ehDescarte(motivo)) delete opIdPorRef[ref];
+      const { channelId } = entrada;
+      const bolhas = state.sentByChannel[channelId] ?? [];
+      // A que se escreveu nesta sessão pode ainda estar na lista; as outras voltam como bolha nova.
+      const ref = bolhas.find((m) => state.aceitasRefs[m.id] === messageId)?.id ?? clientRef();
+      const { [ref]: _aceita, ...aceitasRefs } = state.aceitasRefs;
+      const { [ref]: _op, ...opIdPorRef } = state.opIdPorRef;
+      const base = state.remoteMessages[channelId];
+      const escrita = base?.find((m) => m.id === messageId);
       return {
         ...withOverride(state, ref, { deliveryState: "failed" }),
-        errosPorRef: { ...state.errosPorRef, [ref]: motivo },
+        aceitasRefs,
         opIdPorRef,
+        errosPorRef: { ...state.errosPorRef, [ref]: motivo },
+        envioPorRef: podeReenviar ? { ...state.envioPorRef, [ref]: entrada } : state.envioPorRef,
+        ...(escrita === undefined
+          ? {}
+          : { remoteMessages: { ...state.remoteMessages, [channelId]: base!.filter((m) => m !== escrita) } }),
+        ...(bolhas.some((m) => m.id === ref)
+          ? {}
+          : {
+              sentByChannel: {
+                ...state.sentByChannel,
+                [channelId]: [
+                  ...bolhas,
+                  {
+                    id: ref,
+                    channelId,
+                    authorId: useIdentityStore.getState().identity?.id ?? "",
+                    content: entrada.content,
+                    timestamp: escrita?.timestamp ?? new Date().toISOString(),
+                    edited: false,
+                    pinned: false,
+                    ...(entrada.replyToId !== undefined ? { replyToId: entrada.replyToId } : {}),
+                    ...(entrada.threadId !== undefined ? { threadId: entrada.threadId } : {}),
+                    reactions: [],
+                    attachments: [],
+                    mentions: entrada.mentions,
+                    deliveryState: "failed" as const,
+                  },
+                ],
+              },
+            }),
       };
     });
-  },
-
-  hidratarReacoes(channelId, messageId) {
-    get().escrita?.observarReacoes(channelId, messageId);
-  },
-
-  aplicarReacoesRemotas(messageId, reactions) {
-    set((state) => {
-      // A leitura é do estado projetado AGORA. Ela só não vence o override quando
-      // ainda há reação minha em voo sobre esta mensagem — aí o otimismo é o mais
-      // novo dos dois, e recolhê-lo faria o chip piscar de volta ao valor antigo.
-      const emVoo = Object.values(state.alvoPorRef).some(
-        (alvo) => alvo.messageId === messageId && alvo.campos.includes("reactions"),
-      );
-      return {
-        remoteReactions: { ...state.remoteReactions, [messageId]: reactions },
-        ...(emVoo ? {} : { overrides: semCampos(state.overrides, messageId, ["reactions"]) }),
-      };
-    });
-  },
-
-  aplicarAnexoRemoto(messageId, anexo) {
-    set((state) => ({ anexosRemotos: { ...state.anexosRemotos, [messageId]: anexo } }));
   },
 
   hidratarReatores(channelId, messageId, emoji) {
@@ -1049,24 +942,19 @@ export const useMessageStore = create<MessageState>()((set, get) => {
   aplicarFila(bolhas, canais) {
     set((state) => {
       const filaPorCanal = { ...state.filaPorCanal };
-      const semEspacoPorRef = { ...state.semEspacoPorRef };
       // A fila pode chegar antes da estrutura: o canal da bolha também é desta leitura.
-      for (const channelId of [...canais, ...bolhas.map((b) => b.channelId)]) {
-        for (const { id } of filaPorCanal[channelId] ?? []) delete semEspacoPorRef[id];
-        delete filaPorCanal[channelId];
-      }
+      for (const channelId of [...canais, ...bolhas.map((b) => b.channelId)]) delete filaPorCanal[channelId];
       const opIdPorRef = { ...state.opIdPorRef };
+      const errosPorRef = { ...state.errosPorRef };
+      let overrides = state.overrides;
       for (const b of bolhas) {
         // Já observada na réplica: a linha real vem por `query.messages`.
         if (state.aceitasRefs[b.ref] !== undefined) continue;
-        // A linha `dropped` nunca sai da fila (§11.2). É da tela a que esta sessão viu esperar ou
-        // cair, até a pessoa a descartar: deixá-la de fora era a mensagem sumir calada (§18).
-        if (b.descartada === true) {
-          if (state.opIdPorRef[b.ref] === undefined && state.errosPorRef[b.ref] === undefined) continue;
-        } else {
-          opIdPorRef[b.ref] = b.opId;
-        }
-        if (b.semEspaco === true) semEspacoPorRef[b.ref] = true;
+        opIdPorRef[b.ref] = b.opId;
+        // Quem sabe se ela espera ou foi recusada é a fila, e não o que a tela supunha.
+        overrides = semCampos(overrides, b.ref, ["deliveryState"]);
+        if (b.erro === undefined || b.deliveryState === "queued") delete errosPorRef[b.ref];
+        else errosPorRef[b.ref] = b.erro;
         const lista = filaPorCanal[b.channelId] ?? [];
         filaPorCanal[b.channelId] = [
           ...lista,
@@ -1087,45 +975,15 @@ export const useMessageStore = create<MessageState>()((set, get) => {
           },
         ];
       }
-      return { filaPorCanal, opIdPorRef, semEspacoPorRef };
+      return { filaPorCanal, opIdPorRef, errosPorRef, overrides };
     });
   },
 
-  reconciliarPelaFila({ vivas, desfeitas, canais, opIds, aceitas, lidaEm }) {
-    // §15.2 passo 5 (emenda de 2026-12-01, B18) — primeiro, as escritas em aberto. A fila
-    // responde as três perguntas pelo `clientRef`, e só uma leitura posterior à falha vale:
-    //   - está na resposta ⇒ entrou; vira escrita pendente comum, com o `opId` dali, e os
-    //     passos abaixo a tratam como tratariam qualquer outra (inclusive o descarte);
-    //   - está em `accepted` ⇒ entrou e já foi aceita: o desfecho é o de `message.accepted`;
-    //   - nenhum dos dois ⇒ nunca entrou: só AGORA é falha, com o motivo do código.
-    if (lidaEm !== undefined) {
-      const aceitasPorRef = new Map((aceitas ?? []).map((a) => [a.clientRef, a] as const));
-      for (const [ref, aberto] of Object.entries(get().emAbertoPorRef)) {
-        if (aberto.marca >= lidaEm || !canais.has(aberto.channelId)) continue;
-        const opId = opIds?.get(ref);
-        if (opId !== undefined) {
-          set((s) => {
-            // Com envelope na fila, "Tentar de novo" é o reenvio do MESMO `opId` (§11.3).
-            return { opIdPorRef: { ...s.opIdPorRef, [ref]: opId }, emAbertoPorRef: semEmAberto(s.emAbertoPorRef, ref) };
-          });
-          continue;
-        }
-        const aceita = aceitasPorRef.get(ref);
-        if (aceita !== undefined) {
-          get().assentarAceita(ref, aceita.messageId ?? get().alvoPorRef[ref]?.messageId ?? ref);
-          continue;
-        }
-        get().marcarFalha(ref, aberto.motivo);
-      }
-    }
-
+  reconciliarPelaFila({ vivas, recusadas, canais }) {
     /** A bolha ou o otimismo que este `ref` ainda segura na tela. */
     const temOtimismo = (ref: string): boolean => {
       const s = get();
       if (s.alvoPorRef[ref] !== undefined) return true;
-      // Apagar não tem alvo (é `deletedIds`), mas tem o desfazer: sem esta linha, o descarte
-      // que só a fila contou deixava a mensagem escondida para sempre, sem aviso.
-      if (s.undoPorRef[ref] !== undefined) return true;
       for (const channelId of canais) {
         const bolhas = [...(s.sentByChannel[channelId] ?? []), ...(s.filaPorCanal[channelId] ?? [])];
         if (bolhas.some((m) => m.id === ref)) return true;
@@ -1133,28 +991,20 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       return false;
     };
 
-    for (const { ref, motivo } of desfeitas) {
+    for (const { ref, motivo } of recusadas) {
       const s = get();
-      if (s.aceitasRefs[ref] !== undefined) continue;
-      if (s.errosPorRef[ref] !== undefined) continue;
-      // Só o que ESTA instalação despachou: sem `opId` a op nunca chegou à fila, e o
-      // desfecho é de outra bolha.
-      if (s.opIdPorRef[ref] === undefined) continue;
-      // A linha `dropped` fica em `local_outbox` para sempre (§11.2), e esta reconciliação
-      // roda a cada resync: sem esta guarda, um descarte já tratado voltaria a marcar falha
-      // sobre um `ref` que não tem mais nada na tela.
-      if (!temOtimismo(ref)) continue;
-      get().marcarFalha(ref, motivo);
+      if (s.aceitasRefs[ref] !== undefined || s.errosPorRef[ref] !== undefined) continue;
+      if (temOtimismo(ref)) get().marcarFalha(ref, motivo);
     }
 
     const s = get();
-    const desfeitasRefs = new Set(desfeitas.map((d) => d.ref));
-    /** Saiu da fila sem descarte: §11.6 só remove por observação na réplica. */
+    const recusados = new Set(recusadas.map((r) => r.ref));
+    /** Saiu da fila sem recusa: foi gravada. */
     const sumiu = (ref: string): boolean =>
       s.opIdPorRef[ref] !== undefined &&
       s.aceitasRefs[ref] === undefined &&
       !vivas.has(ref) &&
-      !desfeitasRefs.has(ref);
+      !recusados.has(ref);
 
     // (a) escritas sobre mensagem real (editar/fixar/reagir/apagar/thread): o aceite
     // aposenta o override e o rollback, exatamente como faria `message.accepted`.
@@ -1224,16 +1074,13 @@ export const useMessageStore = create<MessageState>()((set, get) => {
         filaPorCanal[channelId] = messages;
       }
       // O canal não existe mais: a fila dele nunca mais será julgada para estas escritas.
-      const emAbertoPorRef = Object.fromEntries(
-        Object.entries(state.emAbertoPorRef).filter(([, aberto]) => !alvos.has(aberto.channelId)),
-      );
       const envioPorRef = Object.fromEntries(
         Object.entries(state.envioPorRef).filter(([, envio]) => !alvos.has(envio.channelId)),
       );
       // Quem exclui o canal já diz quantas não saíram: a leitura seguinte da fila não repete.
       const opIdPorRef = Object.fromEntries(Object.entries(state.opIdPorRef).filter(([ref]) => !caidas.has(ref)));
       const errosPorRef = Object.fromEntries(Object.entries(state.errosPorRef).filter(([ref]) => !caidas.has(ref)));
-      return { sentByChannel, filaPorCanal, emAbertoPorRef, envioPorRef, opIdPorRef, errosPorRef };
+      return { sentByChannel, filaPorCanal, envioPorRef, opIdPorRef, errosPorRef };
     });
     return caidas.size;
   },
@@ -1243,7 +1090,6 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       sentByChannel: {},
       filaPorCanal: {},
       overrides: {},
-      deletedIds: [],
       createdThreads: {},
       threadLeituras: {},
       naoLidasPorThread: {},
@@ -1251,33 +1097,37 @@ export const useMessageStore = create<MessageState>()((set, get) => {
       opIdPorRef: {},
       aceitasRefs: {},
       errosPorRef: {},
-      semEspacoPorRef: {},
-      remoteReactions: {},
-      anexosRemotos: {},
+      naoChegaram: {},
+      atrasadasPorCanal: {},
       reatoresPorChip: {},
       undoPorRef: {},
       alvoPorRef: {},
       envioPorRef: {},
-      emAbertoPorRef: {},
     }),
   };
 });
 
 /* ─── Seletores ──────────────────────────────────────────────────── */
 
-/**
- * A linha que a projeção mostrará quando o tombstone chegar (§15.6.1, `message.delete` em
- * §8.4.1): sem conteúdo, sem fixação, sem reação e sem anexo. Serve à marca otimista de
- * quem apagou e à leitura de `query.thread`, que não passa por `compose`.
- */
-export function comoApagada(message: Message): Message {
+/** A linha que fica no lugar de uma mensagem apagada (§8.4.1): sem conteúdo, fixação, reação nem anexo. */
+function comoApagada(message: Message): Message {
   return { ...message, deleted: true, content: "", pinned: false, reactions: [], attachments: [] };
 }
 
 /**
+ * A mensagem como a tela a mostra, com o que se mandou fazer com ela e ainda não teve desfecho. A que
+ * se mandou apagar fica marcada, como o núcleo a mostrará (B75): sumindo, a conversa fecharia um
+ * buraco que os outros veem aberto.
+ */
+export function comEscritaEmVoo(message: Message, override: Partial<Message> | undefined): Message {
+  if (override === undefined) return message;
+  if (override.deleted === true) return comoApagada(message);
+  return { ...message, ...override };
+}
+
+/**
  * Histórico do canal: base do núcleo, depois as bolhas derivadas da outbox e as
- * da sessão, com os overrides aplicados e as mensagens apagadas nesta sessão
- * marcadas como a projeção as marcará (B75).
+ * da sessão, com os overrides aplicados.
  *
  * Uma bolha cujo `clientRef` já tem `messageId` observado SOME quando a linha
  * real chega à base — é o assentamento de §11.6 passo 8 (casa pelo `clientRef`,
@@ -1295,12 +1145,9 @@ export function compose(
   sentByChannel: Record<string, Message[]>,
   filaPorCanal: Record<string, Message[]>,
   overrides: Record<string, Partial<Message>>,
-  deletedIds: string[],
   remoteMessages: Record<string, Message[]>,
   aceitasRefs: Record<string, string>,
-  remoteReactions: Record<string, Reaction[]>,
 ): Message[] {
-  const deleted = new Set(deletedIds);
   const out: Message[] = [];
 
   for (const channelId of channelIds) {
@@ -1327,41 +1174,22 @@ export function compose(
       const aceitada = aceitasRefs[bolha.id];
       return aceitada === undefined || !presentes.has(aceitada);
     });
-    for (const message of [...base, ...vivas]) {
-      // B75 — apagada nesta sessão é linha MARCADA, como a que a projeção traz depois: a
-      // linha que sumia na sessão voltava marcada ao reabrir o app, e quem apagou via a
-      // conversa fechar um buraco que os outros viam aberto.
-      if (deleted.has(message.id)) {
-        out.push(comoApagada(message));
-        continue;
-      }
-      const override = overrides[message.id];
-      let efetiva = override ? { ...message, ...override } : message;
-      // §15.6.1 — a lista não carrega reações; o que `query.message` hidratou é a
-      // base. O override só existe enquanto a reação está em voo (`alvoPorRef`), e
-      // é por isso que ele pode mandar aqui sem mascarar o que os outros fizeram.
-      if (override?.reactions === undefined && remoteReactions[message.id] !== undefined) {
-        efetiva = { ...efetiva, reactions: remoteReactions[message.id] };
-      }
-      out.push(efetiva);
-    }
+    for (const message of [...base, ...vivas]) out.push(comEscritaEmVoo(message, overrides[message.id]));
   }
   return out;
 }
 
 export function useChannelMessages(channelId: string): Message[] {
-  const sentByChannel = useMessageStore((state) => state.sentByChannel);
-  const filaPorCanal = useMessageStore((state) => state.filaPorCanal);
+  // Só o deste canal: a mensagem que chega em outro não refaz esta lista.
+  const enviadas = useMessageStore((state) => state.sentByChannel[channelId] ?? NENHUMA);
+  const naFila = useMessageStore((state) => state.filaPorCanal[channelId] ?? NENHUMA);
+  const base = useMessageStore((state) => state.remoteMessages[channelId] ?? NENHUMA);
   const overrides = useMessageStore((state) => state.overrides);
-  const deletedIds = useMessageStore((state) => state.deletedIds);
-  const remotas = useMessageStore((state) => state.remoteMessages);
   const aceitasRefs = useMessageStore((state) => state.aceitasRefs);
-  const remoteReactions = useMessageStore((state) => state.remoteReactions);
 
   return useMemo(
-    () =>
-      compose([channelId], sentByChannel, filaPorCanal, overrides, deletedIds, remotas, aceitasRefs, remoteReactions),
-    [channelId, sentByChannel, filaPorCanal, overrides, deletedIds, remotas, aceitasRefs, remoteReactions],
+    () => compose([channelId], { [channelId]: enviadas }, { [channelId]: naFila }, overrides, { [channelId]: base }, aceitasRefs),
+    [channelId, enviadas, naFila, overrides, base, aceitasRefs],
   );
 }
 
@@ -1436,33 +1264,6 @@ export function useThreadLeitura(
   );
 }
 
-/** O anexo hidratado de `query.message` para uma mensagem (§15.6.1 — no máximo um). */
-export function useAnexoRemoto(messageId: string): Attachment | undefined {
-  return useMessageStore((state) => state.anexosRemotos[messageId]);
-}
-
-/**
- * As duas fontes de anexo de uma mensagem — a bolha própria (staging local, §13.2)
- * e a hidratação de `query.message` (§15.6.1, no máximo um anexo por mensagem) —,
- * sem duplicar por id.
- *
- * Mora aqui, e não na linha, porque a linha não é a única superfície do acervo: a
- * aba Arquivos do canal lia só `message.attachments`, que o adaptador zera para
- * TODA mensagem projetada — a aba ficava vazia mesmo com o card do arquivo
- * desenhado logo ali na conversa.
- */
-export function anexosDaMensagem(message: Message, remoto: Attachment | undefined): Attachment[] {
-  // §6.9/§13.7 — o tombstone tira o anexo junto. A hidratação feita antes da deleção fica
-  // no mapa até a próxima, e sem esta guarda a aba Arquivos seguia listando o arquivo.
-  if (message.deleted === true) return [];
-  // §18.2 (emenda de 2026-12-02, B15) — a oculta por ban também não mostra anexo, nem aqui
-  // nem na aba Arquivos.
-  if (message.hiddenByBan === true) return [];
-  if (remoto === undefined) return message.attachments;
-  if (message.attachments.some((a) => a.id === remoto.id)) return message.attachments;
-  return [...message.attachments, remoto];
-}
-
 /** Quem reagiu com um emoji, se `query.reactors` já respondeu por este chip. */
 export function useReatores(
   messageId: string,
@@ -1477,10 +1278,39 @@ export function useTypingIn(channelId: string): string[] {
   );
 }
 
+const NENHUM_ID: ReadonlySet<string> = new Set();
+
+/** As mensagens minhas desta comunidade que ainda não chegaram a ninguém. */
+export function useSoAqui(communityId: string): ReadonlySet<string> {
+  return useMessageStore((state) => state.naoChegaram[communityId] ?? NENHUM_ID);
+}
+
+/** Quantas são. */
+export function useNaoChegaram(communityId: string): number {
+  return useMessageStore((state) => state.naoChegaram[communityId]?.size ?? 0);
+}
+
 /**
- * Quantas mensagens deste canal ainda não foram observadas na réplica — a
- * contagem honesta de fila: bolhas da sessão e da outbox em `queued`/`sending`,
- * exceto as já aceitas (§11.3: aceito é quem saiu da fila por observação).
+ * Onde dizer que ainda não chegaram: numa lista, só sob a última delas. São sempre as mais novas
+ * que escrevi, e repetir a frase em cada uma encheria a conversa de quem escreve sem ninguém online.
+ */
+export function ultimaSoAqui(mensagens: readonly Message[], soAqui: ReadonlySet<string>): { id: string; quantas: number } | null {
+  if (soAqui.size === 0) return null;
+  const minhas = mensagens.filter((m) => soAqui.has(m.id) && m.deleted !== true);
+  const ultima = minhas.at(-1);
+  return ultima === undefined ? null : { id: ultima.id, quantas: minhas.length };
+}
+
+const NENHUMA_ATRASADA: readonly string[] = [];
+
+/** As que entraram no meio deste canal e a pessoa ainda não foi ver. */
+export function useAtrasadas(channelId: string): readonly string[] {
+  return useMessageStore((state) => state.atrasadasPorCanal[channelId] ?? NENHUMA_ATRASADA);
+}
+
+/**
+ * Quantas mensagens deste canal ainda não foram gravadas — a contagem honesta de fila: bolhas da
+ * sessão e da outbox em `queued`/`sending`, exceto as já aceitas.
  */
 export function contaPendentes(state: MessageState, channelId: string): number {
   // A que se escreveu nesta sessão está nas duas listas (ver `compose`): conta-se o `ref`.
@@ -1493,8 +1323,4 @@ export function contaPendentes(state: MessageState, channelId: string): number {
     )
     .map((message) => message.id);
   return new Set(refs).size;
-}
-
-export function useQueuedCount(channelId: string): number {
-  return useMessageStore((state) => contaPendentes(state, channelId));
 }

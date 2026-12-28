@@ -19,23 +19,22 @@
 //           exatamente como já acontece com o `local_read_state` da comunidade.
 //   §31.16.2 os doze eventos saem por um `onEvent` só, e é o `EventFanout` que os roteia.
 
+import path from 'node:path';
+
 import sodium from 'sodium-native';
 
 import { computeHandle } from '../l0/identity/index.ts';
 
-import {
-  deriveDmBlobsKeyPair,
-  openCore,
-  openWritableCore,
-  type CoreHandle,
-  type WritableCoreHandle,
-} from '../l0/corestore/index.ts';
+import { deriveDmBlobsKeyPair, type CoreHandle, type WritableCoreHandle } from '../l0/corestore/index.ts';
+import { Loja } from '../l0/corestore/loja.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import type { Swarm } from '../l0/swarm/index.ts';
 import type { ViewDb } from '../l0/view/index.ts';
 import {
   DM_KINDS,
   DM_VERSION,
+  decodeDmEnvelope,
+  decodeDmOp,
   dmContentKey,
   dmConversationKey,
   dmCorePossessionHash,
@@ -48,13 +47,17 @@ import {
   type DmKindName,
   type DmPayloadOf,
 } from '../l1/dmCodec/index.ts';
-import { checkDmMessageContent, emptyDmState, ordSumOf, type DmOrigin, type DmState } from '../l1/dmFold/index.ts';
+import { checkDmMessageContent, DmMessagesEmMemoria, emptyDmState, ordSumOf, type DmOrigin, type DmState } from '../l1/dmFold/index.ts';
 import {
   DmProjector,
   corteDoEstado,
   estadoDoCorte,
+  fotosDoCorte,
+  lePonto,
   lerCorte,
   serializarCorte,
+  type DmFotos,
+  type DmIdentidadeDaConversa,
   type DmProjectedEvent,
 } from '../l1/dmProjector/index.ts';
 import { dmEntityId } from '../l1/idgen/index.ts';
@@ -66,7 +69,7 @@ import {
 } from '../l2/directMessages/index.ts';
 import { startDmTransport, type DmTransport } from './dm.ts';
 import { dmQueryPorts, type DmQueryPorts, type SharedCommunityDto } from './dmQueries.ts';
-import { aeadSealPacked } from './community.ts';
+import { aeadSealPacked } from './segredos.ts';
 
 /** O recorte do `attachment` de §31.5 que a guarda de RD-11 e a de §13.7 precisam ver. */
 type DmAnexoDoPayload = {
@@ -158,7 +161,7 @@ export type DmRuntimeDeps = {
    */
   perfil?(): { readonly displayName: string; readonly avatarColor: number } | null;
   /** §31.9 regra 5 — tem comunidade em comum com este par? */
-  compartilhaComunidade?(peerKey: Buffer): boolean;
+  compartilhaComunidade?(peerKey: Buffer): boolean | Promise<boolean>;
   /**
    * §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — QUAIS comunidades, com o
    * nome que o par usa em cada uma. A composição deriva `compartilhaComunidade` desta mesma
@@ -195,8 +198,10 @@ export type DmRuntimeDeps = {
   blobs?: {
     /** Abre/anexa o core de blobs local desta conversa e devolve a chave pública dele. */
     anexar(conversationId: string, seed: Buffer): Promise<Buffer>;
-    /** §31.19 — `dm.forget` e `close()`: solta o core e sai do tópico de §13.4. */
+    /** Fecha o core, sem apagar nada. */
     soltar(conversationId: string): Promise<void>;
+    /** §31.19 — `dm.forget`: os arquivos dos dois lados saem do disco. Do meu core fica a contagem dos blocos. */
+    apagar?(conversationId: string): Promise<void>;
     /** §31.14 (emenda de 2026-12-25) — abre a cópia daqui do core de anexos do par, sem baixar. */
     abrirCopiaDoPar?(conversationId: string, blobsCoreKey: Buffer): Promise<void>;
     /** §31.14 (emenda de 2026-12-25) — o par disse o que tem do meu, e o meu já chegou a isso? */
@@ -232,6 +237,8 @@ export type DmRuntimeDeps = {
   };
   /** §31.13 (emenda de 2026-12-25) — o `dm.hello` foi escrito no contato, e não no comando. */
   aoNascerDepois?(conversationId: string): void;
+  /** Uma conversa não abriu na partida. As outras seguem, e esta é tentada de novo quando alguém a usar. */
+  aoFalharAbrir?(conversationId: string, erro: unknown): void;
   /** Injetável para teste: sem isto, cores de verdade em disco. */
   abrirCore?(a: {
     readonly conversationId: string;
@@ -248,7 +255,6 @@ type Vivo = {
   readonly meuLado: DmOrigin;
   readonly contentKey: Buffer;
   readonly selfCore: CoreHandle | null;
-  desregistrarReplicacao?: () => void;
   ultimoDeliveredUpTo: number;
 };
 
@@ -256,16 +262,20 @@ export type DmRuntime = {
   readonly dm: DirectMessages;
   readonly transport: DmTransport;
   readonly queries: DmQueryPorts;
-  /** §31.10 — a terceira classe de escrita: síncrona, com o registro **já no log**. */
+  /**
+   * §31.10 — a terceira classe de escrita: síncrona, com o registro **já no log**. A tela repete, com o mesmo `clientRef`,
+   * o pedido que ficou sem resposta quando o núcleo reiniciou: o que já entrou não entra de novo.
+   */
   escrever<K extends DmKindName>(
     conversationId: string,
     kind: K,
     payload: DmPayloadOf<K>,
+    clientRef?: string,
   ): Promise<{ readonly messageId: string; readonly ordSum: number }>;
   /** `dm.markRead` (§31.16.1) — zera a contagem por watermark (A28). */
   markRead(conversationId: string): { readonly unreadCount: 0 };
-  /** `dm.activate` (§31.16.1) — a conversa em foco; governa a residência do projetor. */
-  activate(conversationId: string | null): { readonly residency: 'active' | 'background' };
+  /** `dm.activate` (§31.16.1) — a pessoa abriu esta conversa: procura-se a outra ponta já. */
+  activate(conversationId: string): void;
   /**
    * §31.14 / RD-11 — o core de blobs **local** desta conversa. É o que `blob.stage` grava e
    * o que a guarda de RD-11 confere antes de deixar um anexo entrar no log.
@@ -276,6 +286,8 @@ export type DmRuntime = {
    * um backup, enquanto não se sabe até onde os meus anexos de antes chegaram ao par.
    */
   conferirAnexos(conversationId: string): Promise<boolean>;
+  /** O que escrevi aqui já foi todo lido do disco? Antes disso, a falta de uma mensagem no banco não diz nada. */
+  lida(conversationId: string): boolean;
   boot(): Promise<void>;
   close(): Promise<void>;
 };
@@ -283,8 +295,6 @@ export type DmRuntime = {
 export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
   const now = deps.now ?? Date.now;
   const vivos = new Map<string, Vivo>();
-  /** §31.16.1 `dm.activate` — a conversa em foco. `null` = nenhuma, tudo em background. */
-  let ativa: string | null = null;
   /** Fechando: a saída de `desynced` em curso para de esperar o par. */
   let fechado = false;
 
@@ -319,31 +329,21 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
   };
 
   // ── Cores ──────────────────────────────────────────────────────────────────────────
-  //
-  // §5.3 — `corestore` com chave explícita, nunca namespace aleatório. O caminho é derivado
-  // do `conversationId` e do lado, e não do que o par disser.
 
-  const caminho = (conversationId: string, lado: 'self' | 'peer'): string =>
-    `${deps.coresDir}/dm/${conversationId}/${lado}`;
+  /** §5.3 — os dois lados de todas as conversas, num banco só. Cada um é da conversa dele, diga o par o que disser. */
+  const loja = new Loja(path.join(deps.coresDir, 'dm', 'registros'), 'mensagens');
 
   /**
-   * Cabos abertos, por `(conversa, lado)`. **Um core por caminho de armazenamento, sempre.**
+   * Cabos abertos, por `(conversa, lado)`: um só de cada, sempre.
    *
    * `directMessages` remonta a conversa a cada transição de estado (aceite, desbloqueio,
-   * vínculo de core), e cada remontagem repede os dois cabos. Sem esta memória, o segundo
-   * pedido abriria o **mesmo diretório** com o primeiro ainda aberto — que o hypercore recusa,
-   * e que apareceria como `E_INTERNAL` no aceite. Quem tem o ciclo de vida do core é a
+   * vínculo de core), e cada remontagem repede os dois cabos. Quem tem o ciclo de vida do core é a
    * composição (§4); é aqui que ele mora.
    *
-   * O que o mapa guarda é a **promessa**, não o cabo pronto, e isso é a parte que importa.
-   * As remontagens não são sequenciais: o aceite vem do IPC-R e o vínculo de `peerCoreKey`
-   * vem do handshake do fio, e as duas chegam por caminhos assíncronos independentes. Com o
-   * cabo gravado só **depois** do `await`, as duas atravessam a janela entre o pedido e a
-   * resposta vendo o mapa vazio, e o hypercore recebe dois `open` do mesmo diretório — o
-   * `File descriptor could not be locked` que aparecia como `E_INTERNAL` intermitente no
-   * `dm.accept`. A promessa entra no mapa **antes** do `await`, e a segunda chamada espera a
-   * primeira em vez de competir com ela. Uma abertura que falha sai do mapa: cachear a
-   * rejeição faria um erro transitório condenar a conversa até o próximo boot.
+   * O que o mapa guarda é a **promessa**, não o cabo pronto: o aceite vem do IPC-R e o vínculo de
+   * `peerCoreKey` vem do handshake do fio, por caminhos independentes, e o segundo espera o primeiro
+   * em vez de abrir outro. Uma abertura que falha sai do mapa: cachear a rejeição faria um erro
+   * transitório condenar a conversa até o próximo boot.
    */
   const cabos = new Map<string, Promise<CoreHandle>>();
 
@@ -365,14 +365,14 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     await cabo(`${a.conversationId}:self`, async () =>
       deps.abrirCore !== undefined
         ? ((await deps.abrirCore({ conversationId: a.conversationId, own: true, keyPair: a.keyPair })) as WritableCoreHandle)
-        : await openWritableCore(caminho(a.conversationId, 'self'), a.keyPair),
+        : await loja.abre({ key: a.keyPair.publicKey, par: a.keyPair, dono: `${a.conversationId}/self` }),
     );
 
   const abrirDoPar = async (a: { conversationId: string; coreKey: Buffer }): Promise<CoreHandle> =>
     await cabo(`${a.conversationId}:peer`, async () =>
       deps.abrirCore !== undefined
         ? await deps.abrirCore({ conversationId: a.conversationId, own: false, coreKey: a.coreKey })
-        : await openCore(caminho(a.conversationId, 'peer'), a.coreKey),
+        : await loja.abre({ key: a.coreKey, dono: `${a.conversationId}/peer` }),
     );
 
   /**
@@ -397,23 +397,14 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
   // ── §10.5 — a segunda metade da barreira ───────────────────────────────────────────
 
   /**
-   * `dm_local_read_state` recomputado, e `dm.unreadChanged` **depois** do commit.
-   *
-   * §31.12: "no boot, `dm_local_read_state` é recomputado para toda conversa cujo watermark
-   * não bata com a query". A contagem é uma query sobre `ordKey > lastRead` (A28), nunca um
-   * acumulador — é isso que a torna idempotente e faz a reprojeção recomeçar do zero sem
-   * contar duas vezes.
+   * `dm_local_read_state` recomputado, e `dm.unreadChanged` **depois** do commit. A contagem é uma consulta (A28), nunca um
+   * acumulador: refazê-la não conta nada duas vezes.
    */
   const recomputarNaoLidas = (conversationId: string): void => {
     const marca = deps.manifest.getDmReadState(conversationId);
-    const n = queries.naoLidas(conversationId, deps.identity()?.publicKey.toString('hex') ?? null);
+    const n = queries.naoLidas(conversationId);
     if (marca !== null && marca.unread_count === n) return;
-    deps.manifest.setDmReadState(
-      conversationId,
-      marca?.last_read_ord_sum ?? -1,
-      marca?.last_read_author ?? Buffer.alloc(32),
-      n,
-    );
+    deps.manifest.setDmReadState(conversationId, marca?.read_up_to ?? 0, n);
     deps.onEvent('dm.unreadChanged', { conversationId, unreadCount: n });
   };
 
@@ -422,7 +413,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
   const notificarEntrega = (conversationId: string): void => {
     const vivo = vivos.get(conversationId);
     if (vivo === undefined) return;
-    const upTo = entregueAte(vivo);
+    const upTo = entregueAte(conversationId);
     if (upTo > vivo.ultimoDeliveredUpTo) {
       vivo.ultimoDeliveredUpTo = upTo;
       deps.onEvent('dm.delivered', {
@@ -436,8 +427,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     for (const ev of events) deps.onEvent(ev.topic, { conversationId, ...ev.data });
     // Depois do commit, e só quando algo chegou: a contagem é derivada do que foi projetado.
     recomputarNaoLidas(conversationId);
-    // §31.11 — a entrega é derivada do `ack` do par ou da confirmação de replicação contígua do core.
+    // §31.11 — um registro do par pode trazer no `ack` o que ele recebeu de mim; e ele quer saber que o dele chegou.
     notificarEntrega(conversationId);
+    transporte?.leitura(conversationId);
   };
 
   /**
@@ -465,17 +457,17 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
 
   const outroLado = (o: DmOrigin): DmOrigin => (o === 'lo' ? 'hi' : 'lo');
 
-  /**
-   * §31.11 — até onde o par recebeu contiguamente o meu log.
-   * `entregueAté(meuLado) = max(r.ack : r ∈ log do par, selfCore.remoteContiguousLength)`.
-   * Atesta a entrega assim que o par recebe e confirma os blocos por replicação contígua
-   * do Hypercore, sem exigir que ele escreva uma resposta para avançar o `lastAck`.
-   */
-  const entregueAte = (vivo: Vivo): number => {
-    const lastAck = vivo.projetor.state.sides[outroLado(vivo.meuLado)].lastAck;
-    const rcl = vivo.selfCore?.remoteContiguousLength?.() ?? 0;
-    return Math.max(lastAck, rcl);
+  const doPar = (conversationId: string) => {
+    const vivo = vivos.get(conversationId);
+    return vivo?.projetor.state.sides[outroLado(vivo.meuLado)];
   };
+
+  /**
+   * §31.11 — até onde o par recebeu o que escrevi: o que ele disse (`dmHave`), ou o `ack` do que ele escreveu. O segundo vai
+   * no registro dele, e volta com ele quando se restaura um backup.
+   */
+  const entregueAte = (conversationId: string): number =>
+    Math.max(doPar(conversationId)?.lastAck ?? 0, deps.manifest.getDmConversation(conversationId)?.delivered_up_to ?? 0);
 
   const estado = (conversationId: string): DmState | null => vivos.get(conversationId)?.projetor.state ?? null;
 
@@ -580,43 +572,17 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     if (chave !== undefined) void deps.blobs?.abrirCopiaDoPar?.(conversationId, chave).catch(() => {});
   };
 
-  /** O `DmState` que a projeção em `view.db` ainda guarda, para o corte sem projetor vivo. */
-  const estadoDaProjecao = (
-    id: { conversationId: string; conversationKey: Buffer; loKey: Buffer; hiKey: Buffer },
-    anterior: string | null,
-  ): DmState => {
+  /** O estado que o banco ainda guarda, para o corte sem projetor vivo: o ponto salvo, ou, se não há um, o corte anterior. */
+  const estadoSalvo = (id: DmIdentidadeDaConversa, anterior: string | null): DmState => {
     const corteAnterior = lerCorte(anterior);
-    const estado =
-      corteAnterior !== null
-        ? estadoDoCorte(corteAnterior, id)
-        : emptyDmState(id.conversationKey, id.loKey, id.hiKey, id.conversationId);
-    const linhas = deps.view
-      .prepare(
-        'SELECT identity_key, display_name, avatar_color, core_key, length, invalid, avatar_rgb, avatar_image_id ' +
-          'FROM dm_participants WHERE conversation_id = ?',
-      )
-      .all(id.conversationId) as Array<{
-      identity_key: Buffer;
-      display_name: string;
-      avatar_color: number;
-      core_key: Buffer | null;
-      length: number;
-      invalid: number;
-      avatar_rgb: number | null;
-      avatar_image_id: string | null;
-    }>;
-    for (const l of linhas) {
-      const lado = estado.sides[Buffer.from(l.identity_key).equals(id.loKey) ? 'lo' : 'hi'];
-      lado.displayName = l.display_name;
-      lado.avatarColor = Number(l.avatar_color);
-      // §31.7.5 (emenda de 2026-12-08) — a aparência estendida sobrevive ao corte também.
-      if (l.avatar_rgb !== null) lado.avatarRgb = Number(l.avatar_rgb);
-      if (l.avatar_image_id !== null) lado.avatarImageId = l.avatar_image_id;
-      if (l.core_key !== null) lado.coreKey = Buffer.from(l.core_key);
-      lado.invalid = Number(l.invalid) === 1;
-      lado.length = Math.max(lado.length, Number(l.length));
-    }
-    return estado;
+    return lePonto(deps.view, id.conversationId, 'topo', new DmMessagesEmMemoria())?.estado
+      ?? (corteAnterior !== null ? estadoDoCorte(corteAnterior, id) : emptyDmState(id.conversationKey, id.loKey, id.hiKey, id.conversationId));
+  };
+  const fotosSalvas = (id: DmIdentidadeDaConversa, anterior: string | null): DmFotos => {
+    const corteAnterior = lerCorte(anterior);
+    const linhas = deps.view.prepare('SELECT identity_key, avatar_image FROM dm_participants WHERE conversation_id = ?').all(id.conversationId) as { identity_key: Buffer; avatar_image: Buffer | null }[];
+    if (linhas.length === 0) return corteAnterior === null ? {} : fotosDoCorte(corteAnterior);
+    return Object.fromEntries(linhas.flatMap((l) => (l.avatar_image === null ? [] : [[l.identity_key.equals(id.loKey) ? 'lo' : 'hi', l.avatar_image]])));
   };
 
   const montarProjetor = async (a: {
@@ -634,12 +600,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     // `directMessages` remonta a conversa a cada transição (aceite, desbloqueio, vínculo de
     // core) e descarta o `Runtime` anterior — a referência dele ao projetor velho vai junto.
     // Quem ainda a tem é este mapa, e parar o projetor velho é obrigação daqui: dois
-    // projetores da MESMA conversa rodando `#run()` sobre a mesma `view.db` disputam a
-    // transação, e o segundo morre em `SQLITE_BUSY` — que chega à fronteira como
-    // `E_INTERNAL`, intermitente e dependente de carga.
+    // projetores da mesma conversa gravariam um por cima do outro.
     const anterior = vivos.get(a.conversationId);
     anterior?.projetor.stop();
-    anterior?.desregistrarReplicacao?.();
 
     const identidade = eu();
     const meuLado: DmOrigin = a.loKey.equals(identidade.publicKey) ? 'lo' : 'hi';
@@ -672,7 +635,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         onEvent: eventosDoProjetor(a.conversationId),
         onPanic: (ordSum, kind) => deps.onEvent('dmFold.panic', { conversationId: a.conversationId, ordSum, kind }),
         ...(deps.aoFalharEscrita !== undefined ? { onFailure: deps.aoFalharEscrita } : {}),
-        ...(corte !== null ? { base: () => estadoDoCorte(corte, identidadeDaConversa) } : {}),
+        ...(corte !== null ? { base: () => estadoDoCorte(corte, identidadeDaConversa), fotos: fotosDoCorte(corte) } : {}),
       },
     );
     const vivo: Vivo = {
@@ -682,13 +645,8 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       selfCore,
       ultimoDeliveredUpTo: 0,
     };
-    if (selfCore?.onReplicationProgress !== undefined) {
-      vivo.desregistrarReplicacao = selfCore.onReplicationProgress(() => {
-        notificarEntrega(a.conversationId);
-      });
-    }
-    vivo.ultimoDeliveredUpTo = entregueAte(vivo);
     vivos.set(a.conversationId, vivo);
+    vivo.ultimoDeliveredUpTo = entregueAte(a.conversationId);
     // §31.14 — o core de blobs nasce com a conversa, e não com o primeiro anexo: quem
     // baixa um anexo meu precisa me achar no tópico de §13.4, e o anúncio é do dono do
     // core. Esperar o primeiro `blob.stage` deixaria a janela em que o par pede e ninguém
@@ -700,10 +658,6 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         () => deps.onEvent('dm.sync', { conversationId: a.conversationId, state: 'stalled', lag: 0, reason: 'no-provider' }),
       );
     }
-    // Uma conversa que nasce enquanto outra está em foco **não** começa a consumir lote:
-    // `dm.activate` é quem decide residência, e ignorá-lo aqui faria cada `dmHello` novo
-    // ligar um projetor que ninguém está olhando.
-    if (ativa !== null && ativa !== a.conversationId) projetor.stop();
     return projetor;
   };
 
@@ -740,35 +694,29 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       // §31.13 — a saída de `desynced` exige o par (§103.1); quem a dispara é o canal
       // apresentado (`composition/dm.ts`).
       recompor,
-      limpar: async ({ core }) => {
-        await (core as { clear?: (a: number, b: number) => Promise<void> }).clear?.(0, Math.max(0, core.length - 1));
-      },
+      // Fica o primeiro registro: não é conversa, é quem a pessoa é, e quem ainda não o recebeu vai pedi-lo.
+      limpar: async ({ core }) => { if (core.length > 1) await core.clear?.(1, core.length - 1); },
     },
     projetor: {
       montar: montarProjetor,
       /**
-       * §31.19 regra 2 (B78) — o ponto de corte, tirado **antes** de a projeção sair. O estado
-       * vivo é a fonte; sem projetor montado (uma conversa bloqueada, depois de reiniciar), o
-       * que sobra dele está em `dm_participants` — nome, cor, chave do core e validade de cada
-       * lado —, por cima do corte anterior, quando a conversa já tinha sido esquecida antes.
+       * §31.19 regra 2 (B78) — o ponto de corte, tirado **antes** de a projeção sair. Sem projetor montado (uma conversa
+       * bloqueada, depois de reiniciar), vale o que está no banco.
        */
       corte: (a) => {
         const id = { conversationId: a.conversationId, conversationKey: a.conversationKey, loKey: a.loKey, hiKey: a.hiKey };
         const vivo = vivos.get(a.conversationId);
-        return serializarCorte(corteDoEstado(vivo?.projetor.state ?? estadoDaProjecao(id, a.anterior), a.marcas));
+        return serializarCorte(corteDoEstado(vivo?.projetor.state ?? estadoSalvo(id, a.anterior), a.marcas, fotosSalvas(id, a.anterior)));
       },
       limpar: (conversationId) => {
-        const v = vivos.get(conversationId);
-        v?.projetor.stop();
-        v?.desregistrarReplicacao?.();
+        vivos.get(conversationId)?.projetor.stop();
         vivos.delete(conversationId);
-        // §31.19 — o core de blobs sai junto: os blocos dele são o anexo, e mantê-lo
-        // anunciado no tópico de §13.4 depois de esquecer serviria bytes de uma conversa
-        // que a pessoa mandou apagar.
+        // §31.19 — os arquivos saem junto: guardá-los seria continuar entregando bytes de uma
+        // conversa que a pessoa mandou apagar.
         blobsLocais.delete(conversationId);
         blobsPorConversa.delete(conversationId);
-        void deps.blobs?.soltar(conversationId);
-        // §31.19 — as quatro tabelas `dm_*`, o log de recusas, o snapshot e os marcadores.
+        if (deps.blobs !== undefined) void (deps.blobs.apagar ?? deps.blobs.soltar).call(deps.blobs, conversationId).catch(() => {});
+        // §31.19 — as quatro tabelas `dm_*`, o log de recusas, os pontos salvos e o diário.
         // Nada em `manifest.db` é tocado: a linha de `dm_conversations` sobrevive (**L-25**).
         deps.view.purgeConversationData(conversationId);
       },
@@ -778,6 +726,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     ...(deps.compartilhaComunidade !== undefined ? { compartilhaComunidade: deps.compartilhaComunidade } : {}),
     ...(deps.retentionDays !== undefined ? { retentionDays: deps.retentionDays } : {}),
     ...(deps.aoNascerDepois !== undefined ? { aoNascerDepois: deps.aoNascerDepois } : {}),
+    ...(deps.aoFalharAbrir !== undefined ? { aoFalharAbrir: deps.aoFalharAbrir } : {}),
     sincronizacao: (conversationId): DmSyncState | null => {
       const s = estado(conversationId);
       if (s === null) return null;
@@ -826,13 +775,22 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     return encodeDmEnvelope({ op: opBytes, sig: assinar(dmOpSigningHash(opBytes)) });
   }
 
+  /** O que eu já tinha lido do outro quando gravei isto: com o índice, dá o lugar dele na conversa (§31.6). */
+  const ackDoMeu = async (conversationId: string, index: number): Promise<number | null> => {
+    const bloco = await dm.coreDe(conversationId)?.get(index);
+    const env = bloco == null ? null : decodeDmEnvelope(bloco);
+    return (env === null ? null : decodeDmOp(env.op))?.ack ?? null;
+  };
+
   const escrever = async <K extends DmKindName>(
     conversationId: string,
     kind: K,
     payload: DmPayloadOf<K>,
+    clientRef?: string,
   ): Promise<{ messageId: string; ordSum: number }> => {
     const row = deps.manifest.getDmConversation(conversationId);
     if (row === null) recusar('E_NOT_FOUND');
+    await dm.garante(conversationId);
     const vivo = vivos.get(conversationId);
     const s = vivo?.projetor.state;
     // §31.4 — `v` ou `kind` desconhecido nesta conversa bloqueia a escrita local nela.
@@ -888,17 +846,25 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     // pela trava por conversa de §31.10 é `directMessages.append`, e por isso o registro é
     // construído **dentro** dela, com o índice que vai valer.
     let ack = 0;
+    const lido = async (): Promise<void> => vivos.get(conversationId)?.projetor.meuEmDia();
     const r = await dm.append(conversationId, (index) => {
       // §31.6 — `ack` é quantos registros do log do par eu já interpretei. Lido aqui dentro
       // pelo mesmo motivo do `authorSeq`: é o valor do momento do append.
       const atual = vivos.get(conversationId);
       const st = atual?.projetor.state;
       ack = atual === undefined || st === undefined ? 0 : st.sides[outroLado(atual.meuLado)].length;
-      return [
-        registro({ conversationKey, peerKey: row.peer_key, kind, authorSeq: index + 1, ack, payload }),
-      ];
-    });
+      const novo = registro({ conversationKey, peerKey: row.peer_key, kind, authorSeq: index + 1, ack, payload });
+      // Gravar é para sempre, e o que a regra recusa ficaria no log sem efeito nenhum, com a tela dizendo que deu certo:
+      // editar a mensagem do outro, ou uma que acabou de ser apagada.
+      const dito = atual?.projetor.ensaia(novo, atual.meuLado, index);
+      if (dito != null && dito.decision !== 'APPLIED') recusar(dito.reason ?? 'E_VALIDATION', dito.field === undefined ? {} : { field: dito.field });
+      return [novo];
+    }, lido, clientRef);
     if (r.ok !== true) recusar(r.code, r.limit !== undefined ? { limit: r.limit } : {});
+    if (r.repetida === true) ack = (await ackDoMeu(conversationId, r.from)) ?? 0;
+    transporte?.novidade(conversationId);
+    // Quem escreveu e pergunta em seguida já se encontra na conversa.
+    await lido();
 
     return {
       // §31.4 — a **única** entidade com id próprio é a mensagem; reação, edição e deleção
@@ -915,10 +881,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     manifest: deps.manifest,
     dm,
     selfKeyHex: () => deps.identity()?.publicKey.toString('hex') ?? null,
-    deliveredUpTo: (id) => {
-      const vivo = vivos.get(id);
-      return vivo === undefined ? 0 : entregueAte(vivo);
-    },
+    deliveredUpTo: entregueAte,
     // §31.13 — `lag` é "registros por interpretar". Sem a cabeça do par (que é do fio), o
     // honesto é 0: um número inventado seria pior do que nenhum.
     lagOf: () => 0,
@@ -955,8 +918,11 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       return eu();
     },
     onEvent: (topic, data) => deps.onEvent(topic, data),
+    ...(deps.aoFalharEscrita !== undefined ? { aoFalhar: deps.aoFalharEscrita } : {}),
     clock: { now },
     aoContatar: abrirCopiaDoPar,
+    li: (id) => doPar(id)?.length ?? 0,
+    aoEntregar: (id, ate) => { if (deps.manifest.dmEntregou(id, ate)) notificarEntrega(id); },
     conferirAnexos,
   });
   transporte = transport;
@@ -970,49 +936,30 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     markRead(conversationId: string) {
       const row = deps.manifest.getDmConversation(conversationId);
       if (row === null) recusar('E_NOT_FOUND');
-      // A28 — a marca é o topo da ordem canônica agora; a contagem vira 0 por construção.
-      const topo = deps.view
-        .prepare(
-          'SELECT ord_sum, author_key FROM dm_messages WHERE conversation_id = ? ORDER BY ord_sum DESC, author_key DESC LIMIT 1',
-        )
-        .get(conversationId) as { ord_sum: number; author_key: Buffer } | undefined;
-      deps.manifest.setDmReadState(
-        conversationId,
-        topo?.ord_sum ?? -1,
-        topo?.author_key ?? Buffer.alloc(32),
-        0,
-      );
+      // A28 — a marca é a última que a outra pessoa escreveu; a contagem vira 0 por construção.
+      deps.manifest.setDmReadState(conversationId, queries.ultimaDela(conversationId), 0);
       deps.onEvent('dm.unreadChanged', { conversationId, unreadCount: 0 });
       return { unreadCount: 0 as const };
     },
 
-    /**
-     * `dm.activate` (§31.16.1). A conversa em foco fica com o projetor **rodando**; as demais
-     * continuam montadas e param de consumir lote — a mesma economia de §21.3, e a razão de
-     * `residency` existir na resposta em vez de ser silenciosa.
-     */
     blobsCoreKeyOf(conversationId: string) {
       return blobsPorConversa.get(conversationId) ?? null;
     },
 
     conferirAnexos,
 
-    activate(conversationId: string | null) {
-      if (conversationId !== null && deps.manifest.getDmConversation(conversationId) === null) {
-        recusar('E_NOT_FOUND');
-      }
-      ativa = conversationId;
-      for (const [id, vivo] of vivos) {
-        if (id === conversationId) {
-          vivo.projetor.start();
-          // Com o disco cheio, projetar falha (§11.4, B65). Sem tratar aqui, a rejeição derrubava o núcleo
-          // a cada vez que a pessoa abria a conversa, e o aviso de falta de espaço nem aparecia.
-          vivo.projetor.catchUp().catch((err: unknown) => deps.aoFalharEscrita?.(err));
-        } else {
-          vivo.projetor.stop();
-        }
-      }
-      return { residency: conversationId === null ? ('background' as const) : ('active' as const) };
+    lida(conversationId: string) {
+      const vivo = vivos.get(conversationId);
+      return vivo !== undefined && vivo.projetor.state.sides[vivo.meuLado].length >= (vivo.selfCore?.length ?? 0);
+    },
+
+    /**
+     * Só a procura depende da tela. Ler o que chega, não: é da leitura que saem o aviso e a contagem de não lidas, e quem
+     * está noutra conversa, ou numa comunidade, precisa dos dois.
+     */
+    activate(conversationId: string) {
+      if (deps.manifest.getDmConversation(conversationId) === null) recusar('E_NOT_FOUND');
+      transporte?.procura(conversationId);
     },
 
     async boot() {
@@ -1028,9 +975,9 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
     async close() {
       fechado = true;
       await transport.stop();
+      await dm.close();
       for (const vivo of vivos.values()) {
         vivo.projetor.stop();
-        vivo.desregistrarReplicacao?.();
         // §31.3 regra 5 e §31.23 — higiene criptográfica: zera chave de conteúdo retida
         vivo.contentKey.fill(0);
       }
@@ -1043,6 +990,7 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
         await c.then((h) => h.close()).catch(() => {});
       }
       cabos.clear();
+      await loja.close();
       // Uma abertura ainda em voo não tem o que soltar: solta antes de chegar, o core abriria depois
       // do `close()` e seguraria o diretório sem dono (o mesmo cuidado de `cabos`, acima).
       for (const [id, abertura] of blobsLocais) {
@@ -1051,8 +999,6 @@ export async function criarDmRuntime(deps: DmRuntimeDeps): Promise<DmRuntime> {
       }
       blobsLocais.clear();
       blobsPorConversa.clear();
-      await dm.close();
-      ativa = null;
     },
   };
 }

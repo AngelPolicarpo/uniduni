@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * `frontend.md` §11 B7 (emenda de 2026-12-01) — recusa não é queda. Quem o host não deixou entrar
- * não está em chamada nenhuma: não há o que controlar, a pessoa não aparece na sala, e insistir só
- * é oferecido quando a resposta pode mudar.
+ * `frontend.md` §11 B7 — recusa não é queda. Quem não pôde entrar não está em chamada nenhuma: não há
+ * o que controlar, a pessoa não aparece na sala, e insistir só é oferecido quando a resposta pode mudar.
  */
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -50,8 +49,8 @@ beforeEach(() => {
       ...ESPELHO_VAZIO,
       communities: {
         [C]: {
-          id: C, name: "Clã Teste", iconColor: "accent", isHostedByMe: false, categoryIds: ["cat1"],
-          roleIds: [], memberCount: 2, connectionHealth: { hostStatus: "online" },
+          id: C, name: "Clã Teste", iconColor: "accent", isFounder: false, categoryIds: ["cat1"],
+          roleIds: [], memberCount: 2, connection: { status: "connected", peers: 2 },
         },
       },
       order: [C],
@@ -66,7 +65,7 @@ beforeEach(() => {
   entrar = vi.fn(async () => undefined);
   sair = vi.fn(async () => undefined);
   voz().configurarVoz({
-    entrar, sair, mudarSelf: vi.fn(), definirMudo: vi.fn(), definirSurdo: vi.fn(), definirVolume: vi.fn(),
+    entrar, sair, mudarSelf: vi.fn(), definirMudo: vi.fn(), definirSurdo: vi.fn(), definirMudoImpositivo: vi.fn(),
     definirMusica: vi.fn(async () => ({ erro: null })), definirVolumeMusica: vi.fn(), fluxosParaGravacao: () => [],
   } as unknown as PortaDeMalha);
 });
@@ -76,7 +75,7 @@ afterEach(() => {
   voz().configurarVoz(null);
 });
 
-/** Clica no canal e o host responde com o código. */
+/** Clica no canal, e a entrada é recusada com o código. */
 async function recusar(code: string, tela = <VoiceOverlay />) {
   entrar.mockRejectedValueOnce(new IpcCommandError({ code, message: code }));
   voz().join(CANAL as never, EU);
@@ -84,7 +83,7 @@ async function recusar(code: string, tela = <VoiceOverlay />) {
   await act(async () => undefined);
 }
 
-describe("o host não deixou entrar", () => {
+describe("a entrada recusada", () => {
   const definitivas: Array<[string, RegExp]> = [
     ["E_PERMISSION_DENIED", /não tem permissão para falar/],
     ["E_TIMED_OUT", /em timeout/],
@@ -131,17 +130,11 @@ describe("o host não deixou entrar", () => {
     expect(renderHook(() => useIsInVoiceChannel(CANAL.id)).result.current).toBe(false);
   });
 
-  it("o roster da chamada anterior não a transforma numa chamada de pé", async () => {
+  it("a lista da sala anterior não a transforma numa chamada de pé", async () => {
     await recusar("E_CHANNEL_FULL");
     act(() => voz().aplicarRoster([{ keyHex: EU }]));
     expect(voz().stage).toBe("failed");
     expect(voz().participants).toEqual([]);
-  });
-
-  it("nem o host caindo depois a faz voltar sozinha", async () => {
-    await recusar("E_BANNED");
-    expect(voz().perdeuOHost()).toBe(false);
-    expect(entrar).toHaveBeenCalledTimes(1);
   });
 
   it("quem lê e segue para outro canal não leva um painel da chamada que não houve", async () => {
@@ -167,7 +160,7 @@ describe("o host não deixou entrar", () => {
 });
 
 describe("clicar de novo no canal que recusou", () => {
-  it("pergunta de novo ao host: a pessoa não está nele, e a resposta pode ter mudado", async () => {
+  it("pergunta de novo: a pessoa não está nele, e a resposta pode ter mudado", async () => {
     render(<AppShell />, { wrapper: MemoryRouter });
     const canal = () => screen.getByRole("button", { name: /^Estúdio/ });
     entrar.mockRejectedValueOnce(new IpcCommandError({ code: "E_TIMED_OUT", message: "" }));
@@ -186,8 +179,8 @@ describe("clicar de novo no canal que recusou", () => {
 });
 
 describe("o que é queda continua sendo queda", () => {
-  it("o pedido que não chegou ao host oferece tentar de novo, sem controles de uma chamada que não há", async () => {
-    await recusar("E_HOST_UNAVAILABLE");
+  it("a comunidade que ainda está abrindo oferece tentar de novo, sem controles de uma chamada que não há", async () => {
+    await recusar("E_NOT_READY");
     expect(titulo()).toBe("Falha na conexão");
     expect(botao("Tentar de novo")).toBeTruthy();
     expect(botao("Fechar")).toBeTruthy();
@@ -206,14 +199,15 @@ describe("o que é queda continua sendo queda", () => {
   });
 });
 
-describe("a chamada que o host encerrou", () => {
+describe("a chamada que acabou com a pessoa dentro", () => {
   it("com o canal excluído, não há para onde voltar", () => {
     voz().join(CANAL as never, EU);
-    voz().encerradaPeloHost("O canal desta chamada foi excluído.", false);
-    // O `voice.revoked` do mesmo encerramento chega depois, sem motivo, e não muda a resposta.
-    voz().encerradaPeloHost();
+    voz().encerrada("O canal desta chamada foi excluído.");
+    // Outro aviso do mesmo fim não muda a explicação que já está na tela.
+    voz().encerrada("A chamada de voz foi encerrada.", true);
     render(<VoiceOverlay />);
     expect(titulo()).toBe("Chamada encerrada");
+    expect(screen.getByRole("alert").textContent).toContain("O canal desta chamada foi excluído.");
     expect(botao("Tentar de novo")).toBeNull();
     expect(botao(/microfone/i)).toBeNull();
     expect(botao("Fechar")).toBeTruthy();
@@ -221,7 +215,7 @@ describe("a chamada que o host encerrou", () => {
 
   it("acontece sem gesto de ninguém: fica no painel até a pessoa fechar", () => {
     voz().join(CANAL as never, EU);
-    voz().encerradaPeloHost("O canal desta chamada foi excluído.", false);
+    voz().encerrada("O canal desta chamada foi excluído.");
     voz().setExpanded(false);
     render(<VoicePanel />);
     expect(screen.getByRole("status").textContent).toBe("O canal desta chamada foi excluído.");
@@ -235,7 +229,7 @@ describe("a chamada que o host encerrou", () => {
     render(<VoicePanel />);
     act(() => voz().falhouAoConectar("Não foi possível chegar às outras pessoas."));
     expect(vermelho()).toBe(true);
-    act(() => voz().encerradaPeloHost("O canal desta chamada foi excluído.", false));
+    act(() => voz().encerrada("O canal desta chamada foi excluído."));
     expect(vermelho()).toBe(false);
     for (const [por, quebrou] of [["recusa", false], ["falha", true]] as const) {
       act(() => useVoiceStore.setState({ semChamada: { por, adiantaTentar: true } }));
@@ -243,9 +237,9 @@ describe("a chamada que o host encerrou", () => {
     }
   });
 
-  it("sem motivo que impeça, dá para tentar de novo", () => {
+  it("quando o motivo passa com o tempo, dá para tentar de novo", () => {
     voz().join(CANAL as never, EU);
-    voz().encerradaPeloHost("A chamada de voz foi encerrada.");
+    voz().encerrada("Você recebeu um timeout e saiu da chamada. Dá para voltar quando ele acabar.", true);
     render(<VoiceOverlay />);
     expect(botao("Tentar de novo")).toBeTruthy();
   });

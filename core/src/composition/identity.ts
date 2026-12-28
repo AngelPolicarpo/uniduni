@@ -1,6 +1,6 @@
 // A superfície de identidade de §15.4/§5.5 e o estado `awaiting-identity` de §3.3 — raiz de
 // composição: quem junta o `IdentityManager` (L0), o `manifest` (L0), o keystore via IPC-M
-// (§3.2/A13) e a ponte de submissão por comunidade.
+// (§3.2/A13).
 //
 // Nada aqui decide domínio: validação de campo é a mesma do `fold` (`checkDisplayName`,
 // `isAvatarColor`), os erros são os da coluna de §15.4, e o material privado nunca sai do
@@ -15,8 +15,9 @@ import {
 import { FallbackKeystoreOracle, type KeystoreOracle } from '../l0/keystore/index.ts';
 import { acceptInsecure, hasAcceptedInsecure } from '../l0/keystore/index.ts';
 import type { ManifestDb } from '../l0/manifest/index.ts';
+import type { ViewDb } from '../l0/view/index.ts';
 import { isAvatarColor, checkDisplayName } from '../l1/fold/index.ts';
-import { aeadOpenSeed } from './ports.ts';
+import type { Previa } from './comunidades.ts';
 
 /** Presença local de §6.1 — `offline` nunca é escrito; a tabela é fechada. */
 export const PRESENCE_VALUES = ['online', 'idle', 'dnd', 'invisible'] as const;
@@ -162,16 +163,10 @@ export function insecureFallbackKeystorePort(oracle: KeystoreOracle): IdentityKe
   return { oracle, kind: () => 'insecure-fallback', available: async () => true };
 }
 
-export type ExportCommunityWire = {
-  readonly communityId: string;
-  readonly coreKey: string;
-  readonly blobsKey: string;
-  readonly communitySeed?: string;
-};
-
 export type IdentityServiceDeps = {
   readonly manager: IdentityManager;
   readonly manifest: ManifestDb;
+  readonly view: ViewDb;
   /** `<dataDir>` — onde o aceite inseguro fica persistido. */
   readonly dataDir: string;
   readonly keystore: IdentityKeystorePort;
@@ -183,7 +178,7 @@ export type IdentityServiceDeps = {
    * nunca um caminho. Ausente → `E_CANCELLED` (sem shell não há para onde gravar).
    */
   saveFile?(a: { suggestedName: string; data: Buffer }): Promise<{ ok: true } | { ok: false; code: string }>;
-  /** §5.5 import — o main lê o arquivo escolhido; ausente → `E_CANCELLED`. */
+  /** §5.5 import — o main lê o arquivo escolhido. `null`: a pessoa desistiu. Lança, com o código, se não deu para ler. */
   readFile?(): Promise<Buffer | null>;
   /**
    * §3.6/§5.5, emenda de 2026-12-08 — as chaves públicas (hex) das OUTRAS contas desta
@@ -197,11 +192,6 @@ export type IdentityServiceDeps = {
 export type IdentityCreateResult =
   | { readonly ok: true; readonly publicKey: string; readonly handle: string; readonly createdAt: number }
   | { readonly ok: false; readonly code: string; readonly field?: string };
-
-export type IdentityUpdateQueued = {
-  readonly communityId: string;
-  readonly opId: string;
-};
 
 function recordWire(rec: IdentityRecord): { publicKey: string; handle: string; createdAt: number } {
   return { publicKey: rec.publicKeyHex, handle: rec.handle, createdAt: rec.createdAt };
@@ -278,46 +268,20 @@ export class IdentityService {
     }
   }
 
-  /** Lista das comunidades participadas para o backup de §5.5 — semente só de hospedeira. */
+  /**
+   * As comunidades que o backup leva: as de que faço parte, e aquelas a que ainda estou voltando de outro backup. Um convite
+   * que ainda espera resposta não vai: quem o tem pode usá-lo de novo.
+   */
   exportCommunities(): ExportCommunity[] {
-    const rows = this.#deps.manifest.listCommunities() as Array<{
-      community_id: string;
-      core_key: Uint8Array;
-      blobs_key: Uint8Array;
-      community_seed_enc?: Uint8Array | null;
-      community_seed_nonce?: Uint8Array | null;
-      is_host: number;
-      left_at: number | null;
-    }>;
-    const dk = this.#deps.dataKey();
-    const saida: ExportCommunity[] = [];
-    for (const r of rows) {
-      if (r.left_at !== null) continue;
-      let communitySeed: Buffer | undefined;
-      if (
-        Boolean(r.is_host) &&
-        r.community_seed_enc !== undefined &&
-        r.community_seed_enc !== null &&
-        r.community_seed_nonce !== undefined &&
-        r.community_seed_nonce !== null
-      ) {
-        const seed = aeadOpenSeed(
-          Buffer.from(r.community_seed_enc),
-          Buffer.from(r.community_seed_nonce),
-          dk,
-        );
-        if (seed !== null && seed.length === 32) {
-          communitySeed = seed;
-        }
-      }
-      saida.push({
-        communityId: r.community_id,
-        coreKey: Buffer.from(r.core_key),
-        blobsKey: Buffer.from(r.blobs_key),
-        ...(communitySeed !== undefined ? { communitySeed } : {}),
-      });
-    }
-    return saida;
+    const { manifest, view } = this.#deps;
+    return manifest.listCommunities().filter((r) => r.estado === 'dentro' || (r.estado === 'entrando' && r.pedido === null)).map((r) => {
+      const v = view.prepare('SELECT name, icon_emoji AS iconEmoji, icon_color AS iconColor FROM communities WHERE community_id = ?').get(r.community_id) as
+        | { name: string; iconEmoji: string | null; iconColor: string | number }
+        | undefined;
+      const p = r.previa === null ? null : (JSON.parse(r.previa) as Previa);
+      const iconEmoji = v === undefined ? p?.iconEmoji : (v.iconEmoji ?? undefined);
+      return { communityId: r.community_id, name: v?.name ?? p?.name ?? '', iconColor: Number(v?.iconColor ?? p?.iconColor ?? 0), ...(iconEmoji === undefined ? {} : { iconEmoji }) };
+    });
   }
 
   async export(passphrase: unknown): Promise<{ ok: true } | { ok: false; code: string; field?: string }> {
@@ -327,17 +291,10 @@ export class IdentityService {
     const saveFile = this.#deps.saveFile;
     if (saveFile === undefined) return { ok: false, code: 'E_CANCELLED' };
     let bundle: Buffer;
-    const comms = this.exportCommunities();
     try {
-      bundle = this.#deps.manager.exportBundle(passphrase, comms);
+      bundle = this.#deps.manager.exportBundle(passphrase, this.exportCommunities());
     } catch (err) {
       return { ok: false, code: (err as { code?: string }).code ?? 'E_NO_IDENTITY' };
-    } finally {
-      for (const c of comms) {
-        if (c.communitySeed !== undefined) {
-          c.communitySeed.fill(0);
-        }
-      }
     }
     const r = await saveFile({ suggestedName: 'identidade-comunidade.bak', data: bundle });
     if (!r.ok) return { ok: false, code: r.code };
@@ -347,8 +304,8 @@ export class IdentityService {
   }
 
   /**
-   * §5.5 — decifra, recria a identidade e devolve as comunidades do backup para quem
-   * reabre os cores. Só em conta sem identidade (§3.6).
+   * §5.5 — decifra, recria a identidade e devolve as comunidades do backup para quem volta a
+   * elas. Só em conta sem identidade (§3.6).
    *
    * **Emenda de 2026-12-08 — os portões de `create` valem aqui.** O import pulava
    * `E_KEYSTORE_UNAVAILABLE` e `E_KEYSTORE_INSECURE`: restaurar em `insecure-fallback`
@@ -358,7 +315,7 @@ export class IdentityService {
    * também antes do diálogo: se ela não vem, não há o que conferir e o import não segue.
    */
   async import(passphrase: unknown): Promise<
-    | { ok: true; publicKey: string; handle: string; communities: number; rows: ExportCommunityWire[] }
+    | { ok: true; publicKey: string; handle: string; communities: readonly ExportCommunity[] }
     | { ok: false; code: string; field?: string }
   > {
     // B21 — o tipo é recusado na fronteira antes de qualquer estado: a ordem é a de `create`
@@ -381,30 +338,16 @@ export class IdentityService {
     }
     const readFile = this.#deps.readFile;
     if (readFile === undefined) return { ok: false, code: 'E_CANCELLED' };
-    let bundle: Buffer | null = null;
     try {
-      bundle = await readFile();
-    } catch {
-      bundle = null;
-    }
-    if (bundle === null || bundle.length === 0) return { ok: false, code: 'E_CANCELLED' };
-    try {
-      // As linhas do backup voltam para quem reabre os cores (§5.5 "reabre os cores"), e
-      // vêm da MESMA decodificação que recriou a identidade: decodificar de novo pagaria o
-      // Argon2id MODERATE duas vezes e dobraria as cópias em claro da semente no heap.
+      const bundle = await readFile();
+      if (bundle === null) return { ok: false, code: 'E_CANCELLED' };
       const { record, communities } = await this.#deps.manager.importBundle(
         bundle,
         passphrase,
         this.#deps.dataKey(),
         outras === null ? undefined : { recusarChave: (chave) => outras.has(chave) },
       );
-      const rows = communities.map((c) => ({
-        communityId: c.communityId,
-        coreKey: c.coreKey.toString('hex'),
-        blobsKey: c.blobsKey.toString('hex'),
-        ...(c.communitySeed !== undefined ? { communitySeed: c.communitySeed.toString('hex') } : {}),
-      }));
-      return { ok: true, ...recordWire(record), communities: rows.length, rows };
+      return { ok: true, ...recordWire(record), communities };
     } catch (err) {
       return { ok: false, code: (err as { code?: string }).code ?? 'E_MALFORMED' };
     }

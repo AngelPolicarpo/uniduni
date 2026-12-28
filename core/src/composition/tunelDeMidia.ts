@@ -3,10 +3,9 @@
 //
 // **Por que existe.** A replicação atravessa NAT e CGNAT entre operadoras e a mídia não
 // (§80, §99): o `hyperdht` fura o NAT dos DOIS lados ao mesmo tempo, enquanto o pedido de
-// relay do WebRTC chega não solicitado, por uma socket nova, e o NAT o descarta. Entre cada
-// membro e o host — e entre os dois lados de uma conversa direta — o produto já mantém uma
-// conexão autenticada por Noise que atravessou. Este módulo leva os datagramas do TURN por
-// ela.
+// relay do WebRTC chega não solicitado, por uma socket nova, e o NAT o descarta. Entre quem está
+// na mesma sala, e entre os dois lados de uma conversa direta, o produto já mantém uma conexão
+// autenticada por Noise que atravessou. Este módulo leva os datagramas do TURN por ela.
 //
 // **Por que datagrama, e não `Protomux`.** O `Protomux` vive no fluxo da conexão, que é
 // confiável e ordenado: um pacote de áudio perdido seguraria todos os que vêm atrás dele, e
@@ -45,8 +44,8 @@ export type TunelDeMidia = {
   aoChegarDeQuemUsa(ouvinte: OuvinteDoTunel | null): void;
   /** Lado de quem usa: o que volta de quem serve. Um ouvinte só — as portas de loopback. */
   aoChegarDeQuemServe(ouvinte: OuvinteDoTunel | null): void;
-  /** A última conexão com aquela chave caiu: o que dependia dela não tem mais caminho. */
-  aoCair(ouvinte: ((chaveHex: string) => void) | null): void;
+  /** Há uma conexão nova com aquela chave, ou a última caiu. */
+  aoMudar(ouvinte: ((chaveHex: string, ligado: boolean) => void) | null): void;
   conectado(chaveHex: string): boolean;
   close(): void;
 };
@@ -67,7 +66,7 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
   const vivas = new Map<string, Viva[]>();
   let deQuemUsa: OuvinteDoTunel | null = null;
   let deQuemServe: OuvinteDoTunel | null = null;
-  let aoCair: ((chaveHex: string) => void) | null = null;
+  let aoMudar: ((chaveHex: string, ligado: boolean) => void) | null = null;
   /**
    * Os ouvintes de datagrama das conexões VIVAS. Era uma lista que só crescia: cada conexão
    * que caía deixava o seu `off` aqui — e, com ele, o stream morto preso até o processo acabar
@@ -107,10 +106,11 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
         return;
       }
       vivas.delete(chave);
-      aoCair?.(chave);
+      aoMudar?.(chave, false);
     };
     conn.stream.once('close', sair);
     desligar.add(off);
+    aoMudar?.(chave, true);
   });
 
   return {
@@ -122,8 +122,8 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
     aoChegarDeQuemServe: (o) => {
       deQuemServe = o;
     },
-    aoCair: (o) => {
-      aoCair = o;
+    aoMudar: (o) => {
+      aoMudar = o;
     },
     conectado: (chave) => (vivas.get(chave)?.length ?? 0) > 0,
     close: () => {
@@ -133,7 +133,7 @@ export function criarTunelDeMidia(swarm: { onConexao(l: (conn: SwarmConnection) 
       vivas.clear();
       deQuemUsa = null;
       deQuemServe = null;
-      aoCair = null;
+      aoMudar = null;
     },
   };
 }

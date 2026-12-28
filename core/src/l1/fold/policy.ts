@@ -25,8 +25,8 @@ export type PermRule =
   | { readonly r: 'ownOrPerm'; readonly perm: Permission }
   /** `autor do convite | manage_community` — `invite.revoke`. */
   | { readonly r: 'inviteOwnerOrPerm'; readonly perm: Permission }
-  /** `host` — R-17, e o código é `E_NOT_HOST`, não `E_PERMISSION_DENIED`. */
-  | { readonly r: 'host' };
+  /** Só quem criou — R-17, e o código é `E_NOT_FOUNDER`, não `E_PERMISSION_DENIED`. */
+  | { readonly r: 'founder' };
 
 export type KindPolicy = {
   /** Coluna `Perm.` */
@@ -108,7 +108,7 @@ export const KIND_POLICY = {
   // "— (gênese)": a autorização de `community.create` é R-27 inteira, não uma permissão.
   'community.create': { perm: NENHUMA, hier: false, audit: null, fila: false },
   'community.update': { perm: P('manage_community'), hier: false, audit: 'updateCommunity', fila: false },
-  'community.end': { perm: { r: 'host' }, hier: false, audit: 'endCommunity', fila: false },
+  'community.end': { perm: { r: 'founder' }, hier: false, audit: 'endCommunity', fila: false },
   'invite.create': { perm: P('create_invite'), hier: false, audit: null, fila: false },
   'invite.revoke': {
     perm: { r: 'inviteOwnerOrPerm', perm: 'manage_community' },
@@ -116,8 +116,6 @@ export const KIND_POLICY = {
     audit: 'revokeInvite',
     fila: false,
   },
-  'relay.volunteer': { perm: NENHUMA, hier: false, audit: null, fila: false },
-  'relay.withdraw': { perm: NENHUMA, hier: false, audit: null, fila: false },
 } as const satisfies Record<KindName, KindPolicy>;
 
 const POR_NUMERO = new Map<number, KindPolicy>(

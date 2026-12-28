@@ -30,7 +30,8 @@ function dto(seq: number, extra: Partial<MessageDto> = {}): MessageDto {
     pinned: false,
     mentions: { identityKeys: [], roleIds: [], everyone: false },
     mentionsMe: false,
-    hasAttachment: false,
+    reactions: [],
+    ref: "r",
     deleted: false,
     hiddenByBan: false,
     ...extra,
@@ -40,6 +41,7 @@ function dto(seq: number, extra: Partial<MessageDto> = {}): MessageDto {
 const citando = (extra: Partial<NonNullable<MessageDto["replyTo"]>> = {}) =>
   mensagem(
     dto(90, { replyTo: { messageId: "m3", author: HELENA, excerpt: "As **regras**", deleted: false, hiddenByBan: false, ...extra } }),
+    "c1",
     null,
   );
 
@@ -88,6 +90,7 @@ it("dois cliques seguidos em citações diferentes levam só à segunda", async 
   vi.spyOn(api, "messages").mockReturnValue(new Promise((r) => (chegar = r)) as never);
   const outra = mensagem(
     dto(91, { replyTo: { messageId: "m4", author: HELENA, excerpt: "O mapa", deleted: false, hiddenByBan: false } }),
+    "c1",
     null,
   );
   useMessageStore.setState({
@@ -117,7 +120,7 @@ it("citada apagada ou dentro da thread não leva a lugar nenhum", () => {
 });
 
 it("no campo de escrever, o trecho citado também vem sem os sinais", () => {
-  const citada = mensagem(dto(3, { content: "As **regras** e o `mapa`" }), null);
+  const citada = mensagem(dto(3, { content: "As **regras** e o `mapa`" }), "c1", null);
   useMessageStore.setState({ remoteMessages: { ch1: [citada] } });
   render(<Composer channel={canal} replyTo={citada} onCancelReply={() => {}} />);
   expect(screen.getByText("As regras e o mapa")).toBeTruthy();

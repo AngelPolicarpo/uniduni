@@ -8,7 +8,6 @@ import { DmNovaConversaModal } from "./DmDialogs";
 import {
   abrirConversa,
   abrirConversaCom,
-  fecharConversa,
   reabrirUltimaConversa,
   sincronizarConversas,
   sincronizarPrefsDm,
@@ -58,12 +57,10 @@ export function DmDestino({ className }: { className?: string }) {
     void sincronizarPrefsDm();
   }, []);
 
-  // Sair do destino solta a residência do projetor (§31.16.1 `dm.activate`): sem isto, a
-  // conversa que ficou aberta continuaria consumindo lote com ninguém olhando. Voltar reabre
-  // a que estava na tela.
+  // Fora daqui nenhuma conversa está na tela. Voltar reabre a que estava.
   useEffect(() => {
     void reabrirUltimaConversa();
-    return () => void fecharConversa();
+    return () => useDmStore.getState().setAtiva(null);
   }, []);
 
   const ativa = conversas.find((c) => c.conversationId === ativaId);

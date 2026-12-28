@@ -56,7 +56,6 @@ export function useSearchQuery({ communityId, query, filters, scope, activeChann
   // estar na fila (§11.3) e o FTS só deixa de responder a mensagem quando o
   // tombstone é projetado. Até lá o resultado mostraria o texto antigo — e uma
   // mensagem que a pessoa acabou de mandar apagar.
-  const deletedIds = useMessageStore((state) => state.deletedIds);
   const overrides = useMessageStore((state) => state.overrides);
   const membros = useFindMembers()(communityId);
 
@@ -111,7 +110,6 @@ export function useSearchQuery({ communityId, query, filters, scope, activeChann
     if (atual === null) return NADA;
     const { messages, channels, members } = atual.dados;
     const corte = atual.expandida ? RESULTS_MAX_PER_GROUP : RESULTS_PER_GROUP;
-    const apagadas = new Set(deletedIds);
     // O roster está aqui inteiro: a lista de pessoas não depende da expansão.
     const pessoas = pessoasDaBusca(members, membros, termo);
     return {
@@ -119,7 +117,7 @@ export function useSearchQuery({ communityId, query, filters, scope, activeChann
       // com o texto novo. Sem isso a busca contradizia a conversa.
       messages: messages
         .slice(0, corte)
-        .filter((m) => !apagadas.has(m.id))
+        .filter((m) => overrides[m.id]?.deleted !== true)
         .map((m) => ({ ...m, content: overrides[m.id]?.content ?? m.content })),
       channels: channels.slice(0, corte),
       pessoas: pessoas.slice(0, RESULTS_MAX_PER_GROUP),
@@ -130,12 +128,12 @@ export function useSearchQuery({ communityId, query, filters, scope, activeChann
         pessoas: pessoas.length > RESULTS_MAX_PER_GROUP,
       },
     };
-  }, [atual, deletedIds, membros, overrides, termo]);
+  }, [atual, membros, overrides, termo]);
 
   return {
     debounced,
     resultados,
-    motivoParcial: atual?.dados.partial ? (atual.dados.partialReason ?? "stalled") : (null as SearchPartialReason | null),
+    motivoParcial: atual?.dados.partial ? (atual.dados.partialReason ?? "catching-up") : (null as SearchPartialReason | null),
     erro,
     /** Sem resposta para o que está digitado agora: a lista anterior não vale mais. */
     carregando: query !== debounced || (pedido !== null && atual === null && erro === null),

@@ -22,16 +22,11 @@ import {
   corDoPar,
   composerDaConversa,
   avisoNoRail,
-  descartarFaixaReordenada,
-  faixaDeCamera,
-  faixaDeChamada,
-  faixaDeMicrofone,
   faixaDeSincronizacao,
   LIMITE_NOME_DO_CONTATO,
   lerChaveDeIdentidade,
   lerNomeDoContato,
   marcasDaMensagem,
-  mesclarMensagens,
   nomeComHandle,
   nomeDoAutor,
   nomeDoContato,
@@ -41,6 +36,7 @@ import {
   rotuloDeEntrega,
   rotuloDoPainelDeChamada,
   tempoDesdeEscrita,
+  textoDaFalhaNaDireta,
   textoDoArmazenamentoDaConversa,
   mensagensEsperando,
   temNomeProprio,
@@ -57,41 +53,37 @@ function msg(over: Partial<DmMessageDto> = {}): DmMessageDto {
   return {
     id: "m1",
     ordSum: 1,
+    authorSeq: over.ordSum ?? 1,
     conversationId: "c",
     author: { key: "aa", displayName: "Ana", handle: "@ana", avatarColor: 0 },
     content: "oi",
     ts: AGORA,
     clockSkewed: false,
     ackAhead: false,
-    hasAttachment: false,
+    reactions: [],
     deleted: false,
     ...over,
   };
 }
 
 describe("§31.11 — o rótulo de entrega, e o que ele é proibido de dizer", () => {
-  it("mensagem do PAR não leva rótulo nenhum: `delivery` só existe nas minhas", () => {
-    // Inventar entrega para a mensagem do outro afirmaria o que este nó não observa.
-    expect(rotuloDeEntrega(msg({ ts: AGORA }), AGORA)).toBeUndefined();
-  });
-
   it("L-26/L-28 — 'não entregue' traz o TEMPO e nunca a causa", () => {
-    const r = rotuloDeEntrega(msg({ delivery: "written", ts: AGORA - 3 * MIN }), AGORA);
-    expect(r?.texto).toBe("Não entregue");
-    expect(r?.detalhe).toContain("há 3 min");
-    // `undelivered` é indistinguível entre par offline e par que bloqueou (§31.9 r. 2).
-    const tudo = `${r?.texto} ${r?.detalhe}`.toLowerCase();
+    const r = rotuloDeEntrega(false, AGORA - 3 * MIN, AGORA);
+    expect(r.texto).toBe("Não entregue");
+    expect(r.detalhe).toContain("há 3 min");
+    // Quem está desligado e quem bloqueou produzem o mesmo silêncio (§31.9 r. 2).
+    const tudo = `${r.texto} ${r.detalhe}`.toLowerCase();
     for (const proibida of ["offline", "bloque", "desligad", "ausente", "recusou"]) {
       expect(tudo).not.toContain(proibida);
     }
   });
 
-  it("§31.11 — `delivered` nunca é rotulado 'lido': o `ack` é chegada, não leitura", () => {
-    const r = rotuloDeEntrega(msg({ delivery: "delivered" }), AGORA);
-    expect(r?.texto).toBe("Entregue");
-    expect(`${r?.texto} ${r?.detalhe}`.toLowerCase()).not.toContain("lid");
+  it("§31.11 — entregue nunca é rotulado 'lido': o que se sabe é que chegou", () => {
+    const r = rotuloDeEntrega(true, AGORA, AGORA);
+    expect(r.texto).toBe("Entregue");
+    expect(`${r.texto} ${r.detalhe}`.toLowerCase()).not.toContain("lid");
     // E o detalhe diz explicitamente que não é confirmação de leitura.
-    expect(r?.detalhe).toContain("Não é confirmação de leitura");
+    expect(r.detalhe).toContain("Não é confirmação de leitura");
   });
 
   it("o tempo desde a escrita degrada de minuto a dia, e nunca é negativo", () => {
@@ -219,7 +211,7 @@ describe("§15 — item aparece só quando a ação existe naquele estado", () =
   });
 });
 
-describe("§31.6/§31.13 — ordem canônica e a recarga obrigatória", () => {
+describe("§31.6 — a ordem da conversa", () => {
   it("empate em `ordSum` é desempatado por chave e depois por id", () => {
     // Sem desempate total, as duas réplicas mostrariam ordens diferentes da MESMA conversa.
     const a = msg({ id: "b", ordSum: 5, author: { ...msg().author, key: "01" } });
@@ -228,24 +220,7 @@ describe("§31.6/§31.13 — ordem canônica e a recarga obrigatória", () => {
     const c = msg({ id: "a", ordSum: 5 });
     const d = msg({ id: "b", ordSum: 5 });
     expect(compararMensagens(c, d)).toBeLessThan(0);
-  });
-
-  it("mesclar é por `id` e reordena — a chegada por evento não respeita paginação", () => {
-    const atuais = [msg({ id: "m1", ordSum: 1 }), msg({ id: "m3", ordSum: 3 })];
-    const novas = [msg({ id: "m2", ordSum: 2 }), msg({ id: "m1", ordSum: 1, content: "editada" })];
-    const r = mesclarMensagens(atuais, novas);
-    expect(r.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
-    // A versão nova da mesma mensagem vence: `dm.messageUpdated` é reconsulta, não append.
-    expect(r[0].content).toBe("editada");
-  });
-
-  it("`dm.reordered` descarta a faixa a partir de `fromOrdSum`, e só ela", () => {
-    // Mantê-la mostraria uma história que não existe mais, com as novas penduradas no fim.
-    const lista = [1, 2, 3, 4, 5].map((n) => msg({ id: `m${n}`, ordSum: n }));
-    expect(descartarFaixaReordenada(lista, 3).map((m) => m.ordSum)).toEqual([1, 2]);
-    // O que sobra abaixo do corte é a âncora de rolagem que impede o salto na recarga.
-    expect(descartarFaixaReordenada(lista, 1)).toEqual([]);
-    expect(descartarFaixaReordenada(lista, 99)).toHaveLength(5);
+    expect(compararMensagens(c, c)).toBe(0);
   });
 });
 
@@ -295,41 +270,23 @@ describe("§31.15 — as ações de chamada, e onde elas NÃO existem", () => {
   });
 });
 
-describe("§31.15 — a falha da chamada: o diagnóstico, sem oferta de relay", () => {
-  const falha = faixaDeChamada("chamando", "Nenhum dos dois lados tem endereço público.");
+describe("§31.15 — por que o som não passa, contado para dois", () => {
+  const diz = (codigo: Parameters<typeof textoDaFalhaNaDireta>[0]["codigo"]) =>
+    textoDaFalhaNaDireta({ codigo, texto: "frase da sala" });
 
-  it("o desfecho é o diagnóstico de §99, e só ele", () => {
-    expect(falha?.texto).toBe("Nenhum dos dois lados tem endereço público.");
-    expect(falha?.tone).toBe("failed");
-  });
-
-  it("L-29 retirada (2026-12-06): a faixa não diz mais que numa dupla não há terceiro", () => {
-    // Cada lado serve o relay ao outro pelo `p2p-dm/1` (§17.3, §31.15). A frase antiga
-    // afirmava o contrário e passou a ser falsa.
-    expect(falha?.texto).not.toContain("terceiro");
-    expect(falha?.texto).not.toMatch(/alcançável/i);
-  });
-
-  it("a faixa NUNCA oferece relay — o do túnel é automático, e o voluntário está fora do v1", () => {
-    expect(falha?.podeOferecerRelay).toBe(false);
-    // Trocar o texto por "peça a alguém da comunidade para encaminhar" derruba este caso:
-    // seria oferecer o caminho de §17.7, que não existe aqui.
-    for (const proibido of ["relay", "voluntári", "outro membro", "peça a"]) {
-      expect(falha?.texto.toLowerCase()).not.toContain(proibido);
+  it("o que é deste computador se diz como numa sala; o resto fala da outra pessoa, no singular", () => {
+    expect(diz("sem-rede")).toBe("frase da sala");
+    for (const codigo of ["sem-resposta", "sem-caminho"] as const) {
+      expect(diz(codigo)).toContain("outra pessoa");
+      expect(diz(codigo)).not.toMatch(/membros|participantes|sala|outras pessoas/i);
     }
   });
 
-  it("chamando e recebendo são fato LOCAL: não afirmam nada sobre o outro lado", () => {
-    expect(faixaDeChamada("chamando", null)?.texto).toBe("Chamando…");
-    expect(faixaDeChamada("recebendo", null)?.texto).toBe("Chamada recebida");
-    // "Tocando no aparelho dele" exigiria um atestado que o protocolo não dá — a mesma
-    // disciplina que impede `delivered` de virar "lido" (§31.11).
-    expect(faixaDeChamada("chamando", null)?.texto.toLowerCase()).not.toContain("tocando");
-  });
-
-  it("chamada de pé não tem faixa: a faixa é para o que precisa ser dito", () => {
-    expect(faixaDeChamada("na-chamada", null)).toBeNull();
-    expect(faixaDeChamada("fora", null)).toBeNull();
+  it("nenhuma manda desistir nem pede um ajudante, que numa conversa de dois não existe", () => {
+    for (const codigo of ["sem-resposta", "sem-caminho"] as const) {
+      expect(diz(codigo)).toContain("continua tentando");
+      expect(diz(codigo).toLowerCase()).not.toMatch(/relay|voluntári|outro membro|peça a/);
+    }
   });
 });
 
@@ -519,35 +476,6 @@ describe("§17.2/§31.15 numa DM — câmera e tela, as duas na malha de dois", 
   });
 });
 
-describe("§20.1 — a câmera recusada não se mistura à falha de rede", () => {
-  it("a faixa de câmera traz o motivo do dispositivo e nada sobre a rede", () => {
-    const faixa = faixaDeCamera("O sistema não autorizou o acesso à câmera.");
-    expect(faixa?.texto).toBe("O sistema não autorizou o acesso à câmera.");
-    // Falar de rede aqui mandaria procurar defeito na rede quando quem recusou foi o
-    // sistema operacional. As duas faixas são separadas por isto.
-    expect(faixa?.texto).not.toContain("terceiro");
-    expect(faixa?.texto).not.toMatch(/rede|alcanç/i);
-  });
-
-  it("sem erro não há faixa: o estado normal não se anuncia", () => {
-    expect(faixaDeCamera(null)).toBeNull();
-  });
-});
-
-describe("microfone ausente — aviso, nunca saída", () => {
-  it("a faixa pede a troca e não fala de rede", () => {
-    const faixa = faixaDeMicrofone("O microfone foi desconectado.");
-    expect(faixa?.tone).toBe("degraded");
-    expect(faixa?.texto).toContain("O microfone foi desconectado.");
-    expect(faixa?.texto).toContain("Troque de microfone");
-    expect(faixa?.texto).not.toContain("terceiro");
-  });
-
-  it("sem erro não há faixa", () => {
-    expect(faixaDeMicrofone(null)).toBeNull();
-  });
-});
-
 describe("§17.5/§31.15 — o palco da tela, e o som que viaja com ela", () => {
   it("a tela do par ganha o palco: a minha eu já vejo na máquina", () => {
     expect(palcoDeVideo({ telaLigada: true, parComTela: true }).tela).toBe("par");
@@ -567,42 +495,33 @@ describe("§17.5/§31.15 — o palco da tela, e o som que viaja com ela", () => 
 
 describe("U-33 — o divisor de \"Novas mensagens\"", () => {
   const EU = "bb";
-  function doPar(id: string, ordSum: number, key = "aa"): DmMessageDto {
-    return msg({ id, ordSum, author: { key, displayName: "x", handle: "@x", avatarColor: 0 } });
-  }
+  const de = (key: string) => (id: string, authorSeq: number, over: Partial<DmMessageDto> = {}) =>
+    msg({ id, authorSeq, author: { key, displayName: "x", handle: "@x", avatarColor: 0 }, ...over });
+  const dela = de("aa");
+  const minha = de("BB");
 
-  it("sem corte não há divisor: conversa nunca aberta nesta máquina não inventa um", () => {
-    expect(primeiraNaoLida([doPar("m1", 1)], undefined, EU)).toBeNull();
+  it("sem marca de leitura não há divisor: não se inventa uma", () => {
+    expect(primeiraNaoLida([dela("m1", 1)], undefined, EU)).toBeUndefined();
   });
 
-  it("corta na primeira mensagem ACIMA do watermark", () => {
-    const lista = [doPar("m1", 1), doPar("m2", 2), doPar("m3", 3)];
-    expect(primeiraNaoLida(lista, { ordSum: 2, authorKey: "aa" }, EU)).toBe("m3");
+  it("a primeira dela depois de onde se leu, e nenhuma quando se leu tudo", () => {
+    const lista = [dela("m1", 1), dela("m2", 2), dela("m3", 3)];
+    expect(primeiraNaoLida(lista, 2, EU)?.id).toBe("m3");
+    expect(primeiraNaoLida(lista, 3, EU)).toBeUndefined();
+    // Conversa nunca lida: desde a primeira.
+    expect(primeiraNaoLida(lista, 0, EU)?.id).toBe("m1");
   });
 
-  it("tudo lido: nenhum divisor", () => {
-    const lista = [doPar("m1", 1), doPar("m2", 2)];
-    expect(primeiraNaoLida(lista, { ordSum: 2, authorKey: "aa" }, EU)).toBeNull();
+  it("a minha nunca é nova, e a apagada também não: é como o núcleo conta o selo", () => {
+    expect(primeiraNaoLida([minha("eu", 9)], 1, EU)).toBeUndefined();
+    const lista = [minha("eu", 9), dela("apagada", 5, { deleted: true, content: null }), dela("nova", 6)];
+    expect(primeiraNaoLida(lista, 1, EU)?.id).toBe("nova");
   });
 
-  it("conversa nunca marcada (`ordSum: -1`) abre o divisor na primeira do par", () => {
-    const lista = [doPar("m1", 0), doPar("m2", 1)];
-    expect(primeiraNaoLida(lista, { ordSum: -1, authorKey: "" }, EU)).toBe("m1");
-  });
-
-  it("a MINHA mensagem nunca abre o divisor — eu escrevi, logo eu li", () => {
-    // A mesma regra de `naoLidas` no núcleo, e ela precisa valer nos dois: o selo diria
-    // zero e o divisor apareceria sobre a própria mensagem de quem acabou de escrever.
-    const minha = msg({ id: "meu", ordSum: 5, author: { key: EU, displayName: "eu", handle: "@eu", avatarColor: 0 } });
-    expect(primeiraNaoLida([minha], { ordSum: 1, authorKey: "aa" }, EU)).toBeNull();
-    expect(primeiraNaoLida([minha, doPar("dele", 6)], { ordSum: 1, authorKey: "aa" }, EU)).toBe("dele");
-  });
-
-  it("empate de `ordSum` desempata pela chave do autor — o `ordKey` inteiro de §31.6", () => {
-    // Sem o segundo eixo o divisor discordaria do selo exatamente aqui: `unread.count`
-    // conta a de chave maior, e um corte só por `ordSum` não a mostraria.
-    const lista = [doPar("a", 7, "aa"), doPar("z", 7, "zz")];
-    expect(primeiraNaoLida(lista, { ordSum: 7, authorKey: "aa" }, EU)).toBe("z");
+  it("a que ela escreveu enquanto eu escrevia é nova, mesmo antes da minha na conversa", () => {
+    // Li até a dela de número 4 e escrevi; a 5 já estava escrita e entra antes da minha.
+    const lista = [dela("lida", 4), dela("cruzada", 5), minha("eu", 7)];
+    expect(primeiraNaoLida(lista, 4, EU)?.id).toBe("cruzada");
   });
 });
 
@@ -625,7 +544,6 @@ describe("U-33 — o painel de chamada que sobrevive à navegação", () => {
   });
 
   it("atendida, a chamada ainda conecta: não é mais \"Chamando…\" nem já \"Em chamada\"", () => {
-    expect(rotuloDoPainelDeChamada("chamando", "connecting")).toBe("Conectando…");
     expect(rotuloDoPainelDeChamada("na-chamada", "connecting")).toBe("Conectando…");
     expect(rotuloDoPainelDeChamada("na-chamada", "connected")).toBe("Em chamada");
   });
@@ -637,7 +555,7 @@ describe("U-33 — o painel de chamada que sobrevive à navegação", () => {
 
   it("nenhum rótulo afirma nada sobre o outro lado (L-26/L-28)", () => {
     // "Chamando…" é fato local. "Está tocando lá" exigiria um atestado que o protocolo
-    // não dá — o mesmo que `faixaDeChamada` já recusa.
+    // não dá.
     for (const e of ["chamando", "recebendo", "na-chamada"] as const) {
       const t = rotuloDoPainelDeChamada(e) ?? "";
       expect(t).not.toMatch(/offline|tocando|bloque/i);

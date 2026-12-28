@@ -1,10 +1,8 @@
 // §16.1 — o transporte real: um canal `protomux` sobre o stream do Hyperswarm.
 //
-// §16.1 pede "dois protocolos distintos, com canais distintos", e §14.3(1) fala em "canal
-// `protomux` de replicação". Este arquivo é o adaptador entre um canal desses e o
-// `RpcTransportPort` que `RpcServer`/`RpcClient` já consomem: um `send`, um `onFrame`, um
-// `onDown`. Nada de §16.2 ou §16.3 muda por causa dele — o que estava sobre um canal de
-// memória passa a estar sobre um socket.
+// §16.1 pede "dois protocolos distintos, com canais distintos". Este arquivo é o adaptador
+// entre um canal desses e o `RpcTransportPort` que `RpcServer`/`RpcClient` já consomem: um
+// `send`, um `onFrame`, um `onDown`.
 //
 // O stream chega **opaco**: §4 não dá `swarm` (L0) a `rpcServer`, e não precisa dar. Quem
 // monta o grafo já tem a conexão e passa o `Protomux` montado nela.
@@ -33,15 +31,13 @@ export type ProtomuxTransport = RpcTransportPort & {
 };
 
 /**
- * Abre o canal de `protocol` sobre `mux` e devolve o cabo. `id` é o que §16.1 chama de
- * chave do canal: o `coreKey` da comunidade em `p2p-community/1`. Dois canais com o mesmo
- * protocolo e ids diferentes são independentes — é assim que uma conexão serve duas
- * comunidades sem misturá-las.
+ * Abre o canal de `protocol` sobre `mux` e devolve o cabo. `id` é o que §16.1 chama de chave
+ * do canal: o tópico do convite, ou a conversa. Dois canais com o mesmo protocolo e ids
+ * diferentes são independentes.
  *
- * **Quem abre é o membro, e quem responde é o host** (`protomuxChannelAcceptor`). A
- * assimetria não é estilo: um canal aberto contra um par que ainda não o registrou é
- * recusado pelo `protomux` e morre. Como o membro só descobre quem é o host **lendo o log**
- * (§14.1), é ele quem sabe quando o canal faz sentido; o host aceita quando pedirem.
+ * Um canal aberto contra um par que ainda não o registrou é recusado pelo `protomux` e morre:
+ * quem responde se registra antes (`protomuxChannelAcceptor`), e quem pergunta abre quando faz
+ * sentido.
  *
  * Devolve `null` quando já existe um canal igual nesta conexão: `protomux` recusa o
  * duplicado, e inventar um segundo seria criar ordem onde §16.1 declara um canal só.

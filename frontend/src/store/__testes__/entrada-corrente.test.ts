@@ -1,7 +1,7 @@
 /**
- * O desfecho de uma entrada só vale enquanto ela é a entrada corrente (`backend-v2.md` §17.4). O
- * host pode demorar, e nesse meio-tempo a pessoa troca de canal, sai ou tenta de novo: a resposta
- * que chega depois é de um pedido que ninguém mais está esperando.
+ * O desfecho de uma entrada só vale enquanto ela é a entrada corrente (`backend-v2.md` §17.4). A
+ * resposta pode demorar, e nesse meio-tempo a pessoa troca de canal, sai ou tenta de novo: a que
+ * chega depois é de um pedido que ninguém mais está esperando.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -28,6 +28,8 @@ beforeEach(() => {
       new Promise<void>((aceitar, recusar) => pedidos.push({ canal: a.channelId, aceitar, recusar })),
     sair: (sair = vi.fn(async () => undefined)),
     definirMudo: vi.fn(),
+    definirMudoImpositivo: vi.fn(),
+    mudarSelf: vi.fn(),
   } as never);
 });
 afterEach(() => {
@@ -76,7 +78,7 @@ it("tentar de novo descarta a resposta da tentativa anterior", async () => {
   expect(voz().stage).toBe("failed");
 });
 
-it("recusada a corrente, a pessoa sai de onde o host ainda a tem", async () => {
+it("recusada a corrente, a pessoa sai da sala em que o núcleo ainda a tem", async () => {
   voz().join(canal("sala"), EU);
   await responder(() => pedidos[0]!.aceitar());
   voz().join(canal("cheio"), EU);

@@ -1,13 +1,4 @@
 // §15.4 `diag.run` — a sonda STUN sobre a socket de §17.3.
-//
-// **O que este arquivo deixou de ter (emenda de 2026-12-06, B52).** Ele abria a porta
-// relayada de cada alocação TURN como uma socket nova na internet, descobria o mapeamento
-// externo dela por um STUN de terceiro e furava o NAT do host com um datagrama de 1 byte. Era
-// a decisão de 2026-08-28 para um relay alcançado pelo endereço público — e esse relay nunca
-// foi anunciado por padrão, porque o pedido chegava não solicitado e o NAT de quem hospeda o
-// descartava. O relay passou a ser pedido em loopback e levado pela conexão que a replicação
-// já mantém (`tunelDeMidia.ts`), e a porta relayada passou a ser interna ao `MediaHost`: o
-// repasse entre duas alocações não sai pela rede. Sobra aqui a sonda de `diag.run`.
 
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -18,7 +9,7 @@ import {
   encodeBindingRequest,
   randomTxId,
   type MediaAddr,
-} from '../l2/communityHost/stunTurn.ts';
+} from '../l2/relay/stunTurn.ts';
 
 /** `stun:host:porta` → endereço; `null` para o que o parser de §17.2 não reconhece. */
 export function enderecoDoStun(url: string): MediaAddr | null {
@@ -75,8 +66,8 @@ export async function sondarStun(
     };
     const timer = setTimeout(() => terminar(false), timeoutMs);
     timer.unref?.();
-    // `true` consome o datagrama; `false` devolve ao que já estava na socket (o
-    // `MediaServer` do host, quando ele existe, e depois dele o próprio DHT).
+    // `true` consome o datagrama; `false` devolve ao que já estava na socket (o serviço de
+    // mídia deste computador, quando ele existe, e depois dele o próprio DHT).
     const desinstalar = tap.tap((data) => {
       const dec = decode(data);
       if (dec === null || dec.type !== BINDING_SUCCESS || !dec.txId.equals(txId)) return false;

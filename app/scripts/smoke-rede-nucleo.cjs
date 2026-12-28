@@ -30,12 +30,15 @@ function base(extra) {
   delete env.P2P_STUN_SERVERS;
   delete env.P2P_BOOTSTRAP;
   delete env.P2P_DATA_DIR;
-  delete env.P2P_FLUSH_RATE_PER_S;
-  delete env.P2P_OUTBOX_MAX_ITEMS;
+  delete env.P2P_REMOVED_RETENTION_DAYS;
+  delete env.P2P_SWARM_MAX_CONNECTIONS;
   return { ...env, ...extra };
 }
 
-/** Um núcleo, uma pergunta. Resolve com `network` de `query.preferences`, ou `null`. */
+/**
+ * Um núcleo, uma pergunta. Resolve com `network` de `query.preferences`, ou `null`. O núcleo sai pelo mesmo pedido que o
+ * app faz ao fechar: é na saída que as últimas linhas do log vão para o arquivo.
+ */
 function medir(nome, { env, args }) {
   return new Promise((resolve) => {
     const child = utilityProcess.fork(UTILITY, args, { serviceName: `smoke-rede-${nome}`, env });
@@ -48,8 +51,13 @@ function medir(nome, { env, args }) {
       if (feito) return;
       feito = true;
       clearTimeout(prazo);
-      child.kill();
-      resolve(v);
+      const matar = setTimeout(() => child.kill(), 9_000);
+      child.once('exit', (codigo) => {
+        clearTimeout(matar);
+        if (codigo !== 0) log(`${nome}: o núcleo saiu com ${codigo}`);
+        resolve(codigo === 0 ? v : null);
+      });
+      child.postMessage({ kind: 'shutdown' });
     };
     const prazo = setTimeout(() => terminar(null), 40_000);
     ipcM.port1.on('message', (e) => {
@@ -129,10 +137,10 @@ app.whenReady().then(async () => {
   const raizConfig = dir('config');
   fs.writeFileSync(
     path.join(raizConfig, 'config.json'),
-    JSON.stringify({ P2P_OUTBOX_MAX_ITEMS: 99999, P2P_STUN_SERVERS: 'stun:arquivo.example:3478' }),
+    JSON.stringify({ P2P_SWARM_MAX_CONNECTIONS: 99999, P2P_STUN_SERVERS: 'stun:arquivo.example:3478' }),
   );
   r = await medir('config', {
-    env: ambienteDoNucleo(base({ P2P_FLUSH_RATE_PER_S: 'abc' }), raizConfig, true),
+    env: ambienteDoNucleo(base({ P2P_REMOVED_RETENTION_DAYS: 'abc' }), raizConfig, true),
     args: argumentosDoNucleo(false),
   });
   const invalidas = r?.invalidConfig ?? [];
@@ -144,12 +152,13 @@ app.whenReady().then(async () => {
       'CONFIG',
       r !== null &&
         invalidas.length === 3 &&
-        achou('P2P_OUTBOX_MAX_ITEMS', 'file', '5000') &&
+        achou('P2P_SWARM_MAX_CONNECTIONS', 'file', '512') &&
         achou('P2P_STUN_SERVERS', 'file', 'ignorada') &&
-        achou('P2P_FLUSH_RATE_PER_S', 'env', '20') &&
+        achou('P2P_REMOVED_RETENTION_DAYS', 'env', '7') &&
         !JSON.stringify(invalidas).includes('arquivo.example') &&
         r.thirdPartyStun.source === 'default' &&
-        textoDoLog.includes('"msg":"config.invalid","key":"P2P_OUTBOX_MAX_ITEMS"'),
+        textoDoLog.includes('"msg":"config.invalid"') &&
+        textoDoLog.includes('"key":"P2P_SWARM_MAX_CONNECTIONS"'),
       r,
     ),
   );

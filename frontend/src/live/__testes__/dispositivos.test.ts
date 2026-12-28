@@ -1,70 +1,135 @@
 /**
- * §75 — a preferência guardada checada contra o que existe agora.
- *
- * O caso que motivou: a §68 ligou `settings.setDevice` ao núcleo enquanto a lista ainda era
- * inventada, então há instalações com `microphoneId: "usb"` persistido no manifest — um id
- * que nunca existiu em máquina nenhuma. Quando a captura entrar, ler isso cru daria
- * `OverconstrainedError` num lugar onde a pessoa não fez nada errado.
+ * Os dispositivos deste computador (§10, 3.1): a escolha de cada um continua guardada quando ele sai da tomada, e enquanto
+ * isso vale o do sistema.
  */
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { acharMonitorDeSistema, escolhaValida } from "../dispositivos";
+import { acharMonitorDeSistema, capturarEscolhido, escolhaValida } from "../dispositivos";
 
-const OPCOES = [
-  { value: "default", label: "Padrão do sistema" },
-  { value: "abc123", label: "Microfone USB" },
-];
+const um = (kind: MediaDeviceKind, deviceId: string, label = deviceId, groupId = ""): MediaDeviceInfo =>
+  ({ kind, deviceId, label, groupId }) as MediaDeviceInfo;
 
-describe("escolhaValida", () => {
-  it("mantém a escolha quando o dispositivo ainda está na máquina", () => {
-    expect(escolhaValida("abc123", OPCOES)).toBe("abc123");
-  });
-
-  it("cai para o padrão quando o id guardado sumiu (headset desconectado)", () => {
-    expect(escolhaValida("xyz789", OPCOES)).toBe("default");
-  });
-
-  it("cai para o padrão nos ids que o mock persistiu no núcleo", () => {
-    expect(escolhaValida("usb", OPCOES)).toBe("default");
-    expect(escolhaValida("headset", OPCOES)).toBe("default");
-  });
-
-  it("sem dispositivo nenhum, não inventa escolha", () => {
-    expect(escolhaValida("abc123", [])).toBe("default");
+describe("a escolha guardada", () => {
+  const opcoes = [
+    { value: "default", label: "Padrão do sistema" },
+    { value: "abc123", label: "Microfone USB" },
+  ];
+  it("vale se ele está ligado, e senão vale o do sistema", () => {
+    expect([escolhaValida("abc123", opcoes), escolhaValida("xyz789", opcoes), escolhaValida("abc123", [])]).toEqual(["abc123", "default", "default"]);
   });
 });
 
-describe("acharMonitorDeSistema — o playback onde não há loopback (§17.5)", () => {
-  const entrada = (kind: MediaDeviceKind, deviceId: string, label: string): MediaDeviceInfo =>
-    ({ kind, deviceId, label, groupId: "" }) as MediaDeviceInfo;
+describe("abrir o que foi escolhido", () => {
+  const fluxo = {} as MediaStream;
+  const falha = (name: string) => Object.assign(new Error(name), { name });
 
-  it("acha o monitor do PipeWire/PulseAudio pelo nome", () => {
+  it("é ele e nenhum outro; o do sistema não vai por nome, porque a câmera não tem um com esse nome", async () => {
+    const pede = vi.fn(async () => fluxo);
+    expect(await capturarEscolhido("usb", pede)).toBe(fluxo);
+    expect(await capturarEscolhido("default", pede)).toBe(fluxo);
+    expect(pede.mock.calls).toEqual([[{ deviceId: { exact: "usb" } }], [{}]]);
+  });
+
+  it.each(["OverconstrainedError", "NotFoundError"])("se ele não está ligado (%s), abre o do sistema", async (nome) => {
+    const pede = vi.fn(async (_q: object) => fluxo).mockRejectedValueOnce(falha(nome));
+    expect(await capturarEscolhido("usb", pede)).toBe(fluxo);
+    expect(pede.mock.calls.at(-1)).toEqual([{}]);
+  });
+
+  it("se ele está ligado e não abre, não é trocado por outro sem a pessoa saber", async () => {
+    const pede = vi.fn(async (_q: object) => fluxo).mockRejectedValueOnce(falha("NotReadableError"));
+    await expect(capturarEscolhido("usb", pede)).rejects.toMatchObject({ name: "NotReadableError" });
+    expect(pede).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("o que se liga e se desliga", () => {
+  let ligados: MediaDeviceInfo[] | null;
+  let muda: Array<() => void>;
+  beforeEach(() => {
+    vi.resetModules();
+    ligados = [um("audiooutput", "default"), um("audiooutput", "fone"), um("audioinput", "default"), um("audioinput", "usb")];
+    muda = [];
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: async () => {
+          if (ligados === null) throw new Error("não agora");
+          return ligados;
+        },
+        addEventListener: (_n: string, f: () => void) => muda.push(f),
+      },
+    });
+    return () => vi.unstubAllGlobals();
+  });
+  const abre = async () => ({ d: await import("../dispositivos"), s: (await import("../../store/settingsStore")).useSettingsStore });
+  const plugou = async (lista: MediaDeviceInfo[] | null): Promise<void> => {
+    ligados = lista;
+    for (const f of muda) f();
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
+  it("quem ouve é chamado com a lista já em dia, e a escolha volta a valer quando ele volta", async () => {
+    const { d } = await abre();
+    const vistos: Array<string | undefined> = [];
+    const larga = d.aoMudarDispositivos(() => vistos.push(d.ligadoAgora("audioinput", "usb")?.deviceId));
+    expect(d.ligadoAgora("audioinput", "usb")).toBeNull();
+    await d.vigiarDispositivos();
+    await d.vigiarDispositivos();
+    expect(muda.length).toBe(1);
+    await plugou([um("audioinput", "default")]);
+    await plugou([um("audioinput", "default"), um("audioinput", "usb")]);
+    expect(vistos).toEqual(["usb", "default", "usb"]);
+    // Uma falha ao olhar não apaga o que se sabia.
+    await plugou(null);
+    expect([vistos.length, d.ligadoAgora("audioinput", "usb")?.deviceId]).toEqual([3, "usb"]);
+    larga();
+    await plugou([]);
+    expect(vistos.length).toBe(3);
+  });
+
+  it("o som sai pela saída escolhida, e pela do sistema enquanto ela está fora", async () => {
+    const { d, s } = await abre();
+    const el = { sinkId: "", setSinkId: vi.fn(async (id: string) => void (el.sinkId = id)) };
+    const toca = () => (d.tocarNaSaida(el as unknown as HTMLMediaElement), el.sinkId);
+    s.setState({ outputId: "fone" });
+    // Antes de saber o que está ligado, confia na escolha.
+    expect(toca()).toBe("fone");
+    await d.vigiarDispositivos();
+    expect(toca()).toBe("fone");
+    await plugou([um("audiooutput", "default")]);
+    expect(toca()).toBe("");
+    await plugou([um("audiooutput", "default"), um("audiooutput", "fone")]);
+    expect(toca()).toBe("fone");
+    s.setState({ outputId: "default" });
+    expect(toca()).toBe("");
+    // Repetir a mesma saída não interrompe o som.
+    expect([toca(), el.setSinkId.mock.calls.length]).toEqual(["", 4]);
+  });
+
+  it("onde não há como escolher a saída, ou ela é recusada, o som sai pela do sistema", async () => {
+    const { d, s } = await abre();
+    s.setState({ outputId: "fone" });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    d.tocarNaSaida({} as HTMLMediaElement);
+    const setSinkId = vi.fn(() => Promise.reject(new Error("sem permissão")));
+    d.tocarNaSaida({ sinkId: "", setSinkId } as unknown as HTMLMediaElement);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(setSinkId).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("o monitor do sistema, onde não há outro jeito de pegar o som do computador (§17.5)", () => {
+  it("é achado pelo nome", () => {
+    expect(acharMonitorDeSistema([um("audioinput", "mic1", "Microfone USB"), um("audioinput", "mon1", "Monitor of Áudio interno")])).toBe("mon1");
+    expect(acharMonitorDeSistema([um("audioinput", "m", "MONITOR OF HDMI")])).toBe("m");
+  });
+  it("e não se inventa um: o padrão, uma saída, ou um sem nome não servem", () => {
     const lista = [
-      entrada("audioinput", "mic1", "Microfone USB"),
-      entrada("audioinput", "mon1", "Monitor of Áudio interno Estéreo analógico"),
+      um("audioinput", "default", "Monitor do sistema"),
+      um("audioinput", "", "Monitor fantasma"),
+      um("audiooutput", "out1", "Monitor de saída"),
+      um("audioinput", "mic1", ""),
     ];
-    expect(acharMonitorDeSistema(lista)).toBe("mon1");
-  });
-
-  it("o nome casa sem importar a caixa", () => {
-    expect(acharMonitorDeSistema([entrada("audioinput", "m", "MONITOR OF HDMI")])).toBe("m");
-  });
-
-  it("ignora o que não identifica fonte: default, id vazio e o que não é entrada", () => {
-    const lista = [
-      entrada("audioinput", "default", "Monitor do sistema"),
-      entrada("audioinput", "", "Monitor fantasma"),
-      entrada("audiooutput", "out1", "Monitor de saída"),
-    ];
-    expect(acharMonitorDeSistema(lista)).toBeNull();
-  });
-
-  it("sem rótulos (permissão ainda não pedida) não há o que casar", () => {
-    expect(acharMonitorDeSistema([entrada("audioinput", "mon1", "")])).toBeNull();
-  });
-
-  it("sem monitor na máquina, não inventa fonte", () => {
-    expect(acharMonitorDeSistema([entrada("audioinput", "mic1", "Microfone USB")])).toBeNull();
-    expect(acharMonitorDeSistema([])).toBeNull();
+    expect([acharMonitorDeSistema(lista), acharMonitorDeSistema([])]).toEqual([null, null]);
   });
 });

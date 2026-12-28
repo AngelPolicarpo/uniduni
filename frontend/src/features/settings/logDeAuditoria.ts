@@ -60,7 +60,7 @@ export const ACOES_DO_LOG: Record<ModerationActionType, AcaoDoLog> = {
   endCommunity: { icone: LogOut, verbo: "encerrou a comunidade", semAlvo: true, filtro: "Encerramento" },
 };
 
-/** Tipo que esta versão não conhece: quem hospeda pode estar numa versão mais nova. */
+/** Tipo que esta versão não conhece: quem agiu pode estar numa versão mais nova. */
 const DESCONHECIDA: Omit<AcaoDoLog, "filtro"> = {
   icone: History,
   verbo: "fez algo que esta versão do Uniduni ainda não sabe descrever",

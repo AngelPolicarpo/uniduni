@@ -52,9 +52,10 @@ export const CAIXA_POR_COMANDO: Readonly<Record<string, CaixaDeConfirmacao>> = {
     escopo: 'communityId',
   },
   'core.reproject': {
-    titulo: 'Reprojetar o estado?',
-    detalhe: 'O núcleo congela enquanto reabre o estado a partir do log. Nada é perdido.',
-    botao: 'Reprojetar',
+    titulo: 'Refazer esta comunidade?',
+    detalhe:
+      'O Uniduni lê de novo tudo o que está guardado dela neste computador. Pode demorar um pouco. Nada é perdido.',
+    botao: 'Refazer',
     escopo: 'communityId',
   },
   'blob.reveal': {

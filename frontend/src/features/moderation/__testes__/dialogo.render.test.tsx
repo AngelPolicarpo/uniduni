@@ -35,11 +35,11 @@ const C = "c1";
 const EVA = "ee".repeat(32);
 const inicial = { comunidade: useCommunityStore.getState(), toast: useToastStore.getState() };
 
-function semear(hostStatus = "online") {
+function semear(status = "connected") {
   useCommunityStore.setState({
     remote: {
       ...ESPELHO_VAZIO,
-      communities: { [C]: { id: C, name: "Oficina", iconColor: "accent", categoryIds: [], roleIds: [], connectionHealth: { hostStatus } } as unknown as Community },
+      communities: { [C]: { id: C, name: "Oficina", iconColor: "accent", categoryIds: [], roleIds: [], connection: { status, peers: 1 } } as unknown as Community },
       order: [C],
       membersByCommunity: { [C]: [{ identityId: EVA, communityId: C, displayName: "Eva", handle: "@eva", avatarColor: "accent", roleIds: [], joinedAt: "", presence: "online", banned: false } as Member] },
     },
@@ -114,7 +114,7 @@ describe("diálogo de moderação", () => {
 
     api.modKick.mockRejectedValueOnce(new IpcCommandError({ code: "E_BUSY", message: "" } as never));
     await act(async () => botao("Expulsar da comunidade").click());
-    expect(screen.getByRole("alert").textContent).toMatch(/^Quem hospeda está com muita coisa/);
+    expect(screen.getByRole("alert").textContent).toMatch(/^O Uniduni ainda está ocupado/);
     expect(texto()).not.toMatch(/E_[A-Z]+/);
     expect(onClose).not.toHaveBeenCalled();
     expect((screen.getByRole("textbox", { name: /Motivo/ }) as HTMLTextAreaElement).value).toBe("Ofensas");
@@ -125,14 +125,18 @@ describe("diálogo de moderação", () => {
     abrir("timeout");
     await act(async () => botao("Aplicar timeout").click());
     expect(screen.getByRole("alert").textContent).toBe(
-      "O relógio deste computador e o de quem hospeda não batem. Confira a hora nos dois e tente de novo.",
+      "O relógio deste computador parece errado. Acerte a data e a hora e tente de novo.",
     );
   });
 
-  it("sem o host, o botão desliga e o motivo está escrito", () => {
-    semear("offline");
+  it("com a conta em uso noutro computador, o botão desliga e o motivo está escrito; sem ninguém online, não", () => {
+    semear("elsewhere");
     abrir("timeout");
     expect(botao("Aplicar timeout").disabled).toBe(true);
-    expect(texto()).toContain("A moderação só muda com o host conectado.");
+    expect(texto()).toContain("Você está usando esta conta em outro computador.");
+    cleanup();
+    semear("alone");
+    abrir("timeout");
+    expect(botao("Aplicar timeout").disabled).toBe(false);
   });
 });

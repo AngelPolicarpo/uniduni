@@ -14,15 +14,13 @@ import { useUiStore } from "../../../store/uiStore";
 
 vi.mock("../../../live/dm", async (original) => ({
   ...(await original<typeof import("../../../live/dm")>()),
-  carregarMensagens: vi.fn(async () => true),
-  carregarAnexo: vi.fn(async () => undefined),
-  carregarComplemento: vi.fn(async () => undefined),
+  carregarAnteriores: vi.fn(async () => true),
   apagarMensagem: vi.fn(async () => undefined),
   editarMensagem: vi.fn(async () => true),
   reagir: vi.fn(async () => undefined),
 }));
 
-import { carregarComplemento, carregarMensagens, editarMensagem, reagir } from "../../../live/dm";
+import { carregarAnteriores, editarMensagem, reagir } from "../../../live/dm";
 import { DmMessageList } from "../DmMessageList";
 
 const EU = "aa".repeat(32);
@@ -38,16 +36,17 @@ function mensagem(ordSum: number, autor: DmPeerRef, content: string, extra: Part
   return {
     id: `m${ordSum}`,
     ordSum,
+    authorSeq: ordSum,
     conversationId: CONVERSA,
     author: autor,
     content,
     ts: BASE + ordSum * 60_000,
     clockSkewed: false,
     ackAhead: false,
-    hasAttachment: false,
+    reactions: [],
     deleted: false,
     ...extra,
-  } as DmMessageDto;
+  };
 }
 
 const inicial = {
@@ -67,7 +66,6 @@ function mostrar(mensagens: DmMessageDto[], pagina: { temMais?: boolean; somente
         mensagens,
         temMais: pagina.temMais ?? false,
         ...(pagina.temMais === true ? { cursorAnterior: "antes" } : {}),
-        recarregando: false,
       },
     },
   });
@@ -113,21 +111,21 @@ describe("carregar o histórico (§9 2.1)", () => {
 
   it("rolar até perto do topo pede a página anterior uma vez, com esqueleto; a falha oferece tentar de novo", async () => {
     let responder!: (ok: boolean) => void;
-    vi.mocked(carregarMensagens).mockImplementation(() => new Promise((r) => { responder = r; }));
+    vi.mocked(carregarAnteriores).mockImplementation(() => new Promise((r) => { responder = r; }));
     mostrar([mensagem(60, par, "oi")], { temMais: true });
     expect(screen.getByRole("button", { name: "Carregar mensagens anteriores" })).toBeTruthy();
     fireEvent.scroll(lista());
     fireEvent.scroll(lista());
-    expect(vi.mocked(carregarMensagens).mock.calls).toEqual([[CONVERSA, "antes"]]);
+    expect(vi.mocked(carregarAnteriores).mock.calls).toEqual([[CONVERSA]]);
     expect(screen.getByRole("status", { name: "Carregando mensagens anteriores" })).toBeTruthy();
 
     await act(async () => responder(false));
     expect(screen.getByRole("alert").textContent).toContain("Não foi possível carregar as mensagens anteriores.");
     // Rolar não insiste sozinho no que acabou de falhar.
     fireEvent.scroll(lista());
-    expect(carregarMensagens).toHaveBeenCalledTimes(1);
+    expect(carregarAnteriores).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(carregarMensagens).toHaveBeenCalledTimes(2);
+    expect(carregarAnteriores).toHaveBeenCalledTimes(2);
     await act(async () => responder(true));
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -168,16 +166,15 @@ describe("a mesma anatomia do canal (U-33, §9 2.1)", () => {
   });
 
   it("\"Entregue\" vale para o que veio antes, então só a última entregue diz; a não entregue sempre diz", () => {
-    const entregue = { delivery: "delivered" } as const;
-    const escrita = { delivery: "written" } as const;
-    mostrar([
-      mensagem(1, eu, "a", entregue),
-      mensagem(2, eu, "b", entregue),
-      mensagem(3, eu, "c", escrita),
-      mensagem(4, eu, "d", escrita),
-    ]);
-    const rotulos = [1, 2, 3, 4].map((n) => /Entregue|Não entregue/.exec(linha(`m${n}`).textContent ?? "")?.[0]);
-    expect(rotulos).toEqual([undefined, "Entregue", "Não entregue", "Não entregue"]);
+    const minhas = [1, 2, 3, 4].map((n) => mensagem(n, eu, "minha"));
+    useDmStore.setState({ entregueAte: { [CONVERSA]: 2 } });
+    mostrar([...minhas, mensagem(5, par, "dela")]);
+    const rotulos = () => [1, 2, 3, 4, 5].map((n) => /Entregue|Não entregue/.exec(linha(`m${n}`).textContent ?? "")?.[0]);
+    expect(rotulos()).toEqual([undefined, "Entregue", "Não entregue", "Não entregue", undefined]);
+
+    // Chegou a confirmação do resto: o rótulo anda sozinho até a última.
+    act(() => useDmStore.getState().avancarEntrega(CONVERSA, 4));
+    expect(rotulos()).toEqual([undefined, undefined, undefined, "Entregue", undefined]);
   });
 
   it("editar usa o editor do canal: Esc cancela, Enter salva, e a edição recusada fica no campo", async () => {
@@ -219,10 +216,8 @@ describe("a mesma anatomia do canal (U-33, §9 2.1)", () => {
   });
 
   it("onde não se escreve (bloqueada, pedido, divergida), sobra copiar o texto", () => {
-    useDmStore.setState({
-      complementos: { m1: { reactions: [{ emoji: "👍", count: 1, mine: false, reactors: [par] }] } },
-    });
-    mostrar([mensagem(1, eu, "olá")], { somenteLeitura: true });
+    const reactions = [{ emoji: "👍", count: 1, mine: false, reactors: [par] }];
+    mostrar([mensagem(1, eu, "olá", { reactions })], { somenteLeitura: true });
     expect(screen.queryByRole("button", { name: "Reagir" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Responder" })).toBeNull();
     expect((screen.getByRole("button", { name: /reagiu com 👍/ }) as HTMLButtonElement).disabled).toBe(true);
@@ -231,20 +226,18 @@ describe("a mesma anatomia do canal (U-33, §9 2.1)", () => {
   });
 });
 
-describe("reações e resposta, que só `query.dmMessage` traz (§31.16.3)", () => {
-  it("a linha pede as dela, uma vez por mensagem", () => {
-    mostrar([mensagem(1, par, "oi"), mensagem(2, eu, "olá")]);
-    expect(vi.mocked(carregarComplemento).mock.calls).toEqual([[CONVERSA, "m1"], [CONVERSA, "m2"]]);
-  });
+describe("reações e resposta, que vêm na própria mensagem (§31.16.3)", () => {
+  const citar = (excerpt: string) => ({ messageId: "m1", author: par, excerpt, deleted: false });
 
   it("os chips dizem quem reagiu, e clicar no meu tira a reação", () => {
-    useDmStore.setState({
-      complementos: { m1: { reactions: [
-        { emoji: "👍", count: 2, mine: true, reactors: [par, eu] },
-        { emoji: "🎉", count: 1, mine: false, reactors: [par] },
-      ] } },
-    });
-    mostrar([mensagem(1, par, "fechado")]);
+    mostrar([
+      mensagem(1, par, "fechado", {
+        reactions: [
+          { emoji: "👍", count: 2, mine: true, reactors: [par, eu] },
+          { emoji: "🎉", count: 1, mine: false, reactors: [par] },
+        ],
+      }),
+    ]);
     const joinha = screen.getByRole("button", { name: /Bia e Ana reagiram com 👍/ });
     expect(joinha.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(joinha);
@@ -254,20 +247,21 @@ describe("reações e resposta, que só `query.dmMessage` traz (§31.16.3)", () 
   });
 
   it("a resposta cita a original, e quem responde começa um bloco", () => {
-    useDmStore.setState({
-      complementos: { m3: { reactions: [], replyTo: { messageId: "m1", author: par, excerpt: "que horas?", deleted: false } } },
-    });
-    mostrar([mensagem(1, par, "que horas?"), mensagem(2, eu, "deixa eu ver"), mensagem(3, eu, "às nove")]);
+    mostrar([
+      mensagem(1, par, "que horas?"),
+      mensagem(2, eu, "deixa eu ver"),
+      mensagem(3, eu, "às nove", { replyTo: citar("que horas?") }),
+    ]);
     expect(linha("m3").textContent).toContain("respondendo aBiaque horas?");
     // O bloco novo repete o autor; a m2 e a m3 são minhas e do mesmo minuto.
     expect(within(linha("m3")).getAllByText("Ana").length).toBeGreaterThan(0);
   });
 
   it("a original que está na tela manda no trecho: apagada, a citação diz isso", () => {
-    useDmStore.setState({
-      complementos: { m2: { reactions: [], replyTo: { messageId: "m1", author: par, excerpt: "segredo", deleted: false } } },
-    });
-    mostrar([mensagem(1, par, "", { content: null, deleted: true }), mensagem(2, eu, "ué")]);
+    mostrar([
+      mensagem(1, par, "", { content: null, deleted: true }),
+      mensagem(2, eu, "ué", { replyTo: citar("segredo") }),
+    ]);
     expect(linha("m2").textContent).toContain("Mensagem apagada");
     expect(document.body.textContent).not.toContain("segredo");
   });

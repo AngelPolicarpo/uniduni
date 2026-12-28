@@ -7,8 +7,7 @@ import { linkDeConvite } from "../../mocks/dataset";
 import { copiarTexto } from "../../lib/copiar";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
-import { useHostStatus } from "../../store/connectionStore";
+import { motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { sincronizarConvites } from "../../live/sincronizacao";
 import { useFindMember, useInvites, rotuloDoMembro } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
@@ -26,8 +25,7 @@ function nomeDeQuemCriou(m: Member | undefined): string {
  * diretório público.
  */
 export function CommunityInvitesSection({ community }: { community: Community }) {
-  const hostStatus = useHostStatus(community);
-  const semHost = hostStatus !== "online";
+  const parada = motivoParada(community);
   const findMember = useFindMember();
   // §15.6 entrega na ordem do log; na tela, o que acabou de ser criado vem primeiro.
   const invites = useInvites(community.id).toReversed();
@@ -62,13 +60,9 @@ export function CommunityInvitesSection({ community }: { community: Community })
    * §15.4 `invite.revoke` — a chave pública é o identificador estável da linha, e §15.6 a
    * entrega para **todo** convite (só o código é restrito, por U-04). Revogar é a ação que
    * continua valendo sem o código, e é por isso que ela não pode depender dele.
-   *
-   * A busca em `api.invites` que existia aqui procurava o alvo comparando o código com a
-   * chave pública, porque o adaptador punha uma no campo da outra. Sem essa confusão, a
-   * linha já traz o que o comando pede.
    */
   async function revogarConvite(invite: Invite) {
-    if (semHost || revogandoRef.current !== null) return;
+    if (parada !== null || revogandoRef.current !== null) return;
     revogandoRef.current = invite.invitePublicKey;
     setRevogando(invite.invitePublicKey);
     try {
@@ -100,15 +94,13 @@ export function CommunityInvitesSection({ community }: { community: Community })
         <p role="status" className="sr-only">
           {anuncio}
         </p>
-        {semHost && (
-          <p className="text-meta text-text-secondary">A lista de convites {dicaSemHost(hostStatus)}.</p>
-        )}
+        {parada !== null && <p className="text-meta text-text-secondary">{parada}.</p>}
         <Button
           id={idDoBotao}
           variant="secondary"
           size="sm"
           className="self-start"
-          disabled={semHost}
+          disabled={parada !== null}
           onClick={() => setCreatingInvite(true)}
         >
           Criar convite
@@ -125,11 +117,7 @@ export function CommunityInvitesSection({ community }: { community: Community })
             key={invite.invitePublicKey}
             action={
               <span className="flex shrink-0 gap-1">
-                {/*
-                  U-04 — sem código nesta instalação não há link para copiar, e a ação fica
-                  **indisponível**. Antes ela aparecia sempre e copiava
-                  `p2p.app/invite/<64 hex da chave pública>`: um link que não resgata nada.
-                */}
+                {/* U-04 — sem código nesta instalação não há link para copiar. */}
                 {invite.code !== undefined && (
                   <Tooltip label="Copiar link" side="top">
                     <Button
@@ -159,7 +147,7 @@ export function CommunityInvitesSection({ community }: { community: Community })
                   size="sm"
                   aria-label={`Revogar convite ${nome(invite)}`}
                   loading={revogando === invite.invitePublicKey}
-                  disabled={semHost || (revogando !== null && revogando !== invite.invitePublicKey)}
+                  disabled={parada !== null || (revogando !== null && revogando !== invite.invitePublicKey)}
                   onClick={() => void revogarConvite(invite)}
                 >
                   Revogar

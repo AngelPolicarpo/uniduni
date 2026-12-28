@@ -158,12 +158,31 @@ export type ProfilePatch = {
   readonly avatarImage?: Buffer | null;
 };
 
+/**
+ * O que o backup leva de cada comunidade (§5.5): a chave, com que se volta a ela, e como a pessoa a reconhece até alguém
+ * de lá responder. As mensagens não vão: estão com as outras pessoas, e voltam delas.
+ */
 export type ExportCommunity = {
   readonly communityId: string;
-  readonly coreKey: Buffer;
-  readonly blobsKey: Buffer;
-  readonly communitySeed?: Buffer;
+  readonly name: string;
+  readonly iconColor: number;
+  readonly iconEmoji?: string;
 };
+
+/** O que não tem a forma de uma comunidade fica de fora, e o resto do backup vale. */
+function comunidadesDoBackup(v: unknown): ExportCommunity[] {
+  if (!Array.isArray(v)) return [];
+  return (v as Array<Record<string, unknown> | null>).flatMap((c) => {
+    const { communityId, name, iconColor, iconEmoji } = c ?? {};
+    if (typeof communityId !== 'string' || !/^[0-9a-f]{64}$/.test(communityId) || typeof name !== 'string') return [];
+    return [{
+      communityId,
+      name: name.slice(0, 200),
+      iconColor: typeof iconColor === 'number' && Number.isInteger(iconColor) && iconColor >= 0 && iconColor <= 255 ? iconColor : 0,
+      ...(typeof iconEmoji === 'string' && iconEmoji.length <= 64 ? { iconEmoji } : {}),
+    }];
+  });
+}
 
 // --- IdentityManager ---
 
@@ -228,9 +247,11 @@ export class IdentityManager {
     };
   }
 
+  /** Fica guardado: quem fechou o app invisível não volta à vista de todos ao abri-lo de novo. */
   setPresence(p: string): void {
     if (this.#meta === null) throw new Error('Identidade não carregada');
     this.#meta = { ...this.#meta, presence: p };
+    this.#saveMeta();
   }
 
   /**
@@ -354,10 +375,9 @@ export class IdentityManager {
        *
        * §5.4 é "UMA Data Key por instalação", e era ela que o formato antigo quebrava: a
        * composição lê `secrets.data_key` para ter a Data Key do processo, não achava linha
-       * nenhuma e sorteava uma chave nova, enquanto `communities.community_seed_enc` e
-       * `member_blobs_core.secret_seed_enc` seguiam selados pela original. Resultado: o host
-       * não derivava a própria chave de escrita. Gravar as duas linhas aqui faz a instalação
-       * legada convergir para o caminho canônico no primeiro boot.
+       * nenhuma e sorteava uma chave nova, enquanto os segredos guardados seguiam selados pela
+       * original. Gravar as duas linhas aqui faz a instalação legada convergir para o caminho
+       * canônico no primeiro boot.
        */
       if (this.#manifest !== null && !this.#hasManifestSecrets()) {
         this.#saveToManifest(seed, dataKey, wrappedB64);
@@ -507,7 +527,7 @@ export class IdentityManager {
     sodium.randombytes_buf(salt);
     const kek = keyFromPassphrase(passphrase, salt);
     const exportData = {
-      version: 1,
+      version: 2,
       identitySeed: this.#identitySeed,
       displayName: this.#meta.displayName,
       avatarColor: this.#meta.avatarColor,
@@ -515,14 +535,7 @@ export class IdentityManager {
       // continua aceitando os dois formatos.
       ...(this.#meta.avatarRgb !== undefined ? { avatarRgb: this.#meta.avatarRgb } : {}),
       ...(this.#meta.avatarImage !== undefined ? { avatarImage: this.#meta.avatarImage } : {}),
-      communities: communities.map((c) => ({
-        communityId: c.communityId,
-        coreKey: c.coreKey.toString('hex'),
-        blobsKey: c.blobsKey.toString('hex'),
-        ...(c.communitySeed !== undefined
-          ? { communitySeed: c.communitySeed.toString('hex') }
-          : {}),
-      })),
+      communities,
     };
     const jsonPayload = Buffer.from(
       JSON.stringify(exportData, (_key: string, val: unknown) => {
@@ -550,8 +563,7 @@ export class IdentityManager {
   }
 
   /**
-   * §5.5 — decifra o backup sem criar nada: é o que o import usa antes de `create` e o que
-   * a composição usa para restaurar as linhas de comunidade no manifest.
+   * §5.5 — decifra o backup sem criar nada: é o que o import usa antes de `create`.
    */
   #decodeBundle(
     bundle: Buffer,
@@ -562,7 +574,7 @@ export class IdentityManager {
     avatarColor?: number;
     avatarRgb?: number;
     avatarImage?: Buffer;
-    communities: Array<{ communityId: string; coreKey: Buffer; blobsKey: Buffer; communitySeed?: Buffer }>;
+    communities: ExportCommunity[];
   } {
     const domainPrefix = Buffer.from('identity-export/1\0', 'utf8');
     if (!bundle.subarray(0, domainPrefix.length).equals(domainPrefix)) {
@@ -597,7 +609,7 @@ export class IdentityManager {
         avatarColor?: number;
         avatarRgb?: unknown;
         avatarImage?: unknown;
-        communities?: Array<{ communityId?: string; coreKey?: string; blobsKey?: string; communitySeed?: string }>;
+        communities?: unknown;
       };
       try {
         parsed = JSON.parse(plain.toString('utf8')) as typeof parsed;
@@ -608,7 +620,7 @@ export class IdentityManager {
       }
       if (
         parsed === null ||
-        parsed.version !== 1 ||
+        (parsed.version !== 1 && parsed.version !== 2) ||
         typeof parsed.identitySeed !== 'string'
       ) {
         throw Object.assign(
@@ -616,14 +628,9 @@ export class IdentityManager {
           { code: 'E_MALFORMED' },
         );
       }
-      const communities = (parsed.communities ?? [])
-        .filter((c) => typeof c.communityId === 'string' && typeof c.coreKey === 'string' && typeof c.blobsKey === 'string')
-        .map((c) => ({
-          communityId: c.communityId as string,
-          coreKey: Buffer.from(c.coreKey as string, 'hex'),
-          blobsKey: Buffer.from(c.blobsKey as string, 'hex'),
-          ...(typeof c.communitySeed === 'string' ? { communitySeed: Buffer.from(c.communitySeed, 'hex') } : {}),
-        }));
+      // Um backup do primeiro formato traz a pessoa. As comunidades dele são de quando uma só pessoa as hospedava, e não
+      // há como continuá-las.
+      const communities = parsed.version === 2 ? comunidadesDoBackup(parsed.communities) : [];
       // A `string` hex de `parsed.identitySeed` é inzerável por construção (§3.2 fala de
       // `Buffer`), e é justamente por isso que ela não sai deste método: quem chama recebe o
       // `Buffer`, que tem dono e é zerável.
@@ -648,12 +655,8 @@ export class IdentityManager {
 
   /**
    * §5.5: import em instalação sem identidade. Devolve **junto** as comunidades do backup,
-   * para quem reabre os cores.
-   *
-   * Uma decodificação só: a versão anterior decodificava o mesmo backup duas vezes (aqui e
-   * num `parseExportedCommunities` separado), o que pagava o Argon2id MODERATE duas vezes e
-   * dobrava as cópias em claro da semente no heap para nada — as duas chamadas eram sempre
-   * do mesmo `import`, com o mesmo bundle e a mesma frase.
+   * para quem volta a elas: decodificar outra vez pagaria o Argon2id MODERATE em dobro e
+   * dobraria as cópias em claro da semente no heap.
    */
   async importBundle(
     bundle: Buffer,
@@ -669,7 +672,7 @@ export class IdentityManager {
     },
   ): Promise<{
     record: IdentityRecord;
-    communities: ReadonlyArray<{ communityId: string; coreKey: Buffer; blobsKey: Buffer; communitySeed?: Buffer }>;
+    communities: readonly ExportCommunity[];
   }> {
     if (this.isLoaded) {
       throw Object.assign(
@@ -682,9 +685,6 @@ export class IdentityManager {
       const chave = chavePublicaDaSemente(decoded.identitySeed);
       if (opcoes.recusarChave(chave)) {
         sodium.sodium_memzero(decoded.identitySeed);
-        for (const c of decoded.communities) {
-          if (c.communitySeed !== undefined) sodium.sodium_memzero(c.communitySeed);
-        }
         throw Object.assign(new Error('Esta identidade já é a de outra conta desta instalação'), {
           code: 'E_IDENTITY_IN_OTHER_ACCOUNT',
         });

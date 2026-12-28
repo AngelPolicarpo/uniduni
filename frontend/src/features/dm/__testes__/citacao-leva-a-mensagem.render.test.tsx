@@ -22,13 +22,14 @@ const ULTIMA = 300;
 const mensagem = (n: number, extra: Partial<DmMessageDto> = {}): DmMessageDto => ({
   id: `m${n}`,
   ordSum: n,
+  authorSeq: n,
   conversationId: CONVERSA,
   author: bia,
   content: `mensagem ${n}`,
   ts: Date.UTC(2026, 11, 7, 12) + n * 60_000,
   clockSkewed: false,
   ackAhead: false,
-  hasAttachment: false,
+  reactions: [],
   deleted: false,
   ...extra,
 });
@@ -43,24 +44,21 @@ function pagina(cursor: string | undefined): DmMessagesPage {
     nextCursor: String(de),
     hasMore: de > 1,
     sync: "synced",
-    lastReadOrdSum: 0,
-    lastReadAuthorKey: "",
+    readUpTo: ULTIMA,
+    deliveredUpTo: 0,
   };
 }
 
 /** Na tela, as dez mais novas; cada chave de `citam` é uma delas, que responde à mensagem do valor. */
 function mostrar(citam: Record<string, Partial<DmMessageDto["replyTo"] & object> & { messageId: string }>) {
+  const mensagens = faixa(ULTIMA - 10, ULTIMA).map((m) =>
+    citam[m.id] === undefined
+      ? m
+      : { ...m, replyTo: { author: bia, excerpt: "que horas?", deleted: false, ...citam[m.id]! } },
+  );
   useDmStore.setState({
     ativa: CONVERSA,
-    porConversa: {
-      [CONVERSA]: { mensagens: faixa(ULTIMA - 10, ULTIMA), temMais: true, cursorAnterior: String(ULTIMA - 10), recarregando: false },
-    },
-    complementos: Object.fromEntries(
-      Object.entries(citam).map(([id, citada]) => [
-        id,
-        { reactions: [], replyTo: { author: bia, excerpt: "que horas?", deleted: false, ...citada } },
-      ]),
-    ),
+    porConversa: { [CONVERSA]: { mensagens, temMais: true, cursorAnterior: String(ULTIMA - 10) } },
   });
   return render(
     <DmMessageList conversationId={CONVERSA} nomeDe={(a) => a.displayName} onResponder={() => {}} onAbrirPar={() => {}} />,

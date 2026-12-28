@@ -41,11 +41,11 @@ const comunidade = (extra: Partial<Community> = {}) =>
     id: C,
     name: "Ateliê 🎨 São João",
     iconColor: "accent",
-    isHostedByMe: true,
+    isFounder: true,
     categoryIds: [],
     roleIds: ["base"],
     memberCount: 13,
-    connectionHealth: { hostStatus: "online" },
+    connection: { status: "connected", peers: 2 },
     ...extra,
   }) as unknown as Community;
 
@@ -68,7 +68,7 @@ afterEach(cleanup);
 describe("encerrar", () => {
   const abrir = () => {
     const onClose = vi.fn();
-    render(<CommunityDangerZone community={comunidade()} semHost={false} onClose={onClose} />);
+    render(<CommunityDangerZone community={comunidade()} onClose={onClose} />);
     fireEvent.click(botao("Encerrar comunidade"));
     return { onClose, campo: screen.getByLabelText("Digite “Ateliê 🎨 São João” para confirmar") as HTMLInputElement };
   };
@@ -119,7 +119,7 @@ describe("sair", () => {
     useCommunityStore.setState({
       remote: {
         ...ESPELHO_VAZIO,
-        communities: { [C]: comunidade({ isHostedByMe: false }) },
+        communities: { [C]: comunidade({ isFounder: false }) },
         order: [C],
         roles: { base: { id: "base", communityId: C, name: "Membros", position: 1, permissions, isDefault: true, color: "accent", mentionable: false, memberCount: 1 } as unknown as Role },
         membersByCommunity: { [C]: [{ identityId: EU, communityId: C, displayName: "Lia", handle: "@a", avatarColor: "accent", roleIds: ["base"], joinedAt: "", presence: "online", banned: false }] as never },
@@ -127,7 +127,7 @@ describe("sair", () => {
       },
     } as never);
   const abrir = () => {
-    render(<CommunityDangerZone community={comunidade({ isHostedByMe: false })} semHost={false} onClose={() => undefined} />);
+    render(<CommunityDangerZone community={comunidade({ isFounder: false })} onClose={() => undefined} />);
     fireEvent.click(botao("Sair da comunidade"));
   };
 

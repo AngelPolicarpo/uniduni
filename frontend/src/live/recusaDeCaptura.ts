@@ -7,6 +7,8 @@
  * motivo vem do main, por `captureOutcome`, e aqui vira a frase que a tela mostra.
  */
 
+import { codigoDoErro } from "../ipc/frames";
+
 /** A captura que o shell recusou, ou que falhou depois de concedida. */
 export class CapturaRecusada extends Error {
   /** `DesfechoDaCaptura` do main; `null` = o pedido falhou sem chegar a ele. */
@@ -59,6 +61,7 @@ const FRASES: Record<string, string> = {
  * do navegador), e mostrar erro para uma desistência seria mentira.
  */
 export function motivoDaFalhaDeCaptura(e: unknown): string | null {
+  if (codigoDoErro(e) === "E_PERMISSION_DENIED") return "Seu cargo não tem permissão para compartilhar a tela nesta chamada.";
   if (e instanceof CapturaRecusada) {
     if (e.desfecho === "seletor-cancelado") return null;
     return FRASES[e.desfecho ?? ""] ?? "O sistema não conseguiu iniciar a captura de tela.";

@@ -6,10 +6,9 @@
 // réplicas que interpretaram o mesmo prefixo do log produzem o mesmo hash — divergência
 // aqui é reprovação do gate, não detalhe.
 //
-// Fora do dump: `ds_snapshot` (cache com `taken_at` de relógio de parede) e `meta`. O FTS5
-// contentless-delete não permite reler o `content` (§10.3, `content=''`), então dele só se
-// verifica o **conjunto** de `rowid` indexados — a pertença ao índice é o que o
-// `ftsIndex`/`ftsRemove` decidem, e é isso que precisa ser determinístico.
+// Fora do dump: `pontos` e `desfazer` (dependem de quando cada computador salvou) e `meta`. O FTS5
+// contentless-delete não permite reler o `content` (§10.3, `content=''`), então dele só se verifica **quais**
+// mensagens estão no índice. Pelo id, e não pelo `rowid`: este depende de quantas vezes a ordem mudou aqui.
 
 import sodium from 'sodium-native';
 
@@ -29,7 +28,7 @@ const DUMP_TABLES: ReadonlyArray<{
 }> = [
   {
     table: 'communities',
-    cols: ['id', 'core_key', 'blobs_key', 'host_key', 'founder_key', 'name', 'icon_emoji', 'icon_color', 'description', 'created_at', 'member_count', 'ended_at', 'icon_image_id', 'icon_image'],
+    cols: ['id', 'core_key', 'founder_key', 'name', 'icon_emoji', 'icon_color', 'description', 'created_at', 'member_count', 'ended_at', 'icon_image_id', 'icon_image'],
     order: ['id'],
   },
   {
@@ -46,13 +45,8 @@ const DUMP_TABLES: ReadonlyArray<{
   { table: 'categories', cols: ['id', 'name', 'rank', 'deleted_at'], order: ['id'] },
   {
     table: 'channels',
-    cols: ['id', 'category_id', 'type', 'name', 'topic', 'rank', 'read_only_role_ids', 'deleted_at'],
+    cols: ['id', 'category_id', 'type', 'name', 'topic', 'rank', 'read_only_role_ids', 'speech_mode', 'queue_turn_seconds', 'max_participants', 'deleted_at'],
     order: ['id'],
-  },
-  {
-    table: 'observed_ops',
-    cols: ['op_id', 'seq', 'author_key', 'sequence_scope', 'author_seq'],
-    order: ['op_id'],
   },
   {
     table: 'messages',
@@ -78,11 +72,6 @@ const DUMP_TABLES: ReadonlyArray<{
     table: 'moderation_log',
     cols: ['id', 'seq', 'type', 'target_id', 'target_label', 'by_key', 'by_label', 'reason', 'at'],
     order: ['id'],
-  },
-  {
-    table: 'relay_volunteers',
-    cols: ['identity_key', 'relay_public_key', 'since', 'expires_at', 'withdrawn_at'],
-    order: ['identity_key'],
   },
   { table: 'rejected_records', cols: ['seq', 'kind', 'author_key', 'reason'], order: ['seq'] },
 ];
@@ -114,14 +103,14 @@ export function dumpHash(statement: StatementLike, communityId: string): DumpRes
       parts.push(spec.cols.map((c) => canon(r[c])).join('\u0001'));
     }
   }
-  // FTS5 contentless-delete: só o conjunto de rowid é verificável (§10.3, `content=''`).
+  // FTS5 contentless-delete: só o conjunto das mensagens indexadas é verificável (§10.3, `content=''`).
   parts.push('#messages_fts');
   const ftsRows = statement
-    .prepare('SELECT rowid FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE community_id = ?) ORDER BY rowid')
-    .all(communityId) as Array<{ rowid: number }>;
+    .prepare('SELECT id FROM messages WHERE community_id = ? AND rowid IN (SELECT rowid FROM messages_fts) ORDER BY id')
+    .all(communityId) as Array<{ id: string }>;
   for (const r of ftsRows) {
     rows++;
-    parts.push(`I:${r.rowid}`);
+    parts.push(`I:${r.id}`);
   }
   const digest = Buffer.alloc(32);
   sodium.crypto_generichash_batch(digest, [Buffer.from('dump/1', 'utf8'), Buffer.from(parts.join('\u0002'), 'utf8')]);
@@ -146,8 +135,8 @@ export function dumpText(statement: StatementLike, communityId: string): string 
 // comparando **hash de dump**, e é esse hash que B56 usa para provar que a projeção depois de
 // uma inserção retroativa é igual à que sai de um `dmFoldLogs` do zero.
 //
-// Fora do dump, pela mesma razão de sempre: `dm_ds_snapshot` (cache com `taken_at` de relógio
-// de parede) e `meta`. `dm_rejected_records` **entra** — ele é função do par de logs como
+// Fora do dump, pela mesma razão de sempre: `dm_pontos`, `desfazer` e `meta`, que dependem de como cada
+// computador chegou aqui. `dm_rejected_records` **entra** — ele é função do par de logs como
 // qualquer outra tabela, e um projetor que perdesse recusas na reinterpretação passaria pelo
 // oráculo sem ele.
 

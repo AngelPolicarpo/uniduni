@@ -2,7 +2,7 @@
  * §6.4.2 (emenda de 2026-12-08) — a foto de perfil, do arquivo escolhido aos bytes que vão no
  * `identity.update`.
  *
- * A foto vai **no log** (o host nunca recebe bytes de blob, §13.1), então ela tem teto de
+ * A foto vai **no log**, para aparecer mesmo com a pessoa offline, então ela tem teto de
  * protocolo: `AVATAR_IMAGE_MAX_BYTES`, 16 KiB, WebP. Este módulo é a parte pura do caminho —
  * o recorte quadrado, a escada de tentativas até caber no teto e a conversão para base64 —; o
  * desenho e o codificador de verdade (`OffscreenCanvas.convertToBlob`) ficam no modal, e

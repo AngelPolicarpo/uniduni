@@ -27,7 +27,7 @@ vi.mock("../../../live/sincronizacao", async (original) => ({
   iniciarSincronizacao: vi.fn(async () => undefined),
   abrirComunidade: vi.fn(async () => undefined),
   sincronizarMensagens: vi.fn(async () => undefined),
-  assinarTypingDoCanal: vi.fn(),
+  abrirCanal: vi.fn(),
   reconectarSincronizacao: vi.fn(
     () =>
       new Promise<void>((r) => {
@@ -36,7 +36,7 @@ vi.mock("../../../live/sincronizacao", async (original) => ({
   ),
 }));
 
-import { assinarTypingDoCanal, reconectarSincronizacao } from "../../../live/sincronizacao";
+import { abrirCanal, reconectarSincronizacao } from "../../../live/sincronizacao";
 import { Sincronizador } from "../../../live/Sincronizador";
 import { MessageList } from "../MessageList";
 import { TypingIndicator } from "../TypingIndicator";
@@ -111,7 +111,7 @@ beforeEach(() => {
   useIdentityStore.setState({
     identity: { id: EU, handle: "@ana", displayName: "Ana", avatarColor: "accent", publicKey: EU, presence: "online" } as never,
   });
-  vi.mocked(assinarTypingDoCanal).mockClear();
+  vi.mocked(abrirCanal).mockClear();
   vi.mocked(reconectarSincronizacao).mockClear();
 });
 afterEach(cleanup);
@@ -160,7 +160,7 @@ describe("indicador de digitação (§134.3, §17.6)", () => {
     expect(screen.getByText("Bia e Caio estão digitando…")).toBeTruthy();
   });
 
-  it("quem está digitando não lê o próprio nome — o host manda o conjunto inteiro a todo assinante", () => {
+  it("quem está digitando não lê o próprio nome", () => {
     const { container } = digitando([EU]);
     expect(container.textContent).toBe("");
   });
@@ -203,10 +203,10 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
       </Sincronizador>,
     );
     expect(screen.getByText("conteúdo")).toBeTruthy();
-    expect(screen.getByText("Reconectando… Você pode continuar lendo.")).toBeTruthy();
+    expect(screen.getByText("Reconectando… Você pode continuar lendo e escrevendo.")).toBeTruthy();
   });
 
-  it("pronto: declara interesse de digitação no canal aberto e troca quando o canal troca", () => {
+  it("pronto: abre o canal que está na tela, e o seguinte quando ele troca", () => {
     useSessao.setState({ estado: "pronto" } as never);
     useCommunityStore.setState({ activeCommunityId: C, activeChannelByCommunity: { [C]: "ch1" } });
     render(
@@ -214,11 +214,11 @@ describe("guarda de conexão — o botão de reconectar (§134.1)", () => {
         <p>conteúdo</p>
       </Sincronizador>,
     );
-    expect(assinarTypingDoCanal).toHaveBeenLastCalledWith(C, "ch1");
+    expect(abrirCanal).toHaveBeenLastCalledWith(C, "ch1");
     act(() => {
       useCommunityStore.setState({ activeChannelByCommunity: { [C]: "ch2" } });
     });
-    expect(assinarTypingDoCanal).toHaveBeenLastCalledWith(C, "ch2");
+    expect(abrirCanal).toHaveBeenLastCalledWith(C, "ch2");
   });
 });
 

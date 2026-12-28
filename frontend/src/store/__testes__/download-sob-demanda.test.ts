@@ -28,8 +28,6 @@ function anexo(id: string, progresso = 0): Attachment {
     sizeBytes: 1_240_000,
     kind: "video",
     downloadProgress: progresso,
-    availablePeers: 0,
-    hostAvailable: false,
     origem: {
       communityId: "c1",
       blobsCoreKey: "aa".repeat(32),

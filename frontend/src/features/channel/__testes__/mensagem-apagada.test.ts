@@ -11,10 +11,10 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mensagem } from "../../../live/adaptadores";
-import { anexosDaMensagem, compose, useMessageStore, type CanalDeEscrita } from "../../../store/messageStore";
+import { compose, useMessageStore, type CanalDeEscrita } from "../../../store/messageStore";
 import { citacaoDe, TEXTO_MENSAGEM_APAGADA } from "../citacao";
-import type { MessageDto, UserRef } from "../../../ipc/dto";
-import type { Attachment, Message } from "../../../domain/types";
+import type { AttachmentDto, MessageDto, UserRef } from "../../../ipc/dto";
+import type { Message } from "../../../domain/types";
 
 const CANAL = "ch-1";
 
@@ -33,7 +33,8 @@ function dto(sobre: Partial<MessageDto> = {}): MessageDto {
     pinned: false,
     mentions: { identityKeys: [], roleIds: [], everyone: false },
     mentionsMe: false,
-    hasAttachment: false,
+    reactions: [],
+    ref: "r",
     deleted: false,
     hiddenByBan: false,
     ...sobre,
@@ -58,21 +59,21 @@ function linha(sobre: Partial<Message> = {}): Message {
 }
 
 const visiveis = (base: Message[]) =>
-  compose([CANAL], {}, {}, useMessageStore.getState().overrides, useMessageStore.getState().deletedIds, { [CANAL]: base }, {}, {});
+  compose([CANAL], {}, {}, useMessageStore.getState().overrides, { [CANAL]: base }, {});
 
 describe("o adaptador diz que a linha foi apagada, em vez de escrever a nota como conteúdo", () => {
   it("tombstone vira `deleted`, sem texto nenhum no lugar do conteúdo", () => {
-    const m = mensagem(dto({ content: null, deleted: true }), null);
+    const m = mensagem(dto({ content: null, deleted: true }), "c1", null);
     expect(m.deleted).toBe(true);
     expect(m.content).toBe("");
   });
 
   it("mensagem viva não carrega a marca", () => {
-    expect(mensagem(dto(), null).deleted).toBeUndefined();
+    expect(mensagem(dto(), "c1", null).deleted).toBeUndefined();
   });
 
   it("a citação projetada atravessa — é ela que cita fora do trecho carregado", () => {
-    const m = mensagem(dto({ replyTo: { messageId: "m-0", author: RAFAEL, excerpt: "a pergunta", deleted: false, hiddenByBan: false } }), null);
+    const m = mensagem(dto({ replyTo: { messageId: "m-0", author: RAFAEL, excerpt: "a pergunta", deleted: false, hiddenByBan: false } }), "c1", null);
     expect(m.replyToId).toBe("m-0");
     expect(m.replyTo).toEqual({
       authorId: "k-rafael",
@@ -83,7 +84,7 @@ describe("o adaptador diz que a linha foi apagada, em vez de escrever a nota com
   });
 
   it("citada que não está projetada aqui (sem `author`) não vira citação", () => {
-    const m = mensagem(dto({ replyTo: { messageId: "m-0", excerpt: null, deleted: false, hiddenByBan: false } }), null);
+    const m = mensagem(dto({ replyTo: { messageId: "m-0", excerpt: null, deleted: false, hiddenByBan: false } }), "c1", null);
     expect(m.replyToId).toBe("m-0");
     expect(m.replyTo).toBeUndefined();
   });
@@ -104,7 +105,6 @@ describe("quem apagou vê a mesma linha marcada que os outros, na hora", () => {
       fixar: vi.fn(),
       reagir: vi.fn(),
       abrirThread: vi.fn(),
-      observarReacoes: vi.fn(),
       observarReatores: vi.fn(),
       observarThread: vi.fn(),
       marcarThreadLida: vi.fn(),
@@ -130,7 +130,7 @@ describe("quem apagou vê a mesma linha marcada que os outros, na hora", () => {
     const viva = linha();
     useMessageStore.getState().deleteMessage(viva);
     const naSessao = visiveis([viva])[0];
-    const depoisDeReabrir = (useMessageStore.getState().reset(), visiveis([mensagem(dto({ content: null, deleted: true }), null)])[0]);
+    const depoisDeReabrir = (useMessageStore.getState().reset(), visiveis([mensagem(dto({ content: null, deleted: true }), "c1", null)])[0]);
     expect({ deleted: naSessao.deleted, content: naSessao.content }).toEqual({
       deleted: depoisDeReabrir.deleted,
       content: depoisDeReabrir.content,
@@ -141,7 +141,7 @@ describe("quem apagou vê a mesma linha marcada que os outros, na hora", () => {
     apagar.mockImplementation(() => Promise.reject(new Error("E_FORBIDDEN")));
     const viva = linha();
     useMessageStore.getState().deleteMessage(viva);
-    await vi.waitFor(() => expect(useMessageStore.getState().deletedIds).toEqual([]));
+    await vi.waitFor(() => expect(visiveis([viva])[0]!.deleted).toBeUndefined());
     const [m] = visiveis([viva]);
     expect(m.deleted).toBeUndefined();
     expect(m.content).toBe("olá");
@@ -149,10 +149,16 @@ describe("quem apagou vê a mesma linha marcada que os outros, na hora", () => {
 });
 
 describe("o anexo sai com o tombstone", () => {
-  it("a hidratação anterior à deleção não volta a aparecer", () => {
-    const anexo = { id: "a-1", name: "aula.mp4" } as Attachment;
-    expect(anexosDaMensagem(linha(), anexo)).toEqual([anexo]);
-    expect(anexosDaMensagem(linha({ deleted: true }), anexo)).toEqual([]);
+  it("na hora em que se apaga, antes de o núcleo confirmar", () => {
+    const attachment: AttachmentDto = {
+      blobsCoreKey: "ab".repeat(32), blobId: { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 10 }, name: "aula.mp4",
+      sizeBytes: 10, kind: 1, hash: "cd".repeat(32), state: "complete", progress: 1, revealMode: "open",
+    };
+    const viva = mensagem(dto({ attachment }), "c1", null);
+    expect(visiveis([viva])[0]!.attachments.map((a) => a.name)).toEqual(["aula.mp4"]);
+    useMessageStore.getState().configurarEscrita({ apagar: () => new Promise(() => {}) } as unknown as CanalDeEscrita);
+    useMessageStore.getState().deleteMessage(viva);
+    expect(visiveis([viva])[0]!.attachments).toEqual([]);
   });
 });
 

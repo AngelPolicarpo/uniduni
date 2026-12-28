@@ -42,7 +42,7 @@ const POR_ALVO = {
   },
   comunidade: {
     titulo: "Imagem da comunidade",
-    texto: "A imagem aparece para todos os membros, mesmo com o host offline.",
+    texto: "A imagem aparece para todos os membros, mesmo com você offline.",
     arquivo: "Arquivo da imagem",
     previa: "Prévia da imagem. Arraste ou use as setas para ajustar o enquadramento.",
     // Aqui nada é salvo ainda: quem salva é o formulário que abriu o modal.

@@ -1,24 +1,15 @@
 /**
- * Dispositivos de áudio e vídeo de verdade — §10, 3.1 ("Dispositivos").
- *
- * O que havia aqui antes era uma lista inventada (`MOCK_MICROPHONES` e irmãs) com nomes
- * fixos: "Blue Yeti", "Headset Bluetooth". A escolha era certa enquanto nada capturava —
- * pedir permissão de microfone para popular um select que não grava nada cobra um custo real
- * por uma tela falsa. Deixou de ser certa quando a §68 ligou `settings.setDevice` ao núcleo:
- * a partir dali a escolha era **persistida**, e o que se persistia era um id que não existe
- * em máquina nenhuma.
- *
- * Duas regras que valem a pena estar escritas:
+ * Os dispositivos de áudio e vídeo deste computador — §10, 3.1 ("Dispositivos"). Duas regras:
  *
  * 1. **Enumerar não pede permissão; rotular pede.** Sem permissão o Chromium devolve as
  *    entradas com `label` vazio (e frequentemente uma só por tipo). Então a lista aparece
  *    desde o começo, com nome genérico, e os nomes reais chegam quando a pessoa autorizar —
  *    por um gesto dela, nunca por abrir a tela.
- * 2. **Preferência guardada que não existe mais não é escolha, é ruído.** Um id que sumiu
- *    (dispositivo desconectado, ou os `"usb"`/`"headset"` que o mock gravou no núcleo) cai
- *    para o padrão do sistema em vez de ficar apontando para o nada.
+ * 2. **O que a pessoa escolheu e não está ligado agora dá lugar ao padrão do sistema**, e a
+ *    escolha continua guardada: o fone que saiu da tomada volta a ser usado quando volta.
  */
 import { useCallback, useEffect, useState } from "react";
+import { useSettingsStore } from "../store/settingsStore";
 
 export interface Dispositivo {
   value: string;
@@ -120,30 +111,78 @@ export function useDispositivos(): Dispositivos {
   };
 }
 
+/* ─── O que está ligado ao computador agora ───────────────────────────────── */
+
+let ligados: readonly MediaDeviceInfo[] = [];
+const ouvintes = new Set<() => void>();
+let vigiando = false;
+
+/** Passa a acompanhar o que se liga e se desliga. Uma vez, na partida. */
+export async function vigiarDispositivos(): Promise<void> {
+  const md = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
+  if (vigiando || md?.addEventListener === undefined) return;
+  vigiando = true;
+  const olha = async (): Promise<void> => {
+    const { lista, estado } = await ler();
+    if (estado === "indisponivel") return;
+    ligados = lista;
+    for (const fn of ouvintes) fn();
+  };
+  md.addEventListener("devicechange", () => void olha());
+  await olha();
+}
+
+/** Chamado depois de algo ser ligado ou desligado, com `ligadoAgora` já em dia. */
+export function aoMudarDispositivos(fn: () => void): () => void {
+  ouvintes.add(fn);
+  return () => void ouvintes.delete(fn);
+}
+
+/** O dispositivo que vale agora para esta escolha, como o sistema o lista. `null`: não se sabe qual é. */
+export function ligadoAgora(kind: MediaDeviceKind, escolhido: string): MediaDeviceInfo | null {
+  const doTipo = ligados.filter((d) => d.kind === kind);
+  return doTipo.find((d) => d.deviceId === escolhido) ?? doTipo.find((d) => d.deviceId === "default") ?? null;
+}
+
+/** Captura o que foi escolhido ou, se ele não está ligado, o padrão do sistema. */
+export async function capturarEscolhido(
+  escolhido: string,
+  pede: (qual: Pick<MediaTrackConstraints, "deviceId">) => Promise<MediaStream>,
+): Promise<MediaStream> {
+  // `default` não vai como id: o navegador o procuraria entre os dispositivos, e a câmera não tem um com esse nome.
+  if (escolhido === "default") return pede({});
+  try {
+    return await pede({ deviceId: { exact: escolhido } });
+  } catch (e) {
+    const nome = (e as { name?: string } | null)?.name;
+    if (nome !== "OverconstrainedError" && nome !== "NotFoundError") throw e;
+    return pede({});
+  }
+}
+
+/** §10, 3.1 — toca na saída escolhida, ou na do sistema enquanto ela não está ligada. */
+export function tocarNaSaida(el: HTMLMediaElement): void {
+  const { outputId } = useSettingsStore.getState();
+  const certo = ligadoAgora("audiooutput", outputId)?.deviceId ?? outputId;
+  const saida = certo === "default" ? "" : certo;
+  if (typeof el.setSinkId !== "function" || el.sinkId === saida) return;
+  void el.setSinkId(saida).catch((e: unknown) => console.log("[dispositivos] saída não aplicada:", (e as Error).message));
+}
+
 /**
- * A escolha guardada, checada contra o que existe agora. Devolve `default` quando o id
- * gravado não está mais na máquina — inclusive os `"usb"`/`"headset"` que o mock persistiu.
+ * A escolha guardada, checada contra o que existe agora. Devolve `default` quando ela não está
+ * ligada ao computador.
  */
 export function escolhaValida(guardado: string, opcoes: Dispositivo[]): string {
   return opcoes.some((o) => o.value === guardado) ? guardado : PADRAO.value;
 }
 
 /**
- * §17.5 item 7 — o monitor de reprodução, para o Modo Música onde não há loopback.
+ * §17.5 item 7 — o último recurso do Modo Música, onde o sistema não entrega o próprio som: uma entrada que
+ * a pessoa tenha criado para isso (um `module-remap-source`). O Chromium não lista os monitores do PulseAudio
+ * nem do PipeWire, para que ninguém ouça o computador por trás de uma permissão de microfone.
  *
- * **Emenda de 2026-09-03.** O texto anterior dizia que o Chromium lista a fonte de
- * MONITOR do PulseAudio/PipeWire como `audioinput` comum, e era nisso que o Linux
- * apoiava o Modo Música inteiro. Ele não lista: `AudioManagerPulse` descarta da
- * enumeração toda fonte cujo `monitor_of_sink` é válido — de propósito, para que o som
- * da máquina não seja capturável por trás de uma permissão de microfone. O Linux passou
- * a usar o loopback de verdade (`audioDaCaptura` no main), e esta função ficou como
- * último recurso: casa uma fonte que a própria pessoa tenha criado (um
- * `module-remap-source`, que não é monitor aos olhos do Pulse) e nada mais.
- *
- * Só o nome decide, e de propósito: não há id estável para "o monitor" — o `deviceId`
- * muda com o hardware e o `label` é o que o sistema diz que a fonte é. Sem rótulos
- * (permissão ainda não pedida) não há o que casar: devolve `null` e quem chama pede a
- * permissão pelo caminho normal antes de tentar de novo.
+ * Só o nome decide, porque não há id estável. Sem permissão os nomes vêm vazios, e a resposta é `null`.
  */
 export function acharMonitorDeSistema(lista: readonly MediaDeviceInfo[]): string | null {
   for (const d of lista) {

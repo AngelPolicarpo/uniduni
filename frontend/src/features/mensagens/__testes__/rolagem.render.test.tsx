@@ -56,11 +56,10 @@ interface Linha {
   altura?: number;
 }
 
-function Conversa(props: { conversa?: string; linhas: Linha[]; enviada?: string; suspensa?: boolean }) {
+function Conversa(props: { conversa?: string; linhas: Linha[]; enviada?: string }) {
   const rolagem = useRolagemDaConversa({
     conversa: props.conversa ?? "c1",
     enviada: props.enviada,
-    ...(props.suspensa !== undefined ? { suspensa: props.suspensa } : {}),
   });
   return (
     <section>
@@ -75,7 +74,6 @@ function Conversa(props: { conversa?: string; linhas: Linha[]; enviada?: string;
         lista={rolagem.lista}
         mensagens={props.linhas}
         ultimaDeOutros={props.linhas.findLast((l) => !l.id.startsWith("minha"))?.id}
-        suspensa={props.suspensa === true}
         irAoFim={rolagem.irAoFim}
       />
       <textarea />
@@ -176,25 +174,27 @@ describe("a rolagem da conversa", () => {
     expect(lista().scrollTop).toBe(500);
   });
 
-  it("a faixa reordenada sai e volta com a mesma mensagem no mesmo lugar (`dm.reordered`)", () => {
+  it("a que entra no meio, antes do que se lia, não move a leitura nem é “Novas mensagens”", () => {
     const { rerender } = render(<Conversa linhas={de(1, 30)} />);
     rolarPara(1550);
     const antes = lugar("m18");
-    rerender(<Conversa linhas={de(1, 5)} suspensa />);
-    rolarPara(0);
     rerender(<Conversa linhas={[...de(1, 10), { id: "retroativa" }, ...de(11, 30)]} />);
+    expect(lugar("m18")).toBe(antes);
+    expect(screen.queryByText("Novas mensagens")).toBeNull();
+  });
+
+  it("nem quando a última é minha: a que entra antes dela não é envio novo", () => {
+    const { rerender } = render(<Conversa linhas={[...de(1, 30), { id: "minha1" }]} enviada="minha1" />);
+    rolarPara(1550);
+    const antes = lugar("m18");
+    rerender(<Conversa linhas={[...de(1, 10), { id: "retroativa" }, ...de(11, 30), { id: "minha1" }]} enviada="minha1" />);
     expect(lugar("m18")).toBe(antes);
   });
 
-  it("nem quando a última é minha: ela voltar não é envio novo, nem novidade", () => {
-    const linhas = [...de(1, 30), { id: "minha1" }];
-    const { rerender } = render(<Conversa linhas={linhas} enviada="minha1" />);
-    rolarPara(1550);
-    const antes = lugar("m18");
-    rerender(<Conversa linhas={[]} suspensa />);
-    rerender(<Conversa linhas={linhas} enviada="minha1" />);
-    expect(lugar("m18")).toBe(antes);
-    expect(screen.queryByText("Novas mensagens")).toBeNull();
+  it("quem está no fim continua no fim quando algo entra no meio", () => {
+    const { rerender } = render(<Conversa linhas={de(1, 30)} />);
+    rerender(<Conversa linhas={[...de(1, 10), { id: "retroativa" }, ...de(11, 30)]} />);
+    expect(distancia()).toBe(0);
   });
 
   it("o histórico que entra por cima, ou a última que alguém apaga, não são “Novas mensagens”", () => {

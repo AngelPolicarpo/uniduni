@@ -13,8 +13,11 @@
 
 // `comunidadep2p` é o esquema de até a 1.7.0: ninguém mais o gera, e os links já mandados abrem.
 const RE_ESQUEMA = /^(?:uniduni|comunidadep2p):\/\//;
-const RE_JOIN = /^(?:uniduni|comunidadep2p):\/\/join\/([0-9A-HJKMNP-TV-Z]{16})$/i;
-const RE_MSG = /^(?:uniduni|comunidadep2p):\/\/m\/([A-Za-z0-9_-]{86})$/;
+// O código tem 24 letras: 16 do convite e 8 da comunidade. Quem digita à mão pode deixar as 8 de fora, e pode manter os
+// hífens que a tela mostra de quatro em quatro.
+const RE_JOIN = /^(?:uniduni|comunidadep2p):\/\/join\/([0-9A-HJKMNP-TV-Z]{4}(?:-?[0-9A-HJKMNP-TV-Z]{4}){3}(?:(?:-?[0-9A-HJKMNP-TV-Z]{4}){2})?)$/i;
+// A comunidade (32 bytes em base64url) e o identificador da mensagem, um colado no outro.
+const RE_MSG = /^(?:uniduni|comunidadep2p):\/\/m\/([A-Za-z0-9_-]{43}[0-9A-HJKMNP-TV-Z]{26})$/;
 const RE_USER = /^(?:uniduni|comunidadep2p):\/\/u\/([0-9a-fA-F]{64})$/;
 
 export type DeepLink =
@@ -30,7 +33,7 @@ export function acharDeepLink(argv: readonly string[]): string | undefined {
 export function parseDeepLink(raw: string): DeepLink | null {
   const bruto = raw.trim();
   const j = RE_JOIN.exec(bruto);
-  if (j !== null) return { route: 'join', code: (j[1] as string).toUpperCase() };
+  if (j !== null) return { route: 'join', code: (j[1] as string).replaceAll('-', '').toUpperCase() };
   const m = RE_MSG.exec(bruto);
   if (m !== null) return { route: 'message', ref: m[1] as string };
   // B64 — a chave segue em minúsculas adiante; a caixa da URL é tolerada aqui.

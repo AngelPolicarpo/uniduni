@@ -10,7 +10,6 @@
 // ordena) e estas no `fold` (que decide). Uma constante nunca é transcrita duas vezes.
 
 const KiB = 1024;
-const MiB = 1024 * KiB;
 const SEGUNDO = 1000;
 const MINUTO = 60 * SEGUNDO;
 const HORA = 60 * MINUTO;
@@ -18,13 +17,10 @@ const DIA = 24 * HORA;
 
 // ─── Relógio (§27.1, R-2, §6.7) ─────────────────────────────────────────────────────────
 
-/** Estágio 7 / R-2: `|op.ts − hostTsEfetivo|` acima disto é `E_CLOCK_UNREASONABLE`. */
-export const CLOCK_ACCEPT_MS = 24 * HORA;
-
 /** §6.7: acima disto a mensagem é marcada `clockSkewed`. Não recusa nada. */
 export const CLOCK_SKEW_MS = 60 * SEGUNDO;
 
-// ─── Cotas (§27.1, R-15) ────────────────────────────────────────────────────────────────
+// ─── Anexos ─────────────────────────────────────────────────────────────────────────────
 
 /**
  * §13.8, emenda de 2026-09-04 (`opVersion = 3`): **não há teto de produto por arquivo.** O
@@ -39,17 +35,12 @@ export const ATTACHMENT_MAX_BYTES = Number.MAX_SAFE_INTEGER;
 /**
  * `ATTACHMENT_QUOTA_PER_MEMBER` (R-14, 5 GiB por comunidade) **foi removida** na emenda de
  * 2026-09-04. Ela nasceu supondo que o anexo era empurrado para todas as réplicas; depois de
- * `F-03` (§13.1: o host nunca recebe os bytes), do sparse por faixa (§13.4) e do download só
- * por clique, o custo já recai sobre quem envia e sobre quem escolheu baixar. O lado de
- * `T-09` que continua sendo defesa real — volume de texto, que o log replica integral e sem
- * escolha — é de R-15, logo abaixo. `member.storageUsedBytes` **continua projetado**: virou
- * medidor de uso, não fronteira.
+ * `F-03` (§13.1), do sparse por faixa (§13.4) e do download só por clique, o custo já recai
+ * sobre quem envia e sobre quem escolheu baixar. Volume de texto,
+ * que todos guardam sem escolha, é contido por cada computador antes de baixar
+ * (`l2/consenso/cota.ts`). `member.storageUsedBytes` **continua projetado**: virou medidor de uso,
+ * não fronteira.
  */
-
-/** R-15: a janela é sobre `seq`, **não** sobre tempo — o `fold` não lê relógio. */
-export const QUOTA_WINDOW_SEQS = 10_000;
-export const QUOTA_OPS_PER_WINDOW = 2_000;
-export const QUOTA_BYTES_PER_WINDOW = 64 * MiB;
 
 // ─── Tamanho de registro (§27.1, §8.6, estágios 0 e 13) ─────────────────────────────────
 
@@ -58,18 +49,6 @@ export const MAX_ENVELOPE_BYTES = 32 * KiB;
 
 /** Teto absoluto, conferido no **estágio 0**, antes de qualquer decode ou Ed25519. */
 export const MAX_ENVELOPE_BYTES_ATTACHMENT = 64 * KiB;
-
-/**
- * §7.2 regra 5 (emenda de 2026-11-30, B72) — quantos `kind` e quantas versões desconhecidas
- * distintas a comunidade lembra para o payload de `community.partialInterpretation`.
- *
- * O mesmo teto da conversa direta (`DM_MAX_UNKNOWN_TAGS`), pela mesma razão: as listas são
- * diagnóstico — quem bloqueia a escrita local é o booleano `partialInterpretation`, e ele não
- * tem teto —, e um log que acumulasse valores distintos faria o `DecisionState` crescer sem
- * limite. Guardar os primeiros 8 distintos é determinístico e basta para dizer o que esta
- * réplica não soube ler.
- */
-export const MAX_UNKNOWN_TAGS = 8;
 
 // ─── Cardinalidade (§26.2, R-26) ────────────────────────────────────────────────────────
 
@@ -82,23 +61,6 @@ export const MAX_REACTION_EMOJIS = 20;
 export const MAX_MENTIONS = 64;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 1;
 export const MAX_LINKS_PER_MESSAGE = 8;
-
-// ─── Relay (§27.1, R-19) ────────────────────────────────────────────────────────────────
-
-export const RELAY_TTL_MS = 24 * HORA;
-
-// ─── Mídia (§17, §27.1) ─────────────────────────────────────────────────────────────────
-
-/**
- * §17.4: validade do ticket de mídia emitido pelo host. O ticket é renovado por
- * `media.ticketRenew` (§26.2); expiração sem renovação encerra a sessão no pior caso —
- * é o que faz ban alcançar mídia mesmo com `voice.revoked` suprimido (`T-32`).
- *
- * Aplicada pelo `voiceCoordinator` (emissor/verificador), que a recebe por injeção:
- * §4 não declara `fold` nas dependências dele. Os controles TURN são §27.2 e moram em
- * `config` (L0) — ver cabeçalho acima.
- */
-export const MEDIA_TICKET_TTL_MS = 5 * MINUTO;
 
 // ─── Voz e câmera (§17, §27.1) ──────────────────────────────────────────────────────────
 //

@@ -51,7 +51,7 @@ interface Sessao {
   /** §5.5 — devolve quantas comunidades o backup trouxe, para a tela dizer o que voltou. */
   importarIdentidade(passphrase: string): Promise<{ communities: number }>;
   definirPresenca(presence: Presence): Promise<void>;
-  /** §15.4 — `community.create`; ⏱ no fio, mas daqui parece await normal. */
+  /** §15.4 — `community.create`. */
   criarComunidade(arg: {
     name: string;
     iconEmoji?: string;
@@ -60,8 +60,8 @@ interface Sessao {
     /** WebP em base64 (§6.4.2). */
     iconImage?: string;
   }): Promise<{ communityId: string; defaultChannelId: string }>;
-  /** §12.4 — `invite.redeem`; o resgate abre a comunidade no runtime e o resync a traz. */
-  entrarComunidade(arg: { codeOrLink: string }): Promise<{ communityId: string; defaultChannelId: string }>;
+  /** §12.4 — `invite.redeem`. Sem canal padrão, ainda falta alguém de lá responder. */
+  entrarComunidade(arg: { codeOrLink: string }): Promise<{ communityId: string; defaultChannelId: string | null }>;
 }
 
 /**
@@ -126,7 +126,8 @@ function armarPrazoDeReconexao(): void {
   desarmarPrazoDeReconexao();
   prazoDeReconexao = setTimeout(() => {
     prazoDeReconexao = null;
-    if (useSessao.getState().estado !== "reconectando") return;
+    const { estado } = useSessao.getState();
+    if (estado !== "conectando" && estado !== "reconectando") return;
     useSessao.setState({
       estado: "falhou",
       motivo: "A parte do Uniduni que guarda os dados reiniciou e não voltou a responder.",
@@ -138,6 +139,14 @@ function desarmarPrazoDeReconexao(): void {
   if (prazoDeReconexao === null) return;
   clearTimeout(prazoDeReconexao);
   prazoDeReconexao = null;
+}
+
+/**
+ * Sem núcleo agora. Antes da primeira leitura não se sabe nem se a conta tem identidade: a tela continua
+ * abrindo, ou mostraria "Crie sua identidade" a quem já tem uma. Depois dela, fica de pé, reconectando.
+ */
+function semNucleo(s: Pick<Sessao, "status">): EstadoDaSessao {
+  return s.status === null ? "conectando" : "reconectando";
 }
 
 export const useSessao = create<Sessao>((set, get) => ({
@@ -165,23 +174,29 @@ export const useSessao = create<Sessao>((set, get) => ({
     // e prendia a sessão em "falhou" para sempre — o resync de epoch (4d) sai só no
     // `onResync`, quando existe núcleo novo do outro lado.
     cliente.onDesconectado((epoch) => {
-      set({ estado: "reconectando", epoch, motivo: null });
+      set((s) => ({ estado: semNucleo(s), epoch, motivo: null }));
       armarPrazoDeReconexao();
     });
+    let esperandoOPrimeiro = true;
     cliente.onResync((motivo) => {
       // O resync (queries E a reentrada de voz de B43) sai pelo `recarregar` abaixo, DEPOIS
       // do núcleo responder — refazer `voice.join` contra um núcleo que ainda está subindo
       // falharia à toa e piscaria `failed` no meio da reconexão.
       if (motivo.tipo === "epoch") {
         desarmarPrazoDeReconexao();
-        set({ estado: "reconectando", epoch: motivo.epoch });
+        // Na troca de conta o primeiro `hello` já é de um núcleo que reiniciou, e quem espera
+        // por ele, logo abaixo, é que lê tudo.
+        if (esperandoOPrimeiro) return;
+        set((s) => ({ estado: semNucleo(s), epoch: motivo.epoch, motivo: null }));
         void get().recarregar(motivo);
         return;
       }
       dispararResync(motivo);
     });
     try {
-      const conexao = await conectar(cliente);
+      const conexao = await conectar(cliente).finally(() => {
+        esperandoOPrimeiro = false;
+      });
       set({ epoch: conexao.epoch });
       await get().recarregar();
     } catch (e) {
@@ -216,10 +231,10 @@ export const useSessao = create<Sessao>((set, get) => ({
       });
       dispararResync(origem);
     } catch (e) {
-      // Sem porta o núcleo novo ainda não chegou (§15.2 passo 2): isso é a reconexão em
-      // curso, não fim de linha. Quem decide que a reconexão fracassou é o prazo armado no
-      // `onDesconectado` — declarar falha aqui apagava a tela por causa do backoff.
-      if (codigoDoErro(e) === "E_NO_PORT" && get().estado === "reconectando") return;
+      // O núcleo caiu antes ou no meio da leitura (§15.2 passo 2): isso é a reconexão em curso,
+      // não fim de linha. O `hello` do próximo lê tudo de novo, e quem decide que ele não vem é
+      // o prazo armado no `onDesconectado` — declarar falha aqui apagava a tela por causa do backoff.
+      if (!cliente.conectado || codigoDoErro(e) === "E_CORE_RESTARTED") return;
       set({ estado: "falhou", motivo: e instanceof Error ? e.message : "falha ao ler o núcleo" });
     }
   },
@@ -229,7 +244,7 @@ export const useSessao = create<Sessao>((set, get) => ({
    * caso do boot que estourou o prazo — e daí em diante é o mesmo `recarregar` do resync.
    */
   async reconectar() {
-    set({ estado: "reconectando", motivo: null });
+    set((s) => ({ estado: semNucleo(s), motivo: null }));
     if (!cliente.conectado) {
       try {
         const conexao = await conectar(cliente);
@@ -287,9 +302,8 @@ export const useSessao = create<Sessao>((set, get) => ({
   },
 
   /**
-   * §12.4 `invite.redeem` — a resposta traz `{communityId, defaultChannelId}`. O resgate
-   * registra a participação no manifest e abre a comunidade no runtime; o `recarregar()`
-   * dispara o resync e o rail passa a incluí-la, como em `criarComunidade`.
+   * §12.4 `invite.redeem` — o `recarregar()` dispara o resync e o rail passa a incluí-la, como
+   * em `criarComunidade`; também quando ela ainda está "entrando".
    */
   async entrarComunidade(arg) {
     const { communityId, defaultChannelId } = await api.inviteRedeem(arg);

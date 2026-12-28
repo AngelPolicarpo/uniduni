@@ -5,15 +5,15 @@
 // Como cada peça entra:
 //   - `peerCount` vem do `swarm` injetado (`getStats()` de §14.2);
 //   - `metrics` (L0) ainda não tem módulo próprio no núcleo — os contadores vivem nos
-//     detentores de estado (fold/projector/outbox/host). Em vez de inventar um registro
+//     detentores de estado (fold/projector/fila/mídia). Em vez de inventar um registro
 //     central fora desta fase, o módulo declara a **porta** `DiagnosticsMetricsPort`; a
 //     composição agrega os contadores existentes e injeta a implementação;
 //   - `natType` (gauge `swarm.natType` de §24.3: open/moderate/cgnat) é resultado do probe
 //     do HyperDHT, que pertence à composição — porta `DiagnosticsNatPort`;
 //   - `stunReachable` exige enviar um Binding RFC 5389 pela socket real — rede de verdade,
 //     porta assíncrona `DiagnosticsStunPort`;
-//   - `relayAvailable` é fato da instalação (host servindo TURN com capacidade ou
-//     voluntário ativo) — porta síncrona `DiagnosticsRelayPort`.
+//   - `relayAvailable` é fato da instalação (este computador pode levar a chamada de outras
+//     pessoas) — porta síncrona `DiagnosticsRelayPort`.
 //
 // Event loop: `run()` nunca executa trabalho de CPU por conta própria e nunca espera além
 // do teto injetado — as sondas rodam em paralelo sob `Promise.allSettled` com corrida contra
@@ -33,21 +33,21 @@ export type NatType = 'open' | 'moderate' | 'cgnat';
  * |---|---|---|---|---|
  * | `false` | — | — | `open` | O nó é **servidor** DHT: o `dht-rpc` só o promove quando pares de fora o alcançam. Não é inferência, é o resultado do teste que ele já fez |
  * | `true` | ≠ null | `> 0` | `moderate` | O mapeamento externo é o MESMO para observadores diferentes: um candidato `srflx` vale para qualquer destino |
- * | `true` | ≠ null | `0` | `cgnat` | O host é consistente e a **porta não é** — o `nat-sampler` zera a porta exatamente nesse caso, que é a definição operacional de NAT simétrico. Nenhum `srflx` atravessa, e é a situação que §17.7 existe para socorrer |
+ * | `true` | ≠ null | `0` | `cgnat` | O endereço é consistente e a **porta não é** — o `nat-sampler` zera a porta exatamente nesse caso, que é a definição operacional de NAT simétrico. Nenhum `srflx` atravessa, e é a situação que §17.7 existe para socorrer |
  * | `true` | `null` | — | `cgnat` | Nem o endereço estabilizou: pior caso assumido, como em toda falha de sonda |
  *
  * `cgnat` recebe duas situações distintas (simétrico e endereço instável) porque §15.4 tem
  * três nomes e as duas têm a mesma consequência para quem liga: conexão direta não fecha.
  *
  * **LIMITE DESTA CLASSIFICAÇÃO, declarado em 2026-08-30 (§99).** Ela mede **mapeamento**, e
- * quem decide se o STUN do host é alcançável é o **filtro**. RFC 4787 separa os dois de
+ * quem decide se o STUN de um computador é alcançável é o **filtro**. RFC 4787 separa os dois de
  * propósito: REQ-1 é o comportamento de mapeamento (o endereço externo muda por destino?),
  * REQ-8 é o de filtragem (um datagrama de quem eu nunca contatei entra?). O `hyperdht`
  * observa só o primeiro — `firewalled`, `host` e `port` dizem se o mapeamento é estável,
  * e nada dizem sobre quem tem permissão de entrar nele.
  *
- * A consequência é concreta e já foi medida: um host classificado `moderate` aqui pode ser
- * exatamente o host de §80, cujo Binding Request não solicitado (de uma socket que nunca
+ * A consequência é concreta e já foi medida: um computador classificado `moderate` aqui pode ser
+ * exatamente o de §80, cujo Binding Request não solicitado (de uma socket que nunca
  * recebeu tráfego dele) é descartado pelo NAT restrito por endereço ou porta. `moderate`
  * tranquiliza e a chamada não fecha. Quem responde de verdade "o STUN daqui é alcançável?"
  * é `DiagnosticsStunPort.probe()`, que manda um Binding pela socket real — e ainda assim
@@ -94,7 +94,7 @@ export type HistogramSummary = {
 
 /**
  * Snapshot das métricas de §24.3, agregado pela composição a partir dos detentores de
- * estado (fold/projector/outbox/swarm/host). Chaves livres — a taxonomia fechada é a da
+ * estado (fold/projector/fila/swarm/mídia). Chaves livres — a taxonomia fechada é a da
  * tabela de §24.3, não deste tipo.
  */
 export type MetricsSnapshot = {

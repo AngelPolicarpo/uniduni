@@ -123,9 +123,9 @@ export const COMANDOS_CONFIRMADOS: readonly ComandoConfirmado[] = [
   {
     cmd: 'core.reproject',
     escopo: 'communityId',
-    titulo: 'Reprojetar o estado?',
-    detalhe: 'O núcleo congela enquanto reabre o estado a partir do log. Nada é perdido.',
-    botao: 'Reprojetar',
+    titulo: 'Refazer esta comunidade?',
+    detalhe: 'O Uniduni lê de novo tudo o que está guardado dela neste computador. Pode demorar um pouco. Nada é perdido.',
+    botao: 'Refazer',
   },
   {
     cmd: 'blob.reveal',

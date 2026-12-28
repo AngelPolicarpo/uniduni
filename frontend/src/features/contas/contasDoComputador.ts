@@ -10,16 +10,16 @@ import type { ContaNoComputador, PonteDeContas } from "../../ipc/bridge";
 
 /** L-30 — a consequência; que só uma abre por vez a seção já diz, sempre à vista. */
 export const TEXTO_CONTAS_FECHADAS =
-  "As comunidades que elas hospedam ficam sem host. As mensagens diretas para elas só chegam com a conta aberta.";
+  "O que acontece nas comunidades delas, e as mensagens diretas que elas recebem, chegam quando você abrir a conta.";
 
 export const TEXTO_MESMO_ENDERECO =
   "As contas deste computador usam o mesmo endereço de rede: quem conhece as duas chaves pode perceber que são do mesmo computador.";
 
-/** U-35 — a remoção de uma conta que hospeda. */
-export function textoDaRemocaoQueHospeda(n: number): string {
+/** U-35 — remover a conta apaga de vez as comunidades em que não há mais ninguém: o backup não leva o conteúdo. */
+export function textoDasComunidadesSoMinhas(n: number): string {
   return n === 1
-    ? "A comunidade que esta conta hospeda deixa de existir para todos, a não ser que você restaure um backup."
-    : `As ${n} comunidades que esta conta hospeda deixam de existir para todos, a não ser que você restaure um backup.`;
+    ? "Você é a única pessoa em 1 comunidade. O que há nela só existe neste computador e não volta, nem com um backup."
+    : `Você é a única pessoa em ${n} comunidades. O que há nelas só existe neste computador e não volta, nem com um backup.`;
 }
 
 export function ponteDeContas(): PonteDeContas | null {

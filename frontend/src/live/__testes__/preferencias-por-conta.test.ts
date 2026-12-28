@@ -21,33 +21,22 @@ import { sincronizarPreferencias } from "../sincronizacao";
 import { useSessao } from "../sessao";
 import { useSettingsStore } from "../../store/settingsStore";
 import { guardarHerancaDaContaNova, lerHerancaDaContaNova } from "../../store/persistenciaPorConta";
+import { portaDePreferencias } from "../../testes/portaDePreferencias";
 
 function prefs(o: { device?: Record<string, unknown>; stun?: { enabled: boolean; source: string } } = {}) {
   return {
     device: o.device ?? { inputVolume: 100, outputVolume: 100 },
     notifications: { enabled: true, byCommunity: [] },
     channels: [],
-    relayConsent: [],
     participantVolumes: [],
     network: { thirdPartyStun: { servers: [], ...(o.stun ?? { enabled: true, source: "default" }) }, nonDefault: [] },
   };
 }
 
-function porta() {
-  return {
-    setDevice: vi.fn().mockResolvedValue({}),
-    setVolume: vi.fn().mockResolvedValue({}),
-    setNotifications: vi.fn().mockResolvedValue({}),
-    setThirdPartyStun: vi.fn().mockResolvedValue({}),
-    diagnosticar: vi.fn(),
-    lerRede: vi.fn(),
-  };
-}
-
-let p: ReturnType<typeof porta>;
+let p: ReturnType<typeof portaDePreferencias>;
 beforeEach(() => {
   localStorage.clear();
-  p = porta();
+  p = portaDePreferencias();
   useSettingsStore.getState().configurarEscrita(p);
   useSettingsStore.setState({ microphoneId: "default", cameraId: "default", outputId: "default", inputVolume: 80, outputVolume: 100 });
   useSessao.setState({ estado: "pronto" });

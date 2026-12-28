@@ -41,7 +41,7 @@ const CARGO: Role = {
 } as unknown as Role;
 
 const comunidade = {
-  id: C, name: "Clã", roleIds: [CARGO.id], connectionHealth: { hostStatus: "online" },
+  id: C, name: "Clã", roleIds: [CARGO.id], connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 
 function membro(identityId: string, displayName: string, extra: Partial<Member> = {}): Member {

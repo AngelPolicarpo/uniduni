@@ -17,8 +17,7 @@ vi.mock("../../../live/sincronizacao", async (original) => ({
 }));
 vi.mock("../../../live/dm", async (original) => ({
   ...(await original<typeof import("../../../live/dm")>()),
-  carregarMensagens: vi.fn(async () => true),
-  carregarComplemento: vi.fn(async () => undefined),
+  carregarAnteriores: vi.fn(async () => true),
 }));
 
 import type { Channel, Message } from "../../../domain/types";
@@ -62,10 +61,10 @@ function doCanal(i: number, extra: Partial<Message> = {}): Message {
 function daConversa(i: number): DmMessageDto {
   const [autor, content] = TEXTOS[i - 1]!;
   return {
-    id: `m${i}`, ordSum: i, conversationId: CONVERSA, content, ts: quando(i).getTime(), clockSkewed: false,
-    ackAhead: false, hasAttachment: false, deleted: false,
+    id: `m${i}`, ordSum: i, authorSeq: i, conversationId: CONVERSA, content, ts: quando(i).getTime(), clockSkewed: false,
+    ackAhead: false, reactions: [], deleted: false,
     author: { key: autor, displayName: autor === EU ? "Ana" : "Bia", handle: "@h", avatarColor: 1 },
-  } as DmMessageDto;
+  };
 }
 
 const THREAD = { id: "t1", rootMessageId: "m1", channelId: canal.id };
@@ -78,7 +77,7 @@ const naThread = (ids: number[]) =>
 const naDireta = (ids: number[]) =>
   useDmStore.setState({
     conversas: [{ conversationId: CONVERSA, peer: daConversa(1).author, state: "accepted", unread: { count: 0 } } as DmConversationItem],
-    porConversa: { [CONVERSA]: { mensagens: ids.map(daConversa), temMais: false, recarregando: false } },
+    porConversa: { [CONVERSA]: { mensagens: ids.map(daConversa), temMais: false } },
   });
 
 const LISTAS = [

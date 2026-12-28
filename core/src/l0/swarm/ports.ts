@@ -17,9 +17,9 @@ export type SwarmConnection = {
    *
    * **Vivo, não instantâneo.** O hyperswarm registra no `PeerInfo` todo tópico em que o par
    * é redescoberto, mas só emite `connection` na PRIMEIRA vez (`_handlePeer` sai cedo
-   * quando já há conexão com aquela chave). Um tópico que aparece depois — o convite da
-   * segunda comunidade do mesmo host, §12.3 — só existe aqui porque esta lista é lida na
-   * hora. Quem precisa reagir à mudança assina `onPeerTopics`.
+   * quando já há conexão com aquela chave). Um tópico que aparece depois — o convite de
+   * alguém com quem já se fala, §12.3 — só existe aqui porque esta lista é lida na hora. Quem
+   * precisa reagir à mudança assina `onPeerTopics`.
    */
   readonly topicsHex: readonly string[];
   /**
@@ -51,6 +51,8 @@ export type DatagramasDaConexao = {
 export interface SwarmBackendPort {
   join(topicHex: string, topic: SwarmTopic, role: { readonly server: boolean; readonly client: boolean }): void;
   leave(topicHex: string): void;
+  /** §14.2 — muda o papel num tópico em que já se entrou. Sem rede real, não há o que mudar. */
+  papel?(topicHex: string, role: { readonly server: boolean; readonly client: boolean }): void;
   /**
    * §22.3 (emenda de 2026-12-25) — consulta de novo, agora, um tópico em que já se entrou. O
    * hyperswarm desiste do par depois de quatro tentativas, cerca de 25 s, e só volta a consultar
@@ -68,6 +70,12 @@ export interface SwarmBackendPort {
    */
   joinPeer?(peerKeyHex: string): void;
   leavePeer?(peerKeyHex: string): void;
+  /** Chama agora um par que já se procura, sem esperar a vez dele. Já ligado, nada muda. */
+  chamar?(peerKeyHex: string): void;
+  /** Há sinais de que, do outro lado, a ligação com este par já acabou: sem sinal de vida, ela é fechada. */
+  conferir?(peerKeyHex: string): void;
+  /** Há uma chamada em curso, e uma queda da internet tem de ser notada logo. */
+  naLinha?(sim: boolean): void;
   /**
    * §31.8 — "um nó com ao menos uma conversa em estado `accepted` ou `pending-out`
    * anuncia-se na DHT sob o próprio par de identidade". É o `listen` do Hyperswarm: sem ele
@@ -80,9 +88,8 @@ export interface SwarmBackendPort {
   onConnection(listener: (conn: SwarmConnection) => void): () => void;
   /**
    * Um par JÁ CONECTADO passou a ser conhecido por um tópico novo (§12.3: o candidato entra
-   * no tópico do convite de um host com quem já fala). Sem isto o tópico entra na lista viva
-   * e ninguém reavalia — e era esse silêncio que fazia o segundo convite do mesmo host
-   * nunca abrir canal de admissão. Opcional: backend sem rede real não redescobre par.
+   * no tópico do convite de alguém com quem já fala). Sem isto o tópico entraria na lista viva
+   * sem ninguém reavaliar. Opcional: backend sem rede real não redescobre par.
    */
   onPeerTopics?(listener: (conn: SwarmConnection) => void): () => void;
   connectionCount(): number;
@@ -94,7 +101,7 @@ export interface SwarmBackendPort {
    */
   setPreMemberSurface?(fn: (() => boolean) | null): void;
   /**
-   * §17.3 — a socket UDP que o UDX usa, para o STUN/TURN do host dividir com o DHT.
+   * §17.3 — a socket UDP que o UDX usa, para o STUN/TURN deste computador dividir com o DHT.
    * Opcional: backend sem rede real (a suíte unitária) não tem socket para compartilhar, e
    * nesse caso `voice.join` entrega `iceServers` vazio, que é a mesma situação de L-11.
    */
@@ -117,7 +124,7 @@ export type NatObservation = {
   readonly host: string | null;
   /**
    * Porta externa consolidada. **`0` é informação, não ausência**: o `nat-sampler` do
-   * `dht-rpc` só a zera quando o host é consistente entre observadores e a PORTA não é —
+   * `dht-rpc` só a zera quando o endereço é consistente entre observadores e a PORTA não é —
    * que é a definição operacional de NAT simétrico. É o sinal que separa "atrás de NAT" de
    * "atrás de NAT que nenhum candidato `srflx` atravessa".
    */
@@ -129,8 +136,8 @@ export type MediaSocketTap = {
   /** Endereço LIGADO — `0.0.0.0:<porta>`. Serve para falar consigo mesmo, não para anunciar. */
   address(): { readonly host: string; readonly port: number };
   /**
-   * §17.3 — "o endereço público do host é obtido do próprio `hyperdht` (ele é um servidor
-   * DHT)". É este que vai em `iceServers`. `null` quando o DHT ainda não observou o próprio
+   * §17.3 — o endereço público deste computador, visto pelo próprio `hyperdht`. É este que vai
+   * em `iceServers`. `null` quando o DHT ainda não observou o próprio
    * endereço; e quando o nó está `firewalled`, o mapeamento NAT que vale é o que o tráfego
    * do DHT mantém vivo — que é a razão de a socket ser compartilhada, e não uma otimização.
    */

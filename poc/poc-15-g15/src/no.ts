@@ -1,9 +1,10 @@
 // Um computador da comunidade: o Autobase dá a ordem, `passo` interpreta.
 import { ligaConserto } from './conserto.ts';
+import { COTA, Medidor, ligaCota, type Cota } from './cota.ts';
 import Autobase from 'autobase';
 import sodium from 'sodium-native';
 import { REGRA_PADRAO, type Regra } from './guardioes.ts';
-import { TAG, inicial, passo, vinculo, type Estado } from './passo.ts';
+import { TAG, VEREDITO, assinaram, confiaveisDe, horaDaRodada, idDoRecomeco, inicial, leRecomeco, passo, vinculo, type Estado } from './passo.ts';
 import {
   ALL_PERMISSIONS, KINDS, OP_VERSION, encodeEnvelope, encodeOp, encodePayload, entityId, opSigningHash, permissionNumber,
   sequenceScopeKey, type KindName, type PayloadOf, type SequenceScope,
@@ -26,6 +27,9 @@ export function assina(msg: Uint8Array, k: Par): Buffer {
   return s;
 }
 
+/** Recusa que não é contestação: o Autobase daqui não chegou ao ponto do recomeço, e não julga de novo. */
+const INCAPAZ = 'o Autobase não aceita';
+export type RecomecoLido = NonNullable<ReturnType<typeof leRecomeco>>;
 export type Opcoes = {
   readonly nome: string;
   readonly par?: Par;
@@ -40,7 +44,14 @@ export type Opcoes = {
   readonly avancoRapido?: boolean;
   /** Emenda E3: mapa de mensagens que se copia barato. */
   readonly rapido?: boolean;
+  /** Um recomeço que valeria pelas regras, mas que este computador sabe que não vale. */
+  readonly recusa?: (r: RecomecoLido, e: Estado) => boolean;
+  /** Quanto aceita do registro de cada pessoa. Sem isto, tudo. */
+  readonly cota?: Cota;
 };
+
+/** Diferença de relógio tolerada. Também o quanto os que sumiram podem ter conversado entre si depois de os outros saírem. */
+export const FOLGA_MS = 60 * 60 * 1000;
 
 export class No {
   readonly nome: string;
@@ -68,6 +79,7 @@ export class No {
     this.agora = o.agora ?? Date.now;
     this.regra = o.regra ?? REGRA_PADRAO;
     this.rapido = o.rapido === true;
+    this.#recusa = o.recusa;
     this.base = new Autobase(store, o.chave ?? null, {
       valueEncoding: 'binary',
       ackInterval: o.ack ?? 1000,
@@ -75,9 +87,14 @@ export class No {
       open: (s: any) => s.get('log', { valueEncoding: 'binary' }),
       apply: (nodes: any[], view: any, host: any) => this.#aplica(nodes, view, host),
     });
+    // Nos ensaios em que o "visto" sai muito mais rápido que no app, a cota acompanha: G15_COTA=60.
+    const vezes = Number(process.env['G15_COTA'] ?? 0);
+    const cota = o.cota ?? (vezes > 0 ? { ...COTA, porMinuto: COTA.porMinuto * vezes } : undefined);
+    this.base.recomecou = (): void => { if (this.#pedido !== null) this.seguidos.add(this.#pedido); };
+    if (cota !== undefined) { ligaCota(); this.medidor = new Medidor(cota, (w) => this.#deConfianca(w)); this.base.medidor = this.medidor; }
     // Um avanço rápido pula o `apply`: o que estava guardado deixa de valer.
     this.base.on('fast-forward', () => { this.saltos++; this.estados.clear(); });
-    this.base.on('error', (err: Error) => this.erros.push(`base: ${err.message}`));
+    this.base.on('error', (err: Error) => { this.erros.push(`base: ${err.message}`); if (process.env['DIAG'] || process.env['ERROS']) console.error(`   ERRO ${this.nome} ordem ${this.base.view?.length}/${this.base.view?.signedLength}: ${err.stack}`); });
   }
 
   /**
@@ -108,11 +125,34 @@ export class No {
     await this.base.append(null);
   }
 
+  readonly medidor: Medidor | null = null;
+  #enche: NodeJS.Timeout | null = null;
+  /** O último estado interpretado, e quem era de confiança nele. */
+  #ultimo: Estado | null = null;
+  #confianca: { de: Estado | null; em: number; quem: Set<string> } = { de: null, em: 0, quem: new Set() };
+  #deConfianca(w: string): boolean {
+    const e = this.#ultimo;
+    if (e === null || e.criador === null) return w === this.chave.toString('hex');
+    if (this.#confianca.de !== e && performance.now() - this.#confianca.em > 500) this.#confianca = { de: e, em: performance.now(), quem: confiaveisDe(e) };
+    // Antes de conhecer a pessoa, só quem criou conta.
+    const id = e.escritores.get(w)?.identidade;
+    return id === undefined ? w === this.chave.toString('hex') : this.#confianca.quem.has(id);
+  }
+  /** Quem esperava a folga encher tenta de novo. */
+  #folga(m: Medidor): void {
+    if (m.esperando.size === 0 || this.base.closing) return;
+    const v = [...m.esperando];
+    m.esperando.clear();
+    for (const w of v) if (!w.closed && !w.closing) w.updateActivity();
+    this.base._queueBump();
+  }
+
   static async abre(store: any, o: Opcoes): Promise<No> {
     if (process.env['G15_SEM_CONSERTO'] === undefined) ligaConserto();
     const n = new No(store, o);
     await n.base.ready();
     if (process.env['G15_SEM_EMPURRAO'] === undefined) n.#vigia((o.ack ?? 1000) * 10);
+    if (n.medidor !== null) { const m = n.medidor; n.#enche = setInterval(() => { n.#folga(m); }, 500); }
     return n;
   }
 
@@ -126,23 +166,129 @@ export class No {
     this.estados.set(view.length, e);
     for (const n of nodes) {
       const writer: Buffer = n.from.key;
-      const r = passo(e, writer.toString('hex'), n.value, this.regra);
+      const valor: Buffer = n.value[0] === TAG.recomeco ? await this.#julga(n.value, host, e, writer.toString('hex'), view) : n.value;
+      const segura = n.value[0] !== TAG.recomeco && !this.#combina(e, host);
+      const r = passo(e, writer.toString('hex'), valor, this.regra);
       this.interpretados++;
       this.conhecidos.set(writer.toString('hex'), Math.max(n.length, this.conhecidos.get(writer.toString('hex')) ?? 0));
       e = r.estado;
-      await view.append(Buffer.concat([writer, n.value]));
+      await view.append(Buffer.concat([writer, valor]));
       this.estados.set(view.length, e);
       for (const f of r.efeitos) {
+        // Depois de um recomeço, o que vinha antes dele na ordem é aplicado de novo, com trocas de
+        // guardiões que ele já anulou. Se valessem, quem se perdeu voltaria à lista e seria preciso
+        // recomeçar outra vez. Ficam em espera; o próprio recomeço, quando chega a vez dele, acerta tudo.
+        if (f.t !== 'recomeca' && segura) {
+          const eGuardiao = host.system.indexers.some((w: any) => w.key.toString('hex') === f.writer);
+          if (eGuardiao || (f.t === 'entra' && f.guardiao)) { this.segurados++; continue; }
+        }
+        if (f.t === 'recomeca') {
+          if (!(await host.fork(f.lista.map((w) => Buffer.from(w, 'hex')), { key: Buffer.from(f.sistema, 'hex'), length: f.ate }))) this.erros.push('recomeço negado pelo Autobase');
+          else { const x = leRecomeco(Buffer.from(valor))!; this.#pedido = idDoRecomeco(x.corpo, x.rodada); }
+          continue;
+        }
         const k = Buffer.from(f.writer, 'hex');
         if (f.t === 'entra') await host.addWriter(k, { indexer: f.guardiao });
         else if (host.removeable(k)) await host.removeWriter(k);
         else this.erros.push('último guardião não sai');
       }
     }
+    this.#ultimo = e;
     // A parte confirmada nunca é refeita: basta o último estado dela.
     const firme = this.base.view?.signedLength ?? 0;
     if (this.estados.size > 512) for (const k of this.estados.keys()) if (k < firme - 1) this.estados.delete(k);
   }
+
+  readonly #recusa: Opcoes['recusa'];
+  /**
+   * Os recomeços que esta cópia seguiu de fato. O julgamento de um recomeço muda quando a ordem é relida ou
+   * chega quem o desminta; ter seguido, não: a cópia continua na ordem dele até ser refeita.
+   */
+  readonly seguidos = new Set<string>();
+  #pedido: string | null = null;
+  /** Os recomeços com assinaturas suficientes que a ordem tem, e se valeram aqui. */
+  readonly recomecos = new Map<string, { r: RecomecoLido; vale: boolean; adiado: boolean; quem: string; por: string; incapaz: boolean }>();
+  /** Trocas de guardiões que esperaram um recomeço. */
+  segurados = 0;
+  /** A lista de guardiões do estado é a do Autobase? Só deixa de ser enquanto um recomeço é reaplicado. */
+  #combina(e: Estado, host: any): boolean {
+    if (e.seq === 0) return true;
+    const la = new Set<string>(host.system.indexers.map((w: any) => w.key.toString('hex')));
+    let n = 0;
+    for (const [w, p] of e.escritores) if (p.guardiaoDesde !== null) { n++; if (!la.has(w)) return false; }
+    for (const w of e.aRetirar) if (la.has(w)) n++;
+    return n === la.size;
+  }
+
+  /**
+   * Um recomeço só vale contra a lista de guardiões que está valendo. Quem sabe qual é o Autobase, e
+   * não o estado, que já anda com a parte provisória: o veredito é gravado junto, na ordem.
+   */
+  /**
+   * O recomeço diz que a ordem está parada desde `ate`. Na parte confirmada, que é igual em todos, ela
+   * andou entre aquele ponto e a hora do recomeço? O que veio depois dessa hora não conta: pode ser
+   * quem tinha sumido, de volta.
+   */
+  async #seguiu(r: RecomecoLido, host: any, view: any): Promise<boolean> {
+    const quando = horaDaRodada(r.rodada);
+    const sys = await host.system.checkout(r.ate);
+    let de: number = sys.views[0]?.length ?? 0;
+    await sys.close();
+    const parou = (await this.#estadoEm(view, de)).hora;
+    if (quando < parou + this.regra.sumidoMs) return true;
+    // A hora oficial nunca anda para trás: basta achar o último registro até `quando`.
+    let fim = Math.min(this.base.view.signedLength as number, view.length as number);
+    while (de < fim) {
+      const m = (de + fim + 1) >> 1;
+      if ((await this.#estadoEm(view, m)).hora <= quando) de = m; else fim = m - 1;
+    }
+    return (await this.#estadoEm(view, de)).hora > parou + FOLGA_MS;
+  }
+
+  async #julga(valor: Buffer, host: any, e: Estado, writer: string, view: any): Promise<Buffer> {
+    const v = Buffer.from(valor);
+    const r = leRecomeco(v);
+    if (v.length < 2) return v;
+    v[1] = VEREDITO.recusado;
+    if (r === null) return v;
+    const atuais = this.guardas().sort().join();
+    const de = (l: readonly Buffer[]): string => l.map((w) => w.toString('hex')).sort().join();
+    if (process.env['DIAG']) console.error(`   julga ${this.nome} começo=${host.system.core.manifest?.prologue?.length} aqui=${host.system.core.key.toString('hex').slice(0, 4)}@${this.base.view?.signedLength} pede=${r.sistema.toString('hex').slice(0, 4)}/${r.ate} atuais=${this.guardas().map((w) => w.slice(0, 4))} de=${r.guardas.map((w) => w.toString('hex').slice(0, 4))} para=${r.lista.map((w) => w.toString('hex').slice(0, 4))} provisórios=${host.system.indexers.map((w: any) => w.key.toString('hex').slice(0, 4))}`);
+    let por = '';
+    if (host.system.core.key.equals(r.sistema)) {
+      por = host.state.pendingFork ? 'outro em andamento' : atuais !== de(r.guardas) ? 'guardiões diferentes' : `${INCAPAZ}: ${host.state.pendingIndexedLength()} de ${r.ate}`;
+      // Quem volta recebe todos de uma vez: com um já em andamento, a ordem ainda parece a antiga.
+      if (!host.state.pendingFork && atuais === de(r.guardas) && (await host.state.validateFork(r.lista, { key: r.sistema, length: r.ate }))) v[1] = VEREDITO.vale;
+    } else if (atuais === de(r.lista) && host.system.core.manifest?.prologue?.length === r.ate) v[1] = VEREDITO.valendo;
+    else por = 'de outra ordem';
+    const motivo = v[1] === VEREDITO.recusado ? null : passo(e, writer, v, this.regra).motivo;
+    if (motivo !== null) { v[1] = VEREDITO.recusado; por = motivo; }
+    if (v[1] === VEREDITO.vale && r.fora.length > 0 && await this.#seguiu(r, host, view)) { v[1] = VEREDITO.recusado; por = 'a ordem tinha seguido'; }
+    // O veredito fica gravado na ordem, que tem de ser igual em todos. O que só este computador sabe
+    // decide apenas se ele segue um recomeço novo; nunca se um que já formou a ordem está valendo.
+    const adiado = v[1] === VEREDITO.vale && this.#recusa?.(r, e) === true;
+    if (adiado) v[1] = VEREDITO.recusado;
+    this.#anota(r, v[1] !== VEREDITO.recusado, adiado, e, v[1] !== VEREDITO.recusado ? '' : adiado ? 'só daqui' : por);
+    return v;
+  }
+
+  /** Um recomeço que não vale aqui pode ter valido para outros: é preciso saber dele para contestar. */
+  #anota(r: RecomecoLido, vale: boolean, adiado: boolean, e: Estado, por = ''): void {
+    const id = idDoRecomeco(r.corpo, r.rodada);
+    const quem = [...assinaram(e, r)][0];
+    if (quem === undefined) return;
+    this.recomecos.delete(id);
+    this.recomecos.set(id, { r, vale, adiado, quem, por, incapaz: por.startsWith(INCAPAZ) });
+    // Quem assina muitos só apaga os próprios.
+    const deles = [...this.recomecos].filter(([, x]) => x.quem === quem);
+    if (deles.length > 32) this.recomecos.delete(deles[0]![0]);
+  }
+
+  /** Os guardiões que assinam agora, segundo o Autobase. */
+  guardas(): string[] { return this.base.linearizer.indexers.map((w: any) => w.core.key.toString('hex')); }
+
+  /** O estado só até onde está confirmado. */
+  async estadoFirme(): Promise<Estado> { return this.#estadoEm(this.base.view, this.base.view.signedLength); }
 
   async #estadoEm(view: any, n: number): Promise<Estado> {
     const pronto = this.estados.get(n);
@@ -152,7 +298,13 @@ export class No {
     for (const [k, v] of this.estados) if (k <= n && k > i) { i = k; e = v; }
     for (; i < n; i++) {
       const b: Buffer = await view.get(i);
-      e = passo(e, b.subarray(0, 32).toString('hex'), b.subarray(32), this.regra).estado;
+      const valor = b.subarray(32);
+      // Depois de reabrir, os recomeços que já estão na ordem não passam de novo pelo `apply`.
+      if (valor[0] === TAG.recomeco) {
+        const r = leRecomeco(valor);
+        if (r !== null && !this.recomecos.has(idDoRecomeco(r.corpo, r.rodada))) this.#anota(leRecomeco(Buffer.from(valor))!, valor[1] !== VEREDITO.recusado, valor[1] === VEREDITO.recusado, e);
+      }
+      e = passo(e, b.subarray(0, 32).toString('hex'), valor, this.regra).estado;
     }
     return e;
   }
@@ -188,7 +340,9 @@ export class No {
 
   async faz<K extends KindName>(kind: K, payload: PayloadOf<K>, scope: SequenceScope = { kind: 'community' }): Promise<number> {
     const { env, seq } = this.op(await this.estado(), kind, payload, scope);
-    await this.grava(Buffer.concat([Buffer.from([TAG.op]), env]));
+    const valor = Buffer.concat([Buffer.from([TAG.op]), env]);
+    // Quem tentar de novo precisa repetir esta mesma ação: ela pode já ter entrado no registro.
+    try { await this.grava(valor); } catch (err) { throw Object.assign(err as Error, { acao: valor }); }
     return seq;
   }
 
@@ -268,8 +422,10 @@ export class No {
   async recebe(pedido: Buffer): Promise<void> { await this.base.append(pedido); }
 
   async manda(texto: string, canal?: string): Promise<string> {
-    const e = await this.estado();
-    const id = canal ?? [...e.ds.channels].find(([, c]) => c.deletedAt === undefined)?.[0];
+    const primeiro = async (): Promise<string | undefined> => [...(await this.estado()).ds.channels].find(([, c]) => c.deletedAt === undefined)?.[0];
+    let id = canal ?? (await primeiro());
+    // Durante uma troca de guardiões, ou logo depois de abrir, a ordem fica incompleta por um instante.
+    for (let i = 0; id === undefined && i < 200 && !this.base.closing; i++) { await new Promise((r) => setTimeout(r, 50)); id = await primeiro(); }
     if (id === undefined) throw new Error('sem canal');
     const scope: SequenceScope = { kind: 'channel', channelId: id };
     const seq = await this.faz('message.send', { channelId: id, content: texto, mentions: [] } as never, scope);
@@ -287,6 +443,7 @@ export class No {
   async fecha(): Promise<void> {
     if (this.#empurrador !== null) clearTimeout(this.#empurrador);
     this.#empurrador = null;
+    if (this.#enche !== null) clearInterval(this.#enche);
     await this.base.close();
   }
 }

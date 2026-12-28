@@ -1,70 +1,40 @@
-// `dmProjector` — L1→L0. §31.12 (persistência), §31.13 (reinterpretação), §31.16.2 (eventos),
-// e §10.5/§10.6/§10.7/§21.1 sem emenda.
+// `dmProjector` — lê os dois lados de uma conversa direta na ordem de §31.6 e leva para o `view.db`. Só ele escreve as
+// tabelas `dm_*` (§21.1).
 //
-// **É irmão do `projector` de §10.5, não extensão dele (§31.0).** Aquele projeta sobre `seq`
-// e um core; este projeta sobre `ordSum` e **dois** cores. Aquele mantém `observed_ops` (a
-// reconciliação da outbox, §11.6), `recount`, `patchScope` e FTS5; aqui não existe nenhum dos
-// quatro — §31.7.6 fecha o tipo de efeito em quatro formas e §31.12 declara "sem FTS para DM
-// no v1". O catálogo de eventos é outro (§31.16.2). Reusar o arquivo, e não o desenho, é o
-// erro que §31.0 existe para impedir.
+// Não decide nada: a regra é o `dmFold`, e a ordem sai do cabeçalho em claro, pelas funções dele.
 //
-// Algoritmo, por conversa:
+// O que chega quase sempre entra no fim. Quando as duas pessoas escrevem ao mesmo tempo, entra um pouco antes: o fim é
+// desfeito pelo diário (`l0/view/diario.ts`) e refeito com o novo no lugar, numa transação só. Ninguém vê a conversa pela
+// metade, e `state` nunca anda para trás: quem escreve conta como lido tudo o que já estava na tela (§31.6, `ack`).
 //
-//   1. Carrega o `DmState` do snapshot (§31.12) — `fold_build_id` válido — ou vazio.
-//   2. Intercala os dois logs na ordem canônica de §31.6, **em fluxo**: o próximo registro é
-//      o de menor `ordKey` entre as duas cabeças não interpretadas. É o mesmo merge de dois
-//      ponteiros de `dmFold/order.ts`, sem materializar a ordem inteira.
-//   3. Para cada registro: `dmFoldRecord(state, rec, origin, index, ctx)`.
-//   4. **Uma transação `view.db` por lote**: aplica os `DmEffect` **na ordem**, grava
-//      `dm_rejected_records`, materializa `length`/`invalid` de cada lado, escreve
-//      `meta.dm_interpreted` e, na cadência, o snapshot.
-//   5. Commit. **Depois do commit**, emite os `notify` como eventos (§10.7).
-//   6. Repete até as duas cabeças; depois reage a `append` dos dois cores.
+// O diário alcança só o fim da conversa. Algo que entre antes disso (dias de mensagens escritas sem internet, dos dois
+// lados) pede a conversa inteira outra vez: lida à parte, e trocada de uma vez.
 //
-// **Ele não decide nada e não decodifica registro** (§4). O `kind` que `dm_rejected_records`
-// pede chega pelo `DmFoldResult` (§31.7.1), inclusive no caminho de pânico. A ordem de §31.6
-// é sua responsabilidade declarada, e ele a computa pelas funções do `dmFold` (`acksOf`,
-// `clampAck`, `ordSumOf`, `compareOrdKey`) — o cabeçalho em claro de §31.4 existe exatamente
-// para que a ordem seja computável sem abrir a AEAD.
-//
-// Não emite evento IPC **direto**: os `notify` saem pelo `onEvent` injetado, sempre depois do
-// commit — evento é sinal, nunca fonte (§10.7). A barreira `view.db` → `manifest.db` →
-// eventos de §10.5 se completa em quem compõe o boot: §4 **não** dá `manifest` ao
-// `dmProjector`, e é por isso que `dm_local_read_state` (§31.12) e `dm.unreadChanged` não
-// saem daqui.
-//
-// §21.3 — nunca reentrante: um lote por conversa por vez, garantido por flag; um `append`
-// durante um lote entra no lote seguinte.
+// Os avisos saem depois de gravado (§10.7), e só do que é novo: o que foi refeito já tinha sido avisado.
 
 import type { CoreHandle } from '../../l0/corestore/index.ts';
-import type { DmInterpretedMarker, ViewDb } from '../../l0/view/index.ts';
+import type { ViewDb } from '../../l0/view/index.ts';
 import {
   acksOf,
   clampAck,
   compareOrdKey,
   dmFoldRecord,
-  limparPanico,
-  newDmMetrics,
+  emptyDmState,
   ordSumOf,
   DM_ORIGINS,
   type DmContext,
-  type DmFoldMetrics,
   type DmFoldResult,
   type DmOrdRef,
   type DmOrigin,
   type DmRawRecord,
   type DmState,
 } from '../dmFold/index.ts';
-import { emptyDmState } from '../dmFold/index.ts';
 
-import { applyDmEffect, newDmStmtCache, type DmStmtCache } from './apply.ts';
-import { DM_PROJECTOR_BATCH, DM_REJECTED_LOG_MAX, DM_SNAPSHOT_INTERVAL } from './constants.ts';
-import {
-  deleteDmSnapshot,
-  loadDmSnapshot,
-  saveDmSnapshot,
-  writeDmRows,
-} from './snapshot.ts';
+import { applyDmEffect } from './apply.ts';
+import { DM_BURACO_MS, DM_CALMA_MS, DM_DE_AGORA, DM_DE_UMA_VEZ, DM_DIARIO, DM_FUNDO, DM_LOTE, DM_REJECTED_LOG_MAX } from './constants.ts';
+import type { DmFotos } from './corte.ts';
+import { DmMessagesEmObra, DmMessagesNoBanco } from './mensagens.ts';
+import { lePonto, salvaPonto, type Papel } from './ponto.ts';
 
 /** Evento de §31.16.2 — `conversationId` sempre presente, garantido pelo projetor. */
 export type DmProjectedEvent = {
@@ -130,578 +100,593 @@ export function coalesceDmBatch(events: readonly DmProjectedEvent[]): DmProjecte
 }
 
 export type DmProjectorOptions = {
-  /** Registros por transação de projeção. Default 256. */
-  readonly batch?: number;
-  /** Registros interpretados entre snapshots (§31.12). Default 1 000 — ver `constants.ts`. */
-  readonly snapshotInterval?: number;
-  /** Teto de linhas de `dm_rejected_records` por conversa (§31.12). Default 2 000. */
-  readonly rejectedLogMax?: number;
-  /** §10.6 — hash do binário do `dmFold`, calculado por quem compõe o boot. */
+  /** §10.6 — hash do código que interpreta: um ponto salvo por outro não serve. */
   readonly foldBuildId: string;
   /**
-   * §31.16.2 — qual dos dois lados é o desta instalação. É fato **local**: o `dmFold` não o
-   * conhece de propósito (§31.1 — os dois lados são simétricos, e a interpretação tem de dar
-   * o mesmo resultado nos dois), e sem ele não há como dizer se um lote projetado trouxe
-   * mensagem **entrante**. Default `'lo'` só para o cabo de teste que projeta um lado só.
+   * §31.16.2 — qual dos dois lados é o desta instalação. É fato **local**: o `dmFold` não o conhece de propósito (§31.1),
+   * e sem ele não há como dizer se um lote trouxe mensagem de **outra pessoa**.
    */
   readonly meuLado?: DmOrigin;
-  /** Relógio injetável — só `taken_at` do snapshot (§10.6). */
-  readonly now?: () => number;
   /** O `dmFold` de §31.7. Injetável para o ensaio da rede de segurança de §31.7.1. */
   readonly fold?: typeof dmFoldRecord;
-  /** §31.16.2 — os eventos do lote, **depois** do commit. Sem isto, nada é emitido. */
+  /** §31.16.2 — os eventos do lote, **depois** do commit. */
   readonly onEvent?: (events: readonly DmProjectedEvent[]) => void;
+  /** §31.7.1 — o `dmFold` lançou: defeito nosso, nunca fluxo de controle. */
+  readonly onPanic?: (ordSum: number, kind: number | null, erro: string) => void;
+  /** Uma leitura que ninguém esperava falhou (disco cheio). Nada se perde: a seguinte tenta outra vez. */
+  readonly onFailure?: (err: unknown) => void;
   /**
-   * §31.7.1 — `dmFold.panic{ordSum, kind}`. Métrica de bug, nunca fluxo de controle. O `kind`
-   * vem do `DmFoldResult` e é `null` quando a exceção veio antes do decode do cabeçalho.
-   */
-  readonly onPanic?: (ordSum: number, kind: number | null) => void;
-  /**
-   * §31.19 (emenda de 2026-11-28, B78) — o estado de onde a interpretação parte quando a
-   * conversa foi esquecida e retomada: o ponto de corte (`corte.ts`). Ausente, é o estado
-   * vazio de sempre. É uma fábrica, e não um valor, porque cada reinterpretação precisa de
-   * um estado novo — o `dmFold` é copy-on-write, mas o projetor substitui `#state` inteiro.
+   * §31.19 (B78) — o estado de onde a leitura parte quando a conversa foi esquecida e retomada: o ponto de corte
+   * (`corte.ts`). Ausente, é o estado vazio de sempre.
    */
   readonly base?: () => DmState;
-  /** B65 (emenda de 2026-12-01) — o lote disparado pelo `append` falhou (disco cheio). */
-  readonly onFailure?: (err: unknown) => void;
+  /** As fotos que o corte guardou. */
+  readonly fotos?: DmFotos;
+  readonly lote?: number;
+  readonly diario?: number;
+  readonly buracoMs?: number;
+  readonly rejectedLogMax?: number;
+  readonly now?: () => number;
 };
 
 /** Os dois cores da conversa. `null` enquanto aquele lado não existir (§31.9, `pending-in`). */
 export type DmCores = Readonly<Record<DmOrigin, CoreHandle | null>>;
 
-type Lote = { readonly ref: DmOrdRef; readonly res: DmFoldResult };
+/** Um registro no lugar dele, e o estado logo depois. */
+type Posto = { readonly ref: DmOrdRef; readonly depois: DmState };
+/** O estado depois de `n` registros. */
+type Lugar = { readonly n: number; readonly estado: DmState };
+type Achado = { readonly ref: DmOrdRef; readonly rec: DmRawRecord };
+/** O que se leu de um lado, a partir do índice `de`. `falta`: por que parou antes do fim do que ele tem. */
+type LidoDeUmLado = { readonly de: number; readonly recs: readonly DmRawRecord[]; readonly falta: 'lote' | 'buraco' | null };
+type Lidos = Readonly<Record<DmOrigin, LidoDeUmLado>>;
+type Alcance = Record<DmOrigin, number>;
+
+/** As mensagens novas da outra pessoa que ficaram antes de alguma que já estava na tela: quem lê no fim não as veria. */
+class Atrasadas {
+  readonly ids: string[] = [];
+  #novas: string[] = [];
+  passa(messageId: string | null, nova: boolean, minha: boolean): void {
+    if (messageId === null) return;
+    if (!nova) this.ids.push(...this.#novas.splice(0));
+    else if (!minha) this.#novas.push(messageId);
+  }
+}
+
+const JUNTOS = 64;
+/** Depois de reler uma conversa inteira para algo entrar lá atrás, a próxima vez espera tantas vezes o que esta levou. */
+const FOLGA = 4;
+
+/** Deixa o resto do núcleo andar: uma conversa grande não pode segurar uma chamada que passa por aqui. */
+const cede = (): Promise<void> => new Promise((f) => { setImmediate(f); });
 
 export class DmProjector {
   readonly #view: ViewDb;
   readonly #cores: DmCores;
   readonly #ctx: DmContext;
-  readonly #conversationId: string;
-  readonly #opts: Required<Omit<DmProjectorOptions, 'base'>>;
-  /** §31.19 — de onde a interpretação parte. Sem corte, o estado vazio. */
-  readonly #estadoInicial: () => DmState;
-  /**
-   * §31.19 — o comprimento de cada lado no corte. Nada abaixo dele é registro interpretado
-   * por esta instalação, e por isso nada abaixo dele serve de fronteira para §31.13: um
-   * registro novo que, na ordem canônica, cairia entre os esquecidos não é inserção
-   * retroativa — o que ele precederia não existe mais aqui.
-   */
-  readonly #piso: Readonly<Record<DmOrigin, number>>;
-  readonly #stmt: DmStmtCache = newDmStmtCache();
-  readonly metrics: DmFoldMetrics = newDmMetrics();
-  #state: DmState;
-  /** Registros interpretados desde o último snapshot gravado (§10.6, cadência). */
-  #sinceSnapshot = 0;
-  /** §21.3 — um lote por conversa por vez. */
-  #inFlight: Promise<void> | null = null;
-  #off: Array<() => void> = [];
+  readonly #id: string;
+  readonly #o: Required<Omit<DmProjectorOptions, 'base'>>;
+  readonly #mensagens: DmMessagesNoBanco;
+  readonly #inicio: () => DmState;
+  /** §31.19 — o comprimento de cada lado no corte: nada abaixo dele foi lido aqui, e nada pode entrar ali. */
+  readonly #piso: Readonly<Alcance>;
+  /** De que lados o corte não diz quem é a pessoa: a conversa foi esquecida antes de a apresentação dela chegar. */
+  #porConhecer: readonly DmOrigin[];
+  readonly #conhecidos: Partial<Record<DmOrigin, Pick<DmState['sides'][DmOrigin], 'coreKey' | 'displayName' | 'avatarColor'>>> = {};
 
+  /** O que as tabelas mostram. Muda junto com elas, e nunca anda para trás. */
+  #topo: Lugar;
+  /** Até onde o diário deixa voltar. */
+  #volta: number;
+  /** O fim da conversa na memória: `#postos` vêm logo depois de `#de`. Depois de reabrir, `#de` é a ponta. */
+  #de: Lugar;
+  #postos: Posto[] = [];
+
+  /** O código que interpretou o que está nas tabelas. Se não é o deste programa, a conversa é relida ao abrir (§10.6). */
+  #codigo: string;
+  #relerTudo: boolean;
+  #emCurso: Promise<void> | null = null;
+  #deNovo = false;
+  #parado = false;
+  #off: Array<() => void> = [];
+  #folgaAte = Number.NEGATIVE_INFINITY;
+  #despertador: ReturnType<typeof setTimeout> | null = null;
+  /** Quem espera a próxima gravação (`meuEmDia`). */
+  #aoAndar: Array<() => void> = [];
+  #entrouNoMeioEm = Number.NEGATIVE_INFINITY;
+  /** O registro que falta de cada lado e que já se esperou demais. */
+  readonly #desisti: Record<DmOrigin, number> = { lo: -1, hi: -1 };
+  #espera: { readonly lado: DmOrigin; readonly index: number; readonly relogio: ReturnType<typeof setTimeout> } | null = null;
+
+  /** O estado já nasce sendo o que está no banco: quem escrever antes da primeira leitura não conta como não lido o que leu. */
   constructor(view: ViewDb, cores: DmCores, ctx: DmContext, opts: DmProjectorOptions) {
     this.#view = view;
     this.#cores = cores;
     this.#ctx = ctx;
-    this.#conversationId = ctx.conversationId;
-    this.#estadoInicial =
-      opts.base ?? (() => emptyDmState(ctx.conversationKey, ctx.loKey, ctx.hiKey, ctx.conversationId));
-    this.#state = this.#estadoInicial();
-    this.#piso = { lo: this.#state.sides.lo.length, hi: this.#state.sides.hi.length };
-    this.#opts = {
-      batch: opts.batch ?? DM_PROJECTOR_BATCH,
-      snapshotInterval: opts.snapshotInterval ?? DM_SNAPSHOT_INTERVAL,
-      rejectedLogMax: opts.rejectedLogMax ?? DM_REJECTED_LOG_MAX,
+    this.#id = ctx.conversationId;
+    this.#mensagens = new DmMessagesNoBanco(view, ctx.conversationId, ctx.loKey);
+    const base = opts.base ?? (() => this.#vazio());
+    this.#inicio = () => {
+      const { sides, ...resto } = base();
+      const lado = (o: DmOrigin) => ({ ...sides[o], ...this.#conhecidos[o] });
+      return { ...resto, sides: { lo: lado('lo'), hi: lado('hi') }, messages: this.#mensagens };
+    };
+    this.#o = {
       foldBuildId: opts.foldBuildId,
       meuLado: opts.meuLado ?? 'lo',
-      now: opts.now ?? Date.now,
       fold: opts.fold ?? dmFoldRecord,
       onEvent: opts.onEvent ?? (() => {}),
       onPanic: opts.onPanic ?? (() => {}),
       onFailure: opts.onFailure ?? (() => {}),
+      lote: opts.lote ?? DM_LOTE,
+      diario: opts.diario ?? DM_DIARIO,
+      buracoMs: opts.buracoMs ?? DM_BURACO_MS,
+      rejectedLogMax: opts.rejectedLogMax ?? DM_REJECTED_LOG_MAX,
+      fotos: opts.fotos ?? {},
+      now: opts.now ?? Date.now,
     };
+    const inicio = this.#inicio();
+    this.#piso = { lo: inicio.sides.lo.length, hi: inicio.sides.hi.length };
+    this.#porConhecer = DM_ORIGINS.filter((o) => this.#piso[o] > 0 && inicio.sides[o].coreKey === undefined);
+    const topo = lePonto(view, this.#id, 'topo', this.#mensagens);
+    this.#codigo = topo?.codigo ?? opts.foldBuildId;
+    this.#relerTudo = this.#codigo !== opts.foldBuildId;
+    this.#topo = this.#de = topo ?? { n: 0, estado: inicio };
+    this.#volta = this.#base().n;
+    // Sem ponto salvo, o que houver nas tabelas é resto.
+    if (topo === null) view.transaction(() => { this.#limpa(); });
   }
 
-  get state(): DmState {
-    return this.#state;
+  get state(): DmState { return this.#topo.estado; }
+
+  #vazio(): DmState { return emptyDmState(this.#ctx.conversationKey, this.#ctx.loKey, this.#ctx.hiKey, this.#id); }
+
+  /** Um registro meu, se fosse gravado agora: o que a regra diria. `null` se ainda falta ler algo meu. */
+  ensaia(rec: Uint8Array, lado: DmOrigin, index: number): DmFoldResult | null {
+    if (this.state.sides[lado].length !== index) return null;
+    const res = this.#o.fold(this.state, rec, lado, index, this.#ctx);
+    this.#mensagens.confere();
+    return res;
   }
 
-  get interpretedOrdSum(): number {
-    return this.#state.interpretedOrdSum;
-  }
+  /** §19.2 — a primeira leitura. Daí em diante, `start`. */
+  async boot(): Promise<void> { await this.catchUp(); }
 
-  /**
-   * §19.2 (boot), na leitura de §31.12. Reprojeta quando o schema de `view.db` mudou, quando
-   * um `dmFold.panic` ficou registrado no boot anterior (§31.7.1) ou quando o snapshot está
-   * **ausente ou inconsistente** — que aqui é `dm_ds_snapshot` ≠ `meta.dm_interpreted`, nas
-   * três coordenadas: sem a igualdade o crash aconteceu entre duas cadências de snapshot e o
-   * boot reaplicaria efeitos já materializados.
-   */
-  async boot(): Promise<void> {
-    limparPanico();
-    if (
-      this.#view.schemaVersionMismatch() ||
-      this.#view.dmFoldPanicOrdSum(this.#conversationId) !== null
-    ) {
-      await this.reproject();
-      return;
-    }
-    const snap = loadDmSnapshot(this.#view, this.#conversationId, this.#opts.foldBuildId);
-    const marker = this.#view.dmInterpretedMarker(this.#conversationId);
-    if (
-      snap !== null &&
-      marker !== null &&
-      marker.ordSum === snap.interpretedOrdSum &&
-      marker.loLength === snap.lengths.lo &&
-      marker.hiLength === snap.lengths.hi
-    ) {
-      this.#state = snap.state;
-      this.#sinceSnapshot = 0;
-      await this.catchUp();
-      return;
-    }
-    await this.reproject();
-  }
-
-  /** §10.5 passo 6 — passa a reagir a `append` dos **dois** cores. */
+  /** §10.5 passo 6 — passa a reagir ao que chega dos **dois** lados. */
   start(): void {
-    if (this.#off.length > 0) return;
+    if (this.#off.length > 0 || this.#parado) return;
     for (const o of DM_ORIGINS) {
-      const core = this.#cores[o];
-      if (core !== null) this.#off.push(core.onAppend(() => void this.catchUp().catch((err: unknown) => this.#opts.onFailure(err))));
+      const off = this.#cores[o]?.onAppend(() => { void this.#sozinho(); });
+      if (off !== undefined) this.#off.push(off);
     }
   }
 
+  /** Nada mais se grava depois disto, nem o que já estava sendo lido: outro leitor pode assumir a conversa. */
   stop(): void {
+    this.#parado = true;
     for (const off of this.#off) off();
     this.#off = [];
+    this.#largaEspera();
+    if (this.#despertador !== null) clearTimeout(this.#despertador);
   }
 
-  /** Interpreta até as duas cabeças. Idempotente e não reentrante. */
-  async catchUp(): Promise<void> {
-    for (;;) {
-      const inFlight = this.#inFlight;
-      if (inFlight === null) break;
-      await inFlight; // §21.3 — nunca reentrante; o append entrou no lote seguinte
-    }
-    const before = this.#heads();
-    const run = this.#run();
-    this.#inFlight = run;
+  /** Lê até onde há o que ler. Durante uma leitura, espera por ela: o que chegou no meio entra na mesma. */
+  catchUp(): Promise<void> {
+    this.#deNovo = true;
+    return (this.#emCurso ??= this.#corre());
+  }
+
+  /**
+   * Espera o que já escrevi estar lido: sem isso não há como ensaiar o próximo registro. Só isso: do outro lado pode estar
+   * chegando muita coisa, e do meu pode faltar um bloco que só volta com alguém ligado.
+   */
+  async meuEmDia(): Promise<void> {
+    const meu = this.#o.meuLado;
+    const falta = (): boolean => !this.#parado && this.state.sides[meu].length < (this.#cores[meu]?.length ?? 0);
+    if (!falta()) return;
+    let lendo = true;
+    const fim = this.#sozinho().then(() => { lendo = false; });
+    while (lendo && falta()) await Promise.race([fim, new Promise<void>((andou) => { this.#aoAndar.push(andou); })]);
+  }
+  async #corre(): Promise<void> {
+    await null; // `#emCurso` já aponta para cá quando esta leitura acabar
     try {
-      await run;
-    } finally {
-      this.#inFlight = null;
+      while (this.#deNovo && !this.#parado) {
+        this.#deNovo = false;
+        if (this.#porConhecer.length > 0) await this.#conhece();
+        if (this.#relerTudo) { this.#relerTudo = false; await this.#refaz(null); }
+        while (!this.#parado && (await this.#passo())) await cede();
+      }
+    } catch (e) {
+      if (!this.#parado) throw e; // fechar no meio de uma leitura não é defeito
+    } finally { this.#emCurso = null; }
+  }
+  /** Quem a pessoa é está no primeiro registro dela, que não se esquece. Quando ele chega, a conversa é relida com ele. */
+  async #conhece(): Promise<void> {
+    for (const o of this.#porConhecer) {
+      const rec = await this.#cores[o]?.get(0);
+      if (rec == null) continue;
+      this.#porConhecer = this.#porConhecer.filter((x) => x !== o);
+      const { coreKey, displayName, avatarColor } = this.#o.fold(this.#vazio(), rec, o, 0, this.#ctx).next.sides[o];
+      if (coreKey === undefined) continue;
+      this.#conhecidos[o] = { coreKey, displayName, avatarColor };
+      if (this.state.sides[o].coreKey === undefined) this.#relerTudo = true;
     }
-    const after = this.#heads();
-    if (after.lo > before.lo || after.hi > before.hi) await this.catchUp();
+  }
+  #sozinho(): Promise<void> { return this.catchUp().catch((e: unknown) => { this.#o.onFailure(e); }); }
+
+  // ── A ordem de §31.6 ─────────────────────────────────────────────────────────────────
+
+  #ref(origin: DmOrigin, index: number, ack: number | null, estado: DmState): DmOrdRef {
+    return { origin, index, ordSum: ordSumOf(index, clampAck(ack, estado.sides[origin].lastAck)) };
+  }
+  /** O último registro que o estado contém, na ordem. */
+  #ultimo(estado: DmState): DmOrdRef | null {
+    const refs = DM_ORIGINS.filter((o) => estado.sides[o].length > this.#piso[o]).map((o) => this.#ref(o, estado.sides[o].length - 1, null, estado));
+    return refs.reduce<DmOrdRef | null>((a, b) => (a === null || compareOrdKey(b, a) > 0 ? b : a), null);
+  }
+  /** O próximo de um lado, se já está aqui. */
+  #cabeca(o: DmOrigin, estado: DmState, lidos: Lidos): Achado | null {
+    const index = estado.sides[o].length;
+    const rec = lidos[o].recs[index - lidos[o].de];
+    return rec === undefined ? null : { ref: this.#ref(o, index, acksOf([rec])[0] ?? null, estado), rec };
   }
 
   /**
-   * Reprojeção desta conversa: apaga o que é dela em `view.db` e refaz do começo dos dois
-   * logs. O `DROP`/recria do bump de schema é do boot e é global (§10.5 passo 2); aqui o
-   * recorte é a conversa, pela mesma razão que fez o `projector` deixar de chamar `wipe()`.
+   * O próximo registro na ordem: o de menor `ordKey` entre as duas cabeças. É o merge de dois ponteiros de §31.6, e não
+   * uma ordenação, porque `ordSum` é estritamente crescente dentro de cada lado (RD-4).
+   *
+   * Quando falta um registro de um lado, RD-4 dá o piso do lugar dele sem lê-lo. O que viria depois espera, para não ter
+   * de abrir espaço em seguida. Não esperam: o que já está na tela, que sairia dela; o que acabei de escrever; e o que já
+   * esperou demais (`#desisti`). `aParte`: quem relê do começo não tem como abrir espaço depois, e lê tudo em ordem.
    */
-  async reproject(): Promise<void> {
-    this.#view.purgeConversationData(this.#conversationId);
-    this.#state = this.#estadoInicial();
-    this.#sinceSnapshot = 0;
-    // §31.19 — partindo de um corte, os participantes já são conhecidos antes de qualquer
-    // registro novo: sem esta escrita, uma conversa retomada sem mensagem nova mostraria o
-    // par sem nome até a primeira chegar.
-    if (this.#piso.lo > 0 || this.#piso.hi > 0) this.#view.transaction(() => this.#writeSides(this.#state));
-    await this.#run();
+  #proximo(estado: DmState, lidos: Lidos, aParte = false): Achado | null {
+    let menor: Achado | null = null;
+    for (const o of DM_ORIGINS) {
+      const c = this.#cabeca(o, estado, lidos);
+      if (c !== null && (menor === null || compareOrdKey(c.ref, menor.ref) < 0)) menor = c;
+    }
+    if (menor === null) return null;
+    const { origin, index: qual } = menor.ref;
+    const naTela = qual < this.state.sides[origin].length;
+    const semEsperar = naTela || (origin === this.#o.meuLado && this.#soDeAgora(lidos[origin]));
+    for (const o of DM_ORIGINS) {
+      const { de, recs, falta } = lidos[o];
+      const index = estado.sides[o].length;
+      if (falta === null || index < de + recs.length) continue;
+      if (falta === 'lote' ? naTela && !aParte : semEsperar || this.#desisti[o] === index) continue;
+      if (compareOrdKey(menor.ref, this.#ref(o, index, null, estado)) >= 0) {
+        if (falta === 'buraco') this.#esperaPor(o, index);
+        return null;
+      }
+    }
+    return menor;
+  }
+  /** Do meu lado só falta ler o que acabei de escrever. Voltando de uma cópia ele chega aos montes, e entra em ordem. */
+  #soDeAgora(meu: LidoDeUmLado): boolean {
+    return meu.falta === null && meu.de + meu.recs.length - this.state.sides[this.#o.meuLado].length <= DM_DE_AGORA;
   }
 
-  /** §10.6 — grava o snapshot fora da cadência. Cache, nunca verdade. */
-  snapshot(at?: number): void {
+  #esperaPor(lado: DmOrigin, index: number): void {
+    if (this.#espera?.lado === lado && this.#espera.index === index) return;
+    this.#largaEspera();
+    const relogio = setTimeout(() => {
+      this.#espera = null;
+      this.#desisti[lado] = index;
+      void this.#sozinho();
+    }, this.#o.buracoMs);
+    relogio.unref();
+    this.#espera = { lado, index, relogio };
+  }
+  #largaEspera(): void {
+    if (this.#espera !== null) clearTimeout(this.#espera.relogio);
+    this.#espera = null;
+  }
+  #acordaEm(ms: number): void {
+    if (this.#despertador !== null) return;
+    this.#despertador = setTimeout(() => { this.#despertador = null; void this.#sozinho(); }, Math.ceil(ms));
+    this.#despertador.unref();
+  }
+
+  // ── Ler ──────────────────────────────────────────────────────────────────────────────
+
+  /** Quantos registros cada lado diz ter agora. */
+  #tem(): Alcance { return { lo: this.#cores.lo?.length ?? 0, hi: this.#cores.hi?.length ?? 0 }; }
+
+  /**
+   * O que há dos dois lados depois de `estado`: até `lote` registros de cada um, e nada do índice `fim` em diante, como se não
+   * tivesse chegado. Quem lê em mais de uma vez fixa o `fim` antes: o que chegasse no meio podia ter lugar atrás do que já leu.
+   */
+  async #le(estado: DmState, lote: number, fim: Alcance): Promise<Lidos> {
+    const lado = async (o: DmOrigin): Promise<LidoDeUmLado> => {
+      const core = this.#cores[o];
+      const de = estado.sides[o].length;
+      const recs: DmRawRecord[] = [];
+      if (core === null) return { de, recs, falta: null };
+      const ate = Math.min(fim[o], de + lote);
+      while (de + recs.length < ate) {
+        const i = de + recs.length;
+        const blocos = await Promise.all(Array.from({ length: Math.min(JUNTOS, ate - i) }, (_, k) => core.get(i + k)));
+        const buraco = blocos.indexOf(null);
+        recs.push(...(blocos.slice(0, buraco < 0 ? undefined : buraco) as DmRawRecord[]));
+        if (buraco >= 0) return { de, recs, falta: 'buraco' };
+      }
+      return { de, recs, falta: ate < fim[o] ? 'lote' : null };
+    };
+    const [lo, hi] = await Promise.all([lado('lo'), lado('hi')]);
+    return { lo, hi };
+  }
+  /** `estado` tem tudo o que `state` tem? Sem isso, trocar um pelo outro tiraria da tela o que a pessoa já viu. */
+  #cobre(comprimento: (o: DmOrigin) => number): boolean {
+    return DM_ORIGINS.every((o) => comprimento(o) >= this.state.sides[o].length);
+  }
+
+  /** Lê um pedaço e grava. Falso: por ora não há mais nada. */
+  async #passo(): Promise<boolean> {
+    const topo = this.#topo;
+    const fim = this.#tem();
+    const novos = await this.#le(topo.estado, this.#o.lote, fim);
+    if (this.#parado) return false;
+    let entra = this.#proximo(topo.estado, novos)?.ref;
+    if (entra !== undefined && this.#ficaParaDepois(entra, novos[entra.origin])) {
+      // Só o lado dela espera: o que o outro tiver entra já.
+      fim[entra.origin] = topo.estado.sides[entra.origin].length;
+      entra = this.#proximo(topo.estado, this.#ate(novos, fim))?.ref;
+    }
+    if (entra === undefined) return false;
+
+    const antes = this.#lugarAntesDe(entra);
+    if (antes?.n === topo.n) { this.#grava(topo, this.#ate(novos, fim)); return true; }
+
+    const porLer = DM_ORIGINS.reduce((n, o) => n + Math.max(0, fim[o] - topo.estado.sides[o].length), 0);
+    if (antes === null || topo.n - antes.n + porLer > DM_DE_UMA_VEZ) {
+      const comecou = performance.now();
+      const andou = await this.#refaz(entra, fim);
+      this.#folgaAte = performance.now() + FOLGA * (performance.now() - comecou);
+      return andou;
+    }
+    const lidos = await this.#le(antes.estado, Infinity, fim);
+    // Falta algum dos que já estavam na tela: não dá para refazer o fim sem ele.
+    if (this.#parado || !this.#cobre((o) => lidos[o].de + lidos[o].recs.length)) return false;
+    this.#grava(antes, lidos);
+    return this.#topo.n > topo.n;
+  }
+  /** O mesmo, sem o que vem do índice `fim` em diante. */
+  #ate(lidos: Lidos, fim: Alcance): Lidos {
+    const lado = (o: DmOrigin): LidoDeUmLado => (lidos[o].de + lidos[o].recs.length < fim[o] ? lidos[o] : { de: lidos[o].de, recs: lidos[o].recs.slice(0, fim[o] - lidos[o].de), falta: null });
+    return { lo: lado('lo'), hi: lado('hi') };
+  }
+
+  /** Abrir espaço muito para trás custa caro: espera-se a outra pessoa acabar de mandar, e não se faz isso sem parar. */
+  #ficaParaDepois(entra: DmOrdRef, { de, recs, falta }: LidoDeUmLado): boolean {
+    const antes = this.#lugarAntesDe(entra);
+    const fundo = antes === null ? Infinity : this.#topo.n - antes.n;
+    if (fundo <= DM_FUNDO) return false;
+    if (falta === 'buraco' && this.#desisti[entra.origin] !== de + recs.length) {
+      this.#esperaPor(entra.origin, de + recs.length);
+      return true;
+    }
+    const folga = this.#folgaAte - performance.now();
+    if (fundo <= DM_DE_UMA_VEZ || folga <= 0) return false;
+    this.#acordaEm(folga);
+    return true;
+  }
+
+  /** O lugar logo antes de `r`, ou a base, se ele vem antes do que a memória guarda. `null`: nem a base alcança. */
+  #lugarAntesDe(r: DmOrdRef): Lugar | null {
+    let i = this.#postos.length;
+    while (i > 0 && compareOrdKey(r, this.#postos[i - 1]!.ref) < 0) i--;
+    if (i > 0) return { n: this.#de.n + i, estado: this.#postos[i - 1]!.depois };
+    for (const lugar of [this.#de, this.#base()]) {
+      const ultimo = this.#ultimo(lugar.estado);
+      if (ultimo === null || compareOrdKey(r, ultimo) > 0) return lugar;
+    }
+    return null;
+  }
+  #base(): Lugar { return lePonto(this.#view, this.#id, 'base', this.#mensagens) ?? { n: 0, estado: this.#inicio() }; }
+
+  // ── Gravar ───────────────────────────────────────────────────────────────────────────
+
+  /** Do lugar `de` em diante, o que se leu. Uma transação: ou muda tudo, ou nada. */
+  #grava(de: Lugar, lidos: Lidos): void {
+    const antes = this.#topo;
+    const noMeio = de.n < antes.n;
+    if (noMeio) this.#entrouNoMeioEm = this.#o.now();
+    const postos = de.n < this.#de.n ? [] : this.#postos.slice(0, de.n - this.#de.n);
+    const primeiro = de.n < this.#de.n ? de : this.#de;
+    const eventos: DmProjectedEvent[] = [];
+    const atrasadas = new Atrasadas();
+    let entrouEm: number | null = null;
+    let topo = antes;
+    let base: Lugar | null = null;
+
     this.#view.transaction(() => {
-      saveDmSnapshot(
-        this.#view,
-        this.#conversationId,
-        this.#state,
-        this.#opts.foldBuildId,
-        at ?? this.#opts.now(),
-      );
+      const { diario } = this.#view;
+      if (noMeio) diario.desfaz(this.#id, de.n, 'dm_messages');
+      let estado = de.estado;
+      try {
+        for (let x = this.#proximo(estado, lidos); x !== null; x = this.#proximo(estado, lidos)) {
+          diario.anota(primeiro.n + postos.length + 1);
+          const res = this.#o.fold(estado, x.rec, x.ref.origin, x.ref.index, this.#ctx);
+          this.#mensagens.confere();
+          const novo = x.ref.index >= antes.estado.sides[x.ref.origin].length;
+          atrasadas.passa(this.#aplica(x.ref, res, novo ? eventos : null), novo, x.ref.origin === this.#o.meuLado);
+          if (novo) entrouEm ??= x.ref.ordSum;
+          estado = res.next;
+          postos.push({ ref: x.ref, depois: estado });
+        }
+      } finally { diario.anota(null); }
+      if (!this.#cobre((o) => estado.sides[o].length)) throw new Error('a conversa direta andaria para trás');
+
+      topo = { n: primeiro.n + postos.length, estado };
+      base = this.#novaBase(topo.n, primeiro.n, postos);
+      if (base !== null) this.#podaAte(base);
+      this.#gravaLados(estado);
+      this.#salva('topo', topo);
     });
-    this.#sinceSnapshot = 0;
-  }
 
-  // ─── A ordem canônica de §31.6, em fluxo ─────────────────────────────────────────────
-
-  #heads(): Record<DmOrigin, number> {
-    return { lo: this.#cores.lo?.length ?? 0, hi: this.#cores.hi?.length ?? 0 };
+    // Só depois de gravado: se a gravação falhou, a memória segue igual ao disco.
+    this.#fica(topo, primeiro, postos, base);
+    this.#avisa(eventos, antes.estado, noMeio ? entrouEm : null, atrasadas);
   }
 
   /**
-   * A posição do **último** registro interpretado de um lado, na ordem canônica. `lastAck` é,
-   * por construção do estágio final de §31.7.3, o `ack` já clampado do registro de índice
-   * `length − 1` — então o `ordKey` daquele registro é computável sem relê-lo.
+   * A conversa inteira, à parte: quem olha continua vendo a de antes até a troca, que é uma só. É o caso de o código que
+   * interpreta ter mudado, ou de algo (`entra`) ter de entrar antes de onde o diário alcança.
    */
-  #lastRefOf(state: DmState, o: DmOrigin): DmOrdRef | null {
-    const side = state.sides[o];
-    if (side.length <= this.#piso[o]) return null;
-    return { origin: o, index: side.length - 1, ordSum: ordSumOf(side.length - 1, side.lastAck) };
-  }
-
-  /** O maior `ordKey` já interpretado — a fronteira contra a qual §31.13 mede o retroativo. */
-  #lastRef(state: DmState): DmOrdRef | null {
-    let max: DmOrdRef | null = null;
-    for (const o of DM_ORIGINS) {
-      const r = this.#lastRefOf(state, o);
-      if (r !== null && (max === null || compareOrdKey(r, max) > 0)) max = r;
+  async #refaz(entra: DmOrdRef | null, fim = this.#tem()): Promise<boolean> {
+    const antes = this.#topo;
+    const feitos: { readonly ref: DmOrdRef; readonly res: DmFoldResult }[] = [];
+    let estado: DmState = { ...this.#inicio(), messages: new DmMessagesEmObra() };
+    for (let andou = true; andou; ) {
+      const [lidos] = await Promise.all([this.#le(estado, this.#o.lote, fim), cede()]);
+      if (this.#parado) return false;
+      // O bloco que falta agora pode chegar até a volta seguinte: daqui ele já não passa.
+      for (const o of DM_ORIGINS) if (lidos[o].falta === 'buraco') fim[o] = lidos[o].de + lidos[o].recs.length;
+      andou = false;
+      for (let x = this.#proximo(estado, lidos, true); x !== null; x = this.#proximo(estado, lidos, true)) {
+        const res = this.#o.fold(estado, x.rec, x.ref.origin, x.ref.index, this.#ctx);
+        feitos.push({ ref: x.ref, res });
+        estado = res.next;
+        andou = true;
+      }
     }
-    return max;
+    // Falta algum dos que já estavam na tela: fica a de antes, até ele chegar.
+    if (!this.#cobre((o) => estado.sides[o].length)) return false;
+
+    const inicio: Lugar = { n: 0, estado: this.#inicio() };
+    const postos = feitos.map(({ ref, res }): Posto => ({ ref, depois: { ...res.next, messages: this.#mensagens } }));
+    const topo: Lugar = { n: postos.length, estado: postos.at(-1)?.depois ?? inicio.estado };
+    // A base fica antes do que acabou de entrar: costuma vir mais, e para o mesmo lugar.
+    const meio = entra === null ? postos.length : postos.findIndex((p) => p.ref.origin === entra.origin && p.ref.index === entra.index);
+    const nBase = Math.max(0, Math.min(meio, postos.length - this.#o.diario));
+    const base: Lugar = nBase === 0 ? inicio : { n: nBase, estado: postos[nBase - 1]!.depois };
+    const eventos: DmProjectedEvent[] = [];
+    const atrasadas = new Atrasadas();
+    const codigo = this.#o.foldBuildId;
+    this.#view.transaction(() => {
+      this.#limpa();
+      try {
+        feitos.forEach(({ ref, res }, i) => {
+          this.#view.diario.anota(i < nBase ? null : i + 1);
+          const novo = ref.index >= antes.estado.sides[ref.origin].length;
+          atrasadas.passa(this.#aplica(ref, res, novo ? eventos : null), novo, ref.origin === this.#o.meuLado);
+        });
+      } finally { this.#view.diario.anota(null); }
+      this.#gravaLados(topo.estado);
+      this.#salva('topo', topo, codigo);
+      this.#podaAte(base, codigo);
+    });
+    this.#codigo = codigo;
+    this.#entrouNoMeioEm = entra === null ? this.#entrouNoMeioEm : this.#o.now();
+    this.#fica(topo, inicio, postos, base);
+    // Outro código pode ler diferente qualquer parte da conversa, e quem as pessoas são.
+    if (entra === null) eventos.push({ topic: 'dm.conversationChanged', data: { conversationId: this.#id, fields: ['peer'] } });
+    this.#avisa(eventos, antes.estado, entra?.ordSum ?? 0, atrasadas);
+    return topo.n > antes.n;
   }
 
-  /**
-   * A cabeça não interpretada de um lado: o registro de índice `sides[o].length`, com o
-   * `ordSum` que ele terá. `null` quando o lado acabou ou quando o bloco ainda não replicou.
-   *
-   * Só o cabeçalho em claro é lido, pela função do `dmFold` (§31.4, §31.6): o projetor não
-   * decodifica registro (§4).
-   */
-  async #nextRef(state: DmState, o: DmOrigin): Promise<{ ref: DmOrdRef; rec: DmRawRecord } | null> {
-    const core = this.#cores[o];
-    if (core === null) return null;
-    const index = state.sides[o].length;
-    if (index >= core.length) return null;
-    const rec = await core.get(index);
-    if (rec === null) return null; // bloco ainda não replicado (§10.5 passo 6)
-    const ack = clampAck(acksOf([rec])[0] ?? null, state.sides[o].lastAck);
-    return { ref: { origin: o, index, ordSum: ordSumOf(index, ack) }, rec };
-  }
-
-  /**
-   * O próximo registro na ordem canônica: o de menor `ordKey` entre as duas cabeças. É o
-   * merge de dois ponteiros de §31.6, e a razão de ele ser um merge — e não uma ordenação —
-   * é RD-4: `ordSum` é estritamente crescente dentro de cada log.
-   *
-   * **Um lado com bloco ainda não replicado** (§10.5 passo 6). Ele não para tudo por
-   * princípio: RD-4 dá um **piso** para o `ordKey` daquele bloco sem lê-lo — `ack` é não
-   * decrescente, então o registro de índice `i` tem `ordSum ≥ i + 1 + lastAck`. Se a cabeça
-   * do outro lado precede esse piso, ela pode passar: nenhum bloco que chegue depois poderá
-   * se inserir antes dela. Se não precede, o lote para e espera o `append` — consumir agora
-   * criaria uma inserção retroativa evitável, e §31.13 é cara.
-   */
-  async #next(state: DmState): Promise<{ ref: DmOrdRef; rec: DmRawRecord } | null> {
-    const cabecas: Array<{ ref: DmOrdRef; rec: DmRawRecord }> = [];
-    const barreiras: DmOrdRef[] = [];
+  /** As tabelas como estavam antes do primeiro registro. Vazias, menos numa conversa retomada: do corte já se sabe quem são os dois. */
+  #limpa(): void {
+    this.#view.purgeConversationData(this.#id);
+    const { sides } = this.#inicio();
+    this.#gravaLados({ sides });
     for (const o of DM_ORIGINS) {
-      const h = await this.#nextRef(state, o);
-      if (h !== null) {
-        cabecas.push(h);
+      const foto = this.#o.fotos[o];
+      if (foto === undefined) continue;
+      this.#view.prepare('UPDATE dm_participants SET avatar_image_id = ?, avatar_image = ? WHERE conversation_id = ? AND identity_key = ?')
+        .run(sides[o].avatarImageId ?? null, foto, this.#id, sides[o].identityKey);
+    }
+  }
+
+  /** Os efeitos de um registro nas tabelas. `eventos`: onde pôr os avisos, quando ele é novo. Devolve a mensagem que ele trouxe. */
+  #aplica(ref: DmOrdRef, res: DmFoldResult, eventos: DmProjectedEvent[] | null): string | null {
+    let mensagem: string | null = null;
+    for (const eff of res.effects) {
+      if (eff.t !== 'notify') {
+        applyDmEffect(this.#view, this.#id, eff);
+        if (eff.t === 'upsert' && eff.table === 'dm_messages') mensagem = String(eff.key[0]);
         continue;
       }
-      const core = this.#cores[o];
-      const index = state.sides[o].length;
-      // O piso de RD-4: o bloco que falta não pode ter `ordSum` menor que este.
-      if (core !== null && index < core.length) {
-        barreiras.push({ origin: o, index, ordSum: ordSumOf(index, state.sides[o].lastAck) });
-      }
+      // `hasIncoming` é do lote, e o `dmFold` não sabe qual lado é o próprio: o que a agregação faz com ele é um OU.
+      const extra = eff.topic === 'dm.appended' ? { hasIncoming: ref.origin !== this.#o.meuLado } : {};
+      eventos?.push({ topic: eff.topic, data: { conversationId: this.#id, ...eff.data, ...extra } });
     }
-    if (cabecas.length === 0) return null;
-    const menor = cabecas.reduce((a, b) => (compareOrdKey(a.ref, b.ref) <= 0 ? a : b));
-    for (const b of barreiras) {
-      if (compareOrdKey(menor.ref, b) >= 0) return null;
+    /*
+     * §31.12 — `dm_rejected_records`, só para diagnóstico. Entram `REJECTED` e `IGNORED`: o envelope que não decodifica é
+     * `IGNORED` no estágio 1 (§31.7.3), e uma tabela só de recusas seria cega para o bloco ilegível vindo do par. O
+     * `kind` vem do `DmFoldResult`: o projetor não decodifica registro (§4).
+     */
+    if (res.decision !== 'APPLIED') {
+      this.#view.prepare('INSERT OR REPLACE INTO dm_rejected_records(conversation_id, origin, idx, kind, reason) VALUES (?, ?, ?, ?, ?)')
+        .run(this.#id, ref.origin, ref.index, res.kind ?? null, res.reason ?? 'E_MALFORMED');
     }
-    return menor;
-  }
-
-  // ─── §31.13 — reinterpretação por inserção retroativa ────────────────────────────────
-
-  /**
-   * Devolve o `ordSum` do ponto de inserção quando alguma cabeça não interpretada precede,
-   * por `ordKey`, o último registro já interpretado. Comparar `ordSum` não bastaria: dois
-   * registros podem empatar em `ordSum` e o desempate é a chave do autor (§31.6), então um
-   * registro de `lo` com o mesmo `ordSum` do último registro de `hi` **é** retroativo.
-   */
-  async #pontoDeInsercao(state: DmState): Promise<DmOrdRef | null> {
-    const ultimo = this.#lastRef(state);
-    if (ultimo === null) return null;
-    let menor: DmOrdRef | null = null;
-    for (const o of DM_ORIGINS) {
-      const h = await this.#nextRef(state, o);
-      if (h === null) continue;
-      if (compareOrdKey(h.ref, ultimo) >= 0) continue;
-      if (menor === null || compareOrdKey(h.ref, menor) < 0) menor = h.ref;
-    }
-    return menor;
+    if (res.panico !== undefined && eventos !== null) this.#o.onPanic(res.ordSum, res.kind ?? null, res.panico);
+    return mensagem;
   }
 
   /**
-   * §31.13, passos 1 e 2. §31.12 dá **uma** linha de `dm_ds_snapshot` por conversa
-   * (`conversation_id` é a PK inteira), então "descartar os snapshots acima do ponto e
-   * recarregar o mais recente anterior ou igual" tem aqui exatamente dois desfechos: o único
-   * snapshot ainda é prefixo válido da ordem canônica, e é recarregado; ou não é, e é
-   * descartado e a reinterpretação parte do zero.
-   *
-   * **O que "prefixo válido" quer dizer, sem ambiguidade de empate.** O snapshot contém
-   * `lo[0..loLength)` e `hi[0..hiLength)`. Ele é prefixo da ordem canônica nova se o maior
-   * `ordKey` de dentro precede o menor `ordKey` de fora. Os dois são computáveis sem reler o
-   * prefixo: o de dentro sai de `lastAck` de cada lado no próprio blob, o de fora é a cabeça
-   * de cada lado. É isto que implementa o "anterior **ou igual**" de §31.13 sem cair na
-   * armadilha do empate de `ordSum`, em que "igual" seria errado.
+   * `length` e `invalid` são do LADO (§31.7.2), e nenhum `DmEffect` os carrega: vêm do estado, no fim de cada gravação.
+   * Lado sem registro nenhum não tem linha: numa conversa `pending-in` só aparece quem escreveu.
    */
-  async #reinterpretar(ponto: DmOrdRef): Promise<void> {
-    const snap = loadDmSnapshot(this.#view, this.#conversationId, this.#opts.foldBuildId);
-    let base: DmState | null = null;
-    if (snap !== null) {
-      const dentro = this.#lastRef(snap.state);
-      let fora: DmOrdRef | null = null;
-      for (const o of DM_ORIGINS) {
-        const h = await this.#nextRef(snap.state, o);
-        if (h !== null && (fora === null || compareOrdKey(h.ref, fora) < 0)) fora = h.ref;
-      }
-      if (dentro === null || fora === null || compareOrdKey(dentro, fora) < 0) base = snap.state;
-    }
-
-    this.#view.transaction(() => {
-      this.#view.purgeConversationData(this.#conversationId);
-      if (base !== null && snap !== null) {
-        writeDmRows(this.#view, this.#conversationId, snap.rows);
-        saveDmSnapshot(
-          this.#view,
-          this.#conversationId,
-          base,
-          this.#opts.foldBuildId,
-          this.#opts.now(),
-        );
-        this.#view.setDmInterpretedMarker(this.#conversationId, {
-          ordSum: base.interpretedOrdSum,
-          loLength: base.sides.lo.length,
-          hiLength: base.sides.hi.length,
-        });
-      } else {
-        deleteDmSnapshot(this.#view, this.#conversationId);
-      }
-    });
-
-    this.#state = base ?? this.#estadoInicial();
-    this.#sinceSnapshot = 0;
-    // §31.13 passo 3 — reinterpreta dali até as duas cabeças, em lotes.
-    await this.#run();
-    // §31.13 passo 4 — **depois do commit**. A UI é obrigada a recarregar a partir daqui;
-    // sem este evento ela mostraria uma história que não é mais a corrente (§31.16.2).
-    this.#opts.onEvent([
-      { topic: 'dm.reordered', data: { conversationId: this.#conversationId, fromOrdSum: ponto.ordSum } },
-    ]);
-  }
-
-  // ─── O laço de lotes ────────────────────────────────────────────────────────────────
-
-  async #run(): Promise<void> {
-    // §31.13 — a inserção retroativa é decidida ANTES de interpretar qualquer coisa: se a
-    // cabeça de um lado precede o que já foi interpretado, o que vem é reinterpretação, não
-    // continuação. `#reinterpretar` chama `#run` de volta já com o estado reposicionado.
-    const ponto = await this.#pontoDeInsercao(this.#state);
-    if (ponto !== null) {
-      await this.#reinterpretar(ponto);
-      return;
-    }
-
-    for (;;) {
-      const lote: Lote[] = [];
-      let panicOrdSum: number | null = null;
-      // `working` avança registro a registro; `#state` só avança **depois** do commit —
-      // é o que mantém memória e `view.db` no mesmo prefixo quando o lote não completa.
-      let working = this.#state;
-
-      while (lote.length < this.#opts.batch) {
-        const proximo = await this.#next(working);
-        if (proximo === null) break;
-        const { ref, rec } = proximo;
-        const panicBefore = this.metrics.panic;
-        let res: DmFoldResult;
-        try {
-          res = this.#opts.fold(working, rec, ref.origin, ref.index, this.#ctx, this.metrics);
-        } catch {
-          // §31.7.1 — rede de segurança: nunca deve acontecer com o `dmFold` real (total). Um
-          // bug nunca vira perda de conversa: o registro é `IGNORED` e a interpretação segue.
-          this.metrics.panic++;
-          this.metrics.ignored++;
-          panicOrdSum = ref.ordSum;
-          this.#opts.onPanic(ref.ordSum, null);
-          const side = working.sides[ref.origin];
-          res = {
-            decision: 'IGNORED',
-            reason: 'E_MALFORMED',
-            ordSum: ref.ordSum,
-            effects: [],
-            next: {
-              ...working,
-              interpretedOrdSum: ref.ordSum,
-              sides: {
-                ...working.sides,
-                [ref.origin]: { ...side, length: Math.max(side.length, ref.index + 1) },
-              },
-            },
-          };
-        }
-        if (panicOrdSum === null && this.metrics.panic > panicBefore) {
-          // O `dmFoldRecord` real captura por dentro (§31.7.1): o pânico aparece como métrica,
-          // e o `kind` do `DmFoldResult` é a única fonte possível para `dmFold.panic`.
-          panicOrdSum = res.ordSum;
-          this.#opts.onPanic(res.ordSum, res.kind ?? null);
-        }
-        working = res.next;
-        lote.push({ ref, res });
-      }
-
-      if (lote.length === 0) {
-        this.#state = working;
-        return;
-      }
-
-      // §10.5 passo 4 / §31.12 — UMA transação por lote.
-      const eventos: DmProjectedEvent[] = [];
-      /** O estado com que o lote começou — a base de comparação de `dm.partialInterpretation`. */
-      const antes = this.#state;
-      this.#view.transaction(() => {
-        for (const { ref, res } of lote) {
-          for (const eff of res.effects) {
-            if (eff.t === 'notify') {
-              // §31.16.2 — `hasIncoming` é do **lote**, e o `dmFold` não pode produzi-lo: ele
-              // não sabe qual lado é o próprio. Quem sabe é este projetor, e o que ele usa é
-              // o `origin` do registro que gerou o efeito. O `coalesceDmBatch` faz o OU
-              // booleano da faixa, e é por isso que o campo tem de ser booleano **aqui**, e
-              // não uma chave de autor que a agregação sobrescreveria pela última.
-              const extra =
-                eff.topic === 'dm.appended' ? { hasIncoming: ref.origin !== this.#opts.meuLado } : {};
-              eventos.push({
-                topic: eff.topic,
-                data: { conversationId: this.#conversationId, ...eff.data, ...extra },
-              });
-              continue;
-            }
-            applyDmEffect(this.#view, this.#stmt, this.#conversationId, eff);
-          }
-          if (res.decision !== 'APPLIED') this.#recordRejected(ref, res);
-        }
-        // §31.16.2 — `dm.partialInterpretation`, **por lote**, e do projetor pela mesma razão
-        // que `hasIncoming`: o registro que liga a marca é `IGNORED` no estágio 1, e §31.7.3
-        // dá a emissão de efeitos ao estágio 12. O que se observa aqui é a lista de §31.7.2
-        // ter crescido — um lote com N registros do mesmo `kind` desconhecido é uma
-        // degradação, não N eventos.
-        if (
-          working.unknownKinds.length > antes.unknownKinds.length ||
-          working.unknownVersions.length > antes.unknownVersions.length
-        ) {
-          eventos.push({
-            topic: 'dm.partialInterpretation',
-            data: {
-              conversationId: this.#conversationId,
-              unknownKinds: [...working.unknownKinds],
-              unknownVersions: [...working.unknownVersions],
-            },
-          });
-        }
-        // `length` e `invalid` são estado de LADO (§31.7.2) e nenhum `DmEffect` os carrega:
-        // §31.7.6 fecha o tipo em quatro formas, e nenhuma delas fala do lado. Materializá-los
-        // do `DmState` ao fim do lote **não é decidir** — é a mesma tradução mecânica do resto
-        // do arquivo, e o valor final é função do prefixo interpretado, igual com e sem
-        // snapshot, que é o que o oráculo de equivalência exige.
-        this.#writeSides(working);
-        if (panicOrdSum !== null) this.#view.setDmFoldPanicOrdSum(this.#conversationId, panicOrdSum);
-        const marker: DmInterpretedMarker = {
-          ordSum: working.interpretedOrdSum,
-          loLength: working.sides.lo.length,
-          hiLength: working.sides.hi.length,
-        };
-        this.#view.setDmInterpretedMarker(this.#conversationId, marker);
-        this.#sinceSnapshot += lote.length;
-        if (this.#sinceSnapshot >= this.#opts.snapshotInterval) {
-          saveDmSnapshot(
-            this.#view,
-            this.#conversationId,
-            working,
-            this.#opts.foldBuildId,
-            this.#opts.now(),
-          );
-          this.#sinceSnapshot = 0;
-        }
-      });
-      // O estado em memória avança **junto com o commit**, e antes da emissão: depois de um
-      // commit, memória e `view.db` estão no mesmo prefixo.
-      this.#state = working;
-
-      // §10.7 — emissão **sempre depois** do commit. Evento é sinal, nunca fonte.
-      if (eventos.length > 0) this.#opts.onEvent(coalesceDmBatch(eventos));
+  #gravaLados({ sides }: Pick<DmState, 'sides'>): void {
+    for (const s of DM_ORIGINS.map((o) => sides[o]).filter((l) => l.length > 0)) {
+      this.#view.prepare('INSERT INTO dm_participants(conversation_id, identity_key, display_name, avatar_color, avatar_rgb, core_key, length, invalid) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(conversation_id, identity_key) DO UPDATE SET length = excluded.length, invalid = excluded.invalid')
+        .run(this.#id, s.identityKey, s.displayName, s.avatarColor, s.avatarRgb ?? null, s.coreKey ?? null, s.length, s.invalid ? 1 : 0);
     }
   }
 
-  /** §31.12 — `dm_participants.length`/`invalid`, os dois campos que o `dmFold` não projeta. */
-  #writeSides(state: DmState): void {
-    for (const o of DM_ORIGINS) {
-      const side = state.sides[o];
-      // Lado sem registro nenhum não tem linha: uma conversa `pending-in` mostra só quem
-      // escreveu, e uma linha vazia seria participante inventado.
-      if (side.length === 0) continue;
-      this.#view
-        .prepare(
-          'INSERT INTO dm_participants(conversation_id, identity_key, display_name, avatar_color, core_key, length, invalid) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id, identity_key) DO UPDATE SET ' +
-            'length = excluded.length, invalid = excluded.invalid',
-        )
-        .run(
-          this.#conversationId,
-          side.identityKey,
-          side.displayName,
-          side.avatarColor,
-          side.coreKey ?? null,
-          side.length,
-          side.invalid ? 1 : 0,
-        );
-    }
+  #salva(papel: Papel, { n, estado }: Lugar, codigo = this.#codigo): void { salvaPonto(this.#view, this.#id, papel, { n, estado, codigo }); }
+
+  /** O diário dobrou de tamanho: a base anda, se faz tempo que nada entra no meio e a memória tem o estado de lá. */
+  #novaBase(n: number, de: number, postos: readonly Posto[]): Lugar | null {
+    if (n - this.#volta <= 2 * this.#o.diario || this.#o.now() - this.#entrouNoMeioEm < DM_CALMA_MS) return null;
+    const alvo = n - this.#o.diario;
+    return alvo > de ? { n: alvo, estado: postos[alvo - de - 1]!.depois } : null;
+  }
+  #podaAte(base: Lugar, codigo = this.#codigo): void {
+    this.#view.diario.esquece(this.#id, base.n);
+    this.#salva('base', base, codigo);
+    // Só se poda o que não se desfaz mais.
+    this.#view.prepare('DELETE FROM dm_rejected_records WHERE conversation_id = ? AND rowid IN (SELECT rowid FROM dm_rejected_records WHERE conversation_id = ? AND idx < CASE origin WHEN \'lo\' THEN ? ELSE ? END ORDER BY idx DESC LIMIT -1 OFFSET ?)')
+      .run(this.#id, this.#id, base.estado.sides.lo.length, base.estado.sides.hi.length, this.#o.rejectedLogMax);
   }
 
-  /**
-   * §31.12 — `dm_rejected_records`, só para diagnóstico, podado acima de `REJECTED_LOG_MAX`.
-   *
-   * **Entram `REJECTED` e `IGNORED`, e a diferença com §10.3 é deliberada.** Lá a tabela é
-   * escrita só na recusa, e o texto normativo fecha a questão dizendo que `kind` é `NULL`
-   * "só na recusa do estágio 0". §31.12 **removeu** essa metade da frase e ficou com "`kind`
-   * é `NULL` exatamente quando o cabeçalho não decodificou" — e no `dmFold` o envelope que
-   * não decodifica é `IGNORED` no estágio 1 (§31.7.3), não `REJECTED`. Uma tabela só de
-   * recusas seria cega exatamente para o caso que a frase nomeia, e a conversa direta não tem
-   * outro registro durável de um bloco ilegível vindo do par.
-   *
-   * O `kind` vem do `DmFoldResult` (§31.7.1), inclusive no caminho de pânico: o projetor não
-   * decodifica registro (§4).
-   */
-  #recordRejected(ref: DmOrdRef, res: DmFoldResult): void {
-    this.#view
-      .prepare(
-        'INSERT OR REPLACE INTO dm_rejected_records(conversation_id, origin, idx, kind, reason) VALUES (?, ?, ?, ?, ?)',
-      )
-      .run(this.#conversationId, ref.origin, ref.index, res.kind ?? null, res.reason ?? 'E_MALFORMED');
-    this.#view
-      .prepare(
-        'DELETE FROM dm_rejected_records WHERE conversation_id = ? AND rowid NOT IN ' +
-          '(SELECT rowid FROM dm_rejected_records WHERE conversation_id = ? ORDER BY idx DESC LIMIT ?)',
-      )
-      .run(this.#conversationId, this.#conversationId, this.#opts.rejectedLogMax);
+  #fica(topo: Lugar, de: Lugar, postos: Posto[], base: Lugar | null): void {
+    this.#topo = topo;
+    if (base !== null) this.#volta = base.n;
+    const sobra = base === null ? 0 : Math.max(0, base.n - de.n);
+    this.#de = sobra > 0 ? { n: de.n + sobra, estado: postos[sobra - 1]!.depois } : de;
+    this.#postos = sobra > 0 ? postos.slice(sobra) : postos;
+    if (this.#espera !== null && topo.estado.sides[this.#espera.lado].length > this.#espera.index) this.#largaEspera();
+    for (const andou of this.#aoAndar.splice(0)) andou();
+  }
+
+  /** `mudouDesde`: a partir de onde o que já estava na tela mudou de lugar ou de conteúdo, por algo ter entrado antes. */
+  #avisa(eventos: DmProjectedEvent[], antes: DmState, mudouDesde: number | null, atrasadas: Atrasadas): void {
+    if (mudouDesde !== null) eventos.push({ topic: 'dm.reordered', data: { conversationId: this.#id, fromOrdSum: mudouDesde } });
+    if (atrasadas.ids.length > 0) eventos.push({ topic: 'dm.late', data: { conversationId: this.#id, messageIds: atrasadas.ids } });
+    // §31.16.2 — por lote: muitos registros do mesmo tipo desconhecido são uma degradação só.
+    const { unknownKinds, unknownVersions } = this.state;
+    if (unknownKinds.length > antes.unknownKinds.length || unknownVersions.length > antes.unknownVersions.length) {
+      eventos.push({ topic: 'dm.partialInterpretation', data: { conversationId: this.#id, unknownKinds: [...unknownKinds], unknownVersions: [...unknownVersions] } });
+    }
+    if (eventos.length > 0) this.#o.onEvent(coalesceDmBatch(eventos));
   }
 }
 
 export {
   corteDoEstado,
   estadoDoCorte,
+  fotosDoCorte,
   lerCorte,
   serializarCorte,
   DM_CORTE_VERSAO,
   type DmCorte,
+  type DmFotos,
   type DmIdentidadeDaConversa,
 } from './corte.ts';
-export {
-  DM_PROJECTOR_BATCH,
-  DM_REJECTED_LOG_MAX,
-  DM_SNAPSHOT_INTERVAL,
-} from './constants.ts';
+export * from './constants.ts';
 export { applyDmEffect, DM_SQL_EFFECT_FORMS } from './apply.ts';
-export {
-  deserializeDmState,
-  loadDmSnapshot,
-  readDmRows,
-  saveDmSnapshot,
-  serializeDmState,
-  writeDmRows,
-  type DmRows,
-  type DmSnapshot,
-} from './snapshot.ts';
+export { lePonto, salvaPonto, type Papel, type Ponto } from './ponto.ts';

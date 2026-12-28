@@ -13,7 +13,7 @@ import { useSettingsStore } from "../../../store/settingsStore";
 import { AccountNotificationsTab } from "../AccountNotificationsTab";
 
 function comunidade(id: string, name: string, extra: Partial<Community> = {}): Community {
-  return { id, name, iconColor: "accent", isHostedByMe: false, categoryIds: [`k-${id}`], memberCount: 3, connectionHealth: { hostStatus: "online" }, ...extra } as unknown as Community;
+  return { id, name, iconColor: "accent", isFounder: false, categoryIds: [`k-${id}`], memberCount: 3, connection: { status: "connected", peers: 2 }, ...extra } as unknown as Community;
 }
 const canal = { id: "ch", communityId: "a", categoryId: "k-a", type: "text", name: "geral", unreadCount: 3, pendingMentions: 2, muted: false } as Channel;
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * `frontend.md` §9 2.3.1 e 2.4 (emendas de 2026-12-22) — o que a chamada diz sobre a tela:
+ * `frontend.md` §9 2.3.1 e 2.4 — o que a chamada diz sobre a tela:
  * o seletor aberto no painel sobrevive à grade que abre sozinha, quem apresenta sabe quem não
  * recebe, e quem assiste sabe por que ainda não há imagem.
  */
@@ -45,8 +45,8 @@ beforeEach(() => {
       ...ESPELHO_VAZIO,
       communities: {
         [C]: {
-          id: C, name: "Clã Teste", iconColor: "accent", isHostedByMe: false, categoryIds: ["cat1"],
-          roleIds: ["r1"], memberCount: 3, connectionHealth: { hostStatus: "online" },
+          id: C, name: "Clã Teste", iconColor: "accent", isFounder: false, categoryIds: ["cat1"],
+          roleIds: ["r1"], memberCount: 3, connection: { status: "connected", peers: 2 },
         },
       },
       order: [C],
@@ -108,7 +108,7 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
   });
 });
 
-describe("de quem é cada tela (emenda de 2026-12-23)", () => {
+describe("de quem é cada tela", () => {
   /** O selo some com os controles; fixo, não. */
   const some = (texto: string) => /opacity-(0|100)/.test(screen.getByText(texto).className);
 
@@ -162,9 +162,9 @@ describe("quem não recebe a tela (§17.3)", () => {
 
   it("quem apresenta lê o nome de quem ficou sem ela", () => {
     const { rerender } = palco(transmissao({ semCaminho: [BIA] }), true);
-    expect(screen.getByText(/^Bia não recebe sua tela, que só vai por conexão direta/)).toBeTruthy();
+    expect(screen.getByText(/^Bia não recebe sua tela: a ligação de vocês passa pelo computador de outra pessoa/)).toBeTruthy();
     rerender(<ScreenShareStage communityId={C} share={transmissao({ semCaminho: [BIA, CAIO] })} isPresenter />);
-    expect(screen.getByText(/^Bia e Caio não recebem sua tela/)).toBeTruthy();
+    expect(screen.getByText(/^Bia e Caio não recebem sua tela: a ligação com cada uma passa/)).toBeTruthy();
     rerender(<ScreenShareStage communityId={C} share={transmissao({ semCaminho: [] })} isPresenter />);
     expect(screen.queryByText(/recebem? sua tela/)).toBeNull();
   });

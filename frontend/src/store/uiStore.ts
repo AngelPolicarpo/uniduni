@@ -14,14 +14,6 @@ export type OverlayKind =
   | "account-settings"
   /** §10, 3.1b — configurações da comunidade ativa (Geral/Cargos/Moderação). */
   | "community-settings"
-  /*
-   * §10, 3.5 — o aviso de saída do host **não** entra aqui.
-   *
-   * Ele chegou a ser um `overlay`, e o slot é único: abrir o aviso descartava o modal que
-   * estivesse aberto (criar comunidade, editar cargo) junto com o que não tinha sido
-   * salvo, e cancelar o fechamento devolvia a tela vazia. Um pedido do main não é
-   * navegação da pessoa — mora no `HostExitListener`, que é quem responde ao main.
-   */
   | null;
 
 /**

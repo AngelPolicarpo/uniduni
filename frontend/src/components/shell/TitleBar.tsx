@@ -4,9 +4,7 @@ import { createPortal } from "react-dom";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { UniduniMark } from "../brand/UniduniMark";
 import { useModalDoTopo, useSobreOModal } from "../ui/camadaModal";
-import { Spinner } from "../ui/Spinner";
 import { Tooltip } from "../ui/Tooltip";
-import { useImpactoDoNucleo } from "../../features/host/hostExit";
 import { cn } from "../../lib/cn";
 
 /**
@@ -15,7 +13,8 @@ import { cn } from "../../lib/cn";
  * alinhada aos ícones do rail; o escudo do cofre mora no pé dele (`IndicadorDoCofre`).
  *
  * - Arrasta a janela (`.app-drag-region`), e o duplo clique maximiza ou restaura.
- * - Minimizar, maximizar e fechar, que passa pelo ciclo gracioso do main (`close` -> `exit-impact`).
+ * - Minimizar, maximizar e fechar. Fechar não pergunta nada: o que falta entregar sai com a
+ *   janela já fechada, ou quando o app abrir de novo (§18.7).
  *
  * Com um modal aberto, a barra aparece também por cima dele. `showModal()` cobre a janela
  * inteira e deixa o resto inerte: os botões ficavam borrados sob o véu, e clicar em Minimizar
@@ -84,7 +83,6 @@ function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse
   };
 
   const botao = { tabIndex: soMouse ? -1 : undefined };
-  const conferindo = useImpactoDoNucleo((s) => s.conferindoSaida);
 
   return (
     <header
@@ -113,20 +111,7 @@ function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse
           tamanho={12}
           aoClicar={() => void window.electron?.windowMaximize?.()}
         />
-        <BotaoDaJanela
-          {...botao}
-          rotulo="Fechar"
-          icone={X}
-          perigo
-          esperando={conferindo}
-          aoClicar={(event) => {
-            // Outro pedido chega ao main como "insistiu em fechar", e ele fecha sem mostrar a quem
-            // hospeda o que ainda não foi enviado (§18.7). Vale para o segundo clique de um duplo
-            // clique e para qualquer um antes de a pergunta estar na tela.
-            if (event.detail > 1 || conferindo) return;
-            void window.electron?.windowClose?.();
-          }}
-        />
+        <BotaoDaJanela {...botao} rotulo="Fechar" icone={X} perigo aoClicar={() => void window.electron?.windowClose?.()} />
       </div>
     </header>
   );
@@ -137,7 +122,6 @@ function BotaoDaJanela({
   icone: Icone,
   tamanho = 14,
   perigo = false,
-  esperando = false,
   tabIndex,
   aoClicar,
 }: {
@@ -145,10 +129,8 @@ function BotaoDaJanela({
   icone: ComponentType<{ size: number; strokeWidth: number; "aria-hidden": "true" }>;
   tamanho?: number;
   perigo?: boolean;
-  /** O clique foi ouvido e a resposta demora: sem isto, parecia que não, e a pessoa insistia. */
-  esperando?: boolean;
   tabIndex?: number;
-  aoClicar: (event: MouseEvent) => void;
+  aoClicar: () => void;
 }) {
   return (
     <Tooltip label={rotulo} side="bottom" className="h-full">
@@ -156,10 +138,9 @@ function BotaoDaJanela({
         type="button"
         onClick={aoClicar}
         aria-label={rotulo}
-        aria-busy={esperando || undefined}
         tabIndex={tabIndex}
         className={cn(
-          "app-no-drag relative grid h-full w-10 place-items-center text-text-secondary",
+          "app-no-drag grid h-full w-10 place-items-center text-text-secondary",
           "transition-colors duration-(--duration-fast) ease-out",
           perigo
             ? "hover:bg-danger-action hover:text-white active:bg-danger-action/80"
@@ -167,11 +148,6 @@ function BotaoDaJanela({
         )}
       >
         <Icone size={tamanho} strokeWidth={2} aria-hidden="true" />
-        {esperando && (
-          <span className="absolute inset-0 grid place-items-center bg-surface-elevated text-text-primary animate-se-demorar">
-            <Spinner className="size-3.5" label="Conferindo antes de fechar" />
-          </span>
-        )}
       </button>
     </Tooltip>
   );

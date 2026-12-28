@@ -61,7 +61,7 @@ function canal(myPermissions?: Permission[]): Channel {
   } as Channel;
 }
 
-const comunidade = { id: C, name: "Clã", iconColor: "accent", categoryIds: ["cat1"], roleIds: ["r1"], connectionHealth: { hostStatus: "online" } } as unknown as Community;
+const comunidade = { id: C, name: "Clã", iconColor: "accent", categoryIds: ["cat1"], roleIds: ["r1"], connection: { status: "connected", peers: 2 } } as unknown as Community;
 
 function montar(ch: Channel) {
   useCommunityStore.setState({
@@ -163,7 +163,7 @@ describe("§9 2.1 — o composer pelo canal", () => {
     montar(ch);
     useMessageStore.setState({
       remoteMessages: { [ch.id]: [{ ...mensagem, threadId: "t1" }] },
-      remoteThreads: { t1: { id: "t1", rootMessageId: "m1", channelId: ch.id, replyIds: [], participantIds: [], unreadCount: 0 } },
+      remoteThreads: { t1: { id: "t1", rootMessageId: "m1", channelId: ch.id } },
     });
     render(<ThreadPanel channel={ch} rootMessageId="m1" readOnly={false} onClose={() => {}} />);
     expect(screen.getByText("Nenhuma resposta ainda")).toBeTruthy();

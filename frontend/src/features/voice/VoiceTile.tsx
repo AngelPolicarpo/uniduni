@@ -9,11 +9,13 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { corDoCargoComoTexto } from "../../lib/role";
 import { selectHighestRole, useCommunityStore, useFindMember } from "../../store/communityStore";
+import { useSettingsStore, volumeDaPessoa } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { MeshStatus, VoiceParticipant } from "../../domain/types";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { MarcaDeNomeRepetido } from "../members/NomeDeMembro";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
+import { conexaoDe } from "./conexaoDe";
 
 export interface VoiceTileProps {
   communityId: string;
@@ -49,6 +51,9 @@ const CONEXAO: Record<Exclude<MeshStatus, "ok">, { texto: string; cor: string }>
   degraded: { texto: "Conexão instável", cor: "text-conn-degraded" },
   failed: { texto: "Sem conexão com você", cor: "text-conn-failed" },
 };
+
+/** Sumiu sem se despedir, e a sala ainda a espera: rede que caiu, ou o Uniduni dela reabrindo. */
+const VOLTANDO = { texto: "Reconectando…", cor: "text-conn-degraded" };
 
 /**
  * Quanto o clique do mouse espera pelo segundo antes de abrir o perfil. Sem a espera, fixar com
@@ -91,9 +96,11 @@ export function VoiceTile({
 
   // O nome da comunidade (apelido, senão nome — §8 1.4), como em toda tela de membro.
   const name = member ? (member.nickname ?? member.displayName) : "Participante";
-  const failed = participant.connectionToMe === "failed";
-  const degraded = participant.connectionToMe === "degraded";
-  const conexao = participant.connectionToMe === "ok" ? null : CONEXAO[participant.connectionToMe];
+  const estadoDaConexao = conexaoDe(participant);
+  const failed = estadoDaConexao === "failed";
+  const degraded = estadoDaConexao === "degraded";
+  const conexao =
+    estadoDaConexao === "ok" ? null : participant.semSinal ? VOLTANDO : CONEXAO[estadoDaConexao];
   // Conexão ruim derruba o vídeo antes da voz: o áudio tem prioridade
   // declarada (§9, 2.3.2), e o tile volta a mostrar o avatar.
   const video = participant.cameraOn && conexao === null;
@@ -103,8 +110,8 @@ export function VoiceTile({
   const cameraSeq = useVoiceStore((state) => state.cameraSeq);
   const alternarFixado = useVoiceStore((state) => state.alternarFixado);
   const fixado = useVoiceStore((state) => state.fixadoId === participant.identityId);
-  const silenciadoPorMim = useVoiceStore(
-    (state) => !isLocal && state.volumeById[participant.identityId] === 0,
+  const silenciadoPorMim = useSettingsStore(
+    (state) => !isLocal && volumeDaPessoa(state, communityId, participant.identityId) === 0,
   );
   const aberturaDoPerfil = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(aberturaDoPerfil.current), []);
@@ -235,7 +242,9 @@ export function VoiceTile({
         }}
         className={cn(
           "group relative flex w-full items-center overflow-hidden rounded-lg border",
-          "transition-colors duration-(--duration-fast) ease-out",
+          // Só sob o mouse a borda muda aos poucos. A cada fala começada ou acabada, isso redesenhava o quadro inteiro por
+          // vários quadros: era mais processador do que a chamada toda.
+          "hover:transition-colors duration-(--duration-fast) ease-out",
           "bg-surface-sidebar hover:border-border-strong",
           failed ? "border-conn-failed/40" : participant.speaking
             ? "border-presence-online ring-1 ring-inset ring-presence-online"

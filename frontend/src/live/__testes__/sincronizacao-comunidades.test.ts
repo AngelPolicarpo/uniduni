@@ -42,14 +42,12 @@ function item(id: string, name: string): CommunityListItem {
   return {
     id,
     name,
-    iconColor: "azul",
+    iconColor: 2,
     memberCount: 3,
-    isHostedByMe: false,
-    hostStatus: "online",
-    replication: { state: "synced", lag: 0 },
+    isFounder: false,
+    connection: { status: "connected", peers: 1 },
     unread: { count: 0, mentions: 0 },
     notificationLevel: "all",
-    partialInterpretation: false,
   };
 }
 
@@ -123,7 +121,6 @@ describe("sincronizarComunidade — poda de canais excluídos e fallback de ativ
             unreadCount: 0,
             pendingMentions: 0,
             muted: false,
-            readOnly: false,
             speechMode: "free",
             queueTurnSeconds: 300,
           },
@@ -136,7 +133,6 @@ describe("sincronizarComunidade — poda de canais excluídos e fallback de ativ
             unreadCount: 0,
             pendingMentions: 0,
             muted: false,
-            readOnly: false,
             speechMode: "free",
             queueTurnSeconds: 300,
           },
@@ -175,7 +171,7 @@ describe("sincronizarComunidade — poda de canais excluídos e fallback de ativ
     api.community.mockResolvedValue({
       id: A.id,
       name: A.name,
-      hostRef: { key: "host-key" },
+      founder: { key: "quem-criou" },
       memberCount: 2,
     });
     api.roles.mockResolvedValue({ roles: [] });
@@ -195,7 +191,7 @@ describe("sincronizarComunidade — a ficha de §6.2 chega inteira (emenda de 20
   const ficha = (sobre: Record<string, unknown> = {}) => ({
     id: A.id,
     name: A.name,
-    hostRef: { key: "host-key" },
+    founder: { key: "quem-criou" },
     memberCount: 7,
     createdAt: Date.UTC(2026, 0, 2),
     description: "do que se trata",
@@ -242,7 +238,7 @@ describe("sincronizarComunidade — a ficha de §6.2 chega inteira (emenda de 20
 });
 
 describe("relerMensagensDaComunidade — ban e revogação chegam sem `message.updated` (§18.2, B15)", () => {
-  it("relê a página do canal aberto e as threads lidas da comunidade, e só elas", async () => {
+  it("relê os canais já lidos e as threads abertas da comunidade, e só dela", async () => {
     semear([A, B], A.id);
     useCommunityStore.setState({
       activeChannelByCommunity: { [A.id]: "ch-a" },

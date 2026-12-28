@@ -70,7 +70,9 @@ export type DmErrorCode =
   | 'E_DM_BLOCKED'
   | 'E_DM_FORKED'
   | 'E_DM_CORE_MISMATCH'
-  | 'E_DM_NOT_AUTHORIZED';
+  | 'E_DM_NOT_AUTHORIZED'
+  /** Quem esqueci se apresentou sem ter escrito nada de novo. */
+  | 'E_NOT_READY';
 
 export type DmFalha = {
   readonly ok: false;
@@ -208,7 +210,7 @@ export type DirectMessagesOptions = {
    * porta, a política `'shared-community'` recusa **todo** primeiro contato, que é o
    * desfecho conservador e não o silencioso.
    */
-  readonly compartilhaComunidade?: (peerKey: Buffer) => boolean;
+  readonly compartilhaComunidade?: (peerKey: Buffer) => boolean | Promise<boolean>;
   /** §14.5/§31.13 — a leitura de rede que só B58 tem. Sem ela, `peer-offline`. */
   readonly sincronizacao?: (conversationId: string) => DmSyncState | null;
   /** `P2P_REMOVED_RETENTION_DAYS` de §27.2 (default 7), que mora em `config`. */
@@ -221,7 +223,11 @@ export type DirectMessagesOptions = {
    * depois dele, e que o comando não pôde escrever.
    */
   readonly aoNascerDepois?: (conversationId: string) => void;
+  /** Uma conversa não abriu na partida. As outras seguem, e esta é tentada de novo quando alguém a usar. */
+  readonly aoFalharAbrir?: (conversationId: string, erro: unknown) => void;
 };
+/** Quantas conversas abrem ao mesmo tempo na partida: cada uma são dois registros no disco, e a lista pode ser longa. */
+const ABREM_JUNTAS = 8;
 
 type Runtime = {
   conversationKey: Buffer;
@@ -252,13 +258,17 @@ export class DirectMessages {
   readonly #projetor: DmProjetorPort | null;
   readonly #onEvent: (ev: DmEvent) => void;
   readonly #now: () => number;
-  readonly #compartilhaComunidade: ((peerKey: Buffer) => boolean) | null;
+  readonly #compartilhaComunidade: ((peerKey: Buffer) => boolean | Promise<boolean>) | null;
   readonly #sincronizacao: ((conversationId: string) => DmSyncState | null) | null;
   readonly #retencaoMs: number;
   readonly #maxConversations: number;
   readonly #pendingMax: number;
   readonly #aoNascerDepois: (conversationId: string) => void;
+  readonly #aoFalharAbrir: (conversationId: string, erro: unknown) => void;
   readonly #rt = new Map<string, Runtime>();
+  /** Montar, montar de novo e esquecer a mesma conversa, um de cada vez: a tela e o fio os pedem ao mesmo tempo. */
+  readonly #montagens = new Map<string, Promise<unknown>>();
+  #fechado = false;
   /** §31.10 — a cadeia de escrita por conversa; ver `#serializado`. */
   readonly #escritas = new Map<string, Promise<void>>();
 
@@ -276,6 +286,7 @@ export class DirectMessages {
     this.#maxConversations = o.maxConversations ?? P2P_DM_MAX_CONVERSATIONS;
     this.#pendingMax = o.pendingMax ?? P2P_DM_PENDING_MAX;
     this.#aoNascerDepois = o.aoNascerDepois ?? (() => {});
+    this.#aoFalharAbrir = o.aoFalharAbrir ?? (() => {});
   }
 
   // ── Boot ─────────────────────────────────────────────────────────────────────────────
@@ -287,18 +298,52 @@ export class DirectMessages {
    * A ordem não é conservadorismo. `ACHADO-G14-02` mediu o contrafactual: appendar num core
    * encurtado, antes de recompor, produz dois blocos diferentes no mesmo índice assinados
    * pela mesma chave, e as duas pontas emitem `conflict`.
+   *
+   * Uma conversa que não abre não leva as outras junto.
    */
   async boot(): Promise<void> {
-    for (const row of this.#manifest.listDmConversations()) {
-      if (row.state === 'left') continue; // §31.19 — a linha sobrevive; os cores, não
-      await this.#montar(row);
-    }
+    // §31.19 — a linha da conversa esquecida sobrevive; os cores, não.
+    const fila = this.#manifest.listDmConversations().filter((row) => row.state !== 'left');
+    await Promise.all(Array.from({ length: ABREM_JUNTAS }, async () => {
+      for (let row = fila.shift(); row !== undefined && !this.#fechado; row = fila.shift()) {
+        const id = row.conversation_id;
+        await this.#montar(row).catch((e: unknown) => { this.#aoFalharAbrir(id, e); });
+      }
+    }));
   }
 
-  async #montar(row: DmConversationRow): Promise<Runtime> {
-    const existente = this.#rt.get(row.conversation_id);
-    if (existente !== undefined) return existente;
+  /** A conversa que não abriu na partida tem outra chance quando alguém vai usá-la. */
+  async garante(conversationId: string): Promise<void> {
+    if (this.#rt.has(conversationId) && !this.#montagens.has(conversationId)) return;
+    const row = this.#manifest.getDmConversation(conversationId);
+    if (row !== null && row.state !== 'left' && row.state !== 'blocked') await this.#montar(row);
+  }
 
+  #umaPorVez<T>(conversationId: string, fn: () => Promise<T>): Promise<T> {
+    const p = (this.#montagens.get(conversationId) ?? Promise.resolve()).then(fn, fn);
+    const elo = p.then(() => {}, () => {}).finally(() => { if (this.#montagens.get(conversationId) === elo) this.#montagens.delete(conversationId); });
+    this.#montagens.set(conversationId, elo);
+    return p;
+  }
+  #montar(row: DmConversationRow): Promise<Runtime> {
+    const id = row.conversation_id;
+    return this.#umaPorVez(id, async () => this.#rt.get(id) ?? (await this.#monta(row)));
+  }
+  /** O estado da conversa mudou, ou o outro lado disse qual é o registro dele: monta-se outra vez, por cima. */
+  #remontar(row: DmConversationRow): Promise<Runtime> {
+    return this.#umaPorVez(row.conversation_id, async () => { this.#rt.delete(row.conversation_id); return this.#monta(row); });
+  }
+
+  /** Pela metade ela não fica: quem a usasse acharia que não há onde escrever. */
+  async #monta(row: DmConversationRow): Promise<Runtime> {
+    try { return await this.#abre(row); } catch (e) {
+      for (const off of this.#rt.get(row.conversation_id)?.desligar ?? []) off();
+      this.#rt.delete(row.conversation_id);
+      throw e;
+    }
+  }
+  async #abre(row: DmConversationRow): Promise<Runtime> {
+    if (this.#fechado) throw Object.assign(new Error('o app está fechando'), { code: 'E_CANCELLED' });
     const conversationKey = Buffer.from(row.conversation_id, 'hex');
     const selfOrigin = Buffer.compare(this.#identity.publicKey, row.peer_key) < 0 ? 'lo' : 'hi';
     const rt: Runtime = {
@@ -546,8 +591,13 @@ export class DirectMessages {
   async append(
     conversationId: string,
     blocos: readonly Uint8Array[] | ((from: number) => readonly Uint8Array[]),
-  ): Promise<{ readonly ok: true; readonly from: number; readonly to: number } | DmFalha> {
+    /** Quando chega a vez desta escrita, e antes de se decidir qualquer coisa. */
+    antes?: () => Promise<void>,
+    /** O nome que a tela deu ao pedido. O que já entrou com ele não entra de novo: `from` diz onde está. */
+    clientRef?: string,
+  ): Promise<{ readonly ok: true; readonly from: number; readonly to: number; readonly repetida?: true } | DmFalha> {
     return await this.#serializado(conversationId, async () => {
+      await antes?.();
       const row = this.#manifest.getDmConversation(conversationId);
       if (row === null) return falha('E_NOT_FOUND');
       if (row.state === 'blocked') return falha('E_DM_BLOCKED');
@@ -556,6 +606,8 @@ export class DirectMessages {
         // §31.9 regra 1 — antes do aceite não existe o meu core, logo não existe onde appendar.
         return falha('E_DM_NOT_AUTHORIZED');
       }
+      const ja = clientRef === undefined ? null : this.#manifest.dmJaGravei(conversationId, clientRef);
+      if (ja !== null && ja < rt.core.length) return { ok: true, from: ja, to: rt.core.length, repetida: true };
       if (rt.forked || rt.desynced) return falha('E_DM_FORKED');
 
       const from = rt.core.length;
@@ -563,6 +615,7 @@ export class DirectMessages {
       if (lote.length === 0) return { ok: true, from, to: from };
 
       this.#manifest.raiseDmSelfHighWater(conversationId, from + lote.length);
+      this.#manifest.dmVouGravar(conversationId, from, clientRef);
       await rt.core.append(lote);
       return { ok: true, from, to: rt.core.length };
     });
@@ -678,8 +731,7 @@ export class DirectMessages {
     const atual = this.#manifest.getDmConversation(conversationId);
     /* c8 ignore next */
     if (atual === null) return falha('E_NOT_FOUND');
-    this.#rt.delete(conversationId);
-    const rt = await this.#montar(atual);
+    const rt = await this.#remontar(atual);
     await this.#genese(conversationId, rt);
     this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
     return { ok: true, conversationId, state };
@@ -707,8 +759,7 @@ export class DirectMessages {
     const atual = this.#manifest.getDmConversation(conversationId);
     /* c8 ignore next */
     if (atual === null) return falha('E_NOT_FOUND');
-    this.#rt.delete(conversationId);
-    const rt = await this.#montar(atual);
+    const rt = await this.#remontar(atual);
     await this.#genese(conversationId, rt);
     this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
     return { ok: true, state: 'accepted' };
@@ -775,8 +826,7 @@ export class DirectMessages {
     const atual = this.#manifest.getDmConversation(conversationId);
     /* c8 ignore next */
     if (atual === null) return falha('E_NOT_FOUND');
-    this.#rt.delete(conversationId);
-    await this.#montar(atual);
+    await this.#remontar(atual);
     this.#emitir('dm.conversationChanged', { conversationId, fields: ['state'] });
     return { ok: true, state };
   }
@@ -794,7 +844,10 @@ export class DirectMessages {
    * `dm.forget` não é `dm.delete` e não é `dm.block`: nenhum byte do par é retirado da rede, e
    * o par não é avisado de nada.
    */
-  async esquecer(conversationId: string): Promise<{ readonly ok: true } | DmFalha> {
+  esquecer(conversationId: string): Promise<{ readonly ok: true } | DmFalha> {
+    return this.#umaPorVez(conversationId, () => this.#esquece(conversationId));
+  }
+  async #esquece(conversationId: string): Promise<{ readonly ok: true } | DmFalha> {
     const row = this.#manifest.getDmConversation(conversationId);
     if (row === null) return falha('E_NOT_FOUND');
     const rt = this.#rt.get(conversationId);
@@ -885,6 +938,8 @@ export class DirectMessages {
     readonly peerKey: Uint8Array;
     readonly conversationId: string;
     readonly coreKey: Buffer;
+    /** Quantos registros ele diz ter escrito. */
+    readonly escritos: number;
   }): Promise<
     { readonly ok: true; readonly state: DmConversationState; readonly selfCoreKey: Buffer | null } | DmFalha
   > {
@@ -894,6 +949,11 @@ export class DirectMessages {
       return falha('E_DM_NOT_AUTHORIZED');
     }
     const par = Buffer.from(a.peerKey);
+    const antes = this.#manifest.getDmConversation(a.conversationId);
+    // Só um pedido passa pela política de contato. A resposta pode demorar (as comunidades ainda estão abrindo), e por
+    // isso ela vem antes de se olhar a conversa: o que se decide abaixo é de uma vez só.
+    const pedido = antes === null || antes.state === 'left';
+    const conhecido = !pedido || this.contactPolicy() !== 'shared-community' || ((await this.#compartilhaComunidade?.(par)) ?? false);
     const existente = this.#manifest.getDmConversation(a.conversationId);
 
     if (existente !== null) {
@@ -903,17 +963,19 @@ export class DirectMessages {
       if (existente.peer_core_key !== null && !existente.peer_core_key.equals(a.coreKey)) {
         return falha('E_DM_CORE_MISMATCH');
       }
+      if (existente.peer_core_key === null && this.#jaEDeOutro(a.conversationId, a.coreKey)) return falha('E_DM_CORE_MISMATCH');
       // §31.9 (emenda de 2026-11-28, B78) — quem foi esquecido e escreve de novo é um
       // **pedido**: esquecer tirou a conversa da lista por decisão minha, e ela não ressuscita
       // sozinha nela. Esquecer também não é bloquear (§31.19): o canal não é recusado. Valem a
       // política de contato e o teto de pendentes, como num primeiro contato, e o consentimento
       // anterior não é herdado — aceitar de novo é o ato.
+      //
+      // Escreve de novo: o app dele se apresenta sozinho a cada conexão, e nisso não há recado nenhum. Sem escrito novo
+      // desde que esqueci, a resposta é que não há o que tratar, e ele se apresenta outra vez quando escrever. Conta o que
+      // ele já dizia ter, e não só o que tinha chegado: um pedido recusado na hora voltaria sozinho.
       if (existente.state === 'left') {
-        if (this.contactPolicy() === 'shared-community') {
-          if (this.#compartilhaComunidade === null || !this.#compartilhaComunidade(par)) {
-            return falha('E_DM_NOT_AUTHORIZED');
-          }
-        }
+        if (!conhecido) return falha('E_DM_NOT_AUTHORIZED');
+        if (a.escritos <= Math.max(existente.forgotten_peer_length ?? 0, existente.peer_said ?? 0)) return falha('E_NOT_READY');
         if (this.#contar(['pending-in']) >= this.#pendingMax) {
           return falha('E_LIMIT_EXCEEDED', { limit: this.#pendingMax });
         }
@@ -924,14 +986,15 @@ export class DirectMessages {
           removedAt: null,
           retainUntil: null,
         });
+        this.#manifest.dmDisse(a.conversationId, a.escritos);
         const atual = this.#manifest.getDmConversation(a.conversationId);
         /* c8 ignore next */
         if (atual === null) return falha('E_NOT_FOUND');
-        this.#rt.delete(a.conversationId);
-        await this.#montar(atual);
+        await this.#remontar(atual);
         this.#emitir('dm.requested', { conversationId: a.conversationId, peerKey: par });
         return { ok: true, state: 'pending-in', selfCoreKey: null };
       }
+      this.#manifest.dmDisse(a.conversationId, a.escritos);
       const vinculando = existente.peer_core_key === null;
       // §31.9 (emenda de 2026-09-05) — `pending-out` quer dizer "o outro ainda não aceitou", e
       // o `dm.hello` do par é a prova de que ele aceitou: pela regra 1, o core dele **só
@@ -948,8 +1011,7 @@ export class DirectMessages {
         const atual = this.#manifest.getDmConversation(a.conversationId);
         /* c8 ignore next */
         if (atual === null) return falha('E_NOT_FOUND');
-        this.#rt.delete(a.conversationId);
-        await this.#montar(atual);
+        await this.#remontar(atual);
         this.#emitir('dm.conversationChanged', {
           conversationId: a.conversationId,
           fields: [...(vinculando ? ['peerCoreKey'] : []), ...(aceitando ? ['state'] : [])],
@@ -966,11 +1028,8 @@ export class DirectMessages {
     // Primeiro contato. §31.9 regra 5 — filtro local de contato, que é a única defesa real
     // contra Sybil num sistema em que identidade é gratuita (**L-8**). O custo é declarado:
     // ligada, ninguém de fora consegue falar com você pela primeira vez.
-    if (this.contactPolicy() === 'shared-community') {
-      if (this.#compartilhaComunidade === null || !this.#compartilhaComunidade(par)) {
-        return falha('E_DM_NOT_AUTHORIZED');
-      }
-    }
+    if (!conhecido) return falha('E_DM_NOT_AUTHORIZED');
+    if (this.#jaEDeOutro(a.conversationId, a.coreKey)) return falha('E_DM_CORE_MISMATCH');
     // §31.9 regra 4 — teto de pendentes, **sem descarte silencioso do mais antigo**: um pedido
     // que o usuário nunca viu não pode sumir sem ele saber.
     if (this.#contar(['pending-in']) >= this.#pendingMax) {
@@ -990,12 +1049,18 @@ export class DirectMessages {
       selfHighWater: 0,
       unconfirmedAt: this.#porConferir(),
     });
+    this.#manifest.dmDisse(a.conversationId, a.escritos);
     const row = this.#manifest.getDmConversation(a.conversationId);
     /* c8 ignore next */
     if (row === null) return falha('E_NOT_FOUND');
     await this.#montar(row);
     this.#emitir('dm.requested', { conversationId: a.conversationId, peerKey: par });
     return { ok: true, state: 'pending-in', selfCoreKey: null };
+  }
+
+  /** É o meu registro, ou o de outra conversa? A chave que ele diz é a dele, ou não é de ninguém que eu conheça. */
+  #jaEDeOutro(conversationId: string, coreKey: Buffer): boolean {
+    return this.#manifest.listDmConversations().some((r) => r.self_core_key.equals(coreKey) || (r.conversation_id !== conversationId && r.peer_core_key?.equals(coreKey) === true));
   }
 
   // ── §31.9 regra 5 — a preferência local ──────────────────────────────────────────────
@@ -1043,7 +1108,10 @@ export class DirectMessages {
     return this.#rt.get(conversationId)?.peerCore ?? null;
   }
 
+  /** Espera o que estava abrindo: um registro que abrisse depois disto ficaria sem dono. */
   async close(): Promise<void> {
+    this.#fechado = true;
+    await Promise.allSettled([...this.#montagens.values()]);
     for (const rt of this.#rt.values()) rt.projetor?.stop();
     this.#rt.clear();
   }

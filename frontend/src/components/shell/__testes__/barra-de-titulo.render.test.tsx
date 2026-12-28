@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 /**
  * Os botões da janela com um modal aberto. O véu cobre a janela inteira e o resto da página fica
- * inerte: Minimizar e Maximizar pareciam borrados, e clicar neles fechava o modal. E o duplo
- * clique em Fechar chegava ao main como "insistiu", que fecha sem o aviso de quem hospeda.
+ * inerte: Minimizar e Maximizar pareciam borrados, e clicar neles fechava o modal.
  */
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
 import App from "../../../App";
-import type { Community } from "../../../domain/types";
-import { HostExitListener } from "../../../features/host/HostExitGuard";
-import { PRAZO_DA_LEITURA_MS, useImpactoDoNucleo } from "../../../features/host/hostExit";
-import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
 import { Modal } from "../../ui/Modal";
 import { TitleBar } from "../TitleBar";
 
@@ -92,98 +87,9 @@ it("a borda de cima redimensiona: as alças vêm depois da barra, e recortam o a
   expect(barra.compareDocumentPosition(alca) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-it("o duplo clique em Fechar pede para fechar uma vez só", () => {
+it("Fechar fecha na hora: não pergunta nada (§18.7)", () => {
   render(<TitleBar />);
-  const fechar = screen.getByRole("button", { name: "Fechar" });
-  fireEvent.click(fechar, { detail: 1 });
-  fireEvent.click(fechar, { detail: 2 });
+  fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
   expect(ponte.windowClose).toHaveBeenCalledOnce();
-});
-
-/**
- * O main segura o primeiro pedido de fechar, pergunta o impacto e lê o segundo como insistência
- * (`mainWindow.on('close')`). Dois cliques separados, com o núcleo lento, fechavam sem perguntar.
- */
-describe("Fechar enquanto o impacto é medido (U-06)", () => {
-  /** A regra do main, sem o prazo de 10 s: quem não responde a este é o próprio teste. */
-  function mainDeMentira() {
-    let pedido = false;
-    let avisar: () => void = () => undefined;
-    const main = {
-      fechou: false,
-      ...ponte,
-      on: vi.fn((canal: string, ouvinte: () => void) => {
-        if (canal === "exit-impact") avisar = ouvinte;
-      }),
-      windowClose: vi.fn(async () => {
-        if (pedido) main.fechou = true;
-        else {
-          pedido = true;
-          avisar();
-        }
-      }),
-      confirmExit: vi.fn(async () => {
-        main.fechou = true;
-      }),
-      cancelExit: vi.fn(async () => {
-        pedido = false;
-      }),
-    };
-    Object.defineProperty(window, "electron", { configurable: true, value: main });
-    return main;
-  }
-  const clicar = () => act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "Fechar", hidden: true })[0]!, { detail: 1 }));
-  const passar = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
-
-  const inicial = { comunidade: useCommunityStore.getState(), impacto: useImpactoDoNucleo.getState() };
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
-    useCommunityStore.setState(inicial.comunidade, true);
-    useImpactoDoNucleo.setState(inicial.impacto, true);
-    const comunidade = { id: "c1", name: "Oficina", iconColor: "accent", isHostedByMe: true, categoryIds: [], roleIds: [], connectionHealth: { hostStatus: "online" } } as unknown as Community;
-    useCommunityStore.setState({ remote: { ...ESPELHO_VAZIO, communities: { c1: comunidade }, order: ["c1"], euId: "eu" }, joinedCommunityIds: ["c1"] });
-    // O núcleo travado: a leitura não volta.
-    useImpactoDoNucleo.setState({ ler: () => new Promise(() => {}) });
-  });
-  afterEach(() => void vi.useRealTimers());
-
-  it("o segundo clique espera a pergunta aparecer; com o núcleo travado, quem responde fecha", async () => {
-    const main = mainDeMentira();
-    render(<><TitleBar /><HostExitListener /></>);
-    await clicar();
-    await passar(1_000);
-    await clicar();
-    expect(main.fechou).toBe(false);
-
-    await passar(PRAZO_DA_LEITURA_MS);
-    expect(screen.getByRole("dialog", { name: "Fechar o Uniduni agora?" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Fechar mesmo assim" }));
-    expect(main.fechou).toBe(true);
-  });
-
-  it("enquanto isso o botão mostra que está conferindo", async () => {
-    mainDeMentira();
-    render(<><TitleBar /><HostExitListener /></>);
-    await clicar();
-    expect(screen.getByRole("status", { name: "Conferindo antes de fechar" })).toBeTruthy();
-    await passar(PRAZO_DA_LEITURA_MS);
-    expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("com a pergunta na tela, Fechar volta a chegar ao main", async () => {
-    const main = mainDeMentira();
-    render(<><TitleBar /><HostExitListener /></>);
-    await clicar();
-    await passar(PRAZO_DA_LEITURA_MS);
-    await clicar();
-    expect(main.windowClose).toHaveBeenCalledTimes(2);
-  });
-
-  it("sem ninguém para perguntar, insistir fecha", async () => {
-    const main = mainDeMentira();
-    render(<TitleBar />);
-    await clicar();
-    await clicar();
-    expect(main.fechou).toBe(true);
-  });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

@@ -30,7 +30,7 @@ import {
   checkDmReactionEmoji,
   isValidDmAttachmentName,
 } from './limits.ts';
-import { DmDraft, otherSide, type DmOrigin } from './state.ts';
+import { DmDraft, otherSide, type DmMessageMeta, type DmOrigin } from './state.ts';
 
 export type DmRejection = { readonly code: ErrorCode; readonly field?: string };
 
@@ -250,14 +250,7 @@ const dmMessage: Handler<'dm.message'> = (ctx, p) => {
   // Impossível por construção (§31.4). Se ocorrer, é bug, e o segundo é recusado.
   if (ctx.draft.state.messages.has(id)) return rj('E_ID_COLLISION');
 
-  ctx.draft.messages().set(id, {
-    author: ctx.op.author,
-    ordSum: ctx.ordSum,
-    authorSeq: ctx.op.authorSeq,
-    hasAttachment: p.attachment !== undefined,
-    reactionEmojis: new Set<string>(),
-    ...(p.replyToId !== undefined ? { replyToId: p.replyToId } : {}),
-  });
+  ctx.draft.message(id, { author: ctx.op.author, reactions: SEM_REACOES });
   if (p.attachment !== undefined && side.blobsCoreKey === undefined) {
     ctx.draft.side(ctx.origin).blobsCoreKey = p.attachment.blob.blobsCoreKey;
   }
@@ -334,9 +327,6 @@ const dmEdit: Handler<'dm.edit'> = (ctx, p) => {
   // RD-7 — editar só a própria. Não existe moderação numa conversa direta.
   if (!msg.author.equals(ctx.op.author)) return rj('E_CANNOT_EDIT_OTHERS');
 
-  const m = ctx.draft.mutMessage(p.messageId);
-  if (m === undefined) return rj('E_NOT_FOUND');
-  m.editedAt = ctx.ts;
   ctx.effects.push({
     t: 'patch',
     table: 'dm_messages',
@@ -361,11 +351,7 @@ const dmDelete: Handler<'dm.delete'> = (ctx, p) => {
     return null;
   }
 
-  const m = ctx.draft.mutMessage(p.messageId);
-  if (m === undefined) return rj('E_NOT_FOUND');
-  m.deletedAt = ctx.ts;
-  m.reactionEmojis = new Set();
-  m.hasAttachment = false;
+  ctx.draft.message(p.messageId, { author: msg.author, deletedAt: ctx.ts, reactions: SEM_REACOES });
   ctx.effects.push({
     t: 'patch',
     table: 'dm_messages',
@@ -388,6 +374,19 @@ const dmDelete: Handler<'dm.delete'> = (ctx, p) => {
   return null;
 };
 
+const SEM_REACOES: DmMessageMeta['reactions'] = new Map();
+
+/** A mensagem com a reação deste lado posta ou tirada. */
+function reagir(ctx: DmKindCtx, id: string, msg: DmMessageMeta, emoji: string, presente: boolean): void {
+  const quem = new Set(msg.reactions.get(emoji));
+  if (presente) quem.add(ctx.origin);
+  else quem.delete(ctx.origin);
+  const reactions = new Map(msg.reactions);
+  if (quem.size > 0) reactions.set(emoji, quem);
+  else reactions.delete(emoji);
+  ctx.draft.message(id, { author: msg.author, reactions });
+}
+
 const dmReact: Handler<'dm.react'> = (ctx, p) => {
   const emoji = checkDmReactionEmoji(p.emoji);
   if (!emoji.ok) return VAL(emoji.field);
@@ -408,12 +407,10 @@ const dmReact: Handler<'dm.react'> = (ctx, p) => {
 
   if (p.present) {
     // RD-9 — máx. 20 emojis distintos por mensagem. `present:false` **nunca** é recusada.
-    if (!msg.reactionEmojis.has(emoji.value) && msg.reactionEmojis.size >= DM_MAX_REACTION_EMOJIS) {
+    if (!msg.reactions.has(emoji.value) && msg.reactions.size >= DM_MAX_REACTION_EMOJIS) {
       return rj('E_REACTION_LIMIT');
     }
-    const m = ctx.draft.mutMessage(p.messageId);
-    if (m === undefined) return rj('E_NOT_FOUND');
-    m.reactionEmojis.add(emoji.value);
+    reagir(ctx, p.messageId, msg, emoji.value, true);
     ctx.effects.push({
       t: 'upsert',
       table: 'dm_reactions',
@@ -427,7 +424,7 @@ const dmReact: Handler<'dm.react'> = (ctx, p) => {
     });
   } else {
     // §31.7.4 — `present:false` sem reação é `APPLIED` idempotente, sem efeito de estado.
-    ctx.draft.touch();
+    reagir(ctx, p.messageId, msg, emoji.value, false);
     ctx.effects.push({
       t: 'delete',
       table: 'dm_reactions',

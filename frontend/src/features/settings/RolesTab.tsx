@@ -20,8 +20,7 @@ import {
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidade } from "../../live/sincronizacao";
-import { CARGO_SUMIU, dicaSemHost, motivoDaRecusa } from "../../live/recusas";
-import { useHostStatus } from "../../store/connectionStore";
+import { CARGO_SUMIU, motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { useToastStore } from "../../store/toastStore";
 import {
   selectLocalTopPosition,
@@ -52,8 +51,7 @@ export function RolesTab({ community, rascunhos, setRascunhos, acompanhar }: Rol
   const minhaPosicao = useCommunityStore((state) =>
     selectLocalTopPosition(state, community.id),
   );
-  const hostStatus = useHostStatus(community);
-  const semHost = hostStatus !== "online";
+  const parada = motivoParada(community);
 
   // Abre no primeiro cargo que dá para mexer: o Fundador, no topo, não se edita.
   const inicial = roles.find((r) => porQueNaoMove(r, minhaPosicao) === null) ?? roles.at(-1);
@@ -234,7 +232,7 @@ export function RolesTab({ community, rascunhos, setRascunhos, acompanhar }: Rol
           }}
           mover={moverCargo}
           movendoId={emCurso?.startsWith("mover:") ? emCurso.slice("mover:".length) : null}
-          motivoParado={semHost ? `A ordem dos cargos ${dicaSemHost(hostStatus)}` : null}
+          motivoParado={parada}
           minhaPosicao={minhaPosicao}
           novo={novo}
           naoSalvos={naoSalvos}
@@ -244,9 +242,7 @@ export function RolesTab({ community, rascunhos, setRascunhos, acompanhar }: Rol
           <Recusa texto={recusaDaOrdem} />
         ) : (
           <p className="shrink-0 text-meta text-text-secondary">
-            {semHost
-              ? `A ordem dos cargos ${dicaSemHost(hostStatus)}.`
-              : "Cada cargo só modera e edita os que estão abaixo dele."}
+            {parada !== null ? `${parada}.` : "Cada cargo só modera e edita os que estão abaixo dele."}
           </p>
         )}
       </div>
@@ -262,7 +258,7 @@ export function RolesTab({ community, rascunhos, setRascunhos, acompanhar }: Rol
           setRascunhos(({ [selected.id]: atual = {}, ...outros }) => ({ ...outros, [selected.id]: semOEnviado(atual, enviado) }))
         }
         membersWithRole={membersWithRole}
-        semHost={semHost}
+        parada={parada}
         emCurso={emCurso}
         recusa={recusa}
         escrever={escrever}

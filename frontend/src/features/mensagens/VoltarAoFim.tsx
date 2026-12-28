@@ -22,8 +22,6 @@ export interface VoltarAoFimProps {
   mensagens: Mensagens;
   /** A última de outra pessoa: se ela veio depois do que já se tinha visto no fim, há novidade. */
   ultimaDeOutros: string | undefined;
-  /** A lista está sendo refeita: o fim dela, por um instante, não é o da conversa. */
-  suspensa?: boolean;
   irAoFim: () => void;
 }
 
@@ -32,7 +30,7 @@ export interface VoltarAoFimProps {
  * seta, e só depois de uma tela inteira acima do fim. Mora fora da lista e guarda o próprio estado
  * para a rolagem não redesenhar as mensagens.
  */
-export function VoltarAoFim({ lista, mensagens, ultimaDeOutros, suspensa = false, irAoFim }: VoltarAoFimProps) {
+export function VoltarAoFim({ lista, mensagens, ultimaDeOutros, irAoFim }: VoltarAoFimProps) {
   const [onde, setOnde] = useState<"fim" | "perto" | "longe">("fim");
   const [vistas, setVistas] = useState(mensagens);
 
@@ -40,7 +38,7 @@ export function VoltarAoFim({ lista, mensagens, ultimaDeOutros, suspensa = false
   agora.current = mensagens;
   useEffect(() => {
     const node = lista.current;
-    if (node === null || suspensa) return;
+    if (node === null) return;
     function medir() {
       const distancia = distanciaDoFim(node!);
       setOnde(distancia <= PERTO_DO_FIM ? "fim" : distancia <= node!.clientHeight ? "perto" : "longe");
@@ -49,7 +47,7 @@ export function VoltarAoFim({ lista, mensagens, ultimaDeOutros, suspensa = false
     medir();
     node.addEventListener("scroll", medir, { passive: true });
     return () => node.removeEventListener("scroll", medir);
-  }, [lista, mensagens, suspensa]);
+  }, [lista, mensagens]);
 
   const novas = useMemo(() => veioDepois(ultimaDeOutros, mensagens, vistas), [ultimaDeOutros, mensagens, vistas]);
   if (onde === "fim" || (onde === "perto" && !novas)) return null;

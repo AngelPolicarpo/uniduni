@@ -59,8 +59,6 @@ export const KINDS = {
   'community.end': 42,
   'invite.create': 50,
   'invite.revoke': 51,
-  'relay.volunteer': 60,
-  'relay.withdraw': 61,
 } as const;
 
 export type KindName = keyof typeof KINDS;
@@ -119,15 +117,13 @@ export const PAYLOAD_LAYOUT = {
   'mod.removeTimeout': 'key targetKey',
 
   'community.create':
-    'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey',
+    'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description',
   'community.update':
     'opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage',
   'community.end': 'opt<str> reason',
   'invite.create':
     'key invitePublicKey · opt<u64> expiresAt · opt<u32> maxUses · opt<str> label',
   'invite.revoke': 'key invitePublicKey',
-  'relay.volunteer': 'key relayPublicKey · u64 expiresAt · sig possession',
-  'relay.withdraw': '',
 } as const satisfies Record<KindName, string>;
 
 /**

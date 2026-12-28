@@ -307,7 +307,11 @@ function Pedido({ item, ativa }: { item: DmConversationItem; ativa: boolean }) {
             size="sm"
             data-acao-da-linha
             className="col-span-2"
-            onClick={() => void aceitarConversa(item.conversationId)}
+            // Quem aceita quer conversar: a conversa abre junto.
+            onClick={() => {
+              abrir(item.conversationId);
+              void aceitarConversa(item.conversationId);
+            }}
             leadingIcon={<Check size={16} strokeWidth={2} aria-hidden="true" />}
           >
             Aceitar

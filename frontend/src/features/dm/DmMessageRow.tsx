@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { CheckCheck, Clock, Copy, Pencil, Trash2 } from "lucide-react";
 
 import type { MenuItem, PontoDeMenu } from "../../components/ui/Menu";
@@ -7,6 +7,7 @@ import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { copiarTexto } from "../../lib/copiar";
 import { useDmStore } from "../../store/dmStore";
 import { useToastStore } from "../../store/toastStore";
+import { AttachmentCard } from "../channel/AttachmentCard";
 import { MessageEditor } from "../channel/MessageEditor";
 import { TEXTO_MENSAGEM_APAGADA } from "../channel/citacao";
 import { ApagarMensagem } from "../mensagens/ApagarMensagem";
@@ -17,9 +18,9 @@ import { LinhaDeResposta } from "../mensagens/LinhaDeResposta";
 import { BarraDeReacoes, ChipDeReacao } from "../mensagens/Reacoes";
 import { quemReagiu } from "../mensagens/quemReagiu";
 import { useEdicaoNoLugar } from "../mensagens/useEdicaoNoLugar";
-import { apagarMensagem, carregarComplemento, editarMensagem, reagir } from "../../live/dm";
+import { anexo } from "../../live/adaptadores";
+import { apagarMensagem, editarMensagem, reagir } from "../../live/dm";
 import { textoSemMarcacao } from "../../live/markdown";
-import { DmAttachmentCard } from "./DmAttachmentCard";
 import { aparenciaDoPar, corDoPar, marcasDaMensagem, rotuloDeEntrega } from "./dmRegras";
 import type { DmMessageDto } from "../../ipc/dto";
 
@@ -39,8 +40,8 @@ export interface DmMessageRowProps {
   agrupada: boolean;
   agora: number;
   propria?: boolean;
-  /** "Entregue" vale para tudo o que veio antes (§31.11): só a última entregue leva o rótulo. */
-  mostrarEntregue?: boolean;
+  /** Se a outra pessoa já a recebeu (§31.11). Ausente: não há o que dizer sobre isso nesta linha. */
+  entregue?: boolean | undefined;
   /** Bloqueada, pedido ainda não aceito ou divergida: o núcleo recusa toda escrita. */
   somenteLeitura?: boolean;
   /** Destaque breve de quem chega por uma citação (§9 2.1). */
@@ -65,7 +66,7 @@ export function DmMessageRow({
   agrupada,
   agora,
   propria = false,
-  mostrarEntregue = true,
+  entregue,
   somenteLeitura = false,
   destacada = false,
   aoIrAteCitada,
@@ -83,12 +84,7 @@ export function DmMessageRow({
   const linhaId = `msg-${mensagem.id}`;
   const { editando, editar, terminar: terminarEdicao } = useEdicaoNoLugar(linhaId, !apagada, artigo);
 
-  // A lista não traz as reações nem a citação (§31.16.3): a linha pede as dela ao entrar na tela.
-  const complemento = useDmStore((st) => st.complementos[mensagem.id]);
-  useEffect(() => {
-    if (complemento === undefined) void carregarComplemento(mensagem.conversationId, mensagem.id);
-  }, [complemento, mensagem.conversationId, mensagem.id]);
-  const resposta = mensagem.replyTo ?? complemento?.replyTo;
+  const { replyTo: resposta, reactions: reacoes } = mensagem;
   // A citada que está na tela manda, como no canal: ela já sabe que foi editada ou apagada.
   const citada = useDmStore((st) =>
     resposta === undefined
@@ -96,7 +92,6 @@ export function DmMessageRow({
       : st.porConversa[mensagem.conversationId]?.mensagens.find((m) => m.id === resposta.messageId),
   );
   const trecho = citada !== undefined ? citada.content : resposta?.deleted === true ? null : (resposta?.excerpt ?? null);
-  const reacoes = apagada ? [] : (complemento?.reactions ?? []);
 
   const gesto = useGestoDeContexto((ponto) => setMenu({ ponto }), !apagada && !editando);
 
@@ -134,8 +129,7 @@ export function DmMessageRow({
     });
   }
 
-  const entrega = rotuloDeEntrega(mensagem, agora);
-  const entregue = mensagem.delivery === "delivered";
+  const entrega = entregue === undefined ? undefined : rotuloDeEntrega(entregue, mensagem.ts, agora);
   const marcas = marcasDaMensagem(mensagem);
   const nome = nomeDe(mensagem.author);
 
@@ -203,17 +197,9 @@ export function DmMessageRow({
         <CorpoDaMensagem texto={mensagem.content ?? ""} editada={mensagem.editedAt !== undefined} />
       )}
 
-      {/*
-        §31.14 — o anexo sobrevive ao tombstone da mensagem? Não: `dm.delete` apaga o
-        `content` da projeção, e mostrar o arquivo de uma mensagem apagada devolveria o
-        que a pessoa mandou tirar da vista.
-      */}
-      {mensagem.hasAttachment && !apagada && (
-        <DmAttachmentCard
-          conversationId={mensagem.conversationId}
-          messageId={mensagem.id}
-          propria={propria}
-        />
+      {/* §31.14 — o cartão do canal. O escopo do arquivo, numa conversa direta, é a conversa. */}
+      {mensagem.attachment !== undefined && (
+        <AttachmentCard attachment={anexo(mensagem.attachment, mensagem.conversationId)} own={propria} />
       )}
 
       {reacoes.length > 0 && (
@@ -242,7 +228,7 @@ export function DmMessageRow({
           </Tooltip>
         ))}
 
-        {entrega && (!entregue || mostrarEntregue) && (
+        {entrega && (
           <Tooltip label={entrega.detalhe} side="top">
             <span className="inline-flex items-center gap-1 text-meta text-text-tertiary">
               {entregue ? (

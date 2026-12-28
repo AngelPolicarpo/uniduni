@@ -1,60 +1,52 @@
 /**
- * §31.15 — a chamada de uma conversa direta. B62 / §109.
- *
- * O que se afirma aqui é a **tabela de remoções** do lado do renderer, e cada caso nomeia a
- * peça de §17 que some. O WebRTC em si não entra: a `MalhaDeVoz` é a de §17.2 sem alteração,
- * e a evidência de duas pontas com mídia real é o smoke de §98.
+ * A chamada de uma conversa direta (§31.15), do lado da tela: quem está do outro lado, o que cada queda faz e o que se conta
+ * ao núcleo. A malha aqui é de mentira; a de verdade tem os testes dela (`voz.test.ts`, `par.test.ts`), e as duas pontas com
+ * som são do ensaio do aplicativo.
  */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
-  dmCallJoin: vi.fn<(id: string) => Promise<unknown>>(),
+  dmCallJoin: vi.fn<(id: string, muted: boolean) => Promise<unknown>>(),
   dmCallLeave: vi.fn<(id: string) => Promise<unknown>>(),
+  dmCallSetSelf: vi.fn<(id: string, muted: boolean) => Promise<unknown>>(),
+  dmCallIceFor: vi.fn<(id: string) => Promise<unknown>>(),
   dmSignal: vi.fn<(a: unknown) => Promise<unknown>>(),
 }));
 const cliente = vi.hoisted(() => ({ subscribe: vi.fn() }));
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 const malha = vi.hoisted(() => ({
-  entrar: vi.fn<(a: unknown) => Promise<unknown>>(),
+  entrar: vi.fn<(a: { communityId: string; channelId: string; euHex: string }) => Promise<unknown>>(),
   sair: vi.fn<() => Promise<unknown>>(),
-  aplicarSinal: vi.fn<(a: unknown) => Promise<unknown>>(),
-  aplicarIceServers: vi.fn<(a: unknown) => void>(),
+  aplicarSinal: vi.fn<(a: unknown) => void>(),
+  aplicarRoster: vi.fn<(a: unknown) => void>(),
+  acordar: vi.fn<() => void>(),
+  caminhosMudaram: vi.fn<(ligou: string[], caiu: string[]) => void>(),
+  nucleoVoltou: vi.fn<() => Promise<void>>(),
   definirMudo: vi.fn<(m: boolean) => void>(),
-  definirVideoLocal: vi.fn<(t: unknown, s: unknown) => Promise<void>>(),
+  definirVideoLocal: vi.fn<(t: unknown) => Promise<void>>(),
   removerVideoLocal: vi.fn<() => Promise<void>>(),
   pares: vi.fn<() => string[]>(),
-  enviarTrilha: vi.fn<(p: string, t: unknown, s: unknown) => Promise<unknown>>(),
-  viaRelay: vi.fn<(p: string) => Promise<boolean>>(),
+  enviarTrilha: vi.fn<(p: string, t: unknown) => unknown>(),
 }));
-/** §17.5/`T-41` — a declaração ao main. A ordem contra a captura é o que o teste afirma. */
+/** `T-41` — a declaração ao processo principal. A ordem contra a captura é o que o teste afirma. */
 const declarar = vi.hoisted(() => vi.fn<(a: unknown) => Promise<void>>());
-/** A captura de vídeo, injetada: `CameraDaChamada` é a de produto, o dispositivo não é. */
 const captura = vi.hoisted(() => ({
   getUserMedia: vi.fn<(c: unknown) => Promise<unknown>>(),
   getDisplayMedia: vi.fn<(c: unknown) => Promise<unknown>>(),
 }));
-/** O que o construtor da malha recebeu — é por onde a porta de §31.15 é inspecionada. */
+/** O que o construtor da malha recebeu. */
 const construida = vi.hoisted(() => ({ porta: null as unknown, eventos: null as unknown }));
 
 vi.mock("../../ipc/api", () => ({ api, cliente }));
 vi.mock("../../store/toastStore", () => ({ useToastStore: { getState: () => toast } }));
-vi.mock("../voz", () => ({
+vi.mock("../voz", async (original) => ({
+  ...(await original<typeof import("../voz")>()),
   MalhaDeVoz: class {
     constructor(porta: unknown, _midia: unknown, eventos: unknown) {
       construida.porta = porta;
       construida.eventos = eventos;
+      Object.assign(this, malha);
     }
-    entrar = malha.entrar;
-    sair = malha.sair;
-    aplicarSinal = malha.aplicarSinal;
-    aplicarIceServers = malha.aplicarIceServers;
-    definirMudo = malha.definirMudo;
-    definirVideoLocal = malha.definirVideoLocal;
-    removerVideoLocal = malha.removerVideoLocal;
-    pares = malha.pares;
-    enviarTrilha = malha.enviarTrilha;
-    viaRelay = malha.viaRelay;
   },
 }));
 
@@ -67,709 +59,626 @@ import {
   ESPERA_POR_RESPOSTA_MS,
   iniciarTela,
   ligarCamera,
+  voltarAChamadaDireta,
 } from "../dmVoz";
 import { cameraLocal, cameraRecebida } from "../cameraStreams";
 import { telaDoApresentador, telaRecebida } from "../telaStreams";
-import { TEXTO_SEM_ENDERECO_NA_DIRETA } from "../../features/dm/dmRegras";
+import { IpcCommandError } from "../../ipc/frames";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useDmStore } from "../../store/dmStore";
+import { useIdentityStore } from "../../store/identityStore";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
-type Porta = {
+interface Porta {
   join(a: { communityId: string; channelId: string }): Promise<{
     sessionId: string;
-    roster: Array<{ keyHex: string }>;
-    tickets: unknown[];
-    autorizacaoPorTransporte?: boolean;
+    roster: Array<{ keyHex: string; muted?: boolean }>;
+    presencaPelaDirecao?: boolean;
   }>;
-  signal(a: { peerKey: string; ticketId: string; sdp?: string; ice?: string }): Promise<unknown>;
-};
+  signal(a: { peerKey: string; sdp?: string; ice?: string }): Promise<unknown>;
+  caminhos(par: string, semCaminho: boolean): Promise<unknown>;
+}
+interface Eventos {
+  aoMudarPar(par: string, estado: string): void;
+  aoChegarAudio(par: string, stream: unknown): void;
+  aoChegarVideo(par: string, stream: MediaStream, track: MediaStreamTrack, origem: "camera" | "tela"): void;
+  aoSumirVideo(par: string, origem: "camera" | "tela"): void;
+  aoFalhar(motivo: { codigo: string; texto: string }): void;
+  aoMicrofoneAusente(motivo: string): void;
+}
+const porta = () => construida.porta as Porta;
+const eventos = () => construida.eventos as Eventos;
 
+const EU = "a".repeat(64);
 const CONVERSA = "c".repeat(64);
 const PAR = "b".repeat(64);
+const chamada = () => useDmCallStore.getState();
 
-/** Uma trilha de vídeo falsa, com os três manipuladores que a DM usa como evidência. */
-function trilhaFalsa(): MediaStreamTrack {
-  return {
-    kind: "video",
-    label: "Câmera de teste",
-    stop: vi.fn(),
-    onended: null,
-    onmute: null,
-    onunmute: null,
-  } as unknown as MediaStreamTrack;
+function trilhaFalsa(kind = "video"): MediaStreamTrack {
+  return { kind, label: `${kind} de teste`, stop: vi.fn(), onended: null } as unknown as MediaStreamTrack;
 }
-
-function streamFalso(id: string, track: MediaStreamTrack): MediaStream {
+function streamFalso(id: string, ...trilhas: MediaStreamTrack[]): MediaStream {
   return {
     id,
-    getVideoTracks: () => [track],
-    getTracks: () => [track],
+    getVideoTracks: () => trilhas.filter((t) => t.kind === "video"),
+    getAudioTracks: () => trilhas.filter((t) => t.kind === "audio"),
+    getTracks: () => trilhas,
   } as unknown as MediaStream;
 }
 
-/** Os eventos que `dmVoz` deu à malha — é por onde a trilha recebida é injetada. */
-type Eventos = {
-  aoChegarVideo: (
-    peerHex: string,
-    stream: MediaStream,
-    track: MediaStreamTrack,
-    origem: "camera" | "tela",
-  ) => void;
-  aoSumirVideo: (peerHex: string, origem: "camera" | "tela") => void;
-};
-
-/** Os assinantes registrados por `assinarDmVoz`, por tópico. */
-function ouvinte(topic: string): (d: unknown) => void {
-  const chamada = cliente.subscribe.mock.calls.find((c) => c[0] === topic);
-  expect(chamada, `nenhum assinante de ${topic}`).toBeDefined();
-  return (chamada as [string, (d: unknown) => void])[1];
+const responde = (peerOnCall: boolean, peerMuted = false) => ({ sessionId: CONVERSA, peerKey: PAR, peerOnCall, peerMuted });
+/** Um aviso do núcleo. */
+function avisa(topico: string, d: object): void {
+  const assinante = cliente.subscribe.mock.calls.find((c) => c[0] === topico);
+  expect(assinante, `ninguém ouve ${topico}`).toBeDefined();
+  (assinante as [string, (d: unknown) => void])[1]({ conversationId: CONVERSA, peerKey: PAR, ...d });
+}
+const elaEntra = (muted = false) => avisa("dm.callState", { on: true, muted });
+const elaSai = () => avisa("dm.callState", { on: false });
+const reiniciou = () => voltarAChamadaDireta({ tipo: "epoch" } as never);
+async function naChamada(): Promise<void> {
+  api.dmCallJoin.mockResolvedValue(responde(true));
+  await chamar(CONVERSA);
+  eventos().aoMudarPar(PAR, "connected");
+  expect(chamada().estado).toBe("na-chamada");
 }
 
-beforeEach(() => {
+// Uma vez, como o aplicativo faz: cada assinatura a mais responderia de novo ao mesmo aviso.
+assinarDmVoz();
+const assinaturas = [...cliente.subscribe.mock.calls];
+
+beforeEach(async () => {
   vi.clearAllMocks();
-  useDmCallStore.getState().encerrou();
-  useDmStore.setState({
-    conversas: [
-      { conversationId: CONVERSA, peer: { key: PAR, displayName: "Bia", handle: "@bia", avatarColor: 0 } } as never,
-    ],
+  cliente.subscribe.mock.calls.push(...assinaturas);
+  api.dmCallJoin.mockResolvedValue(responde(false));
+  for (const f of [api.dmCallLeave, api.dmCallSetSelf, api.dmSignal]) f.mockResolvedValue({});
+  api.dmCallIceFor.mockResolvedValue({ iceServers: [{ urls: ["turn:127.0.0.1:1"] }] });
+  // A de verdade pergunta ao núcleo antes de ligar qualquer coisa.
+  malha.entrar.mockImplementation(async ({ communityId, channelId }) => {
+    await porta().join({ communityId, channelId });
   });
-  api.dmCallJoin.mockResolvedValue({
-    sessionId: CONVERSA,
-    peerKey: PAR,
-    iceServers: [],
-    peerOnCall: false,
-  });
-  api.dmCallLeave.mockResolvedValue({});
-  api.dmSignal.mockResolvedValue({});
-  malha.entrar.mockResolvedValue({ sessionId: CONVERSA, microfoneAusente: null });
-  malha.sair.mockResolvedValue(undefined);
-  malha.aplicarSinal.mockResolvedValue(undefined);
-  malha.definirVideoLocal.mockResolvedValue(undefined);
-  malha.removerVideoLocal.mockResolvedValue(undefined);
-  captura.getUserMedia.mockImplementation(async () => streamFalso("local", trilhaFalsa()));
-  captura.getDisplayMedia.mockImplementation(async () => {
-    const v = trilhaFalsa();
-    const a = { ...trilhaFalsa(), kind: "audio" } as unknown as MediaStreamTrack;
-    return {
-      id: "captura",
-      getVideoTracks: () => [v],
-      getAudioTracks: () => [a],
-      getTracks: () => [v, a],
-    } as unknown as MediaStream;
-  });
-  declarar.mockResolvedValue(undefined);
+  for (const f of [malha.sair, malha.nucleoVoltou, malha.definirVideoLocal, malha.removerVideoLocal, declarar]) {
+    f.mockResolvedValue(undefined);
+  }
   malha.pares.mockReturnValue([PAR]);
-  malha.enviarTrilha.mockResolvedValue({ encerrar: async () => undefined });
-  malha.viaRelay.mockResolvedValue(false);
-  vi.stubGlobal("navigator", {
-    mediaDevices: {
-      getUserMedia: captura.getUserMedia,
-      getDisplayMedia: captura.getDisplayMedia,
-    },
-  });
-  vi.stubGlobal("window", { electron: { declareCaptureSession: declarar } });
-});
-
-describe("§31.15 — o que a porta de voz da DM NÃO leva", () => {
-  it("a porta entrega roster de um e ticket nenhum, com a autorização vindo do transporte", async () => {
-    const porta = construida.porta as Porta;
-    const r = await porta.join({ communityId: CONVERSA, channelId: CONVERSA });
-    // Ticket de mídia (§17.4): **NÃO REUTILIZADO**. A `remotePublicKey` do Noise é a
-    // autorização, e sem a marca a malha recusaria todo sinal (passo 4 de §17.4).
-    expect(r.tickets).toEqual([]);
-    expect(r.autorizacaoPorTransporte).toBe(true);
-    // Roster: **não existe**. Numa dupla ele é a própria conversa — uma entrada, sempre.
-    expect(r.roster).toEqual([{ keyHex: PAR }]);
+  malha.enviarTrilha.mockImplementation(() => ({ vivo: true, encerrar: async () => undefined }));
+  captura.getUserMedia.mockImplementation(async () => streamFalso("local", trilhaFalsa()));
+  captura.getDisplayMedia.mockImplementation(async () => streamFalso("captura", trilhaFalsa(), trilhaFalsa("audio")));
+  vi.stubGlobal("navigator", { mediaDevices: captura });
+  vi.stubGlobal("window", { electron: { declareCaptureSession: declarar, setVoiceActive: vi.fn() } });
+  vi.stubGlobal("Audio", function Audio() {
+    return { muted: false, volume: 1, play: async () => {}, pause() {}, remove() {} };
   });
 
-  it("`dm.signal` sai sem `ticketId`: o campo não existe em §31.16.1", async () => {
-    await chamar(CONVERSA);
-    const porta = construida.porta as Porta;
-    await porta.signal({ peerKey: PAR, ticketId: "irrelevante", sdp: "v=0" });
-    expect(api.dmSignal).toHaveBeenCalledWith({ conversationId: CONVERSA, sdp: "v=0" });
-    expect(api.dmSignal.mock.calls[0]?.[0]).not.toHaveProperty("ticketId");
-    expect(api.dmSignal.mock.calls[0]?.[0]).not.toHaveProperty("peerKey");
+  useIdentityStore.setState({ identity: { id: EU } as never });
+  useVoiceStore.setState({ channelId: null, selfMuted: false, selfDeafened: false });
+  useSettingsStore.setState({ pttAtivo: false });
+  useDmStore.setState({
+    conversas: [{ conversationId: CONVERSA, peer: { key: PAR, displayName: "Bia", handle: "@bia", avatarColor: 0 } } as never],
   });
 });
+afterEach(async () => {
+  vi.useRealTimers();
+  await desligar();
+});
 
-describe("§31.15 — a malha só sobe quando o outro atende (§99.13)", () => {
-  it("chamar com o par fora deixa a conversa em `chamando`, sem microfone aberto", async () => {
+describe("§31.15 — o que a malha recebe da conversa", () => {
+  it("a lista é a outra pessoa, quando ela está; é a linha de vídeo que diz se há câmera", async () => {
     await chamar(CONVERSA);
-    expect(useDmCallStore.getState().estado).toBe("chamando");
-    // Subir aqui entregaria o STUN de terceiro ao agente na primeira coleta: numa DM quem
-    // faz o papel do host é o par, e antes de ele atender o serviço dele não existe.
-    expect(malha.entrar).not.toHaveBeenCalled();
-  });
-
-  it("o par atendendo sobe a malha", async () => {
-    assinarDmVoz();
-    await chamar(CONVERSA);
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: [] });
-    await vi.waitFor(() => expect(malha.entrar).toHaveBeenCalledTimes(1));
-  });
-
-  it("chamar quando o par JÁ está na chamada sobe a malha na hora", async () => {
-    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
-    await chamar(CONVERSA);
-    expect(malha.entrar).toHaveBeenCalledTimes(1);
-  });
-
-  it("sem microfone na entrada, a chamada CONECTA em somente-escuta — com aviso, sem saída", async () => {
-    // O defeito era `desligar()` no `catch`: sem mic não havia chamada. Agora o `entrar`
-    // resolve com o motivo, e o motivo vira faixa — nunca `dmCallLeave`.
-    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
-    malha.entrar.mockResolvedValue({
-      sessionId: CONVERSA,
-      microfoneAusente: "O microfone escolhido não está mais disponível.",
+    expect(await porta().join({ communityId: CONVERSA, channelId: CONVERSA })).toEqual({
+      sessionId: CONVERSA, roster: [], presencaPelaDirecao: true,
     });
-    await chamar(CONVERSA);
-    const s = useDmCallStore.getState();
-    expect(s.estado).toBe("na-chamada");
-    expect(s.erroDeMicrofone).toBe("O microfone escolhido não está mais disponível.");
-    expect(toast.showToast).not.toHaveBeenCalled();
-    expect(api.dmCallLeave).not.toHaveBeenCalled();
+    api.dmCallJoin.mockResolvedValue(responde(true, true));
+    expect((await porta().join({ communityId: CONVERSA, channelId: CONVERSA })).roster).toEqual([{ keyHex: PAR, muted: true }]);
   });
 
-  it("o mic que morre no meio da chamada vira aviso local — a chamada não cai", async () => {
-    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
+  it("o recado vai para a conversa, e os caminhos são os dela", async () => {
     await chamar(CONVERSA);
-    expect(useDmCallStore.getState().estado).toBe("na-chamada");
-    (construida.eventos as { aoMicrofoneAusente: (m: string) => void }).aoMicrofoneAusente(
-      "O microfone foi desconectado.",
-    );
-    const s = useDmCallStore.getState();
-    expect(s.erroDeMicrofone).toBe("O microfone foi desconectado.");
-    expect(s.estado).toBe("na-chamada");
-    expect(api.dmCallLeave).not.toHaveBeenCalled();
+    await porta().signal({ peerKey: PAR, sdp: "v=0" });
+    expect(api.dmSignal).toHaveBeenCalledWith({ conversationId: CONVERSA, sdp: "v=0" });
+    expect(await porta().caminhos(PAR, true)).toEqual([{ urls: ["turn:127.0.0.1:1"] }]);
+    expect(api.dmCallIceFor).toHaveBeenCalledWith(CONVERSA, true);
+  });
+
+  it("depois de desligar, um recado atrasado não sai para lugar nenhum", async () => {
+    await chamar(CONVERSA);
+    await desligar();
+    await porta().signal({ peerKey: PAR, sdp: "v=0" });
+    expect(await porta().caminhos(PAR, false)).toEqual([]);
+    expect(api.dmSignal).not.toHaveBeenCalled();
+    expect(api.dmCallIceFor).not.toHaveBeenCalled();
+  });
+
+  it("o recado de outra conversa não entra na ligação desta", async () => {
+    await chamar(CONVERSA);
+    avisa("dm.signal", { conversationId: "d".repeat(64), sdp: "v=0" });
+    expect(malha.aplicarSinal).not.toHaveBeenCalled();
+    avisa("dm.signal", { sdp: "v=0" });
+    expect(malha.aplicarSinal).toHaveBeenCalledWith({ peerKey: PAR, sdp: "v=0" });
   });
 });
 
-describe("§31.15 — `dm.callState` é a notificação que substitui o roster", () => {
-  beforeEach(() => assinarDmVoz());
-
-  it("o par ligando sem que eu tenha pedido nada põe a conversa em `recebendo`", () => {
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: [] });
-    const s = useDmCallStore.getState();
-    expect(s.estado).toBe("recebendo");
-    expect(s.conversationId).toBe(CONVERSA);
-    expect(s.peerKey).toBe(PAR);
+describe("§31.15 — ligar e atender", () => {
+  it("ligar entra já na chamada: o microfone abre em “Chamando…” e quem atende ouve na hora", async () => {
+    await chamar(CONVERSA);
+    expect(chamada()).toMatchObject({ estado: "chamando", conversationId: CONVERSA, estadoDoPar: null });
+    expect(malha.entrar).toHaveBeenCalledWith({ communityId: CONVERSA, channelId: CONVERSA, euHex: EU });
+    expect(malha.aplicarRoster).not.toHaveBeenCalled();
   });
 
-  it("o par saindo diz que acabou, sem afirmar a causa: sair, cair e bloquear são indistinguíveis (L-28)", async () => {
+  it("ela atende: dali até o som passar é conexão, e não mais “Chamando…”", async () => {
     await chamar(CONVERSA);
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: false });
-    await vi.waitFor(() => expect(useDmCallStore.getState().estado).toBe("fora"));
+    elaEntra();
+    expect(chamada()).toMatchObject({ estado: "na-chamada", estadoDoPar: "connecting" });
+    expect(malha.aplicarRoster).toHaveBeenLastCalledWith([{ keyHex: PAR, muted: false }]);
+    eventos().aoMudarPar(PAR, "connected");
+    expect(chamada().estadoDoPar).toBe("connected");
+  });
+
+  it("quem atende já encontra a outra pessoa do outro lado", async () => {
+    elaEntra();
+    expect(chamada()).toMatchObject({ estado: "recebendo", conversationId: CONVERSA });
+    expect(malha.entrar).not.toHaveBeenCalled();
+    api.dmCallJoin.mockResolvedValue(responde(true));
+    await chamar(CONVERSA);
+    expect(chamada().estado).toBe("na-chamada");
+    expect(api.dmCallJoin).toHaveBeenCalledTimes(1);
+  });
+
+  it("dois cliques em “Ligar” são uma chamada só", async () => {
+    await Promise.all([chamar(CONVERSA), chamar(CONVERSA)]);
+    expect(malha.entrar).toHaveBeenCalledTimes(1);
+    expect(toast.showToast).not.toHaveBeenCalled();
+  });
+
+  it("entrar que falha diz o que não deu, sem culpar o microfone", async () => {
+    malha.entrar.mockRejectedValueOnce(new Error("sem resposta"));
+    await chamar(CONVERSA);
+    expect(toast.showToast).toHaveBeenLastCalledWith("Não foi possível ligar para Bia. Tente de novo.", "error");
+    expect(chamada().estado).toBe("fora");
+
+    elaEntra();
+    malha.entrar.mockRejectedValueOnce(new Error("sem resposta"));
+    await chamar(CONVERSA);
+    expect(toast.showToast).toHaveBeenLastCalledWith("Não foi possível atender Bia. Tente de novo.", "error");
+    expect(api.dmCallLeave).toHaveBeenCalledTimes(2);
+  });
+
+  it("sem resposta em 60 s a chamada termina sozinha: do outro lado toca até alguém desistir", async () => {
+    vi.useFakeTimers();
+    await chamar(CONVERSA);
+    vi.advanceTimersByTime(ESPERA_POR_RESPOSTA_MS - 1);
+    expect(chamada().estado).toBe("chamando");
+    vi.advanceTimersByTime(1);
+    expect(chamada().estado).toBe("fora");
+    expect(toast.showToast).toHaveBeenCalledWith("Bia: a chamada não foi atendida.", "info");
+  });
+
+  it("atendida, essa espera acabou; e a de uma chamada desligada não derruba a seguinte", async () => {
+    vi.useFakeTimers();
+    await chamar(CONVERSA);
+    vi.advanceTimersByTime(40_000);
+    await desligar();
+    await chamar(CONVERSA);
+    vi.advanceTimersByTime(40_000);
+    expect(chamada().estado).toBe("chamando");
+    elaEntra();
+    vi.advanceTimersByTime(ESPERA_POR_RESPOSTA_MS * 2);
+    expect(chamada().estado).toBe("na-chamada");
+  });
+});
+
+describe("§31.15 — desligar acaba para as duas", () => {
+  it("quem desliga conta ao núcleo e solta a mídia", async () => {
+    await naChamada();
+    await desligar();
+    expect(malha.sair).toHaveBeenCalledTimes(1);
+    expect(api.dmCallLeave).toHaveBeenCalledWith(CONVERSA);
+    expect(chamada()).toMatchObject({ estado: "fora", conversationId: null, estadoDoPar: null });
+  });
+
+  it("ela saiu: a frase não diz por quê, porque daqui não se sabe (L-28)", async () => {
+    await naChamada();
+    elaSai();
+    expect(chamada().estado).toBe("fora");
     expect(toast.showToast).toHaveBeenCalledWith("A chamada com Bia terminou.", "info");
   });
 
-  it("quem desiste antes de eu atender deixa uma chamada perdida, com nome", async () => {
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: [] });
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: false });
-    await vi.waitFor(() => expect(useDmCallStore.getState().estado).toBe("fora"));
+  it("quem desiste antes de eu atender deixa uma chamada perdida", () => {
+    elaEntra();
+    elaSai();
+    expect(chamada().estado).toBe("fora");
     expect(toast.showToast).toHaveBeenCalledWith("Chamada perdida de Bia.", "info");
   });
 
-  it("a lista de ICE renovada numa chamada de pé não renegocia: `setConfiguration`, como §17.3", async () => {
-    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
-    await chamar(CONVERSA);
-    useDmCallStore.getState().conectou();
-    const servers = [{ urls: "stun:9.9.9.9:1" }];
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: servers });
-    expect(malha.aplicarIceServers).toHaveBeenCalledWith(servers);
+  it("desligar com o pedido de entrar ainda no ar: a resposta que chega depois não reabre nada", async () => {
+    let responder!: (r: unknown) => void;
+    api.dmCallJoin.mockReturnValueOnce(new Promise((ok) => { responder = ok; }));
+    const ligando = chamar(CONVERSA);
+    await vi.waitFor(() => expect(api.dmCallJoin).toHaveBeenCalled());
+    await desligar();
+    responder(responde(true));
+    await ligando;
+    expect(chamada().estado).toBe("fora");
+    expect(malha.aplicarRoster).not.toHaveBeenCalled();
+    expect(window.electron!.setVoiceActive).toHaveBeenLastCalledWith(false);
+    expect(toast.showToast).not.toHaveBeenCalled();
   });
 });
 
-describe("§31.15 — sinal de outra conversa não entra na negociação corrente", () => {
-  it("um `dm.signal` de conversa diferente é descartado", async () => {
-    assinarDmVoz();
-    await chamar(CONVERSA);
-    ouvinte("dm.signal")({ conversationId: "a".repeat(64), peerKey: PAR, sdp: "v=0" });
-    expect(malha.aplicarSinal).not.toHaveBeenCalled();
-    ouvinte("dm.signal")({ conversationId: CONVERSA, peerKey: PAR, sdp: "v=0" });
-    expect(malha.aplicarSinal).toHaveBeenCalledWith({ peerKey: PAR, ticketId: "", sdp: "v=0" });
+describe("§31.15 — cair não é desligar", () => {
+  it("ela volta de uma queda: procura já por onde chegar a ela, sem recomeçar a chamada", async () => {
+    await naChamada();
+    malha.acordar.mockClear();
+    malha.caminhosMudaram.mockClear();
+    elaEntra();
+    expect(malha.acordar).toHaveBeenCalledTimes(1);
+    expect(malha.caminhosMudaram).toHaveBeenCalledWith([PAR], []);
+    // O som que seguia por outro caminho não parou, e a tela não finge que parou.
+    expect(chamada().estadoDoPar).toBe("connected");
+    expect(malha.entrar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a tela que eu mandava volta a ir para ela, pela ligação nova", async () => {
+    await naChamada();
+    const envio = { vivo: true, encerrar: vi.fn(async () => undefined) };
+    malha.enviarTrilha.mockReturnValue(envio);
+    await iniciarTela({ kind: "screen", audio: false });
+    malha.enviarTrilha.mockClear();
+    elaEntra();
+    expect(malha.enviarTrilha).not.toHaveBeenCalled();
+    envio.vivo = false;
+    elaEntra();
+    expect(malha.enviarTrilha).toHaveBeenCalled();
+  });
+
+  it("o som que caiu diz “Conectando…”, e o que não passa diz por quê, contado para dois", async () => {
+    await naChamada();
+    eventos().aoMudarPar(PAR, "disconnected");
+    expect(chamada().estadoDoPar).toBe("connecting");
+    eventos().aoFalhar({ codigo: "sem-caminho", texto: "frase de sala, com participantes" });
+    expect(chamada().falha).toContain("a rede e a da outra pessoa".replace("a rede", "a sua rede"));
+    expect(chamada().estado).toBe("na-chamada");
+    eventos().aoMudarPar(PAR, "connected");
+    expect(chamada()).toMatchObject({ falha: null, estadoDoPar: "connected" });
   });
 });
 
-describe('§15.4 — "voz é uma só" vale numa DM', () => {
-  it("chamar uma segunda conversa com uma chamada de pé é recusado, e nada é aberto", async () => {
-    await chamar(CONVERSA);
+describe("§15.2 — o núcleo reiniciou no meio da chamada", () => {
+  it("diz de novo que está nela, com o microfone como está, e continua", async () => {
+    await naChamada();
+    useVoiceStore.getState().toggleMute();
+    api.dmCallJoin.mockClear();
+    await reiniciou();
+    expect(malha.nucleoVoltou).toHaveBeenCalledTimes(1);
+    expect(api.dmCallJoin.mock.calls).toEqual([[CONVERSA, true]]);
+    expect(chamada().estado).toBe("na-chamada");
+    expect(malha.entrar).toHaveBeenCalledTimes(1);
+    expect(toast.showToast).not.toHaveBeenCalled();
+  });
+
+  it("ela ainda não voltou: espera por ela, e só então diz que acabou", async () => {
+    await naChamada();
+    vi.useFakeTimers();
+    api.dmCallJoin.mockResolvedValue(responde(false));
+    await reiniciou();
+    vi.advanceTimersByTime(ESPERA_POR_RESPOSTA_MS - 1);
+    expect(chamada().estado).toBe("na-chamada");
+    vi.advanceTimersByTime(1);
+    expect(chamada().estado).toBe("fora");
+    expect(toast.showToast).toHaveBeenCalledWith("A chamada com Bia terminou.", "info");
+  });
+
+  it("morreu outra vez no meio da pergunta: ela é refeita na volta seguinte", async () => {
+    await naChamada();
+    api.dmCallJoin.mockRejectedValueOnce(new IpcCommandError({ code: "E_CORE_RESTARTED", message: "" } as never));
+    await reiniciou();
+    expect(chamada().estado).toBe("na-chamada");
+    await reiniciou();
+    expect(chamada().estado).toBe("na-chamada");
+    expect(toast.showToast).not.toHaveBeenCalled();
+  });
+
+  it("a conversa não aceita mais chamada: acabou, e diz", async () => {
+    await naChamada();
+    api.dmCallJoin.mockRejectedValueOnce(new IpcCommandError({ code: "E_DM_NOT_AUTHORIZED", message: "" } as never));
+    await reiniciou();
+    expect(chamada().estado).toBe("fora");
+    expect(toast.showToast).toHaveBeenCalledWith("A chamada com Bia terminou.", "info");
+  });
+
+  it("desligar enquanto ele volta vale: a chamada não reabre sozinha", async () => {
+    await naChamada();
+    let voltar!: () => void;
+    malha.nucleoVoltou.mockReturnValueOnce(new Promise<void>((ok) => { voltar = ok; }));
+    api.dmCallJoin.mockClear();
+    const volta = reiniciou();
+    await desligar();
+    voltar();
+    await volta;
+    expect(api.dmCallJoin).not.toHaveBeenCalled();
+    expect(chamada().estado).toBe("fora");
+  });
+
+  it("ainda tocava: some sem dizer nada, e o núcleo novo toca de novo se ela continuar ligando", async () => {
+    elaEntra();
+    await reiniciou();
+    expect(chamada().estado).toBe("fora");
+    expect(api.dmCallLeave).not.toHaveBeenCalled();
+    expect(toast.showToast).not.toHaveBeenCalled();
+    elaEntra();
+    expect(chamada().estado).toBe("recebendo");
+  });
+
+  it("um aviso perdido, sem reinício, não mexe na chamada", async () => {
+    await naChamada();
+    await voltarAChamadaDireta({ tipo: "stale", topic: "dm.appended" } as never);
+    expect(malha.nucleoVoltou).not.toHaveBeenCalled();
+  });
+});
+
+describe("§15.4 — voz é uma só", () => {
+  it("com uma chamada de pé, ligar para outra pessoa é recusado sem mexer nela", async () => {
+    await naChamada();
     api.dmCallJoin.mockClear();
     await chamar("d".repeat(64));
     expect(api.dmCallJoin).not.toHaveBeenCalled();
     expect(toast.showToast).toHaveBeenCalledWith("Você já está numa chamada.", "error");
-    expect(useDmCallStore.getState().conversationId).toBe(CONVERSA);
+    expect(chamada().conversationId).toBe(CONVERSA);
   });
 
-  it("chamar numa DM com chamada de comunidade ativa encerra a chamada de comunidade automaticamente", async () => {
-    useVoiceStore.setState({ channelId: "ch-comunidade" });
-    const leaveSpy = vi.spyOn(useVoiceStore.getState(), "leave");
+  it("ligar estando numa sala sai da sala", async () => {
+    useVoiceStore.setState({ channelId: "sala" });
+    const sair = vi.spyOn(useVoiceStore.getState(), "leave").mockImplementation(() => {});
     await chamar(CONVERSA);
-    expect(leaveSpy).toHaveBeenCalled();
-    leaveSpy.mockRestore();
-    useVoiceStore.setState({ channelId: null });
+    expect(sair).toHaveBeenCalledTimes(1);
+    sair.mockRestore();
   });
 
-  it("chamada de DM recebida com chamada de comunidade ativa é recusada no fio com toast (§15.4 / emenda 2026-09-09)", async () => {
-    assinarDmVoz();
-    useVoiceStore.setState({ channelId: "ch-comunidade" });
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true });
-
+  it("quem liga para quem já está numa sala, ou noutra chamada, não o interrompe", async () => {
+    useVoiceStore.setState({ channelId: "sala" });
+    elaEntra();
+    expect(chamada().estado).toBe("fora");
     expect(api.dmCallLeave).toHaveBeenCalledWith(CONVERSA);
-    expect(toast.showToast).toHaveBeenCalledWith(
-      "Bia ligou, mas você já está numa chamada de voz.",
-      "info",
-    );
-    expect(useDmCallStore.getState().estado).toBe("fora");
+    expect(toast.showToast).toHaveBeenCalledWith("Bia ligou, mas você já está numa chamada.", "info");
     useVoiceStore.setState({ channelId: null });
+
+    await naChamada();
+    avisa("dm.callState", { conversationId: "d".repeat(64), on: true });
+    expect(chamada()).toMatchObject({ conversationId: CONVERSA, estado: "na-chamada" });
+    expect(api.dmCallLeave).toHaveBeenLastCalledWith("d".repeat(64));
   });
 });
 
-describe("§8 1.1 — mudo e ensurdecer são preferência da instalação, também aqui", () => {
-  beforeEach(() => {
-    assinarDmVoz();
-    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
-  });
-  afterEach(() => {
-    useVoiceStore.setState({ selfMuted: false, selfDeafened: false });
-    useSettingsStore.setState({ pttAtivo: false });
-  });
-  /** O último comando dado ao microfone, e se veio DEPOIS da captura, que o abre. */
-  const microfone = () => {
-    const ordem = malha.definirMudo.mock.invocationCallOrder.at(-1) ?? 0;
-    expect(ordem).toBeGreaterThan(malha.entrar.mock.invocationCallOrder.at(-1) ?? 0);
-    return malha.definirMudo.mock.calls.at(-1)?.[0] === true ? "cortado" : "aberto";
-  };
+describe("§8 1.1 — o microfone e o áudio são os da barra de usuário", () => {
+  const microfone = () => (malha.definirMudo.mock.lastCall?.[0] === true ? "fechado" : "aberto");
 
-  it("cortado na barra de usuário, a chamada nasce com ele cortado", async () => {
+  it("fechado antes, a chamada nasce com ele fechado, e a outra pessoa já entra sabendo", async () => {
     useVoiceStore.setState({ selfMuted: true });
     await chamar(CONVERSA);
-    expect(microfone()).toBe("cortado");
-    expect(useDmCallStore.getState().mudo).toBe(true);
+    expect(microfone()).toBe("fechado");
+    expect(malha.definirMudo.mock.invocationCallOrder[0]).toBeLessThan(malha.entrar.mock.invocationCallOrder[0]!);
+    expect(api.dmCallJoin).toHaveBeenCalledWith(CONVERSA, true);
+    expect(chamada().mudo).toBe(true);
   });
 
-  it("com \"segurar para falar\", o microfone só abre enquanto a tecla está apertada", async () => {
-    // A preferência ficou aberta (o clique na barra, um desensurdecer): mesmo assim nasce cortado.
+  it("com “Apertar para falar”, só abre enquanto a tecla está apertada", async () => {
     useSettingsStore.setState({ pttAtivo: true });
     await chamar(CONVERSA);
-    expect(microfone()).toBe("cortado");
+    expect(microfone()).toBe("fechado");
     useVoiceStore.getState().aplicarPTT(true);
     expect(microfone()).toBe("aberto");
     useVoiceStore.getState().aplicarPTT(false);
-    expect(microfone()).toBe("cortado");
+    expect(microfone()).toBe("fechado");
   });
 
-  it("o botão da chamada e o da barra são o mesmo interruptor, e nada disso vai ao par", async () => {
-    await chamar(CONVERSA);
-    expect(microfone()).toBe("aberto");
+  it("o botão da chamada e o da barra são o mesmo interruptor, e ela fica sabendo de cada um", async () => {
+    await naChamada();
     definirMudo(true);
-    expect(microfone()).toBe("cortado");
-    expect(useVoiceStore.getState().selfMuted).toBe(true);
+    expect([microfone(), useVoiceStore.getState().selfMuted]).toEqual(["fechado", true]);
     useVoiceStore.getState().toggleMute();
-    expect(microfone()).toBe("aberto");
-    expect(useDmCallStore.getState().mudo).toBe(false);
-    // §31.15 remove o roster; não existe `voiceState` numa DM, e um `dm.signal` com estado
-    // de microfone seria mecanismo sem destinatário.
-    expect(api.dmSignal).not.toHaveBeenCalled();
+    expect([microfone(), chamada().mudo]).toEqual(["aberto", false]);
+    expect(api.dmCallSetSelf.mock.calls).toEqual([[CONVERSA, true], [CONVERSA, false]]);
   });
 
-  it("ensurdecer cala o par e corta o microfone; reativar devolve os dois", async () => {
-    const tocando = { muted: false, volume: 1, dataset: {}, play: async () => {}, pause() {}, remove() {} };
+  it("enquanto só toca, ninguém fica sabendo do meu microfone", () => {
+    elaEntra();
+    definirMudo(true);
+    expect(api.dmCallSetSelf).not.toHaveBeenCalled();
+  });
+
+  it("ensurdecer cala a outra pessoa e fecha o microfone; reativar devolve os dois", async () => {
+    const tocando = { muted: false, volume: 1, play: async () => {}, pause() {}, remove() {} };
     vi.stubGlobal("Audio", function Audio() { return tocando; });
-    await chamar(CONVERSA);
-    (construida.eventos as { aoChegarAudio: (p: string, s: unknown) => void }).aoChegarAudio(PAR, {});
+    await naChamada();
+    eventos().aoChegarAudio(PAR, {});
     useVoiceStore.getState().toggleDeafen();
-    expect(tocando.muted).toBe(true);
-    expect(microfone()).toBe("cortado");
+    expect([tocando.muted, microfone()]).toEqual([true, "fechado"]);
     useVoiceStore.getState().toggleDeafen();
-    expect(tocando.muted).toBe(false);
-    expect(microfone()).toBe("aberto");
+    expect([tocando.muted, microfone()]).toEqual([false, "aberto"]);
   });
 
-  it("desligar enquanto o microfone abre não deixa o app marcado como em chamada", async () => {
-    const setVoiceActive = vi.fn();
-    vi.stubGlobal("window", { electron: { setVoiceActive } });
-    let abrir!: (r: unknown) => void;
-    malha.entrar.mockReturnValueOnce(new Promise((ok) => { abrir = ok; }));
-    const ligando = chamar(CONVERSA);
-    await vi.waitFor(() => expect(malha.entrar).toHaveBeenCalled());
-    await desligar();
-    abrir({ sessionId: CONVERSA, microfoneAusente: null });
-    await ligando;
-    expect(setVoiceActive).not.toHaveBeenCalledWith(true);
-    expect(useDmCallStore.getState().estado).toBe("fora");
-  });
-});
-
-describe("chamar tem fim, e a falha tem saída", () => {
-  afterEach(() => vi.useRealTimers());
-
-  it("sem resposta em 60 s, a chamada termina sozinha: o outro lado toca em laço até alguém desistir", async () => {
-    vi.useFakeTimers();
-    await chamar(CONVERSA);
-    vi.advanceTimersByTime(ESPERA_POR_RESPOSTA_MS - 1);
-    expect(useDmCallStore.getState().estado).toBe("chamando");
-    vi.advanceTimersByTime(1);
-    expect(useDmCallStore.getState().estado).toBe("fora");
-    expect(toast.showToast).toHaveBeenCalledWith("Bia: a chamada não foi atendida.", "info");
-  });
-
-  it("atendida, a espera não derruba a chamada que está de pé", async () => {
-    assinarDmVoz();
-    vi.useFakeTimers();
-    await chamar(CONVERSA);
-    ouvinte("dm.callState")({ conversationId: CONVERSA, peerKey: PAR, on: true, iceServers: [] });
-    await vi.advanceTimersByTimeAsync(ESPERA_POR_RESPOSTA_MS * 2);
-    expect(useDmCallStore.getState().estado).toBe("na-chamada");
-  });
-
-  it("a espera de uma chamada desligada não derruba a seguinte", async () => {
-    vi.useFakeTimers();
-    await chamar(CONVERSA);
-    vi.advanceTimersByTime(40_000);
-    await desligar();
-    await chamar(CONVERSA);
-    vi.advanceTimersByTime(40_000);
-    expect(useDmCallStore.getState().estado).toBe("chamando");
-  });
-
-  it("entrar que falha não culpa o microfone", async () => {
-    api.dmCallJoin.mockResolvedValue({ sessionId: CONVERSA, peerKey: PAR, iceServers: [], peerOnCall: true });
-    malha.entrar.mockRejectedValue(new Error("sessão"));
-    await chamar(CONVERSA);
-    expect(useDmCallStore.getState().estado).toBe("fora");
-    expect(toast.showToast).toHaveBeenCalledWith(
-      "Não foi possível entrar na chamada com Bia. Tente de novo.",
-      "error",
-    );
-  });
-});
-
-describe("§99 — o diagnóstico de uma chamada que não fechou", () => {
-  const falhar = (motivo: string, codigo: string) =>
-    (construida.eventos as { aoFalhar: (m: string, c: string) => void }).aoFalhar(motivo, codigo);
-
-  it("não fala de quem hospeda a comunidade: numa conversa direta não há comunidade nem host", async () => {
-    await chamar(CONVERSA);
-    falhar("Sem endereço público: quem hospeda a comunidade não está alcançável.", "sem-endereco-publico");
-    expect(useDmCallStore.getState().falha).toBe(TEXTO_SEM_ENDERECO_NA_DIRETA);
-    expect(TEXTO_SEM_ENDERECO_NA_DIRETA).not.toMatch(/comunidade|host/i);
-  });
-
-  it("os outros motivos passam como a malha os escreveu", async () => {
-    await chamar(CONVERSA);
-    falhar("Os dois lados têm endereço público.", "furo-falhou");
-    expect(useDmCallStore.getState().falha).toBe("Os dois lados têm endereço público.");
-  });
-});
-
-describe("§31.15 — desligar", () => {
-  it("sai da malha e avisa o núcleo; o estado volta a `fora`", async () => {
-    await chamar(CONVERSA);
-    await desligar();
-    expect(malha.sair).toHaveBeenCalledTimes(1);
-    expect(api.dmCallLeave).toHaveBeenCalledWith(CONVERSA);
-    expect(useDmCallStore.getState().estado).toBe("fora");
-  });
-});
-
-
-/* ─── §17.2 — a câmera na mesma malha, e a tela que não existe (B68) ───────── */
-
-describe("§17.2 numa DM — a câmera é a MESMA malha da voz", () => {
-  async function chamadaDePe(): Promise<void> {
-    api.dmCallJoin.mockResolvedValue({
-      sessionId: CONVERSA,
-      peerKey: PAR,
-      iceServers: [],
-      peerOnCall: true,
-    });
-    await chamar(CONVERSA);
-    useDmCallStore.getState().conectou();
-  }
-
-  it("ligar a câmera anexa a trilha à malha que já existe — nenhuma conexão nova", async () => {
-    await chamadaDePe();
-    await ligarCamera();
-    // §17.2: voz e câmera na mesma `RTCPeerConnection`. Uma sessão nova seria a estrela de
-    // §17.5, que numa DM não tem host que a autorize.
-    expect(malha.definirVideoLocal).toHaveBeenCalledTimes(1);
-    expect(useDmCallStore.getState().cameraLigada).toBe(true);
-    expect(cameraLocal()).not.toBeNull();
-  });
-
-  it("ligar a câmera NÃO manda nada pelo fio: não há `voice.setSelf` numa DM", async () => {
-    await chamadaDePe();
-    api.dmSignal.mockClear();
-    await ligarCamera();
-    // §15.4 `voice.setSelf{cameraOn}` é aviso ao HOST, e §31.15 remove o host. A tabela
-    // fechada de §31.8 não tem linha de câmera; inventá-la seria mecanismo sem destinatário.
-    expect(api.dmSignal).not.toHaveBeenCalled();
-  });
-
-  it("a câmera não liga fora da chamada: antes do atendimento não há malha (§99.13)", async () => {
-    await chamar(CONVERSA);
-    expect(useDmCallStore.getState().estado).toBe("chamando");
-    await ligarCamera();
-    expect(malha.definirVideoLocal).not.toHaveBeenCalled();
-    expect(useDmCallStore.getState().cameraLigada).toBe(false);
-  });
-
-  it("a câmera recusada pelo sistema vira motivo em português, e NÃO vira falha de chamada", async () => {
-    await chamadaDePe();
-    captura.getUserMedia.mockRejectedValue(
-      Object.assign(new Error("negado"), { name: "NotAllowedError" }),
-    );
-    await ligarCamera();
-    const s = useDmCallStore.getState();
-    expect(s.erroDeCamera).toBe("O sistema não autorizou o acesso à câmera.");
-    expect(s.cameraLigada).toBe(false);
-    // O slot de `falha` é o de §99, e `faixaDeChamada` cola L-29 nele. Uma câmera negada
-    // pelo SO ali mandaria a pessoa procurar defeito na rede.
-    expect(s.falha).toBeNull();
-  });
-
-  it("desligar a chamada apaga a câmera: o dispositivo é desta máquina e ninguém o apaga por ela", async () => {
-    await chamadaDePe();
-    await ligarCamera();
-    await desligar();
-    expect(malha.removerVideoLocal).toHaveBeenCalled();
-    expect(cameraLocal()).toBeNull();
-    expect(useDmCallStore.getState().cameraLigada).toBe(false);
-  });
-
-  it("desligar só a câmera mantém a chamada de pé", async () => {
-    await chamadaDePe();
-    await ligarCamera();
-    await desligarCamera();
-    expect(useDmCallStore.getState().cameraLigada).toBe(false);
-    expect(useDmCallStore.getState().estado).toBe("na-chamada");
+  it("sem microfone a chamada segue, só ouvindo, e para a outra pessoa conta como fechado", async () => {
+    await naChamada();
+    eventos().aoMicrofoneAusente("O microfone foi desconectado.");
+    expect(chamada()).toMatchObject({ estado: "na-chamada", erroDeMicrofone: "O microfone foi desconectado." });
+    expect(api.dmCallSetSelf).toHaveBeenLastCalledWith(CONVERSA, true);
     expect(api.dmCallLeave).not.toHaveBeenCalled();
   });
-});
 
-describe("§17.2 (emenda de 2026-09-03) — a origem vem do m-line, e é isso que dá tela à DM", () => {
-  it("câmera e tela do par entram em lugares diferentes, sem `share.join` a consultar", () => {
-    const eventos = construida.eventos as Eventos;
-    const cam = trilhaFalsa();
-    const tela = trilhaFalsa();
-    eventos.aoChegarVideo(PAR, streamFalso("cam", cam), cam, "camera");
-    eventos.aoChegarVideo(PAR, streamFalso("tela", tela), tela, "tela");
-
-    // **É esta emenda que torna a tela possível aqui.** Sem ela, nada distinguiria as duas
-    // numa dupla: a heurística da comunidade parte do `share.join`, que numa DM não existe.
-    const s = useDmCallStore.getState();
-    expect(s.parComCamera).toBe(true);
-    expect(s.parComTela).toBe(true);
-    expect(cameraRecebida(PAR)?.id).toBe("cam");
-    expect(telaRecebida(PAR)?.id).toBe("tela");
-  });
-
-  it("a trilha parando é o ÚNICO sinal de que o par desligou — não há roster que o diga", () => {
-    const eventos = construida.eventos as Eventos;
-    const cam = trilhaFalsa();
-    eventos.aoChegarVideo(PAR, streamFalso("cam", cam), cam, "camera");
-    // §31.15 remove o roster, e nenhuma notificação de §31.8 declara câmera ou tela: não há
-    // `voice.setSelf{cameraOn:false}` ecoado por host nenhum.
-    eventos.aoSumirVideo(PAR, "camera");
-    expect(useDmCallStore.getState().parComCamera).toBe(false);
-    expect(cameraRecebida(PAR)).toBeNull();
-  });
-
-  it("a tela do par sumindo não apaga a câmera dele", () => {
-    const eventos = construida.eventos as Eventos;
-    const cam = trilhaFalsa();
-    const tela = trilhaFalsa();
-    eventos.aoChegarVideo(PAR, streamFalso("cam", cam), cam, "camera");
-    eventos.aoChegarVideo(PAR, streamFalso("tela", tela), tela, "tela");
-    eventos.aoSumirVideo(PAR, "tela");
-    const s = useDmCallStore.getState();
-    expect(s.parComTela).toBe(false);
-    expect(s.parComCamera).toBe(true);
+  it("o microfone dela: a barra diz, e a malha não estranha o silêncio", async () => {
+    await naChamada();
+    avisa("dm.callMuted", { muted: true });
+    expect(chamada().parMudo).toBe(true);
+    expect(malha.aplicarRoster).toHaveBeenLastCalledWith([{ keyHex: PAR, muted: true }]);
+    avisa("dm.callMuted", { conversationId: "d".repeat(64), muted: false });
+    expect(chamada().parMudo).toBe(true);
+    avisa("dm.callMuted", { muted: false });
+    expect(chamada().parMudo).toBe(false);
   });
 });
 
-describe("§31.15 (emenda de 2026-09-03) — a tela da DM é a malha de dois", () => {
-  async function chamadaDePe(): Promise<void> {
-    api.dmCallJoin.mockResolvedValue({
-      sessionId: CONVERSA,
-      peerKey: PAR,
-      iceServers: [],
-      peerOnCall: true,
-    });
-    await chamar(CONVERSA);
-    useDmCallStore.getState().conectou();
-  }
+/* ─── A câmera e a tela ──────────────────────────────────────────── */
 
-  it("o som é opt-in: o pedido leva `audio: false` a menos que a pessoa escolha", async () => {
-    await chamadaDePe();
-    await iniciarTela({ kind: "screen", audio: false });
-    // §17.5 (emenda de 2026-09-03) — capturar o som de uma máquina não pode ser efeito
-    // colateral de compartilhar a tela. O flag viaja na declaração, e o núcleo é quem
-    // concede (§15.7); passá-lo sempre `true` tornaria o opt-in decorativo.
-    expect(declarar).toHaveBeenCalledWith(expect.objectContaining({ audio: false }));
-  });
-
-  it("pedir com som declara `audio: true` — quem concede é o núcleo, não este lado", async () => {
-    await chamadaDePe();
-    await iniciarTela({ kind: "screen", audio: true });
-    expect(declarar).toHaveBeenCalledWith(expect.objectContaining({ audio: true }));
-  });
-
-  it("o `conversationId` é o que se declara ao main: não há sessão de tela a citar", async () => {
-    await chamadaDePe();
-    await iniciarTela({ kind: "screen", audio: true });
-
-    // §17.5/`T-41` — declarar ANTES de capturar continua obrigatório; o que muda é O QUE se
-    // declara. Não há `share.start`, então não há `sessionId` de host: o escopo é a conversa,
-    // a mesma substituição que `dm.callJoin` já faz.
-    expect(declarar).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: CONVERSA, kind: "screen" }),
-    );
-    const ordem = declarar.mock.invocationCallOrder[0]!;
-    expect(ordem).toBeLessThan(captura.getDisplayMedia.mock.invocationCallOrder[0]!);
-  });
-
-  it("a tela sobe pela conexão que a chamada já mantém, e o som dela junto", async () => {
-    await chamadaDePe();
-    await iniciarTela({ kind: "screen", audio: true });
-
-    // Duas trilhas para o MESMO par: imagem e som. Não há segunda conexão, não há
-    // `share.join` e não há ticket — a estrela de §17.5 com um espectador é esta malha.
-    expect(malha.enviarTrilha).toHaveBeenCalledTimes(2);
-    expect(malha.enviarTrilha.mock.calls.every((c) => c[0] === PAR)).toBe(true);
-    expect(useDmCallStore.getState().telaLigada).toBe(true);
-  });
-
-  it("NENHUM comando de tela atravessa o núcleo — §31.8 não ganhou linha", async () => {
-    await chamadaDePe();
-    api.dmSignal.mockClear();
-    await iniciarTela({ kind: "screen", audio: true });
-    // A tela de uma DM não passa pelo núcleo em ponto nenhum: sem `share.start`, sem
-    // `share.join`, sem `share.report`. O que existe é `replaceTrack` no m-line reservado.
+describe("§17.2 — a câmera vai pela ligação da voz", () => {
+  it("liga, aparece no próprio quadro e não manda aviso nenhum: é a imagem que diz", async () => {
+    await naChamada();
+    await ligarCamera();
+    expect(malha.definirVideoLocal).toHaveBeenCalledTimes(1);
+    expect(chamada().cameraLigada).toBe(true);
+    expect(cameraLocal()).not.toBeNull();
     expect(api.dmSignal).not.toHaveBeenCalled();
   });
 
-  it("não sobe fora da chamada: o m-line 2 vive numa conexão que ainda não existe", async () => {
+  it("não liga enquanto ainda chama: acenderia o dispositivo para ninguém", async () => {
     await chamar(CONVERSA);
-    await iniciarTela({ kind: "screen", audio: true });
-    expect(declarar).not.toHaveBeenCalled();
-    expect(useDmCallStore.getState().telaLigada).toBe(false);
+    await ligarCamera();
+    expect(captura.getUserMedia).not.toHaveBeenCalled();
+    expect(chamada().cameraLigada).toBe(false);
   });
 
-  it("captura recusada vira motivo em português, e NÃO vira falha de chamada", async () => {
-    await chamadaDePe();
-    captura.getDisplayMedia.mockRejectedValue(
-      Object.assign(new Error("negado"), { name: "NotAllowedError" }),
-    );
-    await iniciarTela({ kind: "screen", audio: true });
-    const s = useDmCallStore.getState();
-    expect(s.erroDeTela).toBe("A captura de tela não foi autorizada.");
-    expect(s.telaLigada).toBe(false);
-    // O slot de `falha` é o de §99, e `faixaDeChamada` cola L-29 nele.
-    expect(s.falha).toBeNull();
+  it("dois cliques com a pergunta do sistema aberta não abrem duas câmeras", async () => {
+    await naChamada();
+    await Promise.all([ligarCamera(), ligarCamera()]);
+    expect(captura.getUserMedia).toHaveBeenCalledTimes(1);
   });
 
-  it("no Electron, a recusa diz o motivo que o main deu (§17.5, emenda de 2026-12-22)", async () => {
-    await chamadaDePe();
-    const ponte = window.electron as unknown as Record<string, unknown>;
-    ponte.captureOutcome = async () => "sem-fonte";
-    captura.getDisplayMedia.mockRejectedValue(
-      Object.assign(new Error("Invalid capture constraints"), { name: "AbortError" }),
-    );
-    await iniciarTela({ kind: "screen", audio: false });
-    delete ponte.captureOutcome;
-    expect(useDmCallStore.getState().erroDeTela).toBe("O sistema não ofereceu nada para transmitir.");
+  it("a que o sistema recusou tem o motivo dela, e não vira falha da chamada", async () => {
+    await naChamada();
+    captura.getUserMedia.mockRejectedValue(Object.assign(new Error("negado"), { name: "NotAllowedError" }));
+    await ligarCamera();
+    expect(chamada()).toMatchObject({
+      erroDeCamera: "O sistema não autorizou o acesso à câmera.", cameraLigada: false, falha: null,
+    });
   });
 
-  it("desistir na caixa do sistema não é erro, e leva embora o erro da tentativa anterior", async () => {
-    await chamadaDePe();
-    const ponte = window.electron as unknown as Record<string, unknown>;
-    const desfecho = vi.fn(async () => "sem-fonte");
-    ponte.captureOutcome = desfecho;
-    captura.getDisplayMedia.mockRejectedValue(
-      Object.assign(new Error("Invalid capture constraints"), { name: "AbortError" }),
-    );
-    await iniciarTela({ kind: "screen", audio: false });
-    expect(useDmCallStore.getState().erroDeTela).not.toBeNull();
-    desfecho.mockResolvedValue("seletor-cancelado");
-    await iniciarTela({ kind: "screen", audio: false });
-    delete ponte.captureOutcome;
-    expect(useDmCallStore.getState().erroDeTela).toBeNull();
-    expect(useDmCallStore.getState().telaLigada).toBe(false);
+  it("desligar só a câmera mantém a chamada; desligar a chamada apaga a câmera", async () => {
+    await naChamada();
+    await ligarCamera();
+    await desligarCamera();
+    expect(chamada()).toMatchObject({ cameraLigada: false, estado: "na-chamada" });
+    await ligarCamera();
+    await desligar();
+    expect(malha.removerVideoLocal).toHaveBeenCalledTimes(2);
+    expect(cameraLocal()).toBeNull();
+    expect(chamada().cameraLigada).toBe(false);
   });
 
-  it("a fonte escolhida é a que se declara ao main", async () => {
-    await chamadaDePe();
+  it("desligar a chamada com a pergunta da câmera aberta: a que vier é solta, sem erro na tela", async () => {
+    await naChamada();
+    const trilha = trilhaFalsa();
+    let permitir!: () => void;
+    captura.getUserMedia.mockReturnValueOnce(new Promise((ok) => { permitir = () => ok(streamFalso("local", trilha)); }));
+    const ligando = ligarCamera();
+    await vi.waitFor(() => expect(captura.getUserMedia).toHaveBeenCalled());
+    const desligando = desligar();
+    permitir();
+    await Promise.all([ligando, desligando]);
+    expect(trilha.stop).toHaveBeenCalled();
+    expect(chamada()).toMatchObject({ cameraLigada: false, erroDeCamera: null });
+  });
+
+  it("a câmera e a tela dela entram cada uma no seu lugar, e uma sumir não apaga a outra", async () => {
+    await naChamada();
+    const [cam, tela] = [trilhaFalsa(), trilhaFalsa()];
+    eventos().aoChegarVideo(PAR, streamFalso("cam", cam), cam, "camera");
+    eventos().aoChegarVideo(PAR, streamFalso("tela", tela), tela, "tela");
+    expect([cameraRecebida(PAR)?.id, telaRecebida(PAR)?.id]).toEqual(["cam", "tela"]);
+    expect(chamada()).toMatchObject({ parComCamera: true, parComTela: true });
+    eventos().aoSumirVideo(PAR, "tela");
+    expect(chamada()).toMatchObject({ parComCamera: true, parComTela: false });
+    eventos().aoSumirVideo(PAR, "camera");
+    expect([cameraRecebida(PAR), chamada().parComCamera]).toEqual([null, false]);
+  });
+});
+
+describe("§31.15 — a tela numa conversa direta", () => {
+  it("declara a conversa antes de capturar, com a fonte e o som que a pessoa escolheu", async () => {
+    await naChamada();
     await iniciarTela({ kind: "window", sourceId: "window:7:0", audio: false });
-    expect(declarar).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "window", sourceId: "window:7:0" }),
-    );
+    expect(declarar).toHaveBeenCalledWith({ sessionId: CONVERSA, kind: "window", sourceId: "window:7:0", audio: false });
+    expect(declarar.mock.invocationCallOrder[0]).toBeLessThan(captura.getDisplayMedia.mock.invocationCallOrder[0]!);
   });
 
-  it("o som do próprio Uniduni fica de fora do som da tela", async () => {
-    await chamadaDePe();
+  it("com som, vão a imagem e o som pela mesma ligação, sem o som do próprio Uniduni", async () => {
+    await naChamada();
     await iniciarTela({ kind: "screen", audio: true });
     expect(captura.getDisplayMedia).toHaveBeenCalledWith(
       expect.objectContaining({ audio: { restrictOwnAudio: true }, systemAudio: "include" }),
     );
+    expect(malha.enviarTrilha.mock.calls.map(([par, t]) => [par, (t as MediaStreamTrack).kind])).toEqual([
+      [PAR, "video"], [PAR, "audio"],
+    ]);
+    expect(chamada().telaLigada).toBe(true);
+    // Nada disso passa pelo núcleo: numa conversa não há sessão de tela.
+    expect(api.dmSignal).not.toHaveBeenCalled();
   });
 
-  /* §17.3 — emenda de 2026-12-22: numa dupla, não ter caminho é não ter transmissão. */
-
-  it("pelo relay, diz que a tela não vai ANTES de perguntar qual", async () => {
-    await chamadaDePe();
-    malha.viaRelay.mockResolvedValue(true);
-    await iniciarTela({ kind: "screen", audio: false });
-    expect(captura.getDisplayMedia).not.toHaveBeenCalled();
-    expect(useDmCallStore.getState().erroDeTela).toMatch(/só vai por conexão direta/);
-    expect(useDmCallStore.getState().telaLigada).toBe(false);
+  it("não sobe enquanto ainda chama", async () => {
+    await chamar(CONVERSA);
+    await iniciarTela({ kind: "screen", audio: true });
+    expect(declarar).not.toHaveBeenCalled();
+    expect(chamada().telaLigada).toBe(false);
   });
 
-  it("captura que não achou a quem ir para, em vez de ficar no ar para ninguém", async () => {
-    await chamadaDePe();
-    const track = trilhaFalsa();
-    captura.getDisplayMedia.mockResolvedValue({ ...streamFalso("captura", track), getAudioTracks: () => [] });
-    malha.enviarTrilha.mockResolvedValue(null);
+  it("a captura recusada tem o motivo dela; desistir não é erro, e leva embora o da tentativa anterior", async () => {
+    await naChamada();
+    const recusa = (name: string) => captura.getDisplayMedia.mockRejectedValue(Object.assign(new Error("não"), { name }));
+    recusa("NotAllowedError");
     await iniciarTela({ kind: "screen", audio: false });
-    expect(track.stop).toHaveBeenCalled();
-    expect(useDmCallStore.getState().telaLigada).toBe(false);
-    expect(useDmCallStore.getState().erroDeTela).toMatch(/não chegou a ser enviada/i);
+    expect(chamada()).toMatchObject({ erroDeTela: "A captura de tela não foi autorizada.", telaLigada: false, falha: null });
+
+    // No aplicativo, quem sabe o motivo é o processo principal.
+    const captureOutcome = vi.fn(async () => "sem-fonte");
+    Object.assign(window.electron!, { captureOutcome });
+    recusa("AbortError");
+    await iniciarTela({ kind: "screen", audio: false });
+    expect(chamada().erroDeTela).toBe("O sistema não ofereceu nada para transmitir.");
+    captureOutcome.mockResolvedValue("seletor-cancelado");
+    await iniciarTela({ kind: "screen", audio: false });
+    expect(chamada()).toMatchObject({ erroDeTela: null, telaLigada: false });
+  });
+
+  it("parar pelo botão do sistema apaga a transmissão daqui também", async () => {
+    await naChamada();
+    const imagem = trilhaFalsa();
+    captura.getDisplayMedia.mockResolvedValue(streamFalso("captura", imagem));
+    await iniciarTela({ kind: "screen", audio: false });
+    imagem.onended!(new Event("ended"));
+    expect(chamada().telaLigada).toBe(false);
+    expect(imagem.stop).toHaveBeenCalled();
+    expect(telaDoApresentador()).toBeNull();
   });
 
   /** Uma caixa do sistema aberta, que o teste responde quando quiser. */
   function caixaAberta() {
-    const track = trilhaFalsa();
+    const imagem = trilhaFalsa();
     let escolher!: () => void;
-    captura.getDisplayMedia.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          escolher = () => resolve({ ...streamFalso("captura", track), getAudioTracks: () => [] });
-        }),
+    captura.getDisplayMedia.mockReturnValueOnce(
+      new Promise((ok) => { escolher = () => ok(streamFalso("captura", imagem)); }),
     );
-    return { track, escolher: () => escolher() };
+    return { imagem, escolher: () => escolher() };
   }
 
-  it("desligar com a caixa do sistema aberta: escolher depois não captura nada", async () => {
-    await chamadaDePe();
+  it("desligar com a caixa do sistema aberta: escolher depois não transmite nada", async () => {
+    await naChamada();
     const caixa = caixaAberta();
     const pedido = iniciarTela({ kind: "screen", audio: false });
     await vi.waitFor(() => expect(captura.getDisplayMedia).toHaveBeenCalled());
     await desligar();
     caixa.escolher();
     await pedido;
-    expect(caixa.track.stop).toHaveBeenCalled();
+    expect(caixa.imagem.stop).toHaveBeenCalled();
     expect(malha.enviarTrilha).not.toHaveBeenCalled();
-    const s = useDmCallStore.getState();
-    expect([s.telaLigada, s.erroDeTela]).toEqual([false, null]);
+    expect(chamada()).toMatchObject({ telaLigada: false, erroDeTela: null });
     expect(telaDoApresentador()).toBeNull();
   });
 
   it("desligar antes de a caixa abrir: ela nem abre", async () => {
-    await chamadaDePe();
+    await naChamada();
     let declarada!: () => void;
-    declarar.mockImplementationOnce(() => new Promise((resolve) => { declarada = resolve; }));
+    declarar.mockReturnValueOnce(new Promise((ok) => { declarada = ok; }));
     const pedido = iniciarTela({ kind: "screen", audio: false });
     await vi.waitFor(() => expect(declarar).toHaveBeenCalled());
     await desligar();
@@ -778,24 +687,8 @@ describe("§31.15 (emenda de 2026-09-03) — a tela da DM é a malha de dois", (
     expect(captura.getDisplayMedia).not.toHaveBeenCalled();
   });
 
-  it("desligar enquanto o m-line negocia encerra o envio que chega atrasado", async () => {
-    await chamadaDePe();
-    const encerrar = vi.fn(async () => undefined);
-    let abrir!: () => void;
-    malha.enviarTrilha.mockImplementationOnce(
-      () => new Promise((resolve) => { abrir = () => resolve({ encerrar }); }),
-    );
-    const pedido = iniciarTela({ kind: "screen", audio: false });
-    await vi.waitFor(() => expect(malha.enviarTrilha).toHaveBeenCalled());
-    await desligar();
-    abrir();
-    await pedido;
-    expect(encerrar).toHaveBeenCalled();
-    expect(useDmCallStore.getState().telaLigada).toBe(false);
-  });
-
-  it("recomeçar com a caixa velha aberta: vale a nova, e a velha é descartada", async () => {
-    await chamadaDePe();
+  it("recomeçar com a caixa velha aberta: vale a nova, e a velha é solta", async () => {
+    await naChamada();
     const velha = caixaAberta();
     const primeiro = iniciarTela({ kind: "screen", audio: false });
     await vi.waitFor(() => expect(captura.getDisplayMedia).toHaveBeenCalledTimes(1));
@@ -804,16 +697,22 @@ describe("§31.15 (emenda de 2026-09-03) — a tela da DM é a malha de dois", (
     expect(noAr).not.toBeNull();
     velha.escolher();
     await primeiro;
-    expect(velha.track.stop).toHaveBeenCalled();
+    expect(velha.imagem.stop).toHaveBeenCalled();
     expect(telaDoApresentador()).toBe(noAr);
-    expect(useDmCallStore.getState().telaLigada).toBe(true);
+    expect(chamada().telaLigada).toBe(true);
   });
 
-  it("desligar a chamada para a captura: o indicador do sistema não fica aceso para ninguém", async () => {
-    await chamadaDePe();
-    await iniciarTela({ kind: "screen", audio: true });
+  it("desligar a chamada solta a captura: o aviso do sistema não fica aceso para ninguém", async () => {
+    await naChamada();
+    const imagem = trilhaFalsa();
+    captura.getDisplayMedia.mockResolvedValue(streamFalso("captura", imagem));
+    const encerrar = vi.fn(async () => undefined);
+    malha.enviarTrilha.mockReturnValue({ vivo: true, encerrar });
+    await iniciarTela({ kind: "screen", audio: false });
     await desligar();
-    expect(useDmCallStore.getState().telaLigada).toBe(false);
+    expect(imagem.stop).toHaveBeenCalled();
+    expect(encerrar).toHaveBeenCalled();
+    expect(chamada().telaLigada).toBe(false);
     expect(telaDoApresentador()).toBeNull();
   });
 });

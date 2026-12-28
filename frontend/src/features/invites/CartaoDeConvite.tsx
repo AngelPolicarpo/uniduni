@@ -15,7 +15,7 @@ function abrirConvite(codigo: string) {
 /**
  * Um convite dentro de uma mensagem, no canal, na thread e na conversa direta (§9 2.1).
  *
- * **Ele não diz de qual comunidade é.** Saber exige perguntar a quem a hospeda, e perguntar ao
+ * **Ele não diz de qual comunidade é.** Saber exige perguntar a alguém de lá, e perguntar ao
  * desenhar a mensagem mostraria o IP de todo mundo que a lê a um computador escolhido por quem
  * mandou o link. O nome aparece na prévia, depois do clique.
  */

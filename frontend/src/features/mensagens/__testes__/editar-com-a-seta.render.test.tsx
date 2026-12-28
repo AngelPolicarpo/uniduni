@@ -45,9 +45,9 @@ const doCanal = (n: number, authorId: string, content: string, extra: Partial<Me
     edited: false, pinned: false, reactions: [], attachments: [], mentions: [], deliveryState: "sent", ...extra,
   }) as Message;
 const daDireta = (n: number, key: string, content: string | null): DmMessageDto => ({
-  id: `m${n}`, ordSum: n, conversationId: CONVERSA, content, ts: quando(n),
+  id: `m${n}`, ordSum: n, authorSeq: n, conversationId: CONVERSA, content, ts: quando(n),
   author: { key, displayName: key === EU ? "Ana" : "Bia", handle: "@x", avatarColor: 3 },
-  clockSkewed: false, ackAhead: false, hasAttachment: false, deleted: content === null,
+  clockSkewed: false, ackAhead: false, reactions: [], deleted: content === null,
 });
 
 /** O canal e a thread lado a lado: m1 abre a thread, m3 responde nela. */
@@ -55,7 +55,7 @@ function canalComThread(mensagens: Message[] = []) {
   useMessageStore.setState({
     remoteMessages: { ch1: mensagens },
     remoteThreads: {
-      t1: { id: "t1", rootMessageId: "m1", channelId: "ch1", replyIds: [], participantIds: [], unreadCount: 0 },
+      t1: { id: "t1", rootMessageId: "m1", channelId: "ch1" },
     },
   });
   render(
@@ -69,7 +69,7 @@ function canalComThread(mensagens: Message[] = []) {
 function direta(mensagens: DmMessageDto[]) {
   useDmStore.setState({
     ativa: CONVERSA,
-    porConversa: { [CONVERSA]: { mensagens, temMais: false, cursorAnterior: undefined, recarregando: false } },
+    porConversa: { [CONVERSA]: { mensagens, temMais: false } },
   });
   render(
     <>

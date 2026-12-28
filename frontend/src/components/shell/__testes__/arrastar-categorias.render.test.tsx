@@ -39,26 +39,26 @@ function canal(id: string, categoryId: string): Channel {
   return { id, communityId: C, categoryId, type: "text", name: id, unreadCount: 0, pendingMentions: 0, muted: false } as unknown as Channel;
 }
 
-function comunidade(hostStatus = "online"): Community {
+function comunidade(status = "connected"): Community {
   return {
     id: C,
     name: "Clã Teste",
     iconColor: "accent",
-    isHostedByMe: false,
+    isFounder: false,
     categoryIds: ["cat1", "cat2", "cat3"],
     memberCount: 1,
-    connectionHealth: { hostStatus },
+    connection: { status, peers: 1 },
   } as unknown as Community;
 }
 
 const inicial = { comunidade: useCommunityStore.getState(), ui: useUiStore.getState(), toast: useToastStore.getState() };
 
-function montar({ gestor = true, hostStatus = "online" } = {}) {
+function montar({ gestor = true, status = "connected" } = {}) {
   const canais = [canal("geral", "cat1"), canal("avisos", "cat1"), canal("lobby", "cat2"), canal("mural", "cat3")];
   useCommunityStore.setState({
     remote: {
       ...ESPELHO_VAZIO,
-      communities: { [C]: comunidade(hostStatus) },
+      communities: { [C]: comunidade(status) },
       order: [C],
       categories: {
         cat1: { id: "cat1", communityId: C, name: "Geral", channelIds: ["geral", "avisos"] } as never,
@@ -77,7 +77,7 @@ function montar({ gestor = true, hostStatus = "online" } = {}) {
     collapsedCategoryIds: { [C]: [] },
   } as never);
   const r = render(
-    <ChannelList community={comunidade(hostStatus)} activeChannelId="geral" onSelectChannel={vi.fn()} onJoinVoice={vi.fn()} />,
+    <ChannelList community={comunidade(status)} activeChannelId="geral" onSelectChannel={vi.fn()} onJoinVoice={vi.fn()} />,
   );
   dispor(r.container);
   return r;
@@ -180,7 +180,7 @@ describe("§8 1.1 — arrastar categoria", () => {
   });
 
   it("sem gerenciar canais, ou com o host offline, o cabeçalho não arrasta", () => {
-    for (const opcoes of [{ gestor: false }, { hostStatus: "offline" }]) {
+    for (const opcoes of [{ gestor: false }, { status: "elsewhere" }]) {
       const { container, unmount } = montar(opcoes);
       arrastar(cabecalho("Geral"), 310);
       expect(container.querySelector("[data-marca-de-categoria]")).toBeNull();
@@ -189,7 +189,7 @@ describe("§8 1.1 — arrastar categoria", () => {
     expect(api.categoryMove).not.toHaveBeenCalled();
   });
 
-  it("host num binário anterior: a recusa vira toast com o motivo, e nada fica preso", async () => {
+  it("recusada, a mudança vira toast com o motivo, e nada fica preso", async () => {
     let recusar!: (e: unknown) => void;
     api.categoryMove.mockImplementation(() => new Promise((_ok, falha) => (recusar = falha)));
     const { container } = montar();
@@ -201,10 +201,10 @@ describe("§8 1.1 — arrastar categoria", () => {
     arrastar(cabecalho("Jogos"), 120);
     expect(api.categoryMove).toHaveBeenCalledTimes(1);
 
-    await act(async () => recusar(new IpcCommandError({ code: "E_UNKNOWN_KIND", message: "" } as never)));
+    await act(async () => recusar(new IpcCommandError({ code: "E_CATEGORY_NOT_FOUND", message: "" } as never)));
     await waitFor(() => expect(container.querySelector("[aria-busy]")).toBeNull());
     const toast = useToastStore.getState().toasts.at(-1);
-    expect(toast?.message).toContain("versão anterior do Uniduni");
+    expect(toast?.message).toBe("Essa categoria não existe mais.");
     expect(toast?.variant).toBe("error");
   });
 });

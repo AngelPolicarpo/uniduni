@@ -1,21 +1,12 @@
 /**
  * B65 (emenda de 2026-12-01) — disco cheio, visto da tela.
  *
- * O núcleo que encheu o disco recusava escrita para sempre e a tela não dizia nada: a bolha do
- * membro ficava "enviando", a do host também, e o envio recusado aqui mostrava o texto inglês
- * do núcleo. O que se afirma:
+ * Sem espaço, o que se escreve espera na fila e sai quando o espaço volta. O que se afirma:
  *
  * - `core.storage` acende e apaga o estado da sessão, de onde a faixa do shell lê; o
  *   "Tentar agora" pergunta ao núcleo e aplica a resposta;
- * - a bolha da fila cuja última tentativa voltou `E_STORAGE_FULL` é marcada, e a marca segue
- *   a fila (some quando a fila não a traz mais);
- * - o envio recusado por disco cheio aqui tem frase própria; as recusas síncronas e a
- *   conversa direta também.
- *
- * Verificado por mutação com `fila.test.ts` e `dm.test.ts`, cada uma derrubando um caso: a
- * bolha nunca marcada; a store ignorar a marca ou não devolvê-la com a fila; o evento aceito
- * sem validar o estado; o "Tentar agora" não aplicar a resposta; e tirar a frase do envio, da
- * conversa direta ou da recusa síncrona.
+ * - o que nem na fila coube tem frase própria, e não o texto inglês do núcleo; as recusas
+ *   síncronas e a conversa direta também.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,24 +73,7 @@ describe("B65 — o estado do disco na sessão", () => {
   });
 });
 
-describe("B65 — a bolha que espera o host liberar espaço", () => {
-  const bolha = (ref: string, semEspaco: boolean) => ({
-    ref,
-    opId: `op-${ref}`,
-    channelId: "ch-1",
-    content: "oi",
-    timestamp: new Date(0).toISOString(),
-    deliveryState: "queued" as const,
-    semEspaco,
-  });
-
-  it("a marca vem da fila e some quando a fila não a traz mais", () => {
-    useMessageStore.getState().aplicarFila([bolha("r1", true), bolha("r2", false)], new Set(["ch-1"]));
-    expect(useMessageStore.getState().semEspacoPorRef).toEqual({ r1: true });
-    useMessageStore.getState().aplicarFila([bolha("r1", false)], new Set(["ch-1"]));
-    expect(useMessageStore.getState().semEspacoPorRef).toEqual({});
-  });
-
+describe("B65 — o que nem na fila coube", () => {
   it("o envio que o disco DESTA máquina recusou diz isso, não o texto inglês do núcleo", async () => {
     useMessageStore.getState().configurarEscrita({
       enviar: vi.fn(async () => {

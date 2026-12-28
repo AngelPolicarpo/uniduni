@@ -136,7 +136,11 @@ describe("a barra da chamada na conversa", () => {
     render(<DmBarraDaChamada conversa={conversa} nome="Bia" />);
     const barra = screen.getByRole("group", { name: "Chamada" });
     expect(within(barra).getByRole("status").textContent).toBe("Chamando…");
-    act(() => useDmCallStore.getState().parMudou("connecting"));
+    // Ela atendeu; o som ainda não passa.
+    act(() => {
+      useDmCallStore.getState().conectou();
+      useDmCallStore.getState().parMudou("connecting");
+    });
     expect(within(barra).getByRole("status").textContent).toBe("Conectando…");
     act(() => emChamada());
     expect(within(barra).getByRole("status").textContent).toBe("Em chamada");
@@ -144,6 +148,16 @@ describe("a barra da chamada na conversa", () => {
     expect(within(barra).getByRole("status").textContent).toBe("Sem conexão");
     fireEvent.click(within(barra).getByRole("button", { name: "Desligar" }));
     expect(desligar).toHaveBeenCalledOnce();
+  });
+
+  it("o microfone fechado dela aparece ao lado, só com o som passando, e fora do que o leitor de tela anuncia", () => {
+    emChamada({ parMudo: true });
+    render(<DmBarraDaChamada conversa={conversa} nome="Bia" />);
+    const barra = screen.getByRole("group", { name: "Chamada" });
+    expect(within(barra).getByText("Microfone de Bia desligado")).toBeTruthy();
+    expect(within(barra).getByRole("status").textContent).toBe("Em chamada");
+    act(() => useDmCallStore.getState().parMudou("connecting"));
+    expect(within(barra).queryByText("Microfone de Bia desligado")).toBeNull();
   });
 
   it("o microfone se corta ali, e o que sumiu tem saída para escolher outro", () => {

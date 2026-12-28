@@ -148,12 +148,11 @@ let mainWindow: BrowserWindow | null = null;
 let utility: UtilityProcess | null = null;
 
 /**
- * §17.5/`T-41` — a ordem é `share.start` → o host autoriza → `captureToken` → captura.
- * Nunca o contrário. O renderer DECLARA para qual sessão vai pedir tela antes de chamar
+ * §17.5/`T-41` — a ordem é `share.start` → o núcleo abre a transmissão → captura. Nunca o
+ * contrário. O renderer DECLARA para qual sessão vai pedir tela antes de chamar
  * `getDisplayMedia`; quem decide se aquela sessão existe e está autorizada é o núcleo, por
  * `capture.authorize` (§15.7). A declaração é só o endereço da pergunta: um renderer que
- * inventasse um `sessionId` receberia `gone` do núcleo, porque o `captureToken` é local e
- * nasceu lá dentro (§17.4 emendado).
+ * inventasse um `sessionId` receberia a recusa do núcleo, que é quem sabe o que abriu.
  */
 let sessaoDeCapturaDeclarada: string | null = null;
 
@@ -456,8 +455,10 @@ function spawnUtility(): void {
         ipcM!.port1.postMessage({ id: msg.id, ok: false, code: 'E_CANCELLED' });
       } else {
         try {
-          const bytes = fs.readFileSync(result.filePaths[0]!);
-          ipcM!.port1.postMessage({ id: msg.id, ok: true, data: bytes.toString('base64') });
+          const arquivo = result.filePaths[0]!;
+          // Um backup é pequeno. Outro arquivo, escolhido por engano, pode não caber na memória.
+          if (fs.statSync(arquivo).size > 4 * 1024 * 1024) ipcM!.port1.postMessage({ id: msg.id, ok: false, code: 'E_MALFORMED' });
+          else ipcM!.port1.postMessage({ id: msg.id, ok: true, data: fs.readFileSync(arquivo).toString('base64') });
         } catch {
           ipcM!.port1.postMessage({ id: msg.id, ok: false, code: 'E_INTERNAL' });
         }
@@ -725,17 +726,14 @@ function recarregarDocumento(): void {
 }
 
 /**
- * O que pertence ao documento e à sessão da conta que sai: a trava de energia da chamada, o
- * guarda de saída de U-06 e a declaração de captura. Nada disso pode atravessar a troca.
+ * O que pertence ao documento e à sessão da conta que sai: a trava de energia da chamada e a
+ * declaração de captura. Nada disso pode atravessar a troca.
  */
 function soltarEstadoDaSessao(): void {
   if (voicePowerSaveBlockerId !== null) {
     if (powerSaveBlocker.isStarted(voicePowerSaveBlockerId)) powerSaveBlocker.stop(voicePowerSaveBlockerId);
     voicePowerSaveBlockerId = null;
   }
-  if (prazoDeSaida !== null) clearTimeout(prazoDeSaida);
-  prazoDeSaida = null;
-  pedidoDeSaidaEnviado = false;
   sessaoDeCapturaDeclarada = null;
 }
 
@@ -818,22 +816,6 @@ function removerContaDoDisco(id: string): void {
   if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('contas-mudaram');
 }
 
-/**
- * U-06/§18.7 — fechar como host derruba quem está conectado e pode perder o que ainda não
- * replicou. O renderer mostra o impacto (`host.exitImpact`) e só então confirma; o main
- * segura o primeiro `close` para isso. Uma vez confirmado, a janela fecha de verdade e o
- * draining de §3.3 segue seu curso.
- */
-let saidaConfirmada = false;
-/** Já pedimos o impacto uma vez: a segunda tentativa de fechar não é mais segurada. */
-let pedidoDeSaidaEnviado = false;
-/**
- * O prazo que solta a janela quando o renderer não responde. Guardado porque uma resposta
- * — confirmar OU **cancelar** — o torna obsoleto: sem cancelá-lo, quem clicava "Cancelar"
- * via o app fechar sozinho dez segundos depois, que é o contrário do que pediu.
- */
-let prazoDeSaida: ReturnType<typeof setTimeout> | null = null;
-
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     ...tamanhoInicialNaTela(),
@@ -853,6 +835,10 @@ function createWindow(): void {
       additionalArguments: ['--uniduni-contas-sync'],
     },
   });
+  // Cada ligação da voz usa a rede que o sistema escolher na hora, e não fica presa ao endereço de uma placa. É o que a faz
+  // continuar quando o Wi-Fi muda, e o que a deixa falar com o núcleo em `127.0.0.1`: o Windows não leva até ele o que sai
+  // preso a outro endereço.
+  mainWindow.webContents.setWebRTCIPHandlingPolicy('default_public_and_private_interfaces');
   definirJanelaAtualizacao(mainWindow);
   ligarMenuDeEdicao(mainWindow);
 
@@ -923,43 +909,14 @@ function createWindow(): void {
     drenarDeepLinks();
   });
 
-  mainWindow.on('close', (e) => {
-    console.log(`[main] evento close (saidaConfirmada=${saidaConfirmada}, utility=${utility !== null}, pedido=${pedidoDeSaidaEnviado})`);
-    if (saidaConfirmada || mainWindow === null) return;
-    // Sem núcleo vivo não há impacto a consultar: segurar a janela seria só travá-la.
-    if (utility === null) return;
-    // **O guarda nunca pode prender a janela.** Se o renderer não está de pé — tela branca,
-    // crash, build ausente —, ninguém vai chamar `confirmExit` e a pessoa fica sem saída.
-    // Três escapes, nesta ordem: renderer morto não segura; a segunda tentativa de fechar
-    // fecha; e o prazo fecha sozinho. U-06 pede mostrar o impacto, não impedir a saída.
-    const wc = mainWindow.webContents;
-    if (wc.isDestroyed() || wc.isCrashed() || wc.isLoading() || pedidoDeSaidaEnviado) {
-      return;
-    }
-    e.preventDefault();
-    pedidoDeSaidaEnviado = true;
-    wc.send('exit-impact');
-    // §18.7 dá 5 s de barreira ao fechar; o dobro disso já é tempo de sobra para uma tela
-    // aparecer. Passado o prazo SEM RESPOSTA, a janela fecha. Com resposta — confirmar ou
-    // cancelar — o prazo é desarmado: ele existe para o silêncio, não para vencer a pessoa.
-    prazoDeSaida = setTimeout(() => {
-      prazoDeSaida = null;
-      if (!saidaConfirmada && mainWindow !== null && !mainWindow.isDestroyed()) {
-        console.warn('[main] impacto de saída sem resposta do renderer — fechando mesmo assim');
-        saidaConfirmada = true;
-        mainWindow.close();
-      }
-    }, 10_000);
-  });
-
   /**
    * §17.5/`T-41` — **a porta única da captura de tela**. Era comentário; agora é código.
    *
    * O `setDisplayMediaRequestHandler` só concede depois que o núcleo confirmar, por
-   * `capture.authorize` (§15.7), que existe sessão viva com `captureToken` válido para o
-   * `sessionId` que o renderer declarou. Sem handler explícito a decisão fica com o default
-   * do Electron, que varia por versão — e a ordem de §17.5 (`share.start` → host autoriza →
-   * `captureToken` → `getDisplayMedia`) deixaria de ser verificável em qualquer lugar.
+   * `capture.authorize` (§15.7), que a transmissão do `sessionId` declarado pelo renderer está
+   * aberta. Sem handler explícito a decisão fica com o default do Electron, que varia por
+   * versão — e a ordem de §17.5 (`share.start` → `getDisplayMedia`) deixaria de ser verificável
+   * em qualquer lugar.
    *
    * Falha fechada em todos os ramos: sem sessão declarada, sem núcleo, sem decisão dentro do
    * prazo ou sem fonte disponível, a captura é negada e o motivo fica em `captureOutcome`.
@@ -987,10 +944,10 @@ function createWindow(): void {
            * §17.5/`T-41` — **a declaração vale por UMA captura.** Ela é o endereço da
            * pergunta que este handler acabou de fazer ao núcleo; guardá-la depois de
            * respondida deixaria um segundo `getDisplayMedia` sem `declareCaptureSession`
-           * herdar a autorização do primeiro, e a ordem que §17.5 exige (`share.start` → o
-           * host autoriza → declarar → capturar) passaria a ter um degrau opcional. O
-           * núcleo ainda recusaria a sessão morta com `gone`, mas a ordem é a barreira, e
-           * ela é daqui. Quem transmite de novo declara de novo — é o que `tela.ts` faz.
+           * herdar a autorização do primeiro, e a ordem que §17.5 exige (`share.start` →
+           * declarar → capturar) passaria a ter um degrau opcional. O núcleo ainda recusaria
+           * a sessão morta, mas a ordem é a barreira, e ela é daqui. Quem transmite de novo
+           * declara de novo — é o que `tela.ts` faz.
            */
           sessaoDeCapturaDeclarada = null;
           // Recusar é `null`, e não `{}`: com `{}` o Electron também nega, mas LANÇA aqui dentro
@@ -1097,15 +1054,14 @@ app.whenReady().then(() => {
 /**
  * §3.3 draining — o único caminho de encerramento, venha de onde vier.
  *
- * O núcleo fecha cores com snapshot e responde `{e:'drained'}`; sem resposta em 8 s, sai do
- * mesmo jeito (segurar o fechamento é pior, §18.7).
+ * O núcleo se despede de quem está ligado, entrega o que ainda só existe aqui, fecha os
+ * arquivos e responde `{e:'drained'}`; sem resposta em 8 s, sai do mesmo jeito (segurar o
+ * fechamento é pior, §18.7).
  *
  * **Emenda de 2026-09-05 em §3.3 — o sinal externo entra por aqui.** Antes só
  * `window-all-closed` drenava, e o encerramento vindo de fora da janela (`SIGTERM` de um
  * `systemctl`/gerenciador de sessão, `SIGINT` de um terminal, logoff) matava o processo sem
- * passar por nada: sem snapshot de §10.6, sem a barreira de §18.7 e sem `stopped`. O
- * caminho de U-06 **não** vale nesses casos — a decisão de sair foi tomada fora do app, e
- * perguntar "tem certeza?" a um `SIGTERM` só gasta o prazo que o SO deu antes do `SIGKILL`.
+ * passar por nada disso.
  */
 let encerramentoIniciado = false;
 let drenagemConcluida = false;
@@ -1196,7 +1152,7 @@ ipcMain.handle('setVoiceActive', (_e, active: unknown) => {
 /**
  * §17.5 — o renderer diz para qual sessão de tela ele vai pedir captura, logo depois de
  * `share.start` responder. Não é autorização: é o endereço da pergunta que o main fará ao
- * núcleo. Quem autoriza é `capture.authorize`, contra o `captureToken` que nasceu lá dentro.
+ * núcleo. Quem autoriza é `capture.authorize`.
  */
 ipcMain.handle('declareCaptureSession', (_e, arg: unknown) => {
   const a = (arg ?? {}) as { sessionId?: unknown; kind?: unknown; sourceId?: unknown; audio?: unknown; mode?: unknown };
@@ -1228,7 +1184,7 @@ ipcMain.handle('captureOutcome', () => desfechoDaCaptura);
  * **Listar não é capturar.** Nada aqui abre trilha, acende luz de captura ou sai da
  * máquina: são miniaturas locais, pintadas no nosso renderer, do mesmo jeito que o seletor
  * do Chrome as pinta antes de qualquer permissão. A ordem de `T-41` continua intacta —
- * `share.start` → o host autoriza → `captureToken` → `getDisplayMedia` —, e é o handler de
+ * `share.start` → declarar → `getDisplayMedia` —, e é o handler de
  * `setDisplayMediaRequestHandler` que a faz valer. O que esta lista muda é só isto: quando
  * a captura for concedida, ela é da fonte que a pessoa apontou, e não de `fontes[0]`.
  *
@@ -1237,8 +1193,8 @@ ipcMain.handle('captureOutcome', () => desfechoDaCaptura);
  */
 ipcMain.handle('listCaptureSources', async (_e, arg: unknown) => {
   // Onde o portal manda, LISTAR É PERGUNTAR: `getSources` abriria a caixa do sistema aqui,
-  // antes de `share.start` e antes de o host autorizar nada — a ordem de `T-41` de cabeça
-  // para baixo, e a primeira das duas caixas que a pessoa via. O renderer já não chama
+  // antes de `share.start` — a ordem de `T-41` de cabeça para baixo, e a primeira das duas
+  // caixas que a pessoa via. O renderer já não chama
   // neste caminho; recusar aqui é a segunda tranca, e não uma lista vazia por acaso.
   if (seletorDoSistema()) return [];
   const kind = (arg as { kind?: unknown } | undefined)?.kind === 'window' ? 'window' : 'screen';
@@ -1283,31 +1239,6 @@ ipcMain.handle('listCaptureSources', async (_e, arg: unknown) => {
  */
 ipcMain.handle('captureSupport', () => suporteDeCaptura(process.platform, process.env, executarComPrazo));
 
-/** O renderer terminou de mostrar o impacto de U-06: agora a janela fecha de verdade. */
-ipcMain.handle('confirmExit', () => {
-  console.log('[main] confirmExit — fechando a janela');
-  if (prazoDeSaida !== null) clearTimeout(prazoDeSaida);
-  prazoDeSaida = null;
-  saidaConfirmada = true;
-  mainWindow?.close();
-  return { ok: true };
-});
-
-/**
- * U-06 — a pessoa viu o impacto e **desistiu**. Duas coisas voltam ao lugar: o prazo de
- * 10 s, que fecharia a janela sozinho e transformaria "Cancelar" em "fechar daqui a pouco";
- * e o próprio guarda, porque `pedidoDeSaidaEnviado` fixo em `true` fazia o fechamento
- * SEGUINTE passar direto, sem mostrar impacto nenhum. Cancelar tem de deixar o app no
- * estado em que estava antes de a pergunta ser feita.
- */
-ipcMain.handle('cancelExit', () => {
-  console.log('[main] cancelExit — a janela fica, e o guarda volta a valer');
-  if (prazoDeSaida !== null) clearTimeout(prazoDeSaida);
-  prazoDeSaida = null;
-  pedidoDeSaidaEnviado = false;
-  return { ok: true };
-});
-
 // Confirmação nativa para comandos destrutivos §15.3 — o diálogo é aqui, o token nasce no
 // núcleo (AuthTokenStore, consumo síncrono no roteador).
 ipcMain.handle('requestAuthToken', async (_e, cmd: unknown, arg: unknown) => {
@@ -1319,7 +1250,7 @@ ipcMain.handle('requestAuthToken', async (_e, cmd: unknown, arg: unknown) => {
     return { ok: false, code: 'E_UNKNOWN_COMMAND' };
   }
   const win = (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null) ?? BrowserWindow.getFocusedWindow();
-  if (win === null) return { ok: false, code: 'E_NO_WINDOW' };
+  if (win === null) return { ok: false, code: 'E_INTERNAL' };
 
   // §15.3 emendado, regra 3 — o alvo sai do argumento. O main extrai só o CAMPO declarado e
   // manda o valor bruto; quem o põe na forma canônica é o núcleo, com a mesma função que o

@@ -13,7 +13,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { IpcCommandError } from "../../ipc/frames";
 import { useSettingsStore } from "../settingsStore";
+import { useToastStore } from "../toastStore";
 import {
   useVoiceStore,
   type PortaDeCamera,
@@ -37,6 +39,8 @@ function portas() {
     apresentar: vi.fn(async () => ({ sessionId: "s1", sourceLabel: "Tela 1", comAudio: false })),
     parar: vi.fn(async () => undefined),
     assistir: vi.fn(async () => ({ erro: null })),
+    deixarDeAssistir: vi.fn(async () => undefined),
+    viaAjuda: vi.fn(() => false),
     definirQualidade: vi.fn(async () => true),
     definirCaptura: vi.fn(async (a: unknown) => a),
     perfilDeCaptura: vi.fn(() => ({ height: null, frameRate: null })),
@@ -47,9 +51,10 @@ function portas() {
     mudarSelf: vi.fn(),
     definirMudo: vi.fn(),
     definirSurdo: vi.fn(),
-    definirVolume: vi.fn(),
+    definirMudoImpositivo: vi.fn(),
     definirMusica: vi.fn(async () => ({ erro: null })),
     definirVolumeMusica: vi.fn(),
+    mutarParticipante: vi.fn(async (_id: string, _mudo: boolean) => undefined),
     fluxosParaGravacao: vi.fn(() => []),
   };
   useVoiceStore.getState().configurarCamera(camera as unknown as PortaDeCamera);
@@ -134,7 +139,7 @@ describe("a captura local não sobrevive à chamada (§17.2/§17.5, 2026-09-06)"
     ).toBe(false);
   });
 
-  it("a reentrada por epoch para as capturas — o transporte volta limpo, o store também", () => {
+  it("refazer a chamada para as capturas: a malha volta limpa, e o estado também", () => {
     const p = portas();
     comMidiaLigada(p);
 
@@ -145,7 +150,7 @@ describe("a captura local não sobrevive à chamada (§17.2/§17.5, 2026-09-06)"
     expect(p.malha.entrar).toHaveBeenCalled();
   });
 
-  it("a reentrada apaga câmera, música e tela do estado — sem isso a tela mente", () => {
+  it("refeita, a chamada não diz que há câmera, música nem tela", () => {
     const p = portas();
     comMidiaLigada(p);
 
@@ -166,17 +171,13 @@ describe("a captura local não sobrevive à chamada (§17.2/§17.5, 2026-09-06)"
 
 /**
  * §8, 1.1 — quem entra calado entra com o microfone cortado, por qualquer porta. O corte precisa
- * vir antes de a malha capturar: depois dela, havia um trecho aberto do tamanho da espera pelo host.
+ * vir antes de a malha capturar: depois dela, havia um trecho aberto do tamanho da espera pela sala.
  */
 describe("o microfone na entrada", () => {
   const eu = () => useVoiceStore.getState().participants.find((p) => p.identityId === EU);
   const entrarPor = {
     "entrar no canal": () => useVoiceStore.getState().join(CANAL as never, EU),
     "tentar de novo": () => useVoiceStore.getState().retryJoin(),
-    "voltar quando o host volta": () => {
-      useVoiceStore.setState({ stage: "reconnecting" });
-      useVoiceStore.getState().voltarAChamada();
-    },
   };
   /** Numa chamada de pé, com o microfone aberto; as portas só contam o que vier depois. */
   function preparar(ajustes: { ptt?: boolean; mudo?: boolean }) {
@@ -221,22 +222,23 @@ describe("o microfone na entrada", () => {
     });
   }
 
-  it("o roster de quem acabou de entrar não mostra aberto o microfone que está cortado", () => {
-    portas();
+  it("a lista que ainda não sabe do mudo não o mostra aberto, e a sala é avisada de novo", () => {
+    const p = portas();
     useVoiceStore.setState({ selfMuted: true, selfDeafened: true });
     useVoiceStore.getState().join(CANAL as never, EU);
-    // O host ainda não soube: `voice.join` não leva o mudo, e o primeiro roster sai sem ele.
+    p.malha.mudarSelf.mockClear();
     useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: false, deafened: false }]);
     expect(eu()).toMatchObject({ muted: true, deafened: true });
+    expect(p.malha.mudarSelf).toHaveBeenCalledExactlyOnceWith({ deafened: true, muted: true });
   });
 
-  it("soltar a tecla fecha o microfone mesmo quando quem o calava era o host", () => {
+  it("soltar a tecla fecha o microfone mesmo fora da vez", () => {
     const p = portas();
     useSettingsStore.setState({ pttAtivo: true });
     useVoiceStore.getState().join(CANAL as never, EU);
-    // Na fila do karaokê: a pessoa aperta a tecla fora da vez, e o host segue dizendo "mudo".
+    // Na fila do karaokê: a pessoa aperta a tecla fora da vez, e a sala segue sem ouvi-la.
     useVoiceStore.getState().aplicarPTT(true);
-    useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: true }]);
+    useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: true, semVez: true }]);
     useVoiceStore.getState().aplicarPTT(false);
     // A vez chega sem a tecla apertada.
     useVoiceStore.getState().aplicarRoster([{ keyHex: EU, muted: false }]);
@@ -245,72 +247,44 @@ describe("o microfone na entrada", () => {
   });
 });
 
-describe("silenciar outro participante sai da máquina (§17.4 L-12, 2026-09-06)", () => {
-  beforeEach(() => {
-    useVoiceStore.getState().configurarVoz(null);
-    useVoiceStore.setState({ participants: [] });
-  });
-
-  it("o clique chama `voice.muteParticipant` — pintar o ícone local não cala ninguém", () => {
-    const mutarParticipante = vi.fn(async () => undefined);
-    useVoiceStore.getState().configurarVoz({
-      entrar: vi.fn(async () => undefined),
-      sair: vi.fn(async () => undefined),
-      mudarSelf: vi.fn(),
-      definirMudo: vi.fn(),
-      definirSurdo: vi.fn(),
-      definirVolume: vi.fn(),
-      definirMusica: vi.fn(async () => ({ erro: null })),
-      definirVolumeMusica: vi.fn(),
-      fluxosParaGravacao: vi.fn(() => []),
-      mutarParticipante,
-    } as unknown as PortaDeMalha);
+describe("silenciar outra pessoa (§17.4, L-12)", () => {
+  const BIA = "bb".repeat(32);
+  const bia = () => useVoiceStore.getState().participants.find((p) => p.identityId === BIA);
+  const aviso = vi.fn();
+  function comBia() {
+    const p = portas();
+    useToastStore.setState({ showToast: aviso });
     useVoiceStore.getState().join(CANAL as never, EU);
+    useVoiceStore.getState().aplicarRoster([{ keyHex: EU }, { keyHex: BIA, muted: false, speaking: true }]);
+    return p;
+  }
+  beforeEach(() => aviso.mockClear());
+  afterEach(() => useVoiceStore.getState().leave());
 
-    const outro = "bb".repeat(32);
-    useVoiceStore.getState().setParticipantMuted(outro, true);
-
-    // O conselho de L-12 viaja pelo host, que marca o roster do alvo; o cliente dele lê
-    // isso como imposição e corta a própria trilha.
-    expect(mutarParticipante).toHaveBeenCalledWith(outro, true);
+  it("o ícone responde ao clique, e quem fecha o microfone é o computador dela", () => {
+    const { malha } = comBia();
+    useVoiceStore.getState().setParticipantMuted(BIA, true);
+    expect(malha.mutarParticipante).toHaveBeenCalledExactlyOnceWith(BIA, true);
+    expect(bia()).toMatchObject({ muted: true, speaking: false });
   });
-});
 
-describe("consentimento de relay voluntário (§15.4 / §15.5 / §17.7)", () => {
-  it("pedirConsentimento popula consentRequest e respondConsent notifica portaDeMalha", () => {
-    const responderConsentimento = vi.fn(async () => undefined);
-    useVoiceStore.getState().configurarVoz({
-      entrar: vi.fn(async () => undefined),
-      sair: vi.fn(async () => undefined),
-      mudarSelf: vi.fn(),
-      definirMudo: vi.fn(),
-      definirSurdo: vi.fn(),
-      definirVolume: vi.fn(),
-      definirMusica: vi.fn(async () => ({ erro: null })),
-      definirVolumeMusica: vi.fn(),
-      fluxosParaGravacao: vi.fn(() => []),
-      responderConsentimento,
-    } as unknown as PortaDeMalha);
+  it.each([
+    ["E_PERMISSION_DENIED", /cargo não tem permissão/],
+    ["E_PEER_UNREACHABLE", /não respondeu/],
+  ])("%s: nada mudou, e a tela volta ao que era e diz por quê", async (code, frase) => {
+    const { malha } = comBia();
+    malha.mutarParticipante.mockRejectedValueOnce(new IpcCommandError({ code, message: "" }));
+    useVoiceStore.getState().setParticipantMuted(BIA, true);
+    await vi.waitFor(() => expect(aviso).toHaveBeenCalledOnce());
+    expect(aviso.mock.calls[0]![0]).toMatch(frase);
+    expect(bia()?.muted).toBe(false);
+  });
 
-    useVoiceStore.getState().pedirConsentimento({
-      communityId: "c1",
-      reason: "NAT simétrico exige mediação voluntária.",
-    });
-
-    expect(useVoiceStore.getState().consentRequest).toEqual({
-      communityId: "c1",
-      reason: "NAT simétrico exige mediação voluntária.",
-    });
-
-    useVoiceStore.getState().respondConsent(true, true);
-
-    expect(responderConsentimento).toHaveBeenCalledWith({
-      communityId: "c1",
-      accept: true,
-      remember: true,
-    });
-    expect(useVoiceStore.getState().consentRequest).toBeNull();
-    expect(useVoiceStore.getState().relayDecisionByCommunity["c1"]).toBe(true);
+  it("quem já saiu da sala não é silenciado", () => {
+    const { malha } = comBia();
+    useVoiceStore.getState().aplicarRoster([{ keyHex: EU }]);
+    useVoiceStore.getState().setParticipantMuted(BIA, true);
+    expect(malha.mutarParticipante).not.toHaveBeenCalled();
   });
 });
 
@@ -366,13 +340,12 @@ describe("Modo Música: um pedido por vez (§17.5, emenda de 2026-12-22)", () =>
     expect(voz().musicaErro).not.toBeNull();
   });
 
-  it("sair da chamada com o pedido aberto: o que vier depois é desligado, e não anunciado", async () => {
-    const { definir, respostas } = comMusicaPendente();
+  it("sair da chamada com o pedido aberto: o que vier depois não é anunciado", async () => {
+    const { respostas } = comMusicaPendente();
     const pedido = voz().toggleMusica();
     voz().leave();
     respostas[0]!({ erro: null });
     await pedido;
-    expect(definir).toHaveBeenLastCalledWith(false);
     expect(voz()).toMatchObject({ musicaPendente: false, musicaAtiva: false, musicaErro: null });
   });
 });

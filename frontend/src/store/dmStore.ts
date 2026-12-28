@@ -1,40 +1,6 @@
 import { create } from "zustand";
 
-import {
-  descartarFaixaReordenada,
-  mesclarMensagens,
-} from "../features/dm/dmRegras";
-import { paginaEncosta } from "./paginaEncosta";
-import type {
-  DmConversationDetail,
-  DmConversationItem,
-  DmMessageDto,
-  DmMessageFull,
-  SharedCommunity,
-} from "../ipc/dto";
-
-/** §31.16.3 — o anexo completo, que só `query.dmMessage` devolve. */
-export type DmAnexo = NonNullable<DmMessageFull["attachment"]>;
-
-/** §31.16.3 — as reações e a citação, que também só `query.dmMessage` devolve. */
-export type DmComplemento = Pick<DmMessageFull, "reactions" | "replyTo">;
-
-/**
- * §31.16.3 — o corte do divisor de "Novas mensagens" (**U-33**), **congelado na abertura**.
- *
- * Ele é o `ordKey` de §31.6 do watermark de `dm_local_read_state`, e os dois eixos importam:
- * `ordSum` empata, e `naoLidas` desempata pela chave do autor. Um corte que usasse só o
- * primeiro discordaria do selo em exatamente o caso do empate — "1 não lida" com divisor
- * nenhum na tela.
- *
- * **Congelado** porque abrir a conversa marca como lida logo em seguida (§31.16.1): um corte
- * que acompanhasse o watermark sumiria no mesmo quadro em que apareceu.
- */
-export interface CorteDeNaoLidas {
-  readonly ordSum: number;
-  /** Hex; `''` quando a conversa nunca foi marcada — aí tudo acima de `ordSum` é novo. */
-  readonly authorKey: string;
-}
+import type { DmConversationDetail, DmConversationItem, DmMessageDto, SharedCommunity } from "../ipc/dto";
 
 /**
  * O espelho local da conversa direta (§31.16) — U-33.
@@ -49,17 +15,12 @@ export interface CorteDeNaoLidas {
  * tela a inventá-los.
  */
 
-/** §31.16.3 — a página de mensagens de uma conversa, com o cursor opaco. */
+/** O trecho de uma conversa que a tela tem: sempre seguido, e até o fim dela. */
 export interface ConversaCarregada {
-  readonly mensagens: DmMessageDto[];
-  /** `base64url({ordSum, authorKey, id})` — para trás, rumo ao começo da conversa. */
-  readonly cursorAnterior?: string;
+  readonly mensagens: readonly DmMessageDto[];
+  /** Por onde a conversa continua para trás. Opaco (§31.16.3). */
+  readonly cursorAnterior?: string | undefined;
   readonly temMais: boolean;
-  /**
-   * §31.13 — a faixa foi descartada por `dm.reordered` e ainda não voltou. A tela mostra
-   * o carregando naquela faixa em vez de uma história que não é mais a corrente.
-   */
-  readonly recarregando: boolean;
 }
 
 interface DmState {
@@ -91,18 +52,12 @@ interface DmState {
   emComum: Record<string, SharedCommunity[]>;
   /** §31.16.1 `dm.typing`, TTL de 5 s — por conversa. */
   digitando: Record<string, boolean>;
-  /**
-   * §31.14 — o anexo de cada mensagem que tem um, por `messageId`.
-   *
-   * Separado das mensagens de propósito: a lista de §31.16.3 traz só `hasAttachment`, e o
-   * anexo inteiro vem de `query.dmMessage`, uma mensagem por vez. Guardá-lo dentro da
-   * mensagem faria cada recarga da página apagar o que já se sabia.
-   */
-  anexos: Record<string, DmAnexo | null>;
-  /** As reações e a citação de cada mensagem, por `messageId`, pela mesma razão de `anexos`. */
-  complementos: Record<string, DmComplemento>;
-  /** §31.16.3 — o corte do divisor, por conversa. Ausente = conversa nunca aberta aqui. */
-  cortes: Record<string, CorteDeNaoLidas>;
+  /** Até que mensagem da outra pessoa já se leu, como `authorSeq`. Ausente = conversa ainda não lida do núcleo. */
+  leuAte: Record<string, number>;
+  /** §31.11 — das minhas, até esta (`authorSeq`) chegaram à outra pessoa. */
+  entregueAte: Record<string, number>;
+  /** As que entraram antes de outras já na tela, por conversa. A tela avisa até a pessoa as ver. */
+  atrasadas: Record<string, readonly string[]>;
 
   setConversas: (conversas: DmConversationItem[]) => void;
   /** A consulta falhou. Lista que já respondeu continua na tela como estava. */
@@ -112,61 +67,28 @@ interface DmState {
   setContactPolicy: (policy: "anyone" | "shared-community") => void;
   setEmComum: (emComum: Record<string, SharedCommunity[]>) => void;
   setDigitando: (conversationId: string, on: boolean) => void;
-  /** `null` = a consulta não devolveu anexo; o cartão para de pulsar e oferece tentar de novo. */
-  setAnexo: (messageId: string, anexo: DmAnexo | null) => void;
-  setComplemento: (messageId: string, complemento: DmComplemento) => void;
-  aplicarPagina: (
-    conversationId: string,
-    mensagens: DmMessageDto[],
-    pagina: {
-      /** O cursor que esta página respondeu. Sem ele, é a página mais nova. */
-      cursor?: string;
-      cursorAnterior?: string;
-      temMais: boolean;
-      corte?: CorteDeNaoLidas;
-    },
-  ) => void;
   setFalhouAoCarregar: (conversationId: string, falhou: boolean) => void;
+  /** O trecho que a tela passa a ter. */
+  setCarregada: (conversationId: string, carregada: ConversaCarregada) => void;
   /** Troca o que já está carregado. O que não está fica de fora: entraria com um buraco em volta. */
-  aplicarMensagens: (conversationId: string, mensagens: readonly DmMessageDto[]) => void;
-  reordenar: (conversationId: string, fromOrdSum: number) => void;
+  aplicarMensagem: (conversationId: string, mensagem: DmMessageDto) => void;
+  /** Os dois só avançam: a página pedida antes de um deles mudar chega dizendo onde se estava. */
+  avancarLeitura: (conversationId: string, ate: number) => void;
+  avancarEntrega: (conversationId: string, ate: number) => void;
+  avisarAtrasadas: (conversationId: string, messageIds: readonly string[]) => void;
+  tirarAtrasadas: (conversationId: string, messageIds: readonly string[]) => void;
+  /** Leu-se tudo o que está na tela. A contagem do núcleo vem depois e confirma. */
+  marcarLida: (conversationId: string) => void;
   limpar: (conversationId: string) => void;
 }
 
-const VAZIA: ConversaCarregada = { mensagens: [], temMais: false, recarregando: false };
-
-/**
- * A página mais nova é relida a cada mensagem e a cada entrega. O que a pessoa carregou
- * rolando para cima fica, e o cursor é o DESSE trecho: com o da página nova, "Carregar
- * mensagens anteriores" voltava para quem já tinha tudo, e cada clique relia o que está na tela.
- *
- * A página nova pode não encostar no que havia: chegaram mais de 50 de uma vez, ou a ordem
- * mudou lá atrás (§31.13). Guardar o trecho antigo esconderia um buraco no meio da conversa;
- * então fica só a página nova, e o resto volta pelo botão.
- */
-function juntarPagina(
-  atual: ConversaCarregada,
-  mensagens: readonly DmMessageDto[],
-  pagina: { cursor?: string; cursorAnterior?: string; temMais: boolean },
-): Omit<ConversaCarregada, "recarregando"> {
-  const daPagina = {
-    ...(pagina.cursorAnterior !== undefined ? { cursorAnterior: pagina.cursorAnterior } : {}),
-    temMais: pagina.temMais,
-  };
-  const juntas = mesclarMensagens(atual.mensagens, mensagens);
-  const primeira = mensagens[0];
-  if (pagina.cursor !== undefined || primeira === undefined) return { mensagens: juntas, ...daPagina };
-
-  if (!paginaEncosta(atual.mensagens, mensagens, pagina.temMais))
-    return { mensagens: [...mensagens], ...daPagina };
-
-  if (juntas[0]?.id === primeira.id) return { mensagens: juntas, ...daPagina };
-  return {
-    mensagens: juntas,
-    ...(atual.cursorAnterior !== undefined ? { cursorAnterior: atual.cursorAnterior } : {}),
-    temMais: atual.temMais,
-  };
+function sem<T>(mapa: Readonly<Record<string, T>>, chave: string): Record<string, T> {
+  const { [chave]: _, ...resto } = mapa;
+  return resto;
 }
+
+const avanca = (mapa: Readonly<Record<string, number>>, chave: string, ate: number): Record<string, number> =>
+  ate > (mapa[chave] ?? -1) ? { ...mapa, [chave]: ate } : mapa;
 
 export const useDmStore = create<DmState>()((set) => ({
   conversas: [],
@@ -179,9 +101,9 @@ export const useDmStore = create<DmState>()((set) => ({
   contactPolicy: "anyone",
   emComum: {},
   digitando: {},
-  anexos: {},
-  complementos: {},
-  cortes: {},
+  leuAte: {},
+  entregueAte: {},
+  atrasadas: {},
 
   setConversas: (conversas) => set({ conversas, lista: "pronta" }),
   listaFalhou: () => set((s) => (s.lista === "pronta" ? s : { lista: "falhou" })),
@@ -192,12 +114,7 @@ export const useDmStore = create<DmState>()((set) => ({
       // Trocar de conversa larga o detalhe da anterior: ele é de UMA conversa, e mantê-lo
       // faria a faixa de sincronização da antiga aparecer sobre a nova por um quadro.
       if (s.ativa === conversationId) return s;
-      // O corte da que se fecha vai junto. Ele é congelado enquanto a conversa está aberta
-      // (senão sumiria ao marcar como lida) e precisa ser recalculado na próxima abertura,
-      // do watermark de então — senão o divisor voltaria no lugar da visita anterior.
-      const cortes = { ...s.cortes };
-      if (s.ativa !== null) delete cortes[s.ativa];
-      return { ativa: conversationId, ultima: conversationId ?? s.ativa, detalhe: null, cortes };
+      return { ativa: conversationId, ultima: conversationId ?? s.ativa, detalhe: null };
     }),
 
   setContactPolicy: (contactPolicy) => set({ contactPolicy }),
@@ -206,96 +123,65 @@ export const useDmStore = create<DmState>()((set) => ({
   setDigitando: (conversationId, on) =>
     set((s) => ({ digitando: { ...s.digitando, [conversationId]: on } })),
 
-  setAnexo: (messageId, anexo) =>
-    set((s) => ({ anexos: { ...s.anexos, [messageId]: anexo } })),
-
   setFalhouAoCarregar: (conversationId, falhou) =>
     set((s) => ({ falhouAoCarregar: { ...s.falhouAoCarregar, [conversationId]: falhou } })),
 
-  setComplemento: (messageId, complemento) =>
-    set((s) => ({ complementos: { ...s.complementos, [messageId]: complemento } })),
-
-  aplicarPagina: (conversationId, mensagens, pagina) =>
-    set((s) => {
-      const atual = s.porConversa[conversationId] ?? VAZIA;
-      // A lista andou enquanto esta página vinha: ela já não continua de onde a tela está.
-      if (pagina.cursor !== undefined && pagina.cursor !== atual.cursorAnterior) return s;
-      // Primeira página desta abertura fixa o corte; as seguintes (`dm.appended`, "carregar
-      // anteriores") não o movem.
-      const cortes =
-        pagina.corte === undefined || s.cortes[conversationId] !== undefined
-          ? s.cortes
-          : { ...s.cortes, [conversationId]: pagina.corte };
-      return {
-        cortes,
-        falhouAoCarregar: { ...s.falhouAoCarregar, [conversationId]: false },
-        porConversa: {
-          ...s.porConversa,
-          [conversationId]: { ...juntarPagina(atual, mensagens, pagina), recarregando: false },
-        },
-      };
-    }),
-
-  aplicarMensagens: (conversationId, mensagens) =>
+  setCarregada: (conversationId, carregada) =>
+    set((s) => ({
+      porConversa: { ...s.porConversa, [conversationId]: carregada },
+      falhouAoCarregar: sem(s.falhouAoCarregar, conversationId),
+    })),
+  aplicarMensagem: (conversationId, mensagem) =>
     set((s) => {
       const atual = s.porConversa[conversationId];
-      const novas = new Map(mensagens.map((m) => [m.id, m]));
-      if (atual === undefined || !atual.mensagens.some((m) => novas.has(m.id))) return s;
-      return {
-        porConversa: {
-          ...s.porConversa,
-          [conversationId]: { ...atual, mensagens: atual.mensagens.map((m) => novas.get(m.id) ?? m) },
-        },
-      };
+      if (atual?.mensagens.some((m) => m.id === mensagem.id) !== true) return s;
+      const mensagens = atual.mensagens.map((m) => (m.id === mensagem.id ? mensagem : m));
+      return { porConversa: { ...s.porConversa, [conversationId]: { ...atual, mensagens } } };
+    }),
+  avancarLeitura: (conversationId, ate) => set((s) => ({ leuAte: avanca(s.leuAte, conversationId, ate) })),
+  avancarEntrega: (conversationId, ate) => set((s) => ({ entregueAte: avanca(s.entregueAte, conversationId, ate) })),
+
+  avisarAtrasadas: (conversationId, messageIds) =>
+    set((s) => ({
+      atrasadas: { ...s.atrasadas, [conversationId]: [...new Set([...(s.atrasadas[conversationId] ?? []), ...messageIds])] },
+    })),
+  tirarAtrasadas: (conversationId, messageIds) =>
+    set((s) => {
+      const antes = s.atrasadas[conversationId] ?? [];
+      const restam = antes.filter((id) => !messageIds.includes(id));
+      if (restam.length === antes.length) return s;
+      return { atrasadas: restam.length === 0 ? sem(s.atrasadas, conversationId) : { ...s.atrasadas, [conversationId]: restam } };
     }),
 
-  /**
-   * §31.13 — a faixa a partir de `fromOrdSum` deixou de ser a corrente. Descartar é
-   * obrigatório, e `recarregando` é o que impede a tela de mostrar o buraco como se a
-   * conversa tivesse encolhido.
-   */
-  reordenar: (conversationId, fromOrdSum) =>
+  marcarLida: (conversationId) =>
     set((s) => {
-      const atual = s.porConversa[conversationId];
-      if (atual === undefined) return s;
+      const par = s.conversas.find((c) => c.conversationId === conversationId)?.peer.key;
+      const ultima = s.porConversa[conversationId]?.mensagens.findLast((m) => m.author.key === par);
       return {
-        porConversa: {
-          ...s.porConversa,
-          [conversationId]: {
-            ...atual,
-            mensagens: descartarFaixaReordenada(atual.mensagens, fromOrdSum),
-            recarregando: true,
-          },
-        },
+        conversas: s.conversas.map((c) =>
+          c.conversationId === conversationId && c.unread.count > 0 ? { ...c, unread: { count: 0 } } : c,
+        ),
+        ...(ultima === undefined ? {} : { leuAte: avanca(s.leuAte, conversationId, ultima.authorSeq) }),
       };
     }),
 
   limpar: (conversationId) =>
-    set((s) => {
-      const { [conversationId]: removida, ...porConversa } = s.porConversa;
-      const { [conversationId]: _corte, ...cortes } = s.cortes;
-      const { [conversationId]: _digitando, ...digitando } = s.digitando;
-      const { [conversationId]: _falhou, ...falhouAoCarregar } = s.falhouAoCarregar;
-      // Estes dois são por mensagem: o nome do arquivo e o trecho citado também são dela.
-      const anexos = { ...s.anexos };
-      const complementos = { ...s.complementos };
-      for (const { id } of removida?.mensagens ?? []) {
-        delete anexos[id];
-        delete complementos[id];
-      }
-      return {
-        porConversa,
-        cortes,
-        digitando,
-        falhouAoCarregar,
-        anexos,
-        complementos,
-        ativa: s.ativa === conversationId ? null : s.ativa,
-        ultima: s.ultima === conversationId ? null : s.ultima,
-        detalhe: s.ativa === conversationId ? null : s.detalhe,
-      };
-    }),
+    set((s) => ({
+      porConversa: sem(s.porConversa, conversationId),
+      leuAte: sem(s.leuAte, conversationId),
+      entregueAte: sem(s.entregueAte, conversationId),
+      atrasadas: sem(s.atrasadas, conversationId),
+      digitando: sem(s.digitando, conversationId),
+      falhouAoCarregar: sem(s.falhouAoCarregar, conversationId),
+      ativa: s.ativa === conversationId ? null : s.ativa,
+      ultima: s.ultima === conversationId ? null : s.ultima,
+      detalhe: s.ativa === conversationId ? null : s.detalhe,
+    })),
 }));
+
+const NENHUMA_ATRASADA: readonly string[] = [];
+export const useAtrasadasDaConversa = (conversationId: string): readonly string[] =>
+  useDmStore((s) => s.atrasadas[conversationId] ?? NENHUMA_ATRASADA);
 
 /**
  * §31.16.3 promete "mais recente primeiro", e o núcleo ordena por `ordSum` — que é posição

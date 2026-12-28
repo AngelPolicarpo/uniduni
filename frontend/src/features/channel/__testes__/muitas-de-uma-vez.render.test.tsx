@@ -44,7 +44,7 @@ const faixa = (de: number, ate: number) =>
       author: { key: BIA, displayName: "Bia", handle: "@bbbb-bbbb", avatarColor: "accent", collision: false },
       authorTs: Date.UTC(2026, 11, 7) + seq * 60_000, hostTs: Date.UTC(2026, 11, 7) + seq * 60_000,
       clockSkewed: false, pinned: false, mentions: { identityKeys: [], roleIds: [], everyone: false },
-      mentionsMe: false, hasAttachment: false, deleted: false, hiddenByBan: false,
+      mentionsMe: false, reactions: [], ref: "r", deleted: false, hiddenByBan: false,
     } as MessageDto;
   });
 

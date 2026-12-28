@@ -3,8 +3,8 @@
  * §3.6/U-35 (emenda de 2026-12-08) — o `localStorage` separado por conta.
  *
  * O que se afirma, com as stores REAIS do produto (cada "documento" é um import novo, como
- * a recarga que a troca de conta faz): uma conta não vê o espelho de comunidades, o nome de
- * contato nem a decisão de repasse da outra; o que é da máquina (microfone, mudo) atravessa
+ * a recarga que a troca de conta faz): uma conta não vê o espelho de comunidades nem o nome de
+ * contato da outra; o que é da máquina (microfone, mudo, o volume da música) atravessa
  * a troca; o formato de antes da emenda migra para a `padrao`, e só para ela; esquecer e podar
  * tiram só o que é da conta.
  *
@@ -70,12 +70,13 @@ describe("stores reais — uma conta por documento", () => {
     expect(s.pttAtivo).toBe(true);
   });
 
-  it("mudo atravessa a troca; a decisão de repasse é da conta", async () => {
+  it("tudo o que a chamada guarda é deste computador, e nada dela fica com a conta", async () => {
     const a = await abrirDocumento("padrao");
-    a.voice.setState({ selfMuted: true, relayDecisionByCommunity: { "c-da-ana": "allow" } as never });
+    a.voice.setState({ selfMuted: true, musicaVolume: 40 });
+    expect(chaves()).toContain("comunidade-p2p:voice");
+    expect(chaves()).not.toContain("comunidade-p2p:voice@padrao");
     const b = await abrirDocumento("0123456789abcdef");
-    expect(b.voice.getState().selfMuted).toBe(true);
-    expect(b.voice.getState().relayDecisionByCommunity).toEqual({});
+    expect(b.voice.getState()).toMatchObject({ selfMuted: true, musicaVolume: 40 });
   });
 
   it("sem ponte (navegador, harness) o documento é da `padrao`", async () => {
@@ -176,8 +177,15 @@ describe("herança da conta nova e preferências da máquina", () => {
     expect(lerHerancaDaContaNova()).toBeNull();
     guardarHerancaDaContaNova({ stunDeTerceiro: false });
     expect(lerHerancaDaContaNova()).toEqual({ stunDeTerceiro: false });
+    guardarHerancaDaContaNova({ stunDeTerceiro: true, ajudaNasChamadas: "nunca" });
+    expect(lerHerancaDaContaNova()).toEqual({ stunDeTerceiro: true, ajudaNasChamadas: "nunca" });
     esquecerHerancaDaContaNova();
     expect(lerHerancaDaContaNova()).toBeNull();
+  });
+
+  it("uma ajuda que este app não conhece não é herdada", () => {
+    localStorage.setItem("comunidade-p2p:heranca-da-conta-nova", JSON.stringify({ stunDeTerceiro: true, ajudaNasChamadas: "talvez" }));
+    expect(lerHerancaDaContaNova()).toEqual({ stunDeTerceiro: true });
   });
 
   it("preferenciasDaMaquinaGuardadas olha a chave da máquina", () => {

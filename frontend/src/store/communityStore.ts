@@ -9,6 +9,7 @@ import type {
   Channel,
   ChannelType,
   Community,
+  Connection,
   Invite,
   Member,
   Permission,
@@ -16,13 +17,11 @@ import type {
   Role,
   Sobrescrita,
 } from "../domain/types";
+import { escritaSuspensa, type EscritaSuspensa } from "../domain/escrita";
 import { permissoesNoCanal } from "../domain/permissoes";
 
 /** Os quatro estados que §15.4/§17.6 publicam; `offline` é ausência, não publicação. */
 const PRESENCAS_DO_FIO = new Set(["online", "idle", "dnd", "invisible"]);
-// As tabelas de permissão são constantes de produto (§10), não fixture de dado: seguem
-// vindo daqui. Tudo que era DADO — comunidades, categorias, canais, cargos, convites,
-// membros — passou para o espelho de `remote`, preenchido pela IPC-R.
 
 /**
  * Comunidades das quais a identidade local participa (§7 0.3/0.4 · §8 1.1).
@@ -105,14 +104,28 @@ interface CommunityState {
    * É a exceção declarada à regra "evento é sinal para reconsultar" (§15.1 r. 5), junto de
    * `voice.signal` e `dm.typing`: presença é efêmera, não tem log por trás, e o tick que a
    * produz é de 2 s — reconsultar `query.members` inteiro a cada tick custaria o roster
-   * completo por dois segundos de vida útil. `removed` é quem saiu (TTL de 45 s), e volta
-   * a `offline`, que é o que a ausência significa.
+   * completo por dois segundos de vida útil. `removed` é quem se desligou, e volta a
+   * `offline`, que é o que a ausência significa.
    */
   aplicarPresenca: (
     communityId: string,
     entries: ReadonlyArray<{ identityKey: string; status: string }>,
     removed: readonly string[],
   ) => void;
+  /**
+   * §15.5 `connection.changed` — a ligação vem inteira no evento. Muda a cada pessoa que chega
+   * ou sai e, enquanto se alcançam os outros, a cada andamento: reler a lista inteira de
+   * comunidades a cada uma seria trabalho à toa.
+   */
+  aplicarLigacao: (communityId: string, connection: Connection) => void;
+  /**
+   * §15.5 `unread.changed` — a contagem de um canal também vem inteira, e a cada mensagem: reler a
+   * estrutura por ela custaria três consultas. `false`: esta tela ainda não conhece o canal.
+   */
+  aplicarNaoLidas: (
+    channelId: string,
+    contagem: Pick<Channel, "unreadCount" | "pendingMentions" | "firstUnreadSeq">,
+  ) => boolean;
   /** Ordem do rail = ordem de entrada/criação, nunca alfabética (§14). */
   joinedCommunityIds: string[];
   /** Comunidades das quais esta identidade foi banida (preview de 0.3). */
@@ -141,7 +154,6 @@ interface CommunityState {
    */
   localRoleOverrides: Record<string, string[]>;
 
-
   /**
    * O silenciado de cada canal, sobre o que veio do núcleo (§8, 1.1.1): a escolha é de quem
    * lê, e o LS é a primeira fonte dela. A não-lida **não** mora aqui — quem a conta é o
@@ -165,18 +177,10 @@ interface CommunityState {
   /** Só §19.1 — `null` devolve os cargos que o núcleo respondeu. */
   setLocalRoleOverride: (communityId: string, roleIds: string[] | null) => void;
 
-  /* §10, 3.1b — metadados, convites e zona de perigo. */
-  /** Sair da comunidade; o host precisa encerrar, não sair (§18). */
-
-  /* §10, 3.2 — cargos. */
-  /** Reordena a hierarquia; Fundador nunca sai do topo (§10, D13). */
-  /** `null` remove o apelido e volta a exibir o nome de identidade. */
-
-  /* §10, 3.4 — canais e categorias. */
   /**
    * §15.5 `voice.occupancyChanged` — quem está no canal de voz, para quem NÃO está na
-   * chamada. Vem do host por evento, não de `query.structure`: a lista da leitura é do
-   * instante da consulta, e a sidebar precisa acompanhar quem entra e sai.
+   * chamada. Vem por evento, não de `query.structure`: a lista da leitura é do instante da
+   * consulta, e a sidebar precisa acompanhar quem entra e sai.
    */
   aplicarOcupacaoDeVoz: (channelId: string, keys: readonly string[], count?: number) => void;
 
@@ -251,6 +255,29 @@ export const useCommunityStore = create<CommunityState>()(
           };
         }),
 
+      aplicarLigacao: (communityId, connection) =>
+        set((state) => {
+          const comunidade = state.remote.communities[communityId];
+          if (comunidade === undefined) return {};
+          return {
+            remote: {
+              ...state.remote,
+              communities: { ...state.remote.communities, [communityId]: { ...comunidade, connection } },
+            },
+          };
+        }),
+
+      aplicarNaoLidas: (channelId, { unreadCount, pendingMentions, firstUnreadSeq }) => {
+        const canal = get().remote.channels[channelId];
+        if (canal === undefined) return false;
+        const { firstUnreadSeq: _, ...resto } = canal;
+        const novo = { ...resto, unreadCount, pendingMentions, ...(firstUnreadSeq !== undefined ? { firstUnreadSeq } : {}) };
+        set((state) => ({
+          remote: { ...state.remote, channels: { ...state.remote.channels, [channelId]: novo } },
+        }));
+        return true;
+      },
+
       joinCommunity: (communityId) => {
         const state = get();
         if (state.joinedCommunityIds.includes(communityId)) {
@@ -322,9 +349,7 @@ export const useCommunityStore = create<CommunityState>()(
       /*
        * As escritas de comunidade e convite saíram daqui (§72, B5): `community.update/end/
        * leave` e `invite.create/revoke` são de §15.4 e quem as dispara é
-       * `features/settings/CommunitySettings.tsx`. `community.leave` merece nota: ela tem
-       * efeito local imediato e enfileira o `member.leave` (L-22, exceção de §11.1) — é o
-       * que faz U-29 possível, sair com o host offline.
+       * `features/settings/CommunitySettings.tsx`.
        */
 
 
@@ -332,7 +357,7 @@ export const useCommunityStore = create<CommunityState>()(
 
       /*
        * As sete escritas de estrutura saíram daqui (§72, B5). `channel.*` e `category.*` são
-       * ops SÍNCRONAS de §15.4 (A25/U-02: confirma-depois-desenha, host online, sem fila) e
+       * ops SÍNCRONAS de §15.4 (A25/U-02: confirma-depois-desenha, sem fila) e
        * quem as dispara agora é `features/channels/ChannelDialogs.tsx`, direto na IPC-R —
        * mesmo padrão da moderação. O que a tela mostra vem do log pela reconsulta, e não
        * deste store: um canal que só existisse aqui era um canal que o outro lado nunca via.
@@ -364,24 +389,9 @@ export const useCommunityStore = create<CommunityState>()(
           };
         }),
 
-      // Escreve no espelho, e não numa preferência: o zero vale até a próxima
-      // `query.structure`, que traz a contagem do núcleo — inclusive a mensagem que chegar
-      // um segundo depois.
-      markChannelRead: (channelId) =>
-        set((state) => {
-          const canal = state.remote.channels[channelId];
-          if (canal === undefined) return {};
-          const { firstUnreadSeq: _, ...resto } = canal;
-          return {
-            remote: {
-              ...state.remote,
-              channels: {
-                ...state.remote.channels,
-                [channelId]: { ...resto, unreadCount: 0, pendingMentions: 0 },
-              },
-            },
-          };
-        }),
+      // Escreve no espelho, e não numa preferência: o zero vale até a próxima contagem do núcleo,
+      // inclusive a da mensagem que chegar um segundo depois.
+      markChannelRead: (channelId) => void get().aplicarNaoLidas(channelId, { unreadCount: 0, pendingMentions: 0 }),
 
       seedReferenceDataset: () =>
         set((state) => ({
@@ -433,31 +443,12 @@ export function selectCommunity(
   return state.remote.communities[communityId];
 }
 
-/**
- * Por que esta instalação não escreve nesta comunidade, por cargo nenhum — ou `null`.
- *
- * - `historico`: modo histórico (§18.4 passo 5, U-16) ou comunidade encerrada (§18.5, U-17);
- * - `desatualizado`: a réplica viu registro de uma versão mais nova (§7.2 regra 5);
- * - `bifurcada`: o log da comunidade divergiu e ninguém escolheu ainda a cópia que fica (§18.9,
- *   `forked` — emenda de 2026-12-02, B70);
- * - `versao-diferente`: o host fala outra versão de protocolo (§16.3, `incompatible` — emenda
- *   de 2026-12-02, B15). Vem depois de `desatualizado` porque aquele diz o que fazer.
- *
- * O núcleo recusa toda escrita nos dois casos. Um seletor só para o canal, a thread e o menu
- * da mensagem concordarem: antes o canal sabia do modo histórico, e a thread e o menu, não —
- * ofereciam responder, fixar e apagar, e cada clique voltava recusado (emenda de 2026-11-30,
- * B72).
- */
+/** Um seletor só para o canal, a thread e o menu da mensagem concordarem (emenda B72). */
 export function selectEscritaSuspensa(
   state: State,
   communityId: string | null,
-): "historico" | "desatualizado" | "bifurcada" | "versao-diferente" | null {
-  const c = selectCommunity(state, communityId);
-  if (c === undefined) return null;
-  if (c.removedReason !== undefined || c.endedAt !== undefined) return "historico";
-  if (c.partialInterpretation === true) return "desatualizado";
-  if (c.connectionHealth.hostStatus === "forked") return "bifurcada";
-  return c.connectionHealth.hostStatus === "incompatible" ? "versao-diferente" : null;
+): EscritaSuspensa | null {
+  return escritaSuspensa(selectCommunity(state, communityId));
 }
 
 export function selectJoinedCommunities(state: State): Community[] {
@@ -645,8 +636,8 @@ export function useFindMembers(): (communityId: string) => Member[] {
 }
 
 /**
- * Versão sem hook, para módulos puros (autocomplete de menção, impacto de saída) que são
- * chamados sob demanda e não precisam re-renderizar por conta própria.
+ * Versão sem hook, para módulos puros (autocomplete de menção) que são chamados sob demanda e
+ * não precisam re-renderizar por conta própria.
  */
 export function membrosDaComunidade(communityId: string): Member[] {
   return useCommunityStore.getState().remote.membersByCommunity[communityId] ?? NENHUM_MEMBRO;
@@ -828,7 +819,7 @@ export function selectLocalMemberRoleIds(
 /**
  * Regra de hierarquia de §10, aplicada em toda a spec: só dá para moderar
  * alguém cujo cargo mais alto esteja **abaixo** do seu. Nunca igual, nunca
- * superior, e o Fundador/host nunca é alvo de ação nenhuma.
+ * superior, e o Fundador nunca é alvo de ação nenhuma.
  */
 export function selectCanModerate(
   state: State,
@@ -840,9 +831,8 @@ export function selectCanModerate(
   const targetRoles = selectMemberRoleIds(state, communityId, targetId);
   const target = selectHighestRole(state, targetRoles);
   if (target?.isFounder) return false;
-  // O host CORRENTE também é imune (§9.3, R-16 — `E_HOST_IMMUNE`), carregue ou
-  // não o cargo Fundador.
-  if (selectCommunity(state, communityId)?.hostPeerId === targetId) return false;
+  // Quem criou é imune mesmo sem carregar o cargo (§9.3, R-16 — `E_FOUNDER_IMMUNE`).
+  if (selectCommunity(state, communityId)?.founderId === targetId) return false;
 
   const mine = selectHighestRole(
     state,
@@ -979,7 +969,7 @@ export function useHasChannelPermission(
 /**
  * §17.4 (emenda de 2026-08-28) — o espelho local do gate de transmissão do modo de fala
  * (§6.6): decide se o botão de mute habilita e com que rótulo. É CONSELHO de UI — quem
- * decide de verdade é o host no `voiceState`, e o roster manda o estado final de volta.
+ * decide de verdade é quem recebe, que não toca a voz de quem não pode falar agora.
  * No modo fila a resposta completa depende da fila de §16.4 (`turnHolderId`); sem fila,
  * ninguém é titular e ninguém transmite.
  */
@@ -995,7 +985,7 @@ export function selectCanTransmitIn(
       turnHolderId === state.remote.euId;
   }
   if (channel.speechMode === "admins") {
-    // §9.6 — o host cobra `voice_mute_others` da sala (emenda de 2026-12-11).
+    // §9.6 — a sala cobra `voice_mute_others` (emenda de 2026-12-11).
     return selectHasChannelPermission(state, channel.communityId, channelId, "voice_mute_others");
   }
   return true;

@@ -42,7 +42,7 @@ import { numeroDaCor, numeroMaisProximo } from "../../../ipc/cores";
 
 const C = "comunidade-1";
 const EU = "aa".repeat(32);
-const HOST = "bb".repeat(32);
+const COLEGA = "bb".repeat(32);
 const FUNDADORA = "cc".repeat(32);
 const VETERANA = "dd".repeat(32);
 
@@ -72,12 +72,11 @@ const comunidade: Community = {
   id: C,
   name: "Oficina",
   iconColor: "accent",
-  hostPeerId: HOST,
-  isHostedByMe: false,
+  isFounder: false,
   memberCount: 4,
   categoryIds: [],
   roleIds: Object.values(CARGOS).map((r) => r.id),
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as Community;
 
 function membro(identityId: string, displayName: string, roleIds: string[]): Member {
@@ -105,7 +104,7 @@ function semear(meusCargos: string[]) {
       membersByCommunity: {
         [C]: [
           membro(EU, "Ana", meusCargos),
-          membro(HOST, "Hugo", ["Veterano", "Membro"]),
+          membro(COLEGA, "Hugo", ["Administração", "Veterano", "Membro"]),
           membro(FUNDADORA, "Flora", ["Fundador", "Membro"]),
           membro(VETERANA, "Vera", ["Veterano", "Membro"]),
         ],
@@ -142,7 +141,7 @@ function EditorComRascunho({ selected, section, membros }: { selected: Role; sec
       onRascunho={setRascunho}
       onSalvo={() => setRascunho(null)}
       membersWithRole={membros}
-      semHost={false}
+      parada={null}
       emCurso={null}
       recusa={null}
       escrever={(_de, acao) => void acao()}
@@ -286,7 +285,7 @@ describe("RoleEditor — o que o núcleo recusa não fica oferecido (§131.2)", 
     }
   });
 
-  it("aba Membros: \"Remover\" não aparece contra o Fundador, o host corrente nem quem está acima", () => {
+  it("aba Membros: \"Remover\" não aparece contra o Fundador nem quem está no meu nível ou acima", () => {
     semear(ADMIN);
     const todos = useCommunityStore.getState().remote.membersByCommunity[C]!;
     editor(CARGOS.veterano, "members", todos);
@@ -405,12 +404,12 @@ describe("ações de moderação no perfil (§131.1, §131.2)", () => {
     expect(within(lista).getByRole("button", { name: "Veterano" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("Fundador e host corrente não são alvo: nada é oferecido", () => {
+  it("o Fundador e quem está no meu nível não são alvo: nada é oferecido", () => {
     semear(ADMIN);
     const { container, rerender } = perfil(FUNDADORA);
     expect(container.textContent).toBe("");
     rerender(
-      <ProfileModerationActions communityId={C} identityId={HOST} targetLabel="Hugo" escrever={() => {}} onClose={() => {}} />,
+      <ProfileModerationActions communityId={C} identityId={COLEGA} targetLabel="Hugo" escrever={() => {}} onClose={() => {}} />,
     );
     expect(container.textContent).toBe("");
   });

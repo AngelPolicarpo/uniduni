@@ -10,11 +10,11 @@ import type { PontoDeMenu } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useGestoDeContexto } from "../ui/useGestoDeContexto";
 import { useAvatarImage } from "../../store/avatarStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { useCommunityUnread, useHasPermission } from "../../store/communityStore";
 import { useSettingsStore, type NotificationLevel } from "../../store/settingsStore";
 import { marcarComunidadeLida } from "../../live/sincronizacao";
 import { COR_DO_ESTADO, ehHistorica, estadoDaComunidade, partesDoRotulo } from "./estadoDaComunidade";
+import { escritaSuspensa } from "../../domain/escrita";
 import { SairDaComunidadeModal } from "../../features/settings/SairDaComunidadeModal";
 import type { Community } from "../../domain/types";
 import type { MenuItem } from "../ui/Menu";
@@ -41,8 +41,8 @@ export interface CommunityIconProps {
  *
  * Ativo ganha barra vertical `accent-default` de 4px à esquerda, e o ícone
  * deixa de ser circular para virar `radius-lg` — convenção do gênero: só o
- * ativo "quadra". Host offline reduz a saturação e sobrepõe um dot
- * `conn-offline` (estado estável, sem animação — §12).
+ * ativo "quadra". Sem ninguém online, um dot `conn-offline` (estado estável,
+ * sem animação — §12): a comunidade continua inteira, e o ícone, colorido.
  */
 export function CommunityIcon({
   community,
@@ -50,16 +50,9 @@ export function CommunityIcon({
   onSelect,
   onOpenSettings,
 }: CommunityIconProps) {
-  // O host pode voltar durante a sessão (§11, B4) — o rail acompanha.
-  const hostStatus = useHostStatus(community);
-  const offline = hostStatus === "offline";
   // U-17 / §18.4 passo 5 — a réplica histórica fica em tons de cinza.
-  // O host offline pode voltar, por isso o ícone conserva parte da cor.
   const historica = ehHistorica(community);
-  const estado = estadoDaComunidade(community, hostStatus);
-  // §12 — o ponto é para o que dura: fora do ar, versões diferentes, cópias divergentes.
-  // Conectando fica no nome do ícone; em cada abertura, o rail inteiro pulsaria.
-  const comPonto = !historica && estado.tom !== "ok" && estado.tom !== "espera";
+  const estado = estadoDaComunidade(community);
   // Sem isto, não-lida e menção só existem dentro da comunidade já aberta
   // — e a premissa 7 põe as duas no v1 (§8, 1.1).
   const naoLidas = useCommunityUnread(community.id);
@@ -84,8 +77,10 @@ export function CommunityIcon({
    * §8 1.1 (emenda de 2026-12-11) — o menu do ícone era só "Configurações", e sair ficava a
    * três passos. Conteúdo primeiro, destrutivo por último (§15). A comunidade histórica fica
    * só com Configurações: não há o que ler, notificar, convidar nem de onde sair — a saída dela
-   * é "Remover do rail", na tela de U-17.
+   * é "Remover do rail", na tela de U-17. A que ainda não abriu, ou em que ainda se entra, também
+   * não tem o que convidar.
    */
+  const suspensa = escritaSuspensa(community);
   const itens: MenuItem[] = [];
   if (onOpenSettings) {
     if (!historica && naoLidas.unread)
@@ -106,7 +101,7 @@ export function CommunityIcon({
           divisorAntes: n === "all",
           onSelect: () => setNivel(community.id, n),
         });
-    if (!historica && podeConvidar)
+    if (suspensa === null && podeConvidar)
       itens.push({
         id: "invite",
         label: "Convidar pessoas",
@@ -118,12 +113,11 @@ export function CommunityIcon({
       id: "settings",
       label: "Configurações da comunidade",
       icon: <Settings size={20} strokeWidth={2} />,
-      divisorAntes: !podeConvidar || historica,
+      divisorAntes: !podeConvidar || suspensa !== null,
       onSelect: () => onOpenSettings(),
     });
-    // Quem hospeda não sai, encerra — e encerrar fica nas configurações, com a dupla
-    // confirmação de 3.1b.
-    if (!historica && !community.isHostedByMe)
+    // A que não abriu se exclui, na tela dela: não há como avisar que saí.
+    if (!historica && suspensa !== "nao-abriu")
       itens.push({
         id: "leave",
         label: "Sair da comunidade",
@@ -171,8 +165,7 @@ export function CommunityIcon({
             "transition-all duration-(--duration-base) ease-out",
             AVATAR_BG_CLASS[community.iconColor],
             active ? "rounded-lg ring-2 ring-accent-readable ring-offset-2 ring-offset-surface-app" : "rounded-full hover:rounded-lg",
-            // Uma ou outra: com as duas na lista vencia a de 35%, e a encerrada ficava colorida.
-            historica ? "grayscale" : offline && "grayscale-[35%]",
+            historica && "grayscale",
           )}
         >
           {imagem !== null ? (
@@ -189,9 +182,8 @@ export function CommunityIcon({
             <Monogram name={community.name} />
           )}
 
-          {/* O ponto de conexão não vale numa comunidade histórica: não há host de quem
-              esperar. Com menção ele sobe: o badge ocupa o canto de baixo e o cobria. */}
-          {comPonto && (
+          {/* Com menção o ponto sobe: o badge ocupa o canto de baixo e o cobria. */}
+          {estado.noRail && (
             <span
               className={cn(
                 "absolute right-0 size-3 rounded-full border-2 border-surface-app",
@@ -226,7 +218,6 @@ export function CommunityIcon({
       {saindo && (
         <SairDaComunidadeModal
           community={community}
-          semHost={hostStatus !== "online"}
           onClose={() => setSaindo(false)}
           onSaiu={() => setSaindo(false)}
         />

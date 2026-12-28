@@ -14,7 +14,6 @@ export type CsTable =
   | 'roles'
   | 'categories'
   | 'channels'
-  | 'observed_ops'
   | 'messages'
   | 'message_links'
   | 'attachments'
@@ -23,8 +22,7 @@ export type CsTable =
   | 'invites'
   | 'bans'
   | 'timeouts'
-  | 'moderation_log'
-  | 'relay_volunteers';
+  | 'moderation_log';
 
 /** Chave primária da linha, **sem** `community_id`: quem projeta já sabe a comunidade. */
 export type EntityKey = readonly Primitive[];

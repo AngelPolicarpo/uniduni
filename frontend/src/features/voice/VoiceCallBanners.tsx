@@ -133,29 +133,10 @@ export function VoiceCallBanners({
         </StatusBanner>
       )}
 
-      {/*
-        Mesmo lugar e mesma linguagem dos outros dois estados da chamada. Solto como
-        parágrafo, "Conectando…" era o único que não se parecia com um estado: sem
-        ponto de cor, sem fundo, sem o movimento que §5.4 pede de transitório — lia
-        como legenda perdida acima da grade, e não como a chamada dizendo em que pé
-        está. `reconnecting` é o tom de "transitório e ativo", que é exatamente isto.
-      */}
+      {/* `reconnecting` é o tom de "transitório e ativo" (§5.4), que é exatamente isto. */}
       {stage === "connecting" && (
         <StatusBanner tone="reconnecting" inset>
           Conectando…
-        </StatusBanner>
-      )}
-
-      {/*
-        §17.4 (emenda de 2026-12-01, B48) — o host perdeu a sessão desta chamada (caiu, ou
-        reiniciou). A chamada espera e volta sozinha quando o host voltar; quem não quiser
-        esperar sai pelo botão de sempre. Sem prazo na frase: ninguém mediu quanto um host
-        leva para voltar, e a espera dura o que a pessoa quiser.
-      */}
-      {stage === "reconnecting" && (
-        <StatusBanner tone="reconnecting" inset>
-          <strong className="block text-body-emphasis">Reconectando à chamada…</strong>
-          A conexão com quem hospeda caiu. A chamada volta sozinha quando ela voltar.
         </StatusBanner>
       )}
     </>

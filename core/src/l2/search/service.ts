@@ -15,10 +15,8 @@
 //   - ordenação de §23.2: resultado de busca por `seq` decrescente (recência);
 //   - paginação de §23.3: teto de 20 por grupo, expansão até 100.
 //
-// `partial`/`partialReason` (fecha RT-11, §14.5): as quatro causas são estado de
-// replicação/host conhecido pela composição (`communityClient`, outbox, `partialInterpretation`);
-// quem chama decide a causa e passa `partialReason` — o módulo apenas ecoa. Não há causa
-// derivável de `view.db` sozinha.
+// `partial`/`partialReason` (fecha RT-11, §14.5): se o que está aqui é tudo o que há, só a composição sabe. Quem chama
+// decide a causa e passa `partialReason` — o módulo apenas ecoa.
 
 import type { ViewDb } from '../../l0/view/index.ts';
 
@@ -46,8 +44,8 @@ export type SearchFilters = {
   readonly kind?: SearchKindFilter;
 };
 
-/** As quatro causas de `partial` de §14.5/RT-11 — decididas pela composição. */
-export type SearchPartialReason = 'host-offline' | 'catching-up' | 'stalled' | 'partial-interpretation';
+/** Por que o resultado pode estar incompleto (§14.5): o histórico está chegando, ou não há ninguém ligado. */
+export type SearchPartialReason = 'catching-up' | 'offline';
 
 export type SearchArgs = {
   readonly communityId: string;
@@ -176,20 +174,10 @@ export type SearchServiceOptions = {
 export class SearchService {
   readonly #view: ViewDb;
   readonly #clock: { now(): number };
-  readonly #stmts = new Map<string, ReturnType<ViewDb['prepare']>>();
 
   constructor(opts: SearchServiceOptions) {
     this.#view = opts.view;
     this.#clock = opts.clock ?? { now: () => Date.now() };
-  }
-
-  #prepare(sql: string): ReturnType<ViewDb['prepare']> {
-    let stmt = this.#stmts.get(sql);
-    if (stmt === undefined) {
-      stmt = this.#view.prepare(sql);
-      this.#stmts.set(sql, stmt);
-    }
-    return stmt;
   }
 
   /**
@@ -290,7 +278,7 @@ export class SearchService {
       ' ORDER BY m.seq DESC LIMIT ?';
     params.push(limit);
 
-    return (this.#prepare(sql).all(...params) as Row[]).map((row) => ({
+    return (this.#view.prepare(sql).all(...params) as Row[]).map((row) => ({
       id: str(row, 'id'),
       seq: num(row, 'seq'),
       channelId: str(row, 'channel_id'),
@@ -314,7 +302,7 @@ export class SearchService {
     const sql =
       'SELECT id, name, type, category_id FROM channels' +
       ' WHERE community_id = ? AND deleted_at IS NULL ORDER BY rank';
-    const rows = this.#prepare(sql).all(communityId) as Row[];
+    const rows = this.#view.prepare(sql).all(communityId) as Row[];
     const hits: ChannelHit[] = [];
     for (const row of rows) {
       if (!normalizeText(str(row, 'name')).includes(needle)) continue;
@@ -336,7 +324,7 @@ export class SearchService {
     const sql =
       'SELECT identity_key, display_name, nickname FROM members' +
       ' WHERE community_id = ? AND left_at IS NULL AND banned = 0';
-    const rows = this.#prepare(sql).all(communityId) as Row[];
+    const rows = this.#view.prepare(sql).all(communityId) as Row[];
     const hits: Array<MemberHit & { sortKey: string }> = [];
     for (const row of rows) {
       const displayName = str(row, 'display_name');

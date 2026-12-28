@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Skeleton } from "../../components/ui/Skeleton";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { cn } from "../../lib/cn";
 import { formatFileSize, partirNomeDeArquivo } from "../../lib/format";
@@ -31,31 +30,6 @@ const KIND_ICON: Record<AttachmentKind, LucideIcon> = {
 
 const MOLDURA = "mt-2 mb-1 max-w-md rounded-md border border-border-default bg-surface-sidebar p-3";
 
-/** O cartão enquanto o anexo não veio: a mesma altura, para nada pular quando ele chega. */
-export function AttachmentCardSkeleton() {
-  return (
-    <div role="status" aria-label="Carregando anexo" className={cn("flex items-center gap-3", MOLDURA)}>
-      <Skeleton className="size-9 shrink-0 rounded-md" />
-      <div className="flex flex-1 flex-col gap-2">
-        <Skeleton className="h-3 w-40 max-w-full" />
-        <Skeleton className="h-3 w-24" />
-      </div>
-    </div>
-  );
-}
-
-/** A consulta do anexo falhou: a mensagem diz que há um arquivo ali e oferece pedir de novo. */
-export function AttachmentCardFailed({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className={cn("flex items-center gap-3", MOLDURA)}>
-      <p className="min-w-0 flex-1 text-meta text-text-secondary">Não foi possível carregar este anexo.</p>
-      <Button variant="secondary" size="sm" onClick={onRetry}>
-        Tentar de novo
-      </Button>
-    </div>
-  );
-}
-
 export interface AttachmentCardProps {
   attachment: Attachment;
   /** Anexo da própria Ana subindo junto com a mensagem (§11, C9 passo 3). */
@@ -68,8 +42,8 @@ export interface AttachmentCardProps {
  * Card de anexo/arquivo (§6, §11 B8) — nome, tamanho, ícone por tipo, o que está
  * acontecendo com o arquivo e a ação que cabe agora.
  *
- * Sem ninguém com o arquivo online ele fica indisponível: o card diz isso em vez
- * de deixar o progresso travado em 0% (§11, B8).
+ * Sem ninguém com o arquivo online o download espera: o card diz isso em vez de deixar o
+ * progresso travado em 0% (§11, B8), e ele começa sozinho quando alguém aparecer.
  */
 export function AttachmentCard({ attachment: daMensagem, uploading = false, own = false }: AttachmentCardProps) {
   const attachment = useLiveAttachment(daMensagem);
@@ -79,9 +53,10 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
   const cancelado = useDownloadStore((state) => state.canceladoById[daMensagem.id] === true);
   const notice = useDownloadStore((state) => state.noticeById[daMensagem.id]);
   const indisponivel = useDownloadStore((state) => state.indisponivelById[daMensagem.id] === true);
+  const pares = useDownloadStore((state) => state.peersById[daMensagem.id]);
   const corrompido = useDownloadStore((state) => state.corrompidoById[daMensagem.id] !== undefined);
   const baixado = useDownloadStore((state) => state.caminhoById[daMensagem.id] === true);
-  const falhou = useDownloadStore((state) => state.falhaById[daMensagem.id] === true);
+  const falha = useDownloadStore((state) => state.falhaById[daMensagem.id]);
 
   const Icon = KIND_ICON[attachment.kind];
   const progresso = attachment.downloadProgress;
@@ -93,7 +68,8 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
   // esta sessão pediu.
   const baixando = !uploading && emCurso;
   const parado = !uploading && !complete && !emCurso;
-  const semFonte = parado && (attachment.origem === undefined || indisponivel);
+  const falhou = falha !== undefined;
+  const semFonte = parado && !cancelado && !corrompido && !falhou && (indisponivel || attachment.esperando === true);
   /** Bytes que já chegaram numa sessão anterior — o Hypercore retoma daí (§13.4). */
   const parcial = parado && !cancelado && progresso > 0;
 
@@ -141,7 +117,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
       : baixando
         ? progresso >= 100
           ? "conferindo o arquivo…"
-          : (notice ?? quemTem(attachment) ?? "procurando quem tem o arquivo…")
+          : (notice ?? quemTem(pares) ?? "procurando quem tem o arquivo…")
         : cancelado
           ? "Download cancelado"
           : parcial
@@ -151,13 +127,15 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
   const erro = corrompido
     ? "O arquivo chegou corrompido. Baixe de novo ou peça para enviarem outra vez."
     : falhou
-      ? "Não foi possível começar o download."
+      ? falha === "E_STORAGE_FULL"
+        ? "Não há espaço em disco para este arquivo."
+        : "Não foi possível baixar o arquivo."
       : recusa;
   const aviso =
     erro !== null
       ? null
       : semFonte
-        ? "Ninguém com este arquivo está online agora."
+        ? "Ninguém com este arquivo está online agora. O download começa sozinho quando alguém aparecer."
         : // §13.6 regra 2 — o que o Uniduni não abre (programas, inclusive) sai com aviso de origem.
           complete && !own && attachment.revealMode === "folder"
           ? "O Uniduni não abre este tipo de arquivo. Só abra pela pasta se você confia em quem enviou."
@@ -190,12 +168,18 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
           </p>
         </div>
 
-        {parado && attachment.origem !== undefined && (
+        {semFonte && attachment.origem !== undefined && (
+          <Button variant="secondary" size="sm" onClick={() => cancelar(daMensagem)}>
+            Cancelar
+          </Button>
+        )}
+
+        {parado && !semFonte && attachment.origem !== undefined && (
           <Button
             variant="secondary"
             size="sm"
             leadingIcon={
-              indisponivel || corrompido || falhou || cancelado ? (
+              corrompido || falhou || cancelado ? (
                 <RotateCw size={16} strokeWidth={2} aria-hidden="true" />
               ) : (
                 <Download size={16} strokeWidth={2} aria-hidden="true" />
@@ -203,7 +187,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
             }
             onClick={() => iniciar(daMensagem)}
           >
-            {indisponivel || corrompido || falhou
+            {corrompido || falhou
               ? "Tentar de novo"
               : cancelado
                 ? "Baixar de novo"
@@ -270,8 +254,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
             />
           </div>
           <span className="w-9 text-right text-meta text-text-secondary tabular-nums">{progresso}%</span>
-          {/* §13.4 — cancelar é da pessoa que baixa; o núcleo para o job e o
-              card oferece recomeçar, sem apagar o que já chegou. */}
+          {/* §13.4 — cancelar é da pessoa que baixa: o núcleo para e apaga o que já tinha vindo. */}
           <Tooltip label="Cancelar download" side="top">
             <Button variant="icon" size="sm" aria-label="Cancelar download" onClick={() => cancelar(daMensagem)}>
               <X size={16} strokeWidth={2} aria-hidden="true" />

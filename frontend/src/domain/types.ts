@@ -47,30 +47,53 @@ export interface Identity {
   createdAt: string;
 }
 
-/* ─── Saúde de conexão P2P (§5.4, §12) ───────────────────────────── */
+/* ─── A ligação com as outras pessoas (§5.4, §12) ────────────────── */
 
 /**
- * §15.6 `HostStatus`, no recorte que a tela desenha (emenda de 2026-12-02, B15). `connecting` é
- * a primeira conexão da sessão (`unknown`/`connecting`); `reconnecting`, a volta depois de uma
- * perda; `incompatible`, o host falando outra versão de protocolo (§16.3); `forked`, o log da
- * comunidade bifurcado (§18.9, emenda de 2026-12-02, B70). `ended` e `unauthorized` têm
- * aparência própria por `endedAt`/`removedReason`, e caem aqui em `offline`.
+ * `backend-v2.md` §15.6 — como está a ligação com as outras pessoas de uma comunidade. Nenhum
+ * computador vale mais que os outros: a pergunta é se há **alguém** ligado.
+ *
+ * - `joining`: pedi para entrar, e ninguém que possa me receber respondeu ainda;
+ * - `opening`: lendo o que está neste computador;
+ * - `searching`: procurando alguém;
+ * - `connected`: há gente ligada;
+ * - `alone`: ninguém mais está ligado agora. Dá para ler e escrever: chega quando alguém voltar;
+ * - `elsewhere`: esta conta está em uso em outro computador;
+ * - `incompatible`: quem está ligado usa uma versão mais nova do Uniduni;
+ * - `ended` e `removed`: a aparência deles vem de `endedAt` e `removedReason`;
+ * - `failed`: o que está neste computador não abriu.
  */
-export type HostStatus = "online" | "offline" | "connecting" | "reconnecting" | "incompatible" | "forked";
+export type ConnectionStatus =
+  | "joining"
+  | "opening"
+  | "searching"
+  | "connected"
+  | "alone"
+  | "elsewhere"
+  | "incompatible"
+  | "ended"
+  | "removed"
+  | "failed";
+
+export interface Connection {
+  status: ConnectionStatus;
+  /** Com quantas pessoas se fala direto agora. */
+  peers: number;
+  /** Só enquanto alcança o que os outros já têm. */
+  syncing?: { done: number; total: number };
+  /** Alguém usa uma versão mais antiga: o que se escreve aqui não chega a essa pessoa. */
+  outdatedPeers?: number;
+  /** Só em `failed`: o código do que aconteceu. */
+  reason?: string;
+}
+
 /**
  * A conexão de voz com UMA pessoa da chamada (§9, 2.3 · §11, B7). `connecting` é quem ainda está
  * chegando, ou voltando de uma queda: não é conexão ruim, e a tela não o acusa.
  */
 export type MeshStatus = "ok" | "connecting" | "degraded" | "failed";
 
-export interface ConnectionHealth {
-  hostStatus: HostStatus;
-  meshStatus?: MeshStatus;
-}
-
 /* ─── Cargos e permissões (§10, 3.2) ─────────────────────────────── */
-
-export type PermissionGroup = "general" | "text" | "voice" | "moderation";
 
 export type Permission =
   // Geral
@@ -133,15 +156,16 @@ export interface Community {
   /** Id da imagem, que vale no lugar do emoji e das iniciais; os bytes, em `store/avatarStore`. */
   iconImageId?: string;
   description?: string;
-  hostPeerId: string;
-  /** §2 `souEuOHost` — a comunidade roda na máquina da identidade local. */
-  isHostedByMe: boolean;
-  /** §6.2 — `hostTs` do registro `seq=0`. Ausente até `query.community` responder. */
+  /** Quem criou. Ausente até `query.community` responder. */
+  founderId?: string;
+  /** Fui eu quem criou. É um cargo: o único que pode encerrar a comunidade. */
+  isFounder: boolean;
+  /** §6.2 — quando nasceu. Ausente até `query.community` responder. */
   createdAt?: string;
   memberCount: number;
   categoryIds: string[];
   roleIds: string[];
-  connectionHealth: ConnectionHealth;
+  connection: Connection;
   /**
    * §18.4 passo 5 / U-16 — modo histórico somente leitura. Presente = esta instalação
    * perdeu acesso (ou saiu) e o que resta é a cópia local, até `retainUntil`.
@@ -154,13 +178,8 @@ export interface Community {
    */
   endedAt?: number;
   /**
-   * §7.2 regra 5 — a réplica viu registro de uma versão mais nova do protocolo, e esta
-   * instalação não escreve aqui até atualizar (o núcleo recusa com `E_VERSION_UNSUPPORTED`).
-   */
-  partialInterpretation?: boolean;
-  /**
-   * §11.4 — só em comunidade hospedada aqui: quanto o relógio desta máquina está atrás do
-   * último carimbo do log. A comunidade continua aceitando mensagens; o aviso diz o que fazer.
+   * §11.4 — quanto o relógio deste computador está adiantado (positivo) ou atrasado (negativo) em
+   * relação ao dos outros. O app já desconta a diferença; o aviso é para a pessoa acertá-lo.
    */
   clockSkewMs?: number;
 }
@@ -288,8 +307,6 @@ export interface Attachment {
   kind: AttachmentKind;
   /** 0-100; distribuição estilo torrent (§11, B8). */
   downloadProgress: number;
-  availablePeers: number;
-  hostAvailable: boolean;
   /**
    * §13.6 regra 1 — o que o cartão pode oferecer para este arquivo. Vem do núcleo, que é
    * quem tem a tabela de extensões e quem recusaria a ação: `open` = "Abrir" e "Mostrar na
@@ -299,6 +316,8 @@ export interface Attachment {
    * oferecer; ausente é lido como `folder`, que é o desfecho conservador.
    */
   revealMode?: RevealMode;
+  /** O download foi pedido antes, e o núcleo o continua sozinho quando alguém com o arquivo aparecer. */
+  esperando?: true;
   /**
    * Origem no fio (§13.4) — presente só em anexo vindo do núcleo; as fixtures do mock
    * não a têm. É o que o card precisa para pedir o download e o reveal.
@@ -314,7 +333,11 @@ export type MessageDeliveryState =
   | "sent"
   | "sending"
   | "failed"
-  /** Fila local enquanto o host está offline (premissa 5, §11 B4). */
+  /**
+   * §11.1 — ainda não dá para gravar: a comunidade está abrindo, ou esta conta está em uso em
+   * outro computador. Sai sozinha quando der. Não ter ninguém ligado não é isto: o que se
+   * escreve fica gravado aqui e chega quando alguém aparecer.
+   */
   | "queued";
 
 export interface Message {
@@ -371,7 +394,7 @@ export interface Message {
    */
   ref?: string;
   threadId?: string;
-  /** §15.6.1 — `reply_count` da tabela `threads`; existe só em mensagens ancoradas. */
+  /** Quantas respostas a thread dela tem, contando as que não estão carregadas. */
   threadReplyCount?: number;
   reactions: Reaction[];
   attachments: Attachment[];
@@ -384,9 +407,6 @@ export interface Thread {
   id: string;
   rootMessageId: string;
   channelId: string;
-  replyIds: string[];
-  participantIds: string[];
-  unreadCount: number;
 }
 
 /* ─── Convites (§7, 0.3) ─────────────────────────────────────────── */
@@ -416,14 +436,16 @@ export interface Invite {
 }
 
 /**
- * Resultado da resolução de um convite (§7, 0.3). O mock devolve um destes
- * estados; `banned` não vaza dado nenhum da comunidade.
+ * Resultado da resolução de um convite (§7, 0.3), nos desfechos de `backend-v2.md` §12.3;
+ * `banned` não vaza dado nenhum da comunidade.
  */
 export type InvitePreview =
   | { status: "ok"; community: Community; invitedBy: Member }
   | { status: "already-member"; community: Community }
   | { status: "banned"; communityName: string }
   | { status: "invalid" }
+  /** Já entrei por este convite uma vez, e saí: para voltar é preciso outro. */
+  | { status: "used"; communityName: string }
   | { status: "ended"; communityName: string }
   | { status: "unreachable"; hint?: string };
 
@@ -452,12 +474,8 @@ export interface SearchMemberHit {
   nickname?: string;
 }
 
-/** As quatro causas de `partial` de §23.1/RT-11 — nomeadas pelo fio. */
-export type SearchPartialReason =
-  | "host-offline"
-  | "catching-up"
-  | "stalled"
-  | "partial-interpretation";
+/** As duas causas de `partial` (§14.5): o histórico ainda está chegando, ou não há ninguém ligado. */
+export type SearchPartialReason = "catching-up" | "offline";
 
 export interface BuscaResults {
   messages: SearchMessageHit[];
@@ -515,6 +533,8 @@ export interface ModerationAction {
   targetHandle?: string;
   reason?: string;
   timestamp: string;
+  /** Ainda pode deixar de valer, se alguém tiver feito antes algo que a impede e que não chegou aqui. */
+  confirming?: true;
 }
 
 /* ─── Voz e compartilhamento de tela (§9, 2.3 / 2.4) ─────────────── */
@@ -528,12 +548,10 @@ export interface VoiceParticipant {
   sharingScreen: boolean;
   /** Falha pontual de mesh com a identidade local (§11, B7). */
   connectionToMe: MeshStatus;
-}
-
-export interface VoiceSession {
-  channelId: string;
-  communityId: string;
-  participants: VoiceParticipant[];
+  /** A sala não a ouve agora (a vez no karaokê é de outro, ou só fala quem administra): a voz dela não toca aqui. */
+  semVez?: boolean;
+  /** Sumiu há pouco, sem se despedir: pode voltar. */
+  semSinal?: boolean;
 }
 
 /**

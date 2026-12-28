@@ -10,7 +10,8 @@
 //
 // A mutação é copy-on-write por container e por entidade (`DmDraft`), pela mesma razão de
 // `fold/state.ts`: §31.7.1 exige que `next` difira de `prev` só no que o registro mudou, e
-// pagar O(estado) por registro seria inviável.
+// pagar O(estado) por registro seria inviável. As mensagens não moram aqui: quem interpreta dá uma forma de
+// consultá-las (`DmMessages`), que no produto é o próprio banco.
 
 import { DM_MAX_UNKNOWN_TAGS } from './constants.ts';
 import type { DmEffect } from './effects.ts';
@@ -27,23 +28,32 @@ export function otherSide(o: DmOrigin): DmOrigin {
   return o === 'lo' ? 'hi' : 'lo';
 }
 
+/** O que as regras perguntam sobre uma mensagem. O resto dela só interessa a quem mostra. */
 export type DmMessageMeta = {
-  author: Buffer;
-  /** §31.6 — a chave de ordem. Uma vez escrito, um registro **nunca** muda de `ordSum`. */
-  ordSum: number;
-  authorSeq: number;
-  deletedAt?: number;
-  editedAt?: number;
-  replyToId?: Id;
-  hasAttachment: boolean;
-  /**
-   * RD-9 — emojis **distintos** já vistos nesta mensagem. Nunca encolhe: `present:false`
-   * apaga a linha do reator em `dm_reactions`, mas não devolve a vaga do emoji. É a mesma
-   * leitura que R-23 tem em `fold/apply.ts`, e é o que impede um par de contornar RD-9
-   * alternando `present` para reciclar a contagem.
-   */
-  reactionEmojis: Set<string>;
+  readonly author: Buffer;
+  readonly deletedAt?: number;
+  /** RD-9 — os emojis com ao menos uma reação, e de que lados. Tirar a última devolve a vaga, como em R-23. */
+  readonly reactions: ReadonlyMap<string, ReadonlySet<DmOrigin>>;
 };
+
+/** As mensagens da conversa até a posição que o estado descreve. */
+export interface DmMessages {
+  get(id: Id): DmMessageMeta | undefined;
+  has(id: Id): boolean;
+  /** As mesmas, com esta mensagem assim. No banco quem muda são os efeitos, e ele devolve a si mesmo. */
+  com(id: Id, meta: DmMessageMeta): DmMessages;
+}
+
+/** Num mapa que não muda: cada mensagem nova é outro mapa. Para interpretar fora do banco (testes, comparações). */
+export class DmMessagesEmMemoria implements DmMessages {
+  readonly #m: ReadonlyMap<Id, DmMessageMeta>;
+  constructor(m: ReadonlyMap<Id, DmMessageMeta> = new Map()) { this.#m = m; }
+  get size(): number { return this.#m.size; }
+  get(id: Id): DmMessageMeta | undefined { return this.#m.get(id); }
+  has(id: Id): boolean { return this.#m.has(id); }
+  com(id: Id, meta: DmMessageMeta): DmMessagesEmMemoria { return new DmMessagesEmMemoria(new Map(this.#m).set(id, meta)); }
+  entries(): IterableIterator<[Id, DmMessageMeta]> { return this.#m.entries(); }
+}
 
 export type DmSideState = {
   readonly identityKey: Buffer;
@@ -95,7 +105,8 @@ export type DmSideState = {
    * causal nenhuma.
    *
    * A janela é limitada: as consultas vêm dos `ack` do outro lado, que são não decrescentes
-   * por RD-4, então tudo abaixo de `ack − 1` é podado e o que sobra é o atraso corrente.
+   * por RD-4, então tudo abaixo de `ack − 1` é podado. Na ordem canônica a consulta nunca recua mais do que o
+   * outro lado escreveu sem que este lesse: guardam-se os últimos `DM_TS_WINDOW`, e além disso nada se marca.
    */
   tsWindow: readonly number[];
   /** O índice a que `tsWindow[0]` corresponde. */
@@ -120,7 +131,7 @@ export type DmState = {
   unknownKinds: readonly number[];
   unknownVersions: readonly number[];
   sides: { readonly lo: DmSideState; readonly hi: DmSideState };
-  messages: Map<Id, DmMessageMeta>;
+  messages: DmMessages;
 };
 
 function emptySide(identityKey: Buffer): DmSideState {
@@ -160,7 +171,7 @@ export function emptyDmState(
     unknownKinds: [],
     unknownVersions: [],
     sides: { lo: emptySide(loKey), hi: emptySide(hiKey) },
-    messages: new Map(),
+    messages: new DmMessagesEmMemoria(),
   };
 }
 
@@ -169,9 +180,7 @@ export function emptyDmState(
 type DmScalar = 'interpretedOrdSum' | 'dmVersionSeen' | 'partialInterpretation';
 
 /**
- * Rascunho do próximo `DmState`. Clona `messages` só quando ele é tocado, uma mensagem só
- * quando ela é mutada, e um lado só quando ele muda — o resto continua sendo o objeto de
- * `prev`.
+ * Rascunho do próximo `DmState`. Um lado só é clonado quando ele muda; o resto continua sendo o objeto de `prev`.
  *
  * `finish()` devolve `prev` **por identidade** quando nada mudou, o que dá ao teste de
  * determinismo do merge a mesma verificação barata que §28.4 já usa para o `fold`.
@@ -179,10 +188,7 @@ type DmScalar = 'interpretedOrdSum' | 'dmVersionSeen' | 'partialInterpretation';
 export class DmDraft {
   readonly prev: DmState;
   #s: DmState;
-  #messagesCloned = false;
-  #sidesCloned = false;
   #sideCloned = new Set<DmOrigin>();
-  #entityCloned = new Set<Id>();
   #dirty = false;
 
   constructor(prev: DmState) {
@@ -194,37 +200,18 @@ export class DmDraft {
     return this.#s;
   }
 
-  messages(): Map<Id, DmMessageMeta> {
-    if (!this.#messagesCloned) {
-      this.#s.messages = new Map(this.#s.messages);
-      this.#messagesCloned = true;
-      this.#dirty = true;
-    }
-    return this.#s.messages;
-  }
-
-  mutMessage(id: Id): DmMessageMeta | undefined {
-    const container = this.messages();
-    const v = container.get(id);
-    if (v === undefined) return undefined;
-    if (this.#entityCloned.has(id)) return v;
-    const copia: DmMessageMeta = { ...v, reactionEmojis: new Set(v.reactionEmojis) };
-    container.set(id, copia);
-    this.#entityCloned.add(id);
-    return copia;
+  /** Daqui em diante, a mensagem é assim. */
+  message(id: Id, meta: DmMessageMeta): void {
+    this.#s.messages = this.#s.messages.com(id, meta);
+    this.#dirty = true;
   }
 
   /** O lado, já clonado para escrita. */
   side(o: DmOrigin): DmSideState {
-    if (!this.#sidesCloned) {
-      this.#s.sides = { ...this.#s.sides };
-      this.#sidesCloned = true;
-      this.#dirty = true;
-    }
     if (!this.#sideCloned.has(o)) {
-      const clone: DmSideState = { ...this.#s.sides[o], tsWindow: [...this.#s.sides[o].tsWindow] };
-      this.#s.sides = { ...this.#s.sides, [o]: clone };
+      this.#s.sides = { ...this.#s.sides, [o]: { ...this.#s.sides[o] } };
       this.#sideCloned.add(o);
+      this.#dirty = true;
     }
     return this.#s.sides[o];
   }

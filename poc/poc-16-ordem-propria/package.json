@@ -1,0 +1,30 @@
+{
+  "name": "poc-16-ordem-propria",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "POC-16 — a comunidade sem host único com uma peça de ordem nossa no lugar do Autobase, medida nos mesmos ensaios da POC-15. Descartável.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "regras": "node scripts/prepara-regras.ts",
+    "typecheck": "npm run regras && tsc --noEmit",
+    "gate": "npm run regras && node scripts/run-all.ts"
+  },
+  "dependencies": {
+    "b4a": "1.9.1",
+    "compact-encoding": "3.7.2",
+    "corestore": "7.16.1",
+    "flat-tree": "1.13.0",
+    "hypercore": "11.43.2",
+    "hypercore-crypto": "3.7.0",
+    "hyperswarm": "4.17.2",
+    "protomux": "3.13.1",
+    "sodium-native": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3"
+  }
+}

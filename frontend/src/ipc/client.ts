@@ -41,7 +41,7 @@ import {
 
 /** §15.1 r. 6 — default 10 s; as ⏱ de §15.4 pedem 30 s explicitamente. */
 export const TIMEOUT_PADRAO_MS = 10_000;
-export const TIMEOUT_HOST_MS = 30_000;
+export const PRAZO_LONGO_MS = 30_000;
 /**
  * Sem prazo (é o teto do `setTimeout`): quem responde é a pessoa, numa caixa do sistema, ou o tamanho
  * do arquivo. A queda do núcleo encerra a espera do mesmo jeito (§15.2 4a).
@@ -77,13 +77,18 @@ interface Assinatura {
 
 export class IpcClient {
   #port: RendererPort | null = null;
+  /**
+   * O núcleo do outro lado da porta já disse `hello`. A porta chega antes: ele nasce, a recebe, e só então abre os
+   * bancos. O que se mandasse nesse meio-tempo se perderia sem resposta.
+   */
+  #ouve = false;
   #epoch = 0;
   #proximoId = 1;
   #proximoLocal = 1;
   readonly #pendentes = new Map<number, Pendente>();
   readonly #assinaturas = new Map<number, Assinatura>();
-  #resolverHello: ((h: Extract<FrameFromCore, { t: "hello" }>) => void) | null = null;
-  #timerHello: ReturnType<typeof setTimeout> | null = null;
+  /** Quem espera o `hello`. */
+  readonly #esperam = new Set<(h: Extract<FrameFromCore, { t: "hello" }>) => void>();
   #onResync: ((motivo: MotivoDeResync) => void) | null = null;
   #onDesconectado: ((epoch: number) => void) | null = null;
   /**
@@ -97,8 +102,9 @@ export class IpcClient {
     return this.#epoch;
   }
 
+  /** Há núcleo do outro lado, e ele responde. */
   get conectado(): boolean {
-    return this.#port !== null;
+    return this.#port !== null && this.#ouve;
   }
 
   /**
@@ -111,8 +117,10 @@ export class IpcClient {
     // a que `esperarPorta` resolve), e anexá-la de novo duplicaria TODO quadro recebido.
     if (this.#port === port) return;
     this.#port = port;
+    this.#ouve = false;
     port.addEventListener("message", (ev) => {
-      this.#receber(ev.data as FrameFromCore);
+      // A porta de um núcleo que já saiu não fala mais por este cliente.
+      if (this.#port === port) this.#receber(ev.data as FrameFromCore);
     });
     port.start?.();
   }
@@ -131,23 +139,18 @@ export class IpcClient {
     this.#onDesconectado = listener;
   }
 
-  waitForHello(timeoutMs = TIMEOUT_HOST_MS): Promise<Extract<FrameFromCore, { t: "hello" }>> {
+  waitForHello(timeoutMs = PRAZO_LONGO_MS): Promise<Extract<FrameFromCore, { t: "hello" }>> {
     return new Promise((resolve, reject) => {
-      if (this.#timerHello !== null) {
-        clearTimeout(this.#timerHello);
-        this.#timerHello = null;
-      }
-      this.#timerHello = setTimeout(() => {
-        this.#resolverHello = null;
-        this.#timerHello = null;
+      const timer = setTimeout(() => {
+        this.#esperam.delete(chegou);
         reject(new Error("tempo esgotado esperando o hello do núcleo"));
       }, timeoutMs);
-      this.#resolverHello = (h) => {
-        if (this.#timerHello !== null) clearTimeout(this.#timerHello);
-        this.#timerHello = null;
-        this.#resolverHello = null;
+      const chegou = (h: Extract<FrameFromCore, { t: "hello" }>) => {
+        clearTimeout(timer);
+        this.#esperam.delete(chegou);
         resolve(h);
       };
+      this.#esperam.add(chegou);
     });
   }
 
@@ -207,7 +210,7 @@ export class IpcClient {
 
   request(cmd: string, arg: unknown = {}, authToken?: string, timeoutMs = TIMEOUT_PADRAO_MS): Promise<unknown> {
     const port = this.#port;
-    if (port === null) {
+    if (port === null || !this.#ouve) {
       return Promise.reject(new IpcCommandError({ code: "E_NO_PORT", message: "IPC-R não conectado" }));
     }
     const id = this.#proximoId++;
@@ -257,7 +260,8 @@ export class IpcClient {
 
   #enviarSub(local: number): void {
     const a = this.#assinaturas.get(local);
-    if (a === undefined || this.#port === null) return;
+    // Sem quem ouça, espera: o `hello` manda todas.
+    if (a === undefined || this.#port === null || !this.#ouve) return;
     const reqId = this.#proximoId++;
     a.reqId = reqId;
     const frame: FrameToCore = { t: "sub", epoch: this.#epoch, id: reqId, topic: a.topic };
@@ -276,13 +280,16 @@ export class IpcClient {
   #receber(frame: FrameFromCore): void {
     if (frame === null || typeof frame !== "object") return;
     if (frame.t === "hello") {
+      this.#ouve = true;
       if (this.#epoch === 0) {
         // Primeiro `hello` do canal: não houve reinício, não há pendente a falhar — só as
         // assinaturas declaradas antes da porta existir precisam sair agora. O resync de
-        // §15.2 4d não sai daqui: quem carrega o primeiro lote é o boot da sessão.
+        // §15.2 4d não sai daqui: quem carrega o primeiro lote é o boot da sessão, que
+        // espera por ele. Se já desistiu de esperar, é o resync que lhe diz que o núcleo abriu.
         this.#epoch = frame.epoch;
         this.#reassinaturaPendente = false;
         this.#reassinar();
+        if (this.#esperam.size === 0) this.#onResync?.({ tipo: "epoch", epoch: frame.epoch });
       } else if (frame.epoch > this.#epoch) {
         // Núcleo novo cujo `hello` chegou ANTES do aviso do main. A porta por onde ele
         // chegou está viva: desligar e religar na mesma volta.
@@ -296,7 +303,7 @@ export class IpcClient {
         // na porta nova — que prova que existe núcleo para reassinar.
         this.#religar(frame.epoch);
       }
-      this.#resolverHello?.(frame);
+      for (const chegou of [...this.#esperam]) chegou(frame);
       return;
     }
     // §15.1 r. 1 — quadro de outro epoch é descartado sem resposta.

@@ -1,9 +1,9 @@
 /**
- * Deep links (§3.5) — `join/<CODE16>`, `m/<MSGREF>` e `u/<KEY64>`.
+ * Deep links (§3.5) — `join/<código>`, `m/<MSGREF>` e `u/<KEY64>`.
  *
  * O main já validou a gramática fechada e encaminha dado estruturado; o renderer nunca vê a
  * string original. Aqui o link vira uma intenção pendente e **a UI vai para onde a
- * confirmação aparece**: `join` posiciona a prévia de 0.3 (a mesma tela, os mesmos seis
+ * confirmação aparece**: `join` posiciona a prévia de 0.3 (a mesma tela, os mesmos
  * desfechos de §12.3), `m/` resolve por `query.resolveMessageLink`, cujos cinco desfechos de
  * §15.6 são estados de tela e não erros, e `u/` posiciona a "Nova conversa" com a chave
  * preenchida.
@@ -15,7 +15,7 @@
  * chamava, o `ouvirDeepLinks` abaixo nunca era registrado e todo link que o main entregava
  * caía no vazio: o teste passava porque chamava `receber()` direto, que é o degrau depois do
  * que faltava. A assinatura mora na raiz, acima do `Sincronizador`, porque um link pode
- * chegar enquanto o núcleo ainda está conectando (§92, mesma razão do `HostExitListener`).
+ * chegar enquanto o núcleo ainda está conectando.
  */
 
 import { create } from "zustand";

@@ -3679,11 +3679,14 @@ que é a confusão que §20.3 regra 4 proíbe. Normativo:
    o hyperswarm 4 não preenche: em produção ele nunca existiu, e só a metade por chave mordia.
    Ele vem do stream UDX (`rawStream.remoteHost`); IPv4 mapeado em IPv6 conta como o IPv4.
    **Consequência a conhecer:** candidatos atrás da mesma /24 — o mesmo NAT, a mesma
-   operadora com CGNAT — dividem `INVITE_RATE_PER_SUBNET` = 30 pedidos / 60 s, e uma entrada
-   custa quatro (`admissionHello` + `inviteResolve` na prévia, `admissionHello` +
-   `inviteRedeem` no resgate): cerca de sete entradas por minuto por /24 no default. Quem
-   passa do teto não recebe resposta (item 1 da emenda de 2026-08-22) e vê `unreachable`
-   quando a chamada vence. O valor é configurável (§27.2) e não foi medido contra uso real.
+   operadora com CGNAT — dividem `INVITE_RATE_PER_SUBNET`, e uma entrada custa três pedidos a
+   quem a recebe (`admissionHello` + `inviteResolve` na prévia, `inviteRedeem` no resgate).
+   Quem passa do teto não recebe resposta (item 1 da emenda de 2026-08-22) e vê `unreachable`
+   quando a chamada vence, com gente online. **Emenda de 2026-12-27:** os defaults passam de
+   10 e 30 para **30 e 120 pedidos / 60 s**. Com 10, quem entrava, saía e voltava três vezes no
+   mesmo minuto esperava 24 s para ouvir que não havia ninguém (medido no app); com 30, uma
+   turma na mesma rede parava na décima pessoa. O que estes tetos seguram é trabalho à toa, e
+   não adivinhação: o segredo tem 80 bits, e 120 pedidos por minuto custam menos de 20 ms.
 
 **LIMITAÇÃO DECLARADA (L-8) — Sybil:** identidade é gratuita e não há custo de entrada. O
 convite limita **quem entra**, não **quantas identidades uma pessoa tem**. Um convite
@@ -4435,7 +4438,7 @@ Resposta direta aos blockers B6 (contrato executável) e B9 (rastreabilidade de 
      c. refaz todas as assinaturas (o cliente IPC mantém a lista declarativa)
      d. refaz todas as queries ativas; com chamada de voz ativa, reexecuta o
         `voice.join` idempotente (nova sessão, emenda B43 de 2026-09-03); com conversa direta ativa,
-        reemite `dm.activate` para restabelecer a residência do projetor no núcleo (§31.16.1) e reconsulta a conversa
+        reemite `dm.activate`, para o núcleo novo procurar já a outra pessoa (§31.16.1), e reconsulta a conversa
 5. escrita em voo perdida: nada a fazer — ela está na outbox (manifest.db, FULL) e será
    reconciliada por §11.6. Nenhuma escrita é reenviada pelo renderer.
 ```
@@ -8867,8 +8870,8 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 | `P2P_BUILD_CHANNEL` | `prod` | `prod`/`dev` | **Constante de build**, não runtime (§15.3). **Só env** (emenda de 2026-12-01): um `config.json` não liga o canal `dev` |
 | `P2P_RPC_MAX_FRAME_BYTES` | 65 536 | ≥ `MAX_ENVELOPE_BYTES` | Teto antes do decode, membro (§14.4) |
 | `P2P_PREMEMBER_MAX_FRAME_BYTES` | 4 096 | 1 024–65 536 | Teto antes do decode, pré-membro (§12.6) |
-| `P2P_INVITE_RATE_PER_PEER` | `10 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por `remotePublicKey` (§12.6) |
-| `P2P_INVITE_RATE_PER_SUBNET` | `30 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por prefixo /24 (§12.6) |
+| `P2P_INVITE_RATE_PER_PEER` | `30 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por `remotePublicKey` (§12.6) |
+| `P2P_INVITE_RATE_PER_SUBNET` | `120 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por prefixo /24 (§12.6) |
 | `P2P_HELLO_INTERVAL_MS` | 30 000 | 5 000–300 000 | Frequência do `hello` que alimenta `synced` (§14.5) |
 | `P2P_HOST_CLOCK_ALARM_MS` | 300 000 | 60 000–3 600 000 | Limiar de `core.clockSuspect` (§11.4; o nome era `host.clockSuspect` aqui e lá, e `core.clockSuspect` na tabela de §15.5 — vale o da tabela) |
 | `P2P_STAGING_ORPHAN_MS` | 86 400 000 | ≥ 1 h | Coleta de staging abandonado (§13.5) |
@@ -9575,7 +9578,8 @@ Não há `members`, `roles`, `channels`, `categories`, `invites`, `joinedByInvit
 nem `lastAuthorSeq` por escopo. `O(mensagens)` é o único termo que cresce, e vale para ele a
 **mesma regra de residência de §8.1**, palavra por palavra: `messages` é carregado sob demanda
 de `view.db` só para a conversa com `residency = 'full'` (a aberta); as demais resolvem por
-lookup indexado dentro da mesma transação de projeção.
+lookup indexado dentro da mesma transação de projeção. Isso é sobre o que fica na memória, e
+nunca sobre ler ou não o que chega.
 
 **`unknownKinds` e `unknownVersions` — emenda de 2026-09-05.** §31.16.2 declara o payload de
 `dm.partialInterpretation` com as duas listas, e §31.7.2 guardava só o booleano: a query
@@ -9888,6 +9892,12 @@ Regras normativas:
    de novo é o ato (regra 1). Valem a política de contato (regra 5) e o teto de pendentes
    (regra 4), como num primeiro contato. Antes desta emenda o canal era recusado em silêncio,
    e esquecer funcionava como um bloqueio que a pessoa não pediu.
+   **Escrever de novo** é o `escritos` do `dmHello` passar do que o par já tinha quando esqueci
+   (emenda de 2026-12-27): o maior entre `forgotten_peer_length`, que é o que chegou aqui, e
+   `peer_said`, que é o que ele já tinha dito ter. O app dele se apresenta sozinho a cada
+   conexão, e só a primeira conta não bastava: um pedido recusado antes de o primeiro registro
+   chegar voltava na mesma hora. Sem nada de novo a resposta é `E_NOT_READY`, e ele se
+   apresenta outra vez quando escrever.
 10. **Desbloquear quem eu abri devolve `pending-out`** (emenda de 2026-12-25). A derivação olhava
    só `self_high_water > 0`, que quer dizer "já escrevi". Na conversa que espera o par depois de
    restaurar (§31.13) eu abri e ainda não escrevi: bloquear e desbloquear a transformava em
@@ -10005,6 +10015,8 @@ Dois bancos, exatamente como A03. Nenhum arquivo novo, nenhum banco novo.
 | `forgotten_peer_length` | `INT` | sim | §31.19 |
 | `removed_at` | `INT` | sim | §31.19, espelha §18.4 |
 | `retain_until` | `INT` | sim | idem |
+| `forget_cut` | `TEXT` | sim | §31.19 — o ponto de corte |
+| `peer_said` | `INT` | sim | §31.9 regra 9 (emenda de 2026-12-27) — o maior `escritos` que o par já disse num `dmHello`. Só cresce |
 | `forked_at` | `INT` | sim | §31.13 (emenda de 2026-12-02, B70) — o fork do próprio core. Sobrevive a `dm.forget` |
 | `log_unconfirmed_at` | `INT` | sim | §31.13 (emenda de 2026-12-25) — a conversa nasceu numa identidade restaurada, e o par ainda não disse o que tem do meu core. Só é gravada na criação da linha |
 | `blobs_unconfirmed_at` | `INT` | sim | §31.14 (emenda de 2026-12-25) — o mesmo, para o meu core de blobs desta conversa. Sai depois da outra |
@@ -10458,7 +10470,7 @@ nova: o núcleo não conhece mudo de DM.
 | `dm.setTyping` | `{conversationId, on}` | standard | `{}` | — (efêmero; nunca enfileira) |
 | `dm.setContactPolicy` | `{policy:'anyone'\|'shared-community'}` | standard | `{}` | `E_VALIDATION` |
 | `dm.forget` | `{conversationId}` | **main-confirmed** | `{}` — **encerra a chamada desta conversa antes de esquecer** | `E_NOT_FOUND` |
-| `dm.activate` | `{conversationId \| null}` | standard | `{residency}` | `E_NOT_FOUND` |
+| `dm.activate` | `{conversationId}` | standard | `{}` — a conversa está na tela: procura-se já a outra ponta. Todas as conversas são lidas o tempo todo, na tela ou não, porque é da leitura que saem o aviso e as não lidas (emenda de 2026-12-27) | `E_NOT_FOUND` |
 | `dm.callJoin` | `{conversationId}` | standard | `{sessionId, peerKey, iceServers[], peerOnCall}` — **emenda de 2026-09-02** (§31.15) | `E_NOT_FOUND` |
 | `dm.callLeave` | `{conversationId}` | standard | `{}` — idempotente | — |
 | `dm.signal` | `{conversationId, sdp?, ice?}` | standard | `{}` | `E_VALIDATION`, `E_SESSION_GONE`, `E_PEER_UNREACHABLE` |

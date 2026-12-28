@@ -1,3 +1,4 @@
+import type { AjudaNasChamadas } from "../../ipc/dto";
 import type { ConfigInvalida, NatType, StunDeTerceiro } from "../../store/settingsStore";
 
 // Os textos da aba Rede (§10, 3.1) e do seletor de presença que falam de rede. Puros, para
@@ -77,7 +78,7 @@ export function avisoDoStunDeTerceiro(stun: StunDeTerceiro): string {
   }
   const servidor = nomesDosServidores(stun.servers);
   const base =
-    `Numa chamada, se quem hospeda ou a outra pessoa não disser seu endereço na internet, o Uniduni pergunta a ${servidor}, que vê o seu IP. ` +
+    `Numa chamada, se nenhuma das pessoas conectadas puder dizer o endereço deste computador na internet, o Uniduni pergunta a ${servidor}, que vê o seu IP. ` +
     `Desligado, esse servidor nunca é consultado, e chamadas entre redes diferentes podem não conectar. ` +
     `A mudança vale a partir da próxima chamada.`;
   return stun.source === "env"
@@ -94,6 +95,39 @@ export const AVISO_INVISIVEL_NA_REDE =
   "Invisível esconde você da lista de membros, mas não esconde que este computador está conectado à comunidade: isso é visível para quem participa da mesma rede de distribuição.";
 
 /**
+ * §25.8 — não há servidor no meio: quem participa da mesma comunidade se liga direto. É também o
+ * que a entrada numa comunidade avisa (§7 0.2).
+ */
+export const AVISO_ENDERECO_ENTRE_MEMBROS =
+  "As pessoas das suas comunidades se conectam direto a este computador, e por isso podem ver o endereço dele na internet.";
+
+/**
+ * §17.7 — quando dois computadores não conseguem se ligar direto, um terceiro ligado aos dois leva
+ * a chamada entre eles. Aqui se escolhe se este faz isso pelos outros.
+ */
+export const OPCOES_DE_AJUDA: ReadonlyArray<{ id: AjudaNasChamadas; titulo: string; detalhe: string }> = [
+  {
+    id: "sala",
+    titulo: "Só nas salas em que estou",
+    detalhe: "Ajuda quem está na mesma chamada que você.",
+  },
+  {
+    id: "sempre",
+    titulo: "Também quando estou fora da sala",
+    detalhe: "Ajuda as salas das suas comunidades sempre que o Uniduni estiver aberto e você não estiver invisível.",
+  },
+  {
+    id: "nunca",
+    titulo: "Nunca",
+    detalhe: "Quem não conseguir se ligar direto depende da ajuda de outra pessoa.",
+  },
+];
+
+export const AVISO_DA_AJUDA =
+  "Quando duas pessoas não conseguem se ligar direto, alguém ligado às duas leva a chamada entre elas. " +
+  "Quem leva vê com quem e quando, nunca o que é dito ou mostrado. Usa a sua internet: até 5 GB por dia.";
+
+/**
  * U-26 (`deltas-ux-v2.md`) — não há descoberta em rede local: o produto depende da DHT, e a
  * aba Rede é onde isso fica declarado.
  */
@@ -104,29 +138,15 @@ export const AVISO_SEM_DESCOBERTA_LOCAL =
 export const TEXTO_PRESENCA_INVISIVEL = `Você continua recebendo tudo. ${AVISO_INVISIVEL_NA_REDE}`;
 
 /**
- * U-22 (`deltas-ux-v2.md`, texto obrigatório; `backend-v2.md` §25.6) — o ACK que o histórico
- * desmente. A frase é a de U-22, com o número concordando; a segunda diz o que o app já fez
- * (§11.6 devolve cada uma à fila) e o que não pode fazer (L-1: detectável, não impedível).
- */
-export function textoDesmentidos(n: number): string {
-  const oQue =
-    n === 1
-      ? "Quem hospeda confirmou 1 operação sua que não aparece no histórico da comunidade."
-      : `Quem hospeda confirmou ${n} operações suas que não aparecem no histórico da comunidade.`;
-  const reenvio = n === 1 ? "O Uniduni volta a enviá-la." : "O Uniduni volta a enviá-las.";
-  return `${oQue} ${reenvio} Pode ser sinal de que quem hospeda omite registros: dá para perceber, não para impedir.`;
-}
-
-/**
- * §24.5 (L-18) — registros do log com assinatura que não fecha. "Alarme, não defesa": a tela
- * diz o que isso indica e que o app não desconecta por isso.
+ * §24.5 (L-18) — ações com assinatura que não fecha. "Alarme, não defesa": elas já não valeram, e a
+ * tela diz o que isso indica.
  */
 export function textoAssinaturasInvalidas(n: number): string {
   const oQue =
     n === 1
-      ? "O histórico desta comunidade tem 1 registro com assinatura inválida."
-      : `O histórico desta comunidade tem ${n} registros com assinatura inválida.`;
-  return `${oQue} Quem hospeda adulterou o registro, ou os dados se corromperam. O Uniduni avisa, mas continua conectado.`;
+      ? "Chegou 1 ação com assinatura falsa, e ela não valeu para ninguém."
+      : `Chegaram ${n} ações com assinatura falsa, e elas não valeram para ninguém.`;
+  return `${oQue} Alguém pode estar usando um Uniduni modificado, ou os dados se corromperam no caminho.`;
 }
 
 /**

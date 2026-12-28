@@ -3,16 +3,39 @@
 // A fachada de `index.ts` continua sendo a superfície: os módulos de L2 falam com `Swarm`,
 // não com esta classe. O que muda é de onde vêm os pares — de `simulatePeer` na suíte
 // unitária, do DHT aqui. A separação existe porque as regras de §14.2/§14.3 são **puras**
-// (`allocateConnections`, `authorizeReplicationChannel`, `firewallShouldRejectConnection`) e
-// precisam continuar testáveis sem rede; este arquivo só liga a rede a elas.
+// (`quantosLigados`, `firewallShouldRejectConnection`) e precisam continuar testáveis sem rede;
+// este arquivo só liga a rede a elas.
 //
 // §4: `swarm` depende de `config`. Nada aqui interpreta payload — a conexão é entregue crua
 // a quem monta o grafo, que decide o que abrir em cima dela (§16.1).
 
+import { isIPv4 } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import Hyperswarm, { type DiscoverySession, type SwarmStream } from 'hyperswarm';
 
 import { DEFAULT_SWARM_BUDGET, firewallShouldRejectConnection, type SwarmTopic } from './index.ts';
 import type { MediaSocketTap, NatObservation, SwarmBackendPort, SwarmConnection } from './ports.ts';
+import { Pulso, type Visto, type Volta } from './pulso.ts';
+import { Religa, type SwarmPorDentro } from './religa.ts';
+
+/** Quanto se espera, ao fechar, por quem está longe ou já caiu. */
+const DESPEDE_MS = 500;
+/** Sair do diretório público é cortesia: o registro vence sozinho, e um servidor que não responde não prende o app. */
+const SAI_DA_REDE_MS = 1_500;
+/** Quantos se tentam ao mesmo tempo: quem não está em casa demora a não atender, e uma travessia leva até meio minuto. */
+const TENTA_JUNTOS = 12;
+/** Uma queda mais curta que isto não derruba as ligações, nem faz os outros esquecerem onde este computador está. */
+const QUEDA_CURTA_MS = 10_000;
+/** Até isto entre um pacote e outro, a rede não parou. */
+const SEM_PARAR_MS = 2_000;
+/** As ligações só morrem um tempo depois de a internet cair, e quem se perdeu nela é chamado quando ela volta. */
+const MORRE_EM_MS = 20_000;
+/** Só os que a rede usa: os da versão nova do protocolo trocam sozinhos, e a biblioteca não fala por eles. */
+const meusEnderecos = (): string => Object.values(networkInterfaces()).flatMap((v) => (v ?? []).filter((x) => x.family === 'IPv4' && !x.internal).map((x) => x.address)).sort().join();
+const ouPassa = (p: Promise<unknown>, ms: number): Promise<void> => new Promise((fim) => {
+  const t = setTimeout(fim, ms);
+  void p.catch(() => {}).then(() => { clearTimeout(t); fim(); });
+});
 
 /** O tanto da socket UDX que §17.3 usa. Declarado aqui porque `udx-native` não tipa isto. */
 type UdxSocketLike = {
@@ -138,6 +161,16 @@ export class HyperswarmBackend implements SwarmBackendPort {
   readonly #streamsDeRecusa = new Set<object>();
   readonly #refusalBudget: number;
   readonly #revalidacao: ReturnType<typeof setInterval>;
+  readonly #porDentro: SwarmPorDentro;
+  readonly #religa: Religa;
+  readonly #pulso: Pulso;
+  /** Quem estava ligado e caiu, e quando. */
+  readonly #perdidos = new Map<string, number>();
+  /** Nós públicos que costumam responder. A lista da biblioteca se esvazia durante uma queda, e esta não. */
+  #nos: ReadonlyArray<{ readonly host: string; readonly port: number }> = [];
+  /** O aviso de que a rede mudou partiu daqui. */
+  #aviseiEu = false;
+  #naLinha = false;
 
   constructor(opts: HyperswarmBackendOptions = {}) {
     const firewall = opts.firewall;
@@ -148,10 +181,10 @@ export class HyperswarmBackend implements SwarmBackendPort {
       // **Sem teto escondido (emenda de 2026-12-07).** Sem `maxPeers`, o hyperswarm aplica o
       // dele — 64 conexões —, dividido por um fator que cresce com os pares de `joinPeer`
       // (1, 2, 3 e 4 a partir de quatro conversas diretas). Com quatro conversas, o nó parava
-      // de abrir conexão por tópico ao chegar a 16 vivas: o host de uma comunidade que
-      // reiniciava não era mais alcançado, e nada dizia por quê. O teto de §14.2 é política
-      // de capacidade bloqueada por medida (B46); até ela, nenhum vale.
+      // de abrir conexão por tópico ao chegar a 16 vivas, e nada dizia por quê. Quantas conexões
+      // há é decidido por comunidade (`quantosLigados`), e não aqui.
       maxPeers: opts.maxPeers ?? Number.POSITIVE_INFINITY,
+      maxParallel: TENTA_JUNTOS,
       ...(firewall !== undefined
         ? {
             // §14.4: aplicado ANTES de qualquer trabalho criptográfico ou de decode.
@@ -169,9 +202,34 @@ export class HyperswarmBackend implements SwarmBackendPort {
         : {}),
     });
 
-    const dht = (this.#swarm as unknown as { dht?: { _validatedLocalAddresses?: unknown } }).dht;
-    this.#revalidacao = setInterval(() => esquecerIpsLocaisRecusados(dht?._validatedLocalAddresses), REVALIDAR_IP_LOCAL_MS);
+    this.#porDentro = this.#swarm as unknown as SwarmPorDentro;
+    const { dht } = this.#porDentro;
+    this.#religa = new Religa(this.#porDentro);
+    this.#pulso = new Pulso({
+      chegaram: () => dht.udx.packetsReceived, pergunta: (insiste) => this.#pergunta(insiste), voltou: (v) => { this.#voltou(v); },
+      enderecos: meusEnderecos, naLinha: () => this.#naLinha,
+    });
+    this.#pulso.comeca();
+    this.#revalidacao = setInterval(() => esquecerIpsLocaisRecusados(dht._validatedLocalAddresses), REVALIDAR_IP_LOCAL_MS);
     this.#revalidacao.unref?.();
+    let online = true;
+    dht.on('network-update', () => {
+      const antes = online;
+      online = dht.online;
+      if (online && !antes && !this.#aviseiEu) this.redeMudou();
+    });
+    for (const ev of ['network-change', 'wakeup']) dht.on(ev, () => { if (!this.#aviseiEu) this.redeMudou(); });
+
+    // A recusa vale para aquela conexão, e não para sempre: o hyperswarm guarda quem foi recusado e o
+    // recusaria até o app reiniciar, mesmo depois de perdoado e de volta com um convite novo.
+    const interno = this.#swarm as unknown as {
+      on(ev: 'ban', fn: (info: { ban(v: boolean): void }) => void): void;
+      _maybeDeletePeer?(info: unknown): void;
+    };
+    interno.on('ban', (info) => {
+      info.ban(false);
+      setImmediate(() => interno._maybeDeletePeer?.(info));
+    });
 
     this.#swarm.on('connection', (stream, info) => {
       this.#live.add(stream);
@@ -181,8 +239,8 @@ export class HyperswarmBackend implements SwarmBackendPort {
       // A leitura é **na hora**, não uma cópia do instante da conexão: o `PeerInfo` é vivo e
       // o hyperswarm empurra para ele (`_handlePeer` → `peerInfo._topic`) todo tópico em que
       // o par é redescoberto, mesmo quando não emite `connection` de novo — e ele não emite,
-      // porque já existe conexão com aquela chave. Congelar a lista aqui era o que fazia o
-      // segundo convite do mesmo host (§12.3) nunca chegar ao canal de admissão.
+      // porque já existe conexão com aquela chave. Com a lista congelada, o convite de alguém com
+      // quem já se fala (§12.3) nunca chegaria ao canal de admissão.
       const topicsHex = (): readonly string[] =>
         info.topics.map((t) => t.toString('hex')).filter((hex) => this.#topics.has(hex));
       const endereco = enderecoDoPar(stream, info as { peer?: { address?: unknown } | null });
@@ -222,10 +280,14 @@ export class HyperswarmBackend implements SwarmBackendPort {
           isPreMemberChannel: false,
         });
       if (soParaRecusar) this.#streamsDeRecusa.add(stream);
+      this.#perdidos.delete(conn.remotePublicKeyHex);
       stream.once('close', () => {
         this.#live.delete(stream);
         this.#streamsDeRecusa.delete(stream);
         info.off('topic', aoTopico);
+        this.#perdidos.delete(conn.remotePublicKeyHex);
+        this.#perdidos.set(conn.remotePublicKeyHex, Date.now());
+        if (this.#perdidos.size > 500) this.#perdidos.delete(this.#perdidos.keys().next().value!);
       });
       for (const l of this.#listeners) l(conn);
     });
@@ -265,7 +327,7 @@ export class HyperswarmBackend implements SwarmBackendPort {
   }
 
   /**
-   * §17.3 — a socket UDP do UDX, para o STUN/TURN do host dividir com o DHT.
+   * §17.3 — a socket UDP do UDX, para o STUN/TURN deste computador dividir com o DHT.
    *
    * A spec manda os dois serviços na MESMA socket, demultiplexados pelo cabeçalho. Este
    * método entrega a socket sem interpretar nada: quem classifica é L2 (`classifyInbound`),
@@ -353,6 +415,10 @@ export class HyperswarmBackend implements SwarmBackendPort {
     void this.#swarm.leave(Buffer.from(topicHex, 'hex'));
   }
 
+  papel(topicHex: string, role: { server: boolean; client: boolean }): void {
+    void this.#sessions.get(topicHex)?.refresh(role).catch(() => {});
+  }
+
   /**
    * §22.3 — a consulta que reencontra o par também zera as tentativas dele, e é isso que o faz
    * ser chamado de novo. Consulta ainda em curso não se repete: o hyperswarm devolve a mesma.
@@ -381,6 +447,50 @@ export class HyperswarmBackend implements SwarmBackendPort {
     this.#swarm.leavePeer(Buffer.from(peerKeyHex, 'hex'));
   }
 
+  chamar(peerKeyHex: string): void { if (this.#pares.has(peerKeyHex)) this.#religa.chama(peerKeyHex); }
+  conferir(peerKeyHex: string): void { void this.#religa.confere(peerKeyHex); }
+  naLinha(sim: boolean): void { this.#naLinha = sim; }
+
+  /** Houve um aviso sobre a rede. O que mudou de fato, `pulso` descobre. */
+  redeMudou(): void { this.#pulso.desconfia(); }
+
+  /** Dois nós de uma vez: um sozinho pode ter saído. Basta um responder. Sem resposta, também um dos de partida. */
+  async #pergunta(insiste: boolean): Promise<Visto | null> {
+    const { dht } = this.#porDentro;
+    const conhecidos = dht.toArray({ limit: 20 });
+    if (conhecidos.length > 0) this.#nos = conhecidos;
+    // O endereço de um nó de partida vem como `ip@nome`.
+    const partida = dht.bootstrapNodes.map((n) => ({ host: n.host.split('@')[0]!, port: n.port })).filter((n) => isIPv4(n.host));
+    const um = <T>(v: readonly T[]): T[] => (v.length === 0 ? [] : [v[Math.floor(Math.random() * v.length)]!]);
+    const quem = [...um(this.#nos), ...um(this.#nos), ...(insiste || this.#nos.length === 0 ? um(partida) : [])];
+    return Promise.any(quem.map(async (n) => {
+      const saida = (await dht.ping(n, { retry: false })).to?.host;
+      return saida === undefined ? null : { por: `${n.host}:${n.port}`, saida };
+    }));
+  }
+  /** A internet voltou, a rede é outra, ou o computador acordou. */
+  #voltou({ silencioMs, mudou, pareceOutra }: Volta): void {
+    const desde = Date.now() - silencioMs - MORRE_EM_MS;
+    const perdidos = [...this.#perdidos].filter(([, quando]) => quando >= desde).map(([id]) => id);
+    const tudo = mudou || silencioMs > QUEDA_CURTA_MS || this.#live.size === 0;
+    if (tudo) this.#procuraTudo();
+    if (mudou || pareceOutra) this.#religa.outraRede();
+    // Se o que chega não parou de chegar, o que já combinou uma travessia segue com ela.
+    const valeDesde = mudou || pareceOutra ? performance.now() : silencioMs > SEM_PARAR_MS ? performance.now() - silencioMs : -Infinity;
+    void this.#religa.refaz(perdidos, valeDesde).then((mortas) => { if (mortas.length > 0 && !tudo) this.#procuraTudo(); });
+  }
+  /** Diz de novo aos nós públicos onde este computador está, e procura em todos os pontos de encontro. */
+  #procuraTudo(): void {
+    // Uma consulta que começou sem internet ainda esperaria alguns segundos por respostas que não vêm.
+    for (const d of this.#porDentro._discovery.values()) d._activeQuery?.destroy();
+    void this.#religa.anuncia();
+    setTimeout(() => {
+      const { dht } = this.#porDentro;
+      this.#aviseiEu = true;
+      try { dht.health.reset(); dht.emit('network-change', []); } finally { this.#aviseiEu = false; }
+    }, 20).unref();
+  }
+
   async flush(): Promise<void> {
     for (const session of [...this.#sessions.values()]) await session.flushed();
     await this.#swarm.flush();
@@ -403,10 +513,26 @@ export class HyperswarmBackend implements SwarmBackendPort {
 
   async destroy(): Promise<void> {
     clearInterval(this.#revalidacao);
+    this.#pulso.para();
+    this.#religa.fecha();
     this.#sessions.clear();
     this.#topics.clear();
     this.#listeners.clear();
     this.#topicListeners.clear();
-    await this.#swarm.destroy();
+    await this.#despede();
+    await ouPassa(this.#swarm.destroy(), SAI_DA_REDE_MS);
+  }
+  /**
+   * Espera chegar o que já foi mandado, e só então desliga. Fechar a rede direto perde os dois: o último recado, e o aviso
+   * de que esta pessoa saiu, que os outros só notariam vários segundos depois, pelo silêncio.
+   */
+  async #despede(): Promise<void> {
+    const vivas = [...this.#live];
+    await ouPassa(Promise.allSettled(vivas.map((s) => s.flush())), DESPEDE_MS);
+    await ouPassa(Promise.allSettled(vivas.map((s) => new Promise<void>((fim) => {
+      if (s.destroyed) { fim(); return; }
+      s.once('close', () => { fim(); });
+      s.destroy();
+    }))), DESPEDE_MS);
   }
 }

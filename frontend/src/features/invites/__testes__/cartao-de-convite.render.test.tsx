@@ -53,6 +53,7 @@ describe("o cartão", () => {
       content: LINK,
       ts: 1,
       deleted: false,
+      reactions: [],
     } as never;
     render(<DmMessageRow mensagem={mensagem} agrupada={false} agora={2} />);
     expect(verConvite()).toBeTruthy();

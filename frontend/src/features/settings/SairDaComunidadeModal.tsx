@@ -5,6 +5,7 @@ import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { sincronizarComunidades } from "../../live/sincronizacao";
 import { motivoDaRecusa } from "../../live/recusas";
+import { soEu } from "../../components/shell/estadoDaComunidade";
 import { useHasPermission } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { AcoesComMotivo } from "../channels/Recusa";
@@ -14,18 +15,15 @@ import type { Community } from "../../domain/types";
  * A confirmação de sair (§10, 3.1b), com uma porta na zona de perigo e outra no menu do ícone
  * do rail (§8 1.1, emenda de 2026-12-11).
  *
- * `community.leave` tem **efeito local imediato** e enfileira o `member.leave` (§15.4, L-22)
- * — é a exceção de §11.1, e é o que sustenta U-29: dá para sair com o host offline. A recusa
- * aparece DENTRO do modal: atrás dele, na zona de perigo, ninguém a via.
+ * `community.leave` vale já neste computador, com ou sem alguém ligado (U-29). A recusa aparece
+ * DENTRO do modal: atrás dele, na zona de perigo, ninguém a via.
  */
 export function SairDaComunidadeModal({
   community,
-  semHost,
   onClose,
   onSaiu,
 }: {
   community: Community;
-  semHost: boolean;
   onClose: () => void;
   onSaiu: () => void;
 }) {
@@ -42,7 +40,7 @@ export function SairDaComunidadeModal({
     setRecusa(null);
     try {
       await api.communityLeave(community.id);
-      // Sair da comunidade que hospeda a chamada encerra a chamada junto.
+      // Sair da comunidade encerra a chamada em que se está nela.
       if (voiceCommunityId === community.id) leaveVoice();
       await sincronizarComunidades();
       onSaiu();
@@ -54,6 +52,29 @@ export function SairDaComunidadeModal({
     }
   }
 
+  const { status } = community.connection;
+  const sozinho = soEu(community);
+  const noOutro = status === "elsewhere";
+  const oQueAcontece = noOutro
+    ? "Só a cópia deste computador é apagada. Esta conta continua na comunidade no outro."
+    : sozinho
+      ? "Só você está nesta comunidade. Ao sair, ela e tudo o que há nela se perdem."
+      : "Para voltar, você vai precisar de um convite novo." +
+        (podeTerConvites ? " Os convites que você criou param de valer." : "");
+  const ressalvas: string[] = [];
+  if (!noOutro && !sozinho) {
+    if (community.isFounder)
+      ressalvas.push(
+        "Você criou esta comunidade. Ela continua sem você, nas mãos de quem tem cargo para cuidar dela, e ninguém mais poderá encerrá-la.",
+      );
+    // U-29 — texto obrigatório: a saída é local na hora, e a notícia vai quando der.
+    if (status !== "connected")
+      ressalvas.push(
+        "Ninguém mais está online agora. Você sai já neste computador, e as outras pessoas ficam sabendo quando o seu Uniduni encontrar o de alguma delas.",
+      );
+  }
+  const ressalva = ressalvas.length > 0 ? ressalvas.join(" ") : null;
+
   return (
     <Modal
       open
@@ -63,37 +84,10 @@ export function SairDaComunidadeModal({
       guardClose={() => !saindo}
     >
       <div className="flex flex-col gap-4">
-        <p className="text-body text-text-secondary">
-          Para voltar, você vai precisar de um convite novo.
-          {podeTerConvites && " Os convites que você criou param de valer."}
-        </p>
-        {/* U-29 — texto obrigatório: a saída é local na hora, o aviso é assíncrono. O
-            aplicativo desatualizado (§7.2 regra 5) também não entrega: o host só aceita a
-            versão dele, e a saída fica pendente até a próxima abertura já atualizada
-            (§11.1, emenda de 2026-11-30). */}
-        {community.partialInterpretation === true ? (
+        <p className="text-body text-text-secondary">{oQueAcontece}</p>
+        {ressalva !== null && (
           <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            Você sai agora neste computador. As outras pessoas só vão ver sua saída depois que você
-            atualizar o Uniduni e abri-lo de novo.
-          </p>
-        ) : community.connectionHealth.hostStatus === "incompatible" ? (
-          // §16.3 (emenda de 2026-12-02, B15) — o host está online, e dizer "offline" era
-          // falso. `incompatible` só sai com o processo novo (`saidaPendente.ts`).
-          <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            Você sai agora neste computador. As outras pessoas só vão ver sua saída quando você e
-            quem hospeda usarem a mesma versão do Uniduni e você abri-lo de novo.
-          </p>
-        ) : community.connectionHealth.hostStatus === "forked" ? (
-          // §18.9 (emenda de 2026-12-02, B70) — a saída fica na fila do host bifurcado até a
-          // escolha; com o host do outro ramo, ela pode entrar antes. "Podem" é o que se sabe.
-          <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            Você sai agora neste computador. As cópias desta comunidade divergiram, e as outras
-            pessoas podem só ver sua saída depois que quem hospeda escolher a que fica.
-          </p>
-        ) : semHost && (
-          <p className="rounded-md border border-border-default bg-surface-sidebar p-3 text-meta text-text-secondary">
-            Você sai agora neste computador. As outras pessoas só vão ver sua saída quando quem
-            hospeda voltar a ficar online.
+            {ressalva}
           </p>
         )}
         <AcoesComMotivo recusa={recusa} className="mt-2">

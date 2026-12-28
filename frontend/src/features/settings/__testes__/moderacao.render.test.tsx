@@ -36,8 +36,8 @@ import { ModerationTab } from "../ModerationTab";
 
 const C = "c1";
 const EU = "aa".repeat(32);
-const comunidade = (hostStatus = "online") =>
-  ({ id: C, name: "Oficina", iconColor: "accent", connectionHealth: { hostStatus } }) as unknown as Community;
+const comunidade = (status = "connected") =>
+  ({ id: C, name: "Oficina", iconColor: "accent", connection: { status, peers: 1 } }) as unknown as Community;
 const entrada = (id: string, type: string, extra: Partial<ModerationAction> = {}) =>
   ({ id, communityId: C, type, targetId: "t", targetLabel: "Alvo", authorId: EU, authorLabel: "Ana", timestamp: new Date().toISOString(), ...extra }) as ModerationAction;
 const ban = (id: string, label: string) => ({ communityId: C, identityId: id, label, byId: EU, byLabel: "Ana", at: new Date().toISOString() });
@@ -67,9 +67,9 @@ afterEach(() => {
 });
 
 /** Abre a aba e deixa a primeira leitura voltar. */
-async function abrir(aba?: RegExp, hostStatus?: string) {
+async function abrir(aba?: RegExp, status?: string) {
   await act(async () => {
-    render(<ModerationTab community={comunidade(hostStatus)} />);
+    render(<ModerationTab community={comunidade(status)} />);
   });
   if (aba) fireEvent.click(screen.getByRole("tab", { name: aba }));
 }
@@ -183,6 +183,15 @@ describe("log de auditoria", () => {
     expect(campo("Responsável").selectedOptions[0]?.text).toContain("Ana");
   });
 
+  it("o que se fez há pouco e os outros ainda não confirmaram diz isso, e deixa de dizer", async () => {
+    useModerationStore.setState({ auditLog: [entrada("b2", "ban", { confirming: true }), entrada("b1", "ban")] });
+    await abrir();
+    const avisa = () => linhas().map((l) => l.includes("Falta confirmar com os outros"));
+    expect(avisa()).toEqual([true, false]);
+    await act(async () => useModerationStore.setState({ auditLog: [entrada("b2", "ban"), entrada("b1", "ban")] }));
+    expect(avisa()).toEqual([false, false]);
+  });
+
   it("registro novo entra no topo sem jogar fora o que \"Carregar mais\" trouxe", async () => {
     useModerationStore.setState({ auditLog: [entrada("b4", "ban")] });
     await abrir();
@@ -230,11 +239,14 @@ describe("banidos e timeouts", () => {
     expect(linhas()).toHaveLength(1);
   });
 
-  it("sem o host, o motivo está escrito e o botão desligado", async () => {
+  it.each([
+    ["com a conta em uso noutro computador, o motivo está escrito e o botão desligado", "elsewhere", true],
+    ["sem ninguém online, dá para desfazer do mesmo jeito", "alone", false],
+  ] as const)("%s", async (_nome, status, parada) => {
     useModerationStore.setState({ bans: [ban("e1", "Eva")] });
-    await abrir(/Banidos/, "offline");
-    expect(screen.getByText("A moderação só muda com o host conectado.")).toBeTruthy();
-    expect(botao("Revogar banimento de Eva").disabled).toBe(true);
+    await abrir(/Banidos/, status);
+    expect(screen.queryByText("Você está usando esta conta em outro computador.") !== null).toBe(parada);
+    expect(botao("Revogar banimento de Eva").disabled).toBe(parada);
   });
 
   it("o timeout que vence some da lista e da contagem", async () => {

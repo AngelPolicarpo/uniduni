@@ -29,8 +29,8 @@ const EU = "aa".repeat(32);
 const BIA = "bb".repeat(32);
 
 const comunidade = {
-  id: C, name: "Oficina", iconColor: "accent", hostPeerId: EU, isHostedByMe: true, memberCount: 2,
-  categoryIds: [], roleIds: ["topo", "mod", "eventos", "base"], connectionHealth: { hostStatus: "online" },
+  id: C, name: "Oficina", iconColor: "accent", isFounder: true, memberCount: 2,
+  categoryIds: [], roleIds: ["topo", "mod", "eventos", "base"], connection: { status: "connected", peers: 2 },
 } as Community;
 const cargo = (id: string, name: string, position: number, outros: Partial<Role> = {}) =>
   ({ id, communityId: C, name, color: "role-blue", position, permissions: [], ...outros }) as unknown as Role;
@@ -138,7 +138,7 @@ describe("quem não está mais na comunidade", () => {
 it("quem saiu antes de ser banido ainda pode ser: as mensagens ficaram, e com um convite a pessoa voltaria (R-28)", async () => {
   comunidadeCom([eu]);
   vi.spyOn(api, "member").mockResolvedValue(detalhe({ canBan: true }));
-  const banir = vi.spyOn(api, "modBan").mockResolvedValue({ seq: 1, hiddenMessages: 0, revokedInvites: 0 });
+  const banir = vi.spyOn(api, "modBan").mockResolvedValue({ seq: 1 });
   cartao();
   // Expulsar, dar timeout e cargo não alcançam quem não está.
   fireEvent.click(await screen.findByRole("button", { name: "Banir" }));
@@ -241,17 +241,21 @@ describe("as escritas do cartão", () => {
     expect(screen.getByRole("alert").textContent).toBe("Esta pessoa já tem o máximo de cargos. Retire um para dar outro.");
   });
 
-  it("com o host fora do ar, o que muda a comunidade fica desligado, com o motivo escrito", () => {
-    comunidadeCom([eu, bia], { connectionHealth: { hostStatus: "offline" } });
+  it("com a conta em uso noutro computador, o que muda a comunidade fica desligado, com o motivo escrito", () => {
+    comunidadeCom([eu, bia], { connection: { status: "elsewhere", peers: 0 } });
     cartao();
     for (const nome of ["Atribuir cargo", "Aplicar timeout", "Expulsar", "Banir"])
       expect(screen.getByRole<HTMLButtonElement>("button", { name: nome }).disabled).toBe(true);
-    expect(screen.getByText("A moderação só muda com o host conectado.")).toBeTruthy();
+    expect(screen.getByText("Você está usando esta conta em outro computador.")).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Enviar pedido de conversa" }).disabled).toBe(false);
     cleanup();
     cartao(EU);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: /Editar apelido/ }).disabled).toBe(true);
-    expect(screen.getByText("O apelido só muda com o host conectado.")).toBeTruthy();
+    expect(screen.getByText("Você está usando esta conta em outro computador.")).toBeTruthy();
+    cleanup();
+    comunidadeCom([eu, bia], { connection: { status: "alone", peers: 0 } });
+    cartao();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Banir" }).disabled).toBe(false);
   });
 
   it("salvar ou desistir do apelido devolve o foco ao botão que abriu o campo", async () => {

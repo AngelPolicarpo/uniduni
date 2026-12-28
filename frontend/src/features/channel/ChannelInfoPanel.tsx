@@ -8,7 +8,6 @@ import { FilterField } from "../../components/ui/FilterField";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { SlidePanel } from "../../components/ui/SlidePanel";
 import { Spinner } from "../../components/ui/Spinner";
-import { StatusBanner } from "../../components/ui/StatusBanner";
 import { Tabs } from "../../components/ui/Tabs";
 import { cn } from "../../lib/cn";
 import { copiarTexto } from "../../lib/copiar";
@@ -25,9 +24,8 @@ import {
   useHasChannelPermission,
   useLocalMemberId,
 } from "../../store/communityStore";
-import { useHostStatus } from "../../store/connectionStore";
 import { textoDoTimeout, useMeuTimeout } from "../../store/meuTimeout";
-import { useChannelMessages, useMessageStore } from "../../store/messageStore";
+import { comEscritaEmVoo, useChannelMessages, useMessageStore } from "../../store/messageStore";
 import { useToastStore } from "../../store/toastStore";
 import { NomeDeMembro } from "../members/NomeDeMembro";
 import { AttachmentCard } from "./AttachmentCard";
@@ -57,7 +55,6 @@ const CARTAO = cn(
 export function ChannelInfoPanel({ community, channel, onClose }: ChannelInfoPanelProps) {
   const [aba, setAba] = useState<AbaDoAcervo>("pinned");
   const { indoPara, ir } = useIrAteMensagem();
-  const hostOffline = useHostStatus(community) === "offline";
   const Aba = { pinned: Fixados, files: Arquivos, links: Links }[aba];
 
   return (
@@ -76,15 +73,6 @@ export function ChannelInfoPanel({ community, channel, onClose }: ChannelInfoPan
           ]}
         />
       </div>
-
-      {/* premissa 6 — réplica local parcial: a aba mostra só o que chegou. */}
-      {hostOffline && (
-        <div className="px-4 pt-2">
-          <StatusBanner tone="offline" inset>
-            Mostrando só o que está salvo neste computador
-          </StatusBanner>
-        </div>
-      )}
 
       <div
         role="tabpanel"
@@ -115,7 +103,7 @@ function Fixados({ channel, indoPara, aoIr }: AbaProps) {
 
   // Por cima do que o núcleo respondeu vai o que a tela já sabe: fixar e desafixar aparecem na hora.
   const fixadas = useMemo(() => {
-    const porId = new Map((acervo.itens ?? []).map((dto) => [dto.id, { ...mensagem(dto, null), ...overrides[dto.id] }]));
+    const porId = new Map((acervo.itens ?? []).map((dto) => [dto.id, comEscritaEmVoo(mensagem(dto, communityId, null), overrides[dto.id])]));
     for (const m of doCanal) porId.set(m.id, m);
     return [...porId.values()]
       .filter((m) => m.pinned && m.deleted !== true && m.hiddenByBan !== true)

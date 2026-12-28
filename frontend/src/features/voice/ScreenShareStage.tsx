@@ -9,7 +9,7 @@ import {
   useVoiceStore,
   type ActiveShare,
 } from "../../store/voiceStore";
-import { useSettingsStore } from "../../store/settingsStore";
+import { useSettingsStore, volumeDaPessoa } from "../../store/settingsStore";
 import { ShareControls } from "./ShareControls";
 import { ShareStatusChips } from "./ShareStatusChips";
 import {
@@ -65,17 +65,14 @@ export function ScreenShareStage({
    * mesmo motivo do surdo: baixar alguém para 0% e continuar ouvindo a transmissão dele
    * seria o controle acender e não fazer nada.
    */
-  const volume = useVoiceStore((state) => state.volumeById[share.presenterId] ?? 100);
-  // §10, 3.1 (B47) — a saída e o volume GERAIS desta máquina (o que ela ouve).
-  const outputId = useSettingsStore((state) => state.outputId);
-  const outputVolume = useSettingsStore((state) => state.outputVolume);
+  const volume = useSettingsStore((state) => volumeDaPessoa(state, communityId, share.presenterId));
 
   const [fullscreen, setFullscreen] = useState(false);
   const [ajustesAbertos, setAjustesAbertos] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  // §17.3 — a tela só vai por conexão direta. Quem apresenta não tem como perceber sozinho:
-  // a pessoa continua na chamada, falando, e conta na audiência.
+  // §17.3 — a tela não vai pelo computador de quem só está ajudando. Quem apresenta não tem como
+  // perceber sozinho: a pessoa continua na chamada, falando, e conta na audiência.
   const semCaminho = (share.semCaminho ?? []).map((chave) => {
     const membro = findMember(communityId, chave);
     return membro ? rotuloDoMembro(membro) : "Uma pessoa";
@@ -91,8 +88,6 @@ export function ScreenShareStage({
     presenterId: share.presenterId,
     phase: share.phase,
     volume,
-    outputId,
-    outputVolume,
     surdo,
   });
 
@@ -140,8 +135,8 @@ export function ScreenShareStage({
       {isPresenter && aoVivo && semCaminho.length > 0 && (
         <StatusBanner tone="degraded" inset>
           {semCaminho.length === 1
-            ? `${semCaminho[0]} não recebe sua tela, que só vai por conexão direta.`
-            : `${new Intl.ListFormat("pt-BR").format(semCaminho)} não recebem sua tela, que só vai por conexão direta.`}
+            ? `${semCaminho[0]} não recebe sua tela: a ligação de vocês passa pelo computador de outra pessoa, e por ali só vão a voz e a câmera.`
+            : `${new Intl.ListFormat("pt-BR").format(semCaminho)} não recebem sua tela: a ligação com cada uma passa pelo computador de outra pessoa, e por ali só vão a voz e a câmera.`}
         </StatusBanner>
       )}
 

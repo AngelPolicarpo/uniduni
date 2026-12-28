@@ -9,7 +9,14 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { persistido, useSettingsStore, type RedeDoNucleo, type StunDeTerceiro } from "../../../store/settingsStore";
+import {
+  persistido,
+  useSettingsStore,
+  type PortaDeEscritaPreferencias,
+  type RedeDoNucleo,
+  type StunDeTerceiro,
+} from "../../../store/settingsStore";
+import { portaDePreferencias } from "../../../testes/portaDePreferencias";
 import {
   AVISO_INVISIVEL_NA_REDE,
   AVISO_SEM_DESCOBERTA_LOCAL,
@@ -20,31 +27,22 @@ import {
   nomesDosServidores,
   textoAssinaturasInvalidas,
   textoDaConfigInvalida,
-  textoDesmentidos,
 } from "../avisosDeRede";
 
 const GOOGLE = "stun:stun.l.google.com:19302";
 
-function porta(
-  diag: () => Promise<{ natType: string; peerCount: number; stunReachable?: boolean }> = async () => ({ natType: "moderate", peerCount: 3 }),
-  rede: () => Promise<RedeDoNucleo> = async () => ({
-    thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
-    nonDefault: [],
-    integrity: [],
-  }),
-) {
-  return {
-    setDevice: vi.fn().mockResolvedValue({}),
-    setVolume: vi.fn().mockResolvedValue({}),
-    setNotifications: vi.fn().mockResolvedValue({}),
-    setThirdPartyStun: vi.fn().mockResolvedValue({}),
-    diagnosticar: vi.fn(diag),
-    lerRede: vi.fn(rede),
-  };
-}
+const PADRAO: RedeDoNucleo = {
+  thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
+  callHelp: "sala",
+  nonDefault: [],
+  integrity: [],
+  invalidConfig: [],
+};
+const comDiagnostico = (diagnosticar: PortaDeEscritaPreferencias["diagnosticar"]) => portaDePreferencias({ diagnosticar });
+const comRede = (lerRede: PortaDeEscritaPreferencias["lerRede"]) => portaDePreferencias({ lerRede });
 
-function rede(stun: StunDeTerceiro, nonDefault: string[] = []) {
-  return { network: { thirdPartyStun: stun, nonDefault } };
+function rede(thirdPartyStun: StunDeTerceiro, nonDefault: string[] = []) {
+  return { network: { ...PADRAO, thirdPartyStun, nonDefault } };
 }
 
 beforeEach(() => {
@@ -71,7 +69,7 @@ describe("a chave do STUN de terceiro espelha o núcleo", () => {
   });
 
   it("desligar aplica na hora, mantém o servidor nomeado e manda `false` ao núcleo", () => {
-    const p = porta();
+    const p = portaDePreferencias();
     useSettingsStore.getState().configurarEscrita(p);
     useSettingsStore.getState().aplicarRemoto(rede({ enabled: true, servers: [GOOGLE], source: "default" }));
 
@@ -82,7 +80,7 @@ describe("a chave do STUN de terceiro espelha o núcleo", () => {
   });
 
   it("com a origem no ambiente a chave não escreve nada — mudaria a tela e não a rede", () => {
-    const p = porta();
+    const p = portaDePreferencias();
     useSettingsStore.getState().configurarEscrita(p);
     const doAmbiente: StunDeTerceiro = { enabled: true, servers: ["stun:meu.example:3478"], source: "env" };
     useSettingsStore.getState().aplicarRemoto(rede(doAmbiente));
@@ -118,7 +116,7 @@ describe("o diagnóstico mostra o que diag.run mediu", () => {
       { natType: "open", peerCount: 4 },
       { natType: "cgnat", peerCount: 1 },
     ];
-    const p = porta(async () => respostas.shift()!);
+    const p = comDiagnostico(async () => respostas.shift()!);
     useSettingsStore.getState().configurarEscrita(p);
     const sorteio = vi.spyOn(Math, "random");
 
@@ -133,13 +131,13 @@ describe("o diagnóstico mostra o que diag.run mediu", () => {
   });
 
   it("nome fora dos três vira o pior caso, como no núcleo", async () => {
-    useSettingsStore.getState().configurarEscrita(porta(async () => ({ natType: "estranho", peerCount: 0 })));
+    useSettingsStore.getState().configurarEscrita(comDiagnostico(async () => ({ natType: "estranho", peerCount: 0 })));
     await useSettingsStore.getState().runDiagnostic();
     expect(useSettingsStore.getState().natType).toBe("cgnat");
   });
 
   it("sem resposta do núcleo não há medida, e o estado de execução termina", async () => {
-    useSettingsStore.getState().configurarEscrita(porta(async () => Promise.reject(new Error("caiu"))));
+    useSettingsStore.getState().configurarEscrita(comDiagnostico(async () => Promise.reject(new Error("caiu"))));
     await useSettingsStore.getState().runDiagnostic();
     expect(useSettingsStore.getState()).toMatchObject({
       natType: null,
@@ -155,7 +153,7 @@ describe("o diagnóstico mostra o que diag.run mediu", () => {
       async () => Promise.reject(new Error("caiu")),
       async () => ({ natType: "moderate", peerCount: 2, stunReachable: true }),
     ];
-    useSettingsStore.getState().configurarEscrita(porta(() => respostas.shift()!()));
+    useSettingsStore.getState().configurarEscrita(comDiagnostico(() => respostas.shift()!()));
     await useSettingsStore.getState().runDiagnostic();
     await useSettingsStore.getState().runDiagnostic();
     expect(useSettingsStore.getState()).toMatchObject({ natType: "open", connectedPeers: 4, diagnosticFailed: true });
@@ -236,60 +234,38 @@ describe("os textos dizem o que a chave faz e o que não faz", () => {
   });
 });
 
-describe("U-22 e L-18 — a integridade de cada comunidade", () => {
+describe("L-18 — a integridade de cada comunidade", () => {
   const CID = "c".repeat(64);
 
   it("query.preferences hidrata a integridade, e a aba relê ao abrir", async () => {
-    const p = porta(undefined, async () => ({
-      thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
-      nonDefault: [],
-      integrity: [{ communityId: CID, ackMismatch: 2, badSignature: 1, badHostSignature: 0 }],
-    }));
+    const p = comRede(async () => ({ ...PADRAO, integrity: [{ communityId: CID, badSignature: 1 }] }));
     useSettingsStore.getState().configurarEscrita(p);
     expect(useSettingsStore.getState().integridade).toEqual([]);
 
     await useSettingsStore.getState().recarregarRede();
 
     expect(p.lerRede).toHaveBeenCalledTimes(1);
-    expect(useSettingsStore.getState().integridade).toEqual([
-      { communityId: CID, ackMismatch: 2, badSignature: 1, badHostSignature: 0 },
-    ]);
+    expect(useSettingsStore.getState().integridade).toEqual([{ communityId: CID, badSignature: 1 }]);
   });
 
   it("sem resposta do núcleo, fica o que a leitura anterior trouxe", async () => {
-    useSettingsStore.setState({ integridade: [{ communityId: CID, ackMismatch: 1, badSignature: 0, badHostSignature: 0 }] });
-    useSettingsStore.getState().configurarEscrita(porta(undefined, async () => Promise.reject(new Error("caiu"))));
+    useSettingsStore.setState({ integridade: [{ communityId: CID, badSignature: 1 }] });
+    useSettingsStore.getState().configurarEscrita(comRede(async () => Promise.reject(new Error("caiu"))));
     await useSettingsStore.getState().recarregarRede();
     expect(useSettingsStore.getState().integridade).toHaveLength(1);
   });
 
-  it("U-22: a frase obrigatória, com o número concordando", () => {
-    expect(textoDesmentidos(3)).toContain(
-      "Quem hospeda confirmou 3 operações suas que não aparecem no histórico da comunidade.",
-    );
-    expect(textoDesmentidos(1)).toContain("Quem hospeda confirmou 1 operação sua que não aparece no histórico da comunidade.");
-    expect(textoDesmentidos(2)).toContain("O Uniduni volta a enviá-las.");
-    expect(textoDesmentidos(1)).toContain("O Uniduni volta a enviá-la.");
-    expect(textoDesmentidos(2)).toContain("não para impedir");
-  });
-
-  it("L-18: diz o que indica e que é alarme, não defesa", () => {
-    const t = textoAssinaturasInvalidas(2);
-    expect(t).toContain("2 registros com assinatura inválida");
-    expect(t).toContain("avisa, mas continua conectado");
-    expect(textoAssinaturasInvalidas(1)).toContain("1 registro com assinatura inválida");
+  it("diz que não valeu, e o que isso indica", () => {
+    expect(textoAssinaturasInvalidas(2)).toContain("Chegaram 2 ações com assinatura falsa, e elas não valeram para ninguém.");
+    expect(textoAssinaturasInvalidas(1)).toContain("Chegou 1 ação com assinatura falsa, e ela não valeu para ninguém.");
+    expect(textoAssinaturasInvalidas(1)).toContain("Alguém pode estar usando um Uniduni modificado");
   });
 });
 
 describe("§27.2 `config.invalid` — o que a configuração pediu e o que valeu", () => {
   it("query.preferences hidrata a lista, ela não persiste no navegador e a aba a relê", async () => {
-    const lista = [{ key: "P2P_OUTBOX_MAX_ITEMS", given: "99999", used: "5000", source: "env" as const }];
-    const p = porta(undefined, async () => ({
-      thirdPartyStun: { enabled: true, servers: [GOOGLE], source: "default" },
-      nonDefault: [],
-      integrity: [],
-      invalidConfig: lista,
-    }));
+    const lista = [{ key: "P2P_SWARM_MAX_CONNECTIONS", given: "99999", used: "5000", source: "env" as const }];
+    const p = comRede(async () => ({ ...PADRAO, invalidConfig: lista }));
     useSettingsStore.getState().configurarEscrita(p);
     await useSettingsStore.getState().recarregarRede();
     expect(useSettingsStore.getState().configInvalida).toEqual(lista);
@@ -298,8 +274,8 @@ describe("§27.2 `config.invalid` — o que a configuração pediu e o que valeu
   });
 
   it("cada linha diz a chave, de onde veio, o pedido e o usado", () => {
-    expect(textoDaConfigInvalida({ key: "P2P_OUTBOX_MAX_ITEMS", given: "99999", used: "5000", source: "env" })).toBe(
-      "P2P_OUTBOX_MAX_ITEMS (variável de ambiente): pedido 99999, usado 5000.",
+    expect(textoDaConfigInvalida({ key: "P2P_SWARM_MAX_CONNECTIONS", given: "99999", used: "5000", source: "env" })).toBe(
+      "P2P_SWARM_MAX_CONNECTIONS (variável de ambiente): pedido 99999, usado 5000.",
     );
     expect(textoDaConfigInvalida({ key: "P2P_LOG_LEVEL", given: "\"verboso\"", used: "info", source: "file" })).toBe(
       'P2P_LOG_LEVEL (config.json): pedido "verboso", usado info.',

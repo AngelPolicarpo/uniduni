@@ -1,6 +1,6 @@
-// Preferências locais de §15.4 ("sem host, sem fila") — a metade de **escrita** do LS
-// (§6.15/§10.2). Raiz de composição: junta `manifest.db` com o recalcador de não-lidas e
-// nada mais; nenhuma destas operações toca o log, então não há op, outbox nem host.
+// Preferências locais de §15.4 — a metade de **escrita** do LS (§6.15/§10.2). Raiz de
+// composição: junta `manifest.db` com a contagem de não lidas e nada mais; nenhuma destas
+// operações chega à comunidade.
 //
 // Duas decisões registradas (ver §53):
 //   - `nav.setActive` é dono único da navegação (DR-32): o argumento DECLARA o estado.
@@ -10,13 +10,18 @@
 //     `communityId`, é o nível por comunidade (`all|mentions|none`).
 
 import type { ManifestDb } from '../l0/manifest/index.ts';
-import type { UnreadTracker } from './unread.ts';
+import type { NaoLidas } from './unread.ts';
+import { AJUDAS, type Ajuda } from './midia.ts';
 import { PREF_STUN_DE_TERCEIRO } from './stunDeTerceiros.ts';
 
 export type PreferencesDeps = {
   readonly manifest: ManifestDb;
-  /** Recalcador de §6.15 — `markRead` reconta na hora para responder zero literal. */
-  readonly naoLidas: UnreadTracker;
+  /** §6.15 — `markRead` conta na hora para responder zero literal. */
+  readonly naoLidas: Pick<NaoLidas, 'marcarCanalLido' | 'marcarThreadLida'>;
+  /** A comunidade e o canal que a pessoa está vendo mudaram. */
+  aoNavegar?(communityId: string | null): void;
+  /** A pessoa mudou quando ajuda nas chamadas dos outros. */
+  aoMudarAAjuda?(): void;
 };
 
 /** Recusa nomeada → erro com `.code` que o IpcServer traduz (§20.1). */
@@ -58,6 +63,7 @@ export function navSetActive(deps: PreferencesDeps, a: { communityId?: string | 
   // DR-32 — dono único: o comando declara o estado inteiro. Ausente = slot vazio.
   deps.manifest.setNavigationField('activeCommunityId', a.communityId ?? null);
   deps.manifest.setNavigationField('activeChannelId', a.channelId ?? null);
+  deps.aoNavegar?.(a.communityId ?? null);
   return {};
 }
 
@@ -93,6 +99,19 @@ export function settingsSetParticipantVolume(
  */
 export function settingsSetThirdPartyStun(deps: PreferencesDeps, a: { enabled: boolean }): Record<string, never> {
   deps.manifest.setDevicePref(PREF_STUN_DE_TERCEIRO, a.enabled ? '1' : '0');
+  return {};
+}
+
+/** `local_device_pref` — quando este computador leva a chamada entre duas outras pessoas (§17.7). */
+export const PREF_AJUDA = 'callHelp';
+export function ajudaEscolhida(ler: (chave: string) => string | null): Ajuda {
+  const v = ler(PREF_AJUDA);
+  return AJUDAS.find((x) => x === v) ?? 'sala';
+}
+export function settingsSetCallHelp(deps: PreferencesDeps, a: { mode: string }): Record<string, never> {
+  if (!(AJUDAS as readonly string[]).includes(a.mode)) recusar('E_VALIDATION', 'mode');
+  deps.manifest.setDevicePref(PREF_AJUDA, a.mode);
+  deps.aoMudarAAjuda?.();
   return {};
 }
 

@@ -1,27 +1,11 @@
-// Fan-out dos eventos de §15.5 até o renderer — L3, forma da fronteira, sem regra de
-// domínio (§4).
+// Por onde os avisos do núcleo chegam à tela (§15.5). Ele não muda a ordem, não guarda e não inventa nada: entrega na hora,
+// com o dado como veio. É por isso que `messages.appended` chega sempre antes do `message.accepted` da mesma mensagem.
 //
-// Os eventos nascem em dois lugares e por caminhos independentes:
-//
-//   - o **projector** (L1), que emite os `notify` do lote **depois** do commit (§10.7);
-//   - a **outbox** (L2), que emite o desfecho de cada item (`message.accepted` pela
-//     reconciliação, `message.failed`/`message.dropped` nas transições — §11.6, §11.7).
-//
-// Este módulo é o único ponto por onde os dois entram no `IpcServer`. Ele **não reordena**,
-// não bufferiza e não inventa payload: entrega na ordem em que recebe, com o dado exatamente
-// como a tabela de §15.5 o declara. É isso que preserva `DS-31` ponta a ponta — a ordem
-// `messages.appended` → `message.accepted` é produzida pelo projector+reconciliação (§11.6
-// regra 2) e sobrevive até o renderer porque a entrega aqui é síncrona e em ordem.
-//
-// Filtro de assinatura (§15.1 regra 2): duas assinaturas do mesmo tópico com filtros
-// diferentes são independentes, e a comparação usa a **chave de roteamento** — não o payload.
-// A distinção importa: `message.accepted{opId, clientRef, messageId, seq, channelId}` não
-// carrega `communityId` na tabela, e acrescentá-lo ao dado para poder filtrar seria inventar
-// superfície. A comunidade viaja ao lado, como rota, e o payload continua o da tabela.
+// Duas assinaturas do mesmo tópico com filtros diferentes são independentes (§15.1 regra 2), e quem decide é a **rota**, e
+// não o dado: `message.accepted` não diz a comunidade, e ela vai ao lado.
 
 import type { IpcServer } from './index.ts';
 
-/** Forma comum do que projector e outbox emitem. Estrutural de propósito: L3 não importa L1. */
 export type FanoutEvent = {
   readonly topic: string;
   readonly data: Readonly<Record<string, unknown>>;
@@ -37,10 +21,6 @@ export type FanoutRoute = {
   readonly conversationId?: string;
 };
 
-// §31.16.2 — `conversationId` entra como terceira chave de roteamento. Sem ela, uma
-// assinatura de `dm.appended` recortada por conversa não casaria com evento nenhum: a regra
-// abaixo diz que um filtro que o evento não sabe responder **não** casa, e o recorte por
-// conversa é exatamente o que a UI de DM assina.
 const ROUTE_KEYS = ['communityId', 'channelId', 'conversationId'] as const;
 
 export class EventFanout {
@@ -70,22 +50,5 @@ export class EventFanout {
       }
       return true;
     });
-  }
-
-  /**
-   * Porta do `Projector.onEvent` (§10.5 passo 5). O lote chega já agregado e com
-   * `communityId` no dado; a rota sai do próprio payload — inclusive `channelId`, que
-   * `messages.appended` carrega.
-   */
-  fromProjector = (events: readonly FanoutEvent[]): void => {
-    for (const ev of events) this.emit(ev);
-  };
-
-  /**
-   * Porta do `Outbox.onOutcome` (§15.5, §11.6). A fila é por comunidade e o payload da tabela
-   * não a nomeia: ela entra como rota, e o dado permanece o da tabela.
-   */
-  fromOutbox(communityId: string): (ev: FanoutEvent) => void {
-    return (ev) => this.emit(ev, { communityId });
   }
 }

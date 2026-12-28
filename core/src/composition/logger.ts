@@ -46,6 +46,22 @@ const CAMPOS_POR_ESCOPO: Readonly<Record<string, readonly string[]>> = {
 
 export type LogFields = Partial<Record<(typeof ALLOWED_FIELDS)[number] | 'key' | 'given' | 'used' | 'source', string | number>>;
 
+/**
+ * De um erro que ninguém esperava, o que ajuda a consertar sem dizer nada de ninguém: o código, ou o tipo, e em que linha do
+ * programa foi. O texto do erro fica de fora, porque pode trazer o que a pessoa escreveu (§24.2).
+ */
+export function qualErro(e: unknown): string {
+  const { code, name, stack } = (typeof e === 'object' && e !== null ? e : {}) as Record<string, unknown>;
+  if (typeof code === 'string' && code.startsWith('E_')) return code;
+  const quadros = (typeof stack === 'string' ? stack.split('\n') : []).flatMap((l) => {
+    const onde = /^\s+at .*?([\w.-]+\.\w+:\d+):\d+\)?$/.exec(l)?.[1];
+    return onde === undefined ? [] : [{ onde, nosso: !l.includes('node_modules') && !l.includes('node:') }];
+  });
+  const onde = (quadros.find((q) => q.nosso) ?? quadros[0])?.onde;
+  const tipo = typeof code === 'string' ? code : typeof name === 'string' ? name : typeof e;
+  return onde === undefined ? tipo : `${tipo} ${onde}`;
+}
+
 /** A porta que os produtores recebem — nunca o arquivo nem o caminho dele. */
 export interface LoggerPort {
   log(level: LogLevel, scope: string, msg: string, fields?: LogFields): void;
@@ -59,6 +75,8 @@ export class NdjsonLogger implements LoggerPort {
   readonly #dir: string;
   readonly #now: () => number;
   readonly #minLevel: number;
+  #linhas: string[] = [];
+  #relogio: NodeJS.Timeout | null = null;
 
   constructor(a: { dir: string; now?: () => number; buildChannel?: string; level?: LogLevel }) {
     this.#dir = a.dir;
@@ -92,20 +110,29 @@ export class NdjsonLogger implements LoggerPort {
         if (typeof v === 'string' || typeof v === 'number') permitidos[k] = v;
       }
     }
-    const linha = JSON.stringify({ ts: this.#now(), level, scope, msg, ...permitidos });
-    try {
-      fs.mkdirSync(this.#dir, { recursive: true });
-      // Rotação diária implícita do escritor (o nome É a data); retenção e teto são do job
-      // `log.rotate` de §22.2.
-      const nome = `core-${new Date(this.#now()).toISOString().slice(0, 10)}.ndjson`;
-      fs.appendFileSync(path.join(this.#dir, nome), `${linha}\n`, 'utf8');
-    } catch {
-      // Falha de log nunca derruba o núcleo (§22.5).
-    }
+    this.#linhas.push(`${JSON.stringify({ ts: this.#now(), level, scope, msg, ...permitidos })}\n`);
+    // Um erro pode ser a última coisa que o núcleo diz: esse não espera.
+    if (level === 'error' || this.#linhas.length >= JUNTA_ATE) this.#grava();
+    else this.#relogio ??= setTimeout(() => { this.#grava(); }, JUNTA_MS).unref();
   }
 
-  close(): void {}
+  /** O nome do arquivo é a data: quem apaga os velhos é `log.rotate` (§22.2). Não conseguir gravar não derruba nada. */
+  #grava(): void {
+    if (this.#relogio !== null) { clearTimeout(this.#relogio); this.#relogio = null; }
+    if (this.#linhas.length === 0) return;
+    const texto = this.#linhas.join('');
+    this.#linhas = [];
+    try {
+      fs.mkdirSync(this.#dir, { recursive: true });
+      fs.appendFileSync(path.join(this.#dir, `core-${new Date(this.#now()).toISOString().slice(0, 10)}.ndjson`), texto, 'utf8');
+    } catch {}
+  }
+
+  close(): void { this.#grava(); }
 }
+/** Uma gravação por linha seria uma ida ao disco a cada mensagem. */
+const JUNTA_MS = 1_000;
+const JUNTA_ATE = 200;
 
 /** Logger silencioso para rigs — mesma porta, nenhum disco. */
 export function silentLogger(): LoggerPort {

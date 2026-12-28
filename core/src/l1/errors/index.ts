@@ -31,7 +31,7 @@ export type AppError = {
 };
 
 /** §20.1: os códigos que **sempre** carregam `retryAfterMs`. */
-export type RetryAfterRequired = 'E_RATE_LIMITED' | 'E_BUSY' | 'E_QUOTA_EXCEEDED';
+export type RetryAfterRequired = 'E_RATE_LIMITED' | 'E_BUSY';
 
 /** Códigos que a outbox retenta (§20.2, coluna R) e podem trazer um prazo conhecido. */
 type RetryAfterOptional = {

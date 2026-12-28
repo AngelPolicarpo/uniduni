@@ -23,7 +23,7 @@ const C = "c1";
 const EU = "aa".repeat(32);
 
 const canal = { id: "ch1", communityId: C, categoryId: "cat1", type: "text", name: "portfólio" } as Channel;
-const comunidade = { id: C, name: "Estúdio Norte", connectionHealth: { hostStatus: "online" } } as Community;
+const comunidade = { id: C, name: "Estúdio Norte", connection: { status: "connected", peers: 2 } } as Community;
 const CARGO = {
   id: "r1",
   communityId: C,
@@ -49,7 +49,8 @@ function dto(seq: number, content: string, extra: Partial<MessageDto> = {}): Mes
     pinned: true,
     mentions: { identityKeys: [], roleIds: [], everyone: false },
     mentionsMe: false,
-    hasAttachment: false,
+    reactions: [],
+    ref: "r",
     deleted: false,
     hiddenByBan: false,
     ...extra,
@@ -107,8 +108,8 @@ describe("painel do canal", () => {
     useMessageStore.setState({
       remoteMessages: {
         [canal.id]: [
-          mensagem(dto(90, "desafixada agora", { pinned: false }), null),
-          mensagem(dto(91, "fixada agora"), null),
+          mensagem(dto(90, "desafixada agora", { pinned: false }), "c1", null),
+          mensagem(dto(91, "fixada agora"), "c1", null),
         ],
       },
     });
@@ -166,8 +167,6 @@ describe("painel do canal", () => {
         hash: `h${n}`,
         state: "remote",
         progress: 0,
-        availablePeers: 0,
-        hostAvailable: true,
         revealMode: "open",
       },
     });

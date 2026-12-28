@@ -9,6 +9,7 @@ import "../../../testes/dialogoJsdom";
 
 import type { MeshStatus } from "../../../domain/types";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
+import { useSettingsStore } from "../../../store/settingsStore";
 import { useVoiceStore } from "../../../store/voiceStore";
 import { VoiceOverlay } from "../VoiceOverlay";
 
@@ -16,7 +17,7 @@ const C = "c1";
 const EU = "aa".repeat(32);
 const NOMES: Record<string, string> = { Bia: "bb".repeat(32), Caio: "cc".repeat(32), Davi: "dd".repeat(32), Eva: "ee".repeat(32) };
 const CANAL = { id: "ch-voz", communityId: C, name: "sala", type: "voice", categoryId: "cat1" };
-const inicial = { comunidade: useCommunityStore.getState(), voz: useVoiceStore.getState() };
+const inicial = { comunidade: useCommunityStore.getState(), voz: useVoiceStore.getState(), ajustes: useSettingsStore.getState() };
 const voz = () => useVoiceStore.getState();
 
 const membro = (identityId: string, displayName: string) => ({
@@ -36,13 +37,14 @@ const tile = (nome: string) => screen.getByRole("button", { name: new RegExp(`^$
 beforeEach(() => {
   useCommunityStore.setState(inicial.comunidade, true);
   useVoiceStore.setState(inicial.voz, true);
+  useSettingsStore.setState(inicial.ajustes, true);
   useCommunityStore.setState({
     remote: {
       ...ESPELHO_VAZIO,
       communities: {
         [C]: {
-          id: C, name: "Clã Teste", iconColor: "accent", isHostedByMe: false, categoryIds: ["cat1"],
-          roleIds: [], memberCount: 5, connectionHealth: { hostStatus: "online" },
+          id: C, name: "Clã Teste", iconColor: "accent", isFounder: false, categoryIds: ["cat1"],
+          roleIds: [], memberCount: 5, connection: { status: "connected", peers: 2 },
         },
       },
       order: [C],
@@ -88,9 +90,19 @@ describe("a chamada diz de quem se trata, e não acusa quem está chegando", () 
     );
   });
 
+  it("quem sumiu há pouco está voltando, e não perdido, até a sala desistir de esperar", () => {
+    chamadaCom({ Bia: "ok", Caio: "failed" });
+    const sala = (caio: object) => act(() => voz().aplicarRoster([{ keyHex: EU }, { keyHex: NOMES["Bia"]! }, { keyHex: NOMES["Caio"]!, ...caio }]));
+    sala({ semSinal: true });
+    expect(tile("Caio").textContent).toContain("Reconectando…");
+    expect(screen.getByRole("status").textContent).toBe("Conexão instável com Caio");
+    sala({});
+    expect(tile("Caio").textContent).toContain("Sem conexão com você");
+  });
+
   it("quem eu silenciei é dito no tile, e não parece mudo", () => {
     chamadaCom({ Bia: "ok" });
-    act(() => voz().setVolume(NOMES["Bia"]!, 0));
+    act(() => useSettingsStore.getState().setVolumeDaPessoa(C, NOMES["Bia"]!, 0));
     expect(tile("Bia").getAttribute("aria-label")).toBe("Bia, silenciado por você");
   });
 });

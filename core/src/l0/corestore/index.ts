@@ -1,24 +1,19 @@
 // `corestore` — L0. Ciclo de vida dos cores (§4).
 //
-// O contrato completo deste módulo — *"namespaces determinísticos"* (§5.3), integração com
-// `manifest`, blobs — depende de `manifest` (L0) e de seções que a fase 2 ainda não abre
-// (G2 fecha reprojeção+participação+chaves). A fase 2 entregou a **leitura**; a fase 3
-// acrescenta a porta de append usada pelo `communityHost`, sem mover a decisão para L0.
+// Os cores que têm **um** escritor e são lidos por fora da ordem da comunidade: os dois lados de uma conversa direta
+// (§31.3) e os de anexos (§13.1). Os cores de uma comunidade são da peça de ordem (`l2/consenso`).
 //
-// Nenhuma decisão sobre **o que** appendar mora aqui (§4, "Não pode: decidir o que
-// appendar"). A escrita é exposta apenas como uma porta para `communityHost`; a decisão
-// continua em L2.
+// Nenhuma decisão sobre **o que** appendar mora aqui (§4, "Não pode: decidir o que appendar"): a escrita é só uma porta.
 
 import Hypercore from 'hypercore';
 import sodium from 'sodium-native';
 
 export type CoreHandle = {
-  /** Chave pública do core — o `communityId` em hex (§6.2). */
+  /** Chave pública do core. */
   readonly key: Buffer;
   /**
-   * §14.1 — o tópico DHT do log é `discoveryKey(coreKey)`. Opcional porque um `CoreHandle`
-   * pode vir de memória (teste, réplica sintética): sem ele não há o que anunciar na DHT, e
-   * quem transporta recusa por falta de tópico em vez de inventar um.
+   * §14.1 — o que o nomeia num mux sem dizer a chave. Opcional porque um `CoreHandle` pode vir
+   * de memória (teste, réplica sintética).
    */
   readonly discoveryKey?: Buffer;
   readonly length: number;
@@ -45,15 +40,16 @@ export type CoreHandle = {
    * esperando um `append` que nunca viria. Opcional pelo mesmo motivo que `replicate`.
    *
    * `start` (default 0) é de onde pedir: uma conversa direta esquecida e retomada pede só a
-   * partir da marca de esquecimento (§31.19 regra 1).
+   * partir da marca de esquecimento (§31.19 regra 1). O pedido vale para o que ainda vai ser escrito, e o sinal o desfaz.
    */
-  download?(start?: number): void;
+  download?(start?: number, sinal?: AbortSignal): void;
   /**
    * §13.4 — pede uma faixa de blocos e resolve quando ela chega (replicação real). É a
-   * forma que o download de anexos usa sobre o core de blobs do autor. Opcional como as
-   * demais: cabo de memória (teste) não tem o que pedir.
+   * forma que o download de anexos usa sobre o core de blobs do autor. O sinal desfaz o
+   * pedido: sem isso ele continuaria valendo, e baixando, depois de quem pediu desistir.
+   * Opcional como as demais: cabo de memória (teste) não tem o que pedir.
    */
-  downloadRange?(startBlock: number, endBlock: number): Promise<void>;
+  downloadRange?(startBlock: number, endBlock: number, sinal?: AbortSignal): Promise<void>;
   /**
    * §13.4 passo 4 — bitfield local e bitfield remoto por par, na faixa **inclusiva**. É o
    * que separa `blob.progress`/`blob.peerLost` de estimativa: "quantos blocos tenho" e
@@ -61,28 +57,12 @@ export type CoreHandle = {
    */
   rangeStatus?(startBlock: number, endBlock: number): Promise<{ blocksHave: number; peers: string[] }>;
   /**
-   * §18.7 passo 2 — quantos pares replicando este core têm o log **contíguo** até `head`.
-   * Opcional pelo mesmo motivo das demais: cabo de memória (teste) não tem par nenhum, e a
-   * barreira degrada para o orçamento, que é o desfecho que a spec já prevê.
-   */
-  replicationConfirmations?(head: number): number;
-  /**
-   * O maior comprimento contíguo replicado por pares (ou guardado no cabeçalho do core).
-   * Em DM (§31.11), atesta até onde o par já replicou o meu log de forma contígua.
-   */
-  remoteContiguousLength?(): number;
-  /**
    * §31.13 (B57, §103.1) — o comprimento do log que cada par replicando este core disse ter,
    * contado só depois do primeiro `sync` dele e só na mesma fork. Vazio quando nenhum par
    * disse ainda: é o "houve contato" da saída de `desynced`. Opcional como as demais: cabo
    * de memória (teste) não tem par nenhum.
    */
   remoteLengths?(): number[];
-  /**
-   * §5.5 (emenda de 2026-12-25) — o mesmo que `remoteLengths`, dizendo QUEM disse. O host que
-   * restaurou o backup precisa saber quais membros já ouviu, e não só o maior número.
-   */
-  remotePeers?(): ParDoLog[];
   /**
    * Notifica quando o progresso de replicação avançar (ex: novo bloco contíguo anunciado pelo par ou upload).
    * Devolve o desregistro.
@@ -110,9 +90,6 @@ export type WritableCoreHandle = CoreHandle & {
   append(blocks: readonly Uint8Array[]): Promise<void>;
 };
 
-/** Um par que já disse ter `length` registros deste core (§5.5, §31.13). */
-export type ParDoLog = { readonly keyHex: string; readonly length: number };
-
 type Ouvinte = {
   readonly event: 'append' | 'download' | 'upload' | 'remote-contiguous-length';
   readonly fn: (...args: unknown[]) => void;
@@ -130,16 +107,8 @@ export function comprimentosDosPares(core: {
   readonly fork: number;
   readonly peers: ReadonlyArray<{ readonly remoteSynced: boolean; readonly remoteFork: number; readonly remoteLength: number }>;
 }): number[] {
-  return paresQueDisseram(core).map((peer) => peer.remoteLength);
-}
-
-function paresQueDisseram<P extends { readonly remoteSynced: boolean; readonly remoteFork: number }>(core: {
-  readonly closed: boolean;
-  readonly fork: number;
-  readonly peers: readonly P[];
-}): P[] {
   if (core.closed) return [];
-  return core.peers.filter((peer) => peer.remoteSynced && peer.remoteFork === core.fork);
+  return core.peers.filter((peer) => peer.remoteSynced && peer.remoteFork === core.fork).map((peer) => peer.remoteLength);
 }
 
 /**
@@ -150,9 +119,8 @@ function paresQueDisseram<P extends { readonly remoteSynced: boolean; readonly r
 const ESPERAS_DE_REABERTURA_MS = [0, 50, 250, 1_000] as const;
 
 /**
- * O cabo de L0 sobre um `Hypercore`. Exportado para a suíte montá-lo com uma fábrica de
- * reabertura controlada (`test/fork-hypercore.test.ts`); o produto o recebe de `openCore`,
- * `createCore` e `openWritableCore`.
+ * O cabo de L0 sobre um `Hypercore`. Quem o monta é a `Loja` (`loja.ts`); a suíte, com uma fábrica de
+ * reabertura controlada (`test/fork-hypercore.test.ts`).
  */
 /** O canal que o hypercore abre num mux, visto pelo que a revogação precisa dele. */
 type CanalDoMux = { readonly protocol?: string; readonly id?: Uint8Array | null; close(): void };
@@ -177,6 +145,8 @@ export class CoreHandleImpl implements WritableCoreHandle {
   #core: Hypercore;
   /** Abre de novo o MESMO core, com as mesmas opções — é o que permite sobreviver ao fork. */
   readonly #abrir: (() => Promise<Hypercore>) | null;
+  readonly #fecha: (core: Hypercore) => Promise<void>;
+  readonly #apagou: () => void;
   /**
    * Ouvintes registrados por quem usa o cabo. Vivem aqui, e não só no `Hypercore`, porque o
    * conflito troca o objeto de baixo: sem o registro, quem ouvia `append` ficaria surdo
@@ -189,9 +159,16 @@ export class CoreHandleImpl implements WritableCoreHandle {
   /** A reabertura em curso depois de um conflito — `close` espera por ela. */
   #reabrindo: Promise<void> | null = null;
 
-  constructor(core: Hypercore, abrir: (() => Promise<Hypercore>) | null = null) {
+  constructor(
+    core: Hypercore,
+    abrir: (() => Promise<Hypercore>) | null = null,
+    /** Como se fecha, se não é só isso, e quem quer saber que se apagou algo. */
+    loja: { fecha?(core: Hypercore): Promise<void>; apagou?(): void } = {},
+  ) {
     this.#core = core;
     this.#abrir = abrir;
+    this.#fecha = loja.fecha ?? ((c) => c.close());
+    this.#apagou = loja.apagou ?? (() => {});
     this.#vigiar(core);
   }
 
@@ -226,7 +203,7 @@ export class CoreHandleImpl implements WritableCoreHandle {
         continue;
       }
       if (this.#fechadoPorQuemUsa) {
-        await novo.close().catch(() => {});
+        await this.#fecha(novo).catch(() => {});
         return;
       }
       this.#core = novo;
@@ -274,16 +251,23 @@ export class CoreHandleImpl implements WritableCoreHandle {
     desligarDoMux(this.#core, mux);
   }
 
-  download(start = 0): void {
-    this.#core.download({ start, end: -1, linear: true });
+  download(start = 0, sinal?: AbortSignal): void {
+    const req = this.#core.download({ start, end: -1, linear: true });
+    sinal?.addEventListener('abort', () => { req.destroy(); }, { once: true });
   }
 
-  async downloadRange(startBlock: number, endBlock: number): Promise<void> {
+  async downloadRange(startBlock: number, endBlock: number, sinal?: AbortSignal): Promise<void> {
     // Contrato da porta é INCLUSIVO nos dois extremos (§13.4); a faixa do hypercore é
     // meio-aberta (`toLength = end − start`): pedir `end` tal qual deixaria o último bloco
     // de fora — e `done()` resolveria sem ele.
     const req = this.#core.download({ start: startBlock, end: endBlock + 1 });
-    await req.done();
+    const desfaz = (): void => { req.destroy(); };
+    sinal?.addEventListener('abort', desfaz, { once: true });
+    try {
+      await req.done();
+    } finally {
+      sinal?.removeEventListener('abort', desfaz);
+    }
   }
 
   get length(): number {
@@ -294,44 +278,8 @@ export class CoreHandleImpl implements WritableCoreHandle {
     return this.#core.get(seq, { wait: false });
   }
 
-  /**
-   * §18.7 passo 2 — quantos PARES têm o log contíguo até a cabeça. A barreira de saída do
-   * host espera por isto, e não por sinal local nenhum: "a op está no meu disco" e "a op
-   * sobreviveu a esta máquina desligar" são afirmações diferentes.
-   *
-   * Não é sinal novo no fio. O `replicator` do hypercore já mantém, por par, o bitfield do
-   * que ele anunciou ter; `remoteContiguousLength` é a leitura desse bitfield. Perguntar de
-   * novo por RPC seria duplicar o que o protocolo de replicação já diz.
-   */
-  replicationConfirmations(head: number): number {
-    let n = 0;
-    for (const peer of this.#core.peers) {
-      if (peer.remotePublicKey === null) continue;
-      if (peer.remoteContiguousLength >= head) n++;
-    }
-    return n;
-  }
-
-  remoteContiguousLength(): number {
-    let max = this.#core.remoteContiguousLength;
-    for (const peer of this.#core.peers) {
-      if (peer.remotePublicKey === null) continue;
-      if (peer.remoteContiguousLength > max) max = peer.remoteContiguousLength;
-    }
-    return max;
-  }
-
   remoteLengths(): number[] {
     return comprimentosDosPares(this.#core);
-  }
-
-  remotePeers(): ParDoLog[] {
-    const out: ParDoLog[] = [];
-    for (const peer of paresQueDisseram(this.#core)) {
-      if (peer.remotePublicKey === null) continue;
-      out.push({ keyHex: Buffer.from(peer.remotePublicKey).toString('hex'), length: peer.remoteLength });
-    }
-    return out;
   }
 
   onReplicationProgress(listener: () => void): () => void {
@@ -350,24 +298,20 @@ export class CoreHandleImpl implements WritableCoreHandle {
    * no vendor) é desta fronteira, como em `downloadRange`.
    */
   async rangeStatus(startBlock: number, endBlock: number): Promise<{ blocksHave: number; peers: string[] }> {
-    let blocksHave = 0;
-    for (let i = startBlock; i <= endBlock; i++) {
-      if (await this.#core.has(i, i + 1)) blocksHave += 1;
-    }
-    const peers: string[] = [];
-    for (const peer of this.#core.peers) {
-      const chave = peer.remotePublicKey;
-      if (chave === null) continue;
-      let temTudo = true;
-      for (let i = startBlock; i <= endBlock && temTudo; i++) temTudo = peer._remoteHasBlock(i);
-      if (temTudo) peers.push(Buffer.from(chave).toString('hex'));
-    }
-    return { blocksHave, peers };
+    // Isto roda duas vezes por segundo durante o download, e um arquivo grande tem centenas de milhares de blocos: nada
+    // aqui pode olhar um por um.
+    const { bitfield } = this.#core.core;
+    const peers = this.#core.peers.flatMap((p) => {
+      const falta = p.remoteBitfield.findFirst(false, Math.max(startBlock, p._remoteContiguousLength));
+      return p.remotePublicKey !== null && (falta === -1 || falta > endBlock) ? [Buffer.from(p.remotePublicKey).toString('hex')] : [];
+    });
+    return { blocksHave: bitfield.countSet(startBlock, endBlock + 1 - startBlock), peers };
   }
 
   /** §13.5/§22.4 — `core.clear` do hypercore; a convenção inclusiva vira meio-aberta aqui. */
   async clear(startBlock: number, endBlock: number): Promise<void> {
     await this.#core.clear(startBlock, endBlock + 1);
+    this.#apagou();
   }
 
   /**
@@ -405,7 +349,7 @@ export class CoreHandleImpl implements WritableCoreHandle {
     // recriados no meio da remoção (`ENOTEMPTY`) e um core aberto sem dono. A reabertura vê a
     // marca e fecha o que abriu.
     await this.#reabrindo;
-    await this.#core.close();
+    await this.#fecha(this.#core);
   }
 
   async append(blocks: readonly Uint8Array[]): Promise<void> {
@@ -415,83 +359,13 @@ export class CoreHandleImpl implements WritableCoreHandle {
 }
 
 /**
- * Abre (ou cria) o core da comunidade em `storagePath` e devolve o cabo de leitura.
- *
- * `storagePath` é o diretório do core, não o diretório de dados: a derivação de caminho a
- * partir de `<userData>/p2p/cores/` (§10.1) e dos namespaces de §5.3 é parte do ciclo de
- * vida completo, que entra com `manifest` na fase 3.
- */
-export async function openCore(storagePath: string, key?: Buffer): Promise<CoreHandle> {
-  const abrir = async (): Promise<Hypercore> => {
-    const core = new Hypercore(storagePath, key !== undefined ? { key } : undefined);
-    await core.ready();
-    return core;
-  };
-  return new CoreHandleImpl(await abrir(), abrir);
-}
-
-/** Cria um core novo com par de chaves determinado — o caso de teste e do host de gênese. */
-export async function createCore(
-  storagePath: string,
-  keyPair: { publicKey: Buffer; secretKey: Buffer },
-): Promise<WritableCoreHandle> {
-  const abrir = async (): Promise<Hypercore> => {
-    const core = new Hypercore(storagePath, { key: keyPair.publicKey, keyPair, compat: true });
-    await core.ready();
-    return core;
-  };
-  return new CoreHandleImpl(await abrir(), abrir);
-}
-
-/** Abre um core existente com a chave de escrita do host. */
-export async function openWritableCore(
-  storagePath: string,
-  keyPair: { publicKey: Buffer; secretKey: Buffer },
-): Promise<WritableCoreHandle> {
-  const abrir = async (): Promise<Hypercore> => {
-    const core = new Hypercore(storagePath, { key: keyPair.publicKey, keyPair, compat: true });
-    await core.ready();
-    return core;
-  };
-  return new CoreHandleImpl(await abrir(), abrir);
-}
-
-/**
- * §5.3 — namespaces determinísticos. As duas chaves de uma comunidade saem do
- * `communitySeed` por domínio separado, e é isso que torna a comunidade **recuperável**:
- * quem tem a semente (o host, no `manifest`) reconstrói o par de escrita do log sem depender de estado local nenhum.
- *
- *   logKeyPair   = keyPairFromSeed(BLAKE2b('ns/log/1'   ‖ communitySeed))
- *   blobsKeyPair = keyPairFromSeed(BLAKE2b('ns/blobs/1' ‖ communitySeed))
- *
- * Derivar chave é ciclo de vida de core, não decisão de conteúdo: nada aqui decide o que
- * appendar (§4).
- */
-export function deriveCommunityKeyPairs(communitySeed: Buffer): {
-  readonly log: { readonly publicKey: Buffer; readonly secretKey: Buffer };
-  readonly blobs: { readonly publicKey: Buffer; readonly secretKey: Buffer };
-} {
-  if (communitySeed.length !== 32) throw new Error('communitySeed deve ter 32 bytes');
-  const derive = (domain: string) => {
-    const seed = Buffer.allocUnsafe(sodium.crypto_sign_SEEDBYTES);
-    sodium.crypto_generichash_batch(seed, [Buffer.from(domain, 'utf8'), communitySeed]);
-    const publicKey = Buffer.alloc(sodium.crypto_sign_PUBLICKEYBYTES);
-    const secretKey = Buffer.alloc(sodium.crypto_sign_SECRETKEYBYTES);
-    sodium.crypto_sign_seed_keypair(publicKey, secretKey, seed);
-    seed.fill(0);
-    return { publicKey, secretKey };
-  };
-  return { log: derive('ns/log/1'), blobs: derive('ns/blobs/1') };
-}
-
-/**
  * §31.3 — o core de DM de **um** lado da conversa:
  *
  *   dmCoreSeed   = BLAKE2b-256('ns/dm/1' ‖ identitySeed ‖ conversationId)
  *   (dmPk, dmSk) = ed25519_keypair_from_seed(dmCoreSeed)
  *
- * Mora aqui pelo mesmo argumento de `deriveCommunityKeyPairs`: derivar chave é **ciclo de
- * vida de core**, não decisão de conteúdo (§4). E é o que faz valer a regra 1 de §31.3 —
+ * Mora aqui porque derivar chave é **ciclo de vida de core**, não decisão de conteúdo (§4). E é
+ * o que faz valer a regra 1 de §31.3 —
  * quem restaura a identidade pelo backup de §5.5 recupera a própria metade de toda conversa,
  * sem que o backup carregue um campo novo.
  *
@@ -563,29 +437,14 @@ export function deriveDmBlobsKeyPair(
 }
 
 /**
- * §5.2 `'ns/hostturn/1'` (emenda de 2026-08-23) — segredo do serviço TURN desta instalação,
- * por comunidade hospedeira (§17.3). Mesma disciplina das derivações de cima: BLAKE2b via
- * sodium, e não `node:crypto` — o build do Electron não tem `blake2b512` no seu OpenSSL
- * ("Digest method not supported", achado do smoke de §59), e a canônica da tabela de §5.2 é
- * a de 32 bytes que todo o resto do código usa. A entrada (`dataKey`) é da composição; o
- * segredo nunca sai do processo núcleo.
- */
-export function hostTurnSecretFrom(dataKey: Buffer, communityId: string): Buffer {
-  const out = Buffer.allocUnsafe(32);
-  sodium.crypto_generichash_batch(out, [Buffer.from('ns/hostturn/1', 'utf8'), dataKey, Buffer.from(communityId, 'utf8')]);
-  return out;
-}
-
-/**
  * §5.2 `'ns/dmturn/1'` — segredo do serviço TURN desta instalação **por conversa direta**
  * (§31.15):
  *
  *   dmTurnSecret = BLAKE2b-256('ns/dmturn/1' ‖ dataKey ‖ conversationId)
  *
- * É o irmão exato de `hostTurnSecretFrom`, com o `conversationId` no lugar do `communityId` —
- * a mesma substituição que §31.14 fez no escopo de blob. E é a única peça de §17.3 que a
- * conversa direta **troca** em vez de reutilizar: o `'turn-cred/1'` e o TTL continuam os
- * mesmos, porque o que muda é de quem é o segredo, não como a credencial é feita.
+ * Numa comunidade o segredo sai da chave dela, e todos os membros o sabem. Aqui cada lado tem o
+ * seu: BLAKE2b via sodium, e não `node:crypto` — o build do Electron não tem `blake2b512` no seu
+ * OpenSSL ("Digest method not supported", achado do smoke de §59).
  *
  * Por conversa, e não por instalação: um segredo único faria a credencial que eu emito para
  * um par valer contra o serviço que eu presto a outro. O escopo do segredo é o escopo do

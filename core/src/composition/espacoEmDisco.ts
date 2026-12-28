@@ -5,9 +5,9 @@
  * "sem espaço" e recusa toda escrita seguinte **mesmo depois que o espaço volta**: tentar de
  * novo não solta, esperar não solta, o `suspend()`/`resume()` da biblioteca não solta — só
  * fechar e reabrir o core. Medido com volume cheio de verdade (tmpfs) contra o núcleo
- * compilado: o host que encheu o disco uma vez recusava a comunidade inteira com
- * `E_STORAGE_FULL` até alguém reiniciar o app, e a réplica do membro parava de baixar sem
- * aviso nenhum. Reaberto, o log estava íntegro e a fila saía inteira, em ordem.
+ * compilado: quem enchia o disco uma vez não escrevia mais nada até reiniciar o app, e parava
+ * de baixar o que os outros escreviam, sem aviso nenhum. Reaberto, estava tudo íntegro e a fila
+ * saía inteira, em ordem.
  *
  * O SQLite (`manifest.db`, `view.db`) volta sozinho; o RocksDB não. Daí as três peças:
  *

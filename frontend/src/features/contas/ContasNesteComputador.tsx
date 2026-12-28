@@ -6,8 +6,6 @@ import { Detalhes } from "../../components/ui/Detalhes";
 import { AcoesDoModal, Modal } from "../../components/ui/Modal";
 import { SettingsRow, SettingsSection } from "../settings/SettingsLayout";
 import { useChegarNaSecao } from "../settings/useChegarNaSecao";
-import { HostExitDialog } from "../host/HostExitGuard";
-import { medirImpactoAgora, useImpactoDoNucleo, type HostedImpact } from "../host/hostExit";
 import { corDeAvatar } from "../../live/adaptadores";
 import { selectChannel, useCommunityStore } from "../../store/communityStore";
 import { useDmCallStore } from "../../store/dmCallStore";
@@ -24,7 +22,7 @@ import {
   useContasDoComputador,
 } from "./contasDoComputador";
 
-/** O que a pessoa pediu e ainda espera pelo impacto (ou pela confirmação dele). */
+/** O que a pessoa pediu e ainda está andando, ou espera pela confirmação. */
 type Pedido = { tipo: "trocar"; id: string } | { tipo: "adicionar" };
 
 /** As recusas do main (§3.6), ditas como a pessoa as entende. */
@@ -40,18 +38,13 @@ function motivoDaTroca(code: string, pedido: Pedido): string {
 /**
  * U-35 (emenda de 2026-12-08) — "Contas neste computador", em 3.1 → Minha conta.
  *
- * Trocar e adicionar fecham a conta aberta (§3.6): antes, o impacto de §18.7 é medido como no
- * fechamento do app (U-06), e o modal aparece quando a conta hospeda alguma comunidade com
- * gente ou com o que replicar. Confirmada a troca, quem age é o main: ele drena o núcleo,
- * abre a outra conta e recarrega este documento — nada daqui sobrevive à troca.
+ * Trocar e adicionar fecham a conta aberta (§3.6), e quem está numa chamada é perguntado antes.
+ * Quem age é o main: ele fecha o núcleo, abre a outra conta e recarrega este documento — nada
+ * daqui sobrevive à troca.
  *
  * Nada de não lidas nem de notificação das contas fechadas: estão offline, e não há dado.
  */
-/**
- * A chamada em que ESTA conta está agora, dita como lugar. O impacto de U-35 só conta a
- * chamada da comunidade que hospedo; a de comunidade alheia e a de conversa direta caíam na
- * troca sem pergunta nenhuma (emenda de 2026-12-11).
- */
+/** A chamada em que ESTA conta está agora, dita como lugar. */
 function chamadaEmCurso(): string | null {
   const voz = useVoiceStore.getState();
   if (voz.channelId !== null) {
@@ -71,9 +64,7 @@ export function ContasNesteComputador({
 }) {
   const lista = useContasDoComputador((s) => s.lista);
   const carregar = useContasDoComputador((s) => s.carregar);
-  const ler = useImpactoDoNucleo((s) => s.ler);
   const showToast = useToastStore((s) => s.showToast);
-  const [impacto, setImpacto] = useState<{ pedido: Pedido; itens: HostedImpact[]; semMedicao: boolean } | null>(null);
   /** O pedido que está andando: o botão dele gira, e os outros esperam. */
   const [emCurso, setEmCurso] = useState<Pedido | null>(null);
   const [saiDaChamada, setSaiDaChamada] = useState<{ pedido: Pedido; onde: string } | null>(null);
@@ -94,8 +85,12 @@ export function ContasNesteComputador({
     let r: RespostaDeConta;
     try {
       if (pedido.tipo === "adicionar") {
-        // U-35 — a conta nova herda a escolha do STUN de terceiro desta.
-        guardarHerancaDaContaNova({ stunDeTerceiro: useSettingsStore.getState().stunDeTerceiro?.enabled ?? true });
+        // U-35 — a conta nova herda desta as escolhas da aba Rede.
+        const { stunDeTerceiro, ajudaNasChamadas } = useSettingsStore.getState();
+        guardarHerancaDaContaNova({
+          stunDeTerceiro: stunDeTerceiro?.enabled ?? true,
+          ...(ajudaNasChamadas !== null ? { ajudaNasChamadas } : {}),
+        });
         r = await contas.adicionar();
       } else {
         esquecerHerancaDaContaNova();
@@ -112,26 +107,16 @@ export function ContasNesteComputador({
     }
   }
 
-  async function pedir(pedido: Pedido): Promise<void> {
+  function pedir(pedido: Pedido): void {
     if (emCurso !== null) return;
     setEmCurso(pedido);
-    const { impacto: itens, medido } = await medirImpactoAgora(ler);
-    // Ninguém cai e nada fica para trás, medido: só a minha chamada ainda pede pergunta.
-    if (itens.length === 0 && medido) {
-      const onde = chamadaEmCurso();
-      if (onde !== null) {
-        setSaiDaChamada({ pedido, onde });
-        return;
-      }
-      await executar(pedido);
-      return;
-    }
-    setImpacto({ pedido, itens, semMedicao: !medido });
+    const onde = chamadaEmCurso();
+    if (onde !== null) setSaiDaChamada({ pedido, onde });
+    else void executar(pedido);
   }
 
   function desistir(): void {
     setSaiDaChamada(null);
-    setImpacto(null);
     setEmCurso(null);
   }
 
@@ -153,7 +138,7 @@ export function ContasNesteComputador({
                     size="sm"
                     disabled={emCurso !== null}
                     loading={emCurso?.tipo === "trocar" && emCurso.id === c.id}
-                    onClick={() => void pedir({ tipo: "trocar", id: c.id })}
+                    onClick={() => pedir({ tipo: "trocar", id: c.id })}
                     aria-label={`Trocar para ${nomeDaConta(c)}`}
                   >
                     Trocar
@@ -184,7 +169,7 @@ export function ContasNesteComputador({
         disabled={emCurso !== null}
         loading={emCurso?.tipo === "adicionar"}
         leadingIcon={<Plus size={16} strokeWidth={2} />}
-        onClick={() => void pedir({ tipo: "adicionar" })}
+        onClick={() => pedir({ tipo: "adicionar" })}
       >
         Adicionar conta
       </Button>
@@ -221,20 +206,6 @@ export function ContasNesteComputador({
             </AcoesDoModal>
           </div>
         </Modal>
-      )}
-
-      {impacto !== null && (
-        <HostExitDialog
-          acao="trocar"
-          impact={impacto.itens}
-          semMedicao={impacto.semMedicao}
-          onClose={desistir}
-          onConfirm={() => {
-            const pedido = impacto.pedido;
-            setImpacto(null);
-            void executar(pedido);
-          }}
-        />
       )}
     </SettingsSection>
   );

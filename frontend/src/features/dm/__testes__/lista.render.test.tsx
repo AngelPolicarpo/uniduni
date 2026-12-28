@@ -13,10 +13,11 @@ import { useSettingsStore } from "../../../store/settingsStore";
 vi.mock("../../../live/dm", async (original) => ({
   ...(await original<typeof import("../../../live/dm")>()),
   abrirConversa: vi.fn(async () => undefined),
+  aceitarConversa: vi.fn(async () => undefined),
   sincronizarConversas: vi.fn(async () => undefined),
 }));
 
-import { sincronizarConversas } from "../../../live/dm";
+import { abrirConversa, aceitarConversa, sincronizarConversas } from "../../../live/dm";
 import { DmList } from "../DmList";
 
 const EU = "aa".repeat(32);
@@ -211,6 +212,17 @@ describe("uma parada de Tab na lista inteira (§6, emenda de 2026-12-23)", () =>
     });
     await waitFor(() => expect(linhas().map((l) => l.tabIndex)).toEqual([0]));
   });
+});
+
+it("aceitar um pedido na lista já abre a conversa; recusar e bloquear perguntam antes", () => {
+  useDmStore.getState().setConversas([conversa(dora, { state: "pending-in", pendingRecords: 2 })]);
+  render(<DmList />);
+  fireEvent.click(screen.getByRole("button", { name: "Recusar" }));
+  expect(screen.getByRole("dialog", { name: "Recusar o pedido de Dora?" })).toBeTruthy();
+  expect(aceitarConversa).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Aceitar" }));
+  expect(vi.mocked(aceitarConversa).mock.calls).toEqual([["id-Dora"]]);
+  expect(vi.mocked(abrirConversa).mock.calls).toEqual([["id-Dora"]]);
 });
 
 describe("a linha que tinha o foco sai do lugar", () => {

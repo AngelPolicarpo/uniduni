@@ -1,19 +1,12 @@
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
-import { StatusBanner, type StatusBannerTone } from "../../components/ui/StatusBanner";
+import { StatusBanner } from "../../components/ui/StatusBanner";
 import { cn } from "../../lib/cn";
 import { BotaoDaChamada } from "./BotaoDaChamada";
 import { DmBotaoDeTela } from "./DmBotaoDeTela";
 import { DmVideoPanel } from "./DmVideoPanel";
-import {
-  acoesDeVideo,
-  faixaDeCamera,
-  faixaDeChamada,
-  faixaDeMicrofone,
-  faixaDeTela,
-  rotuloDoPainelDeChamada,
-} from "./dmRegras";
+import { acoesDeVideo, rotuloDoPainelDeChamada } from "./dmRegras";
 import { definirMudo, desligar, desligarCamera, ligarCamera } from "../../live/dmVoz";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useUiStore } from "../../store/uiStore";
@@ -30,17 +23,13 @@ export function DmBarraDaChamada({ conversa, nome }: { conversa: DmConversationI
   const chamada = useDmCallStore();
   // O áudio desligado na barra de usuário vale aqui, e pode ter ficado assim de outro dia.
   const ensurdecido = useVoiceStore((s) => s.selfDeafened);
-  const { estado, estadoDoPar, falha, mudo, cameraLigada } = chamada;
+  const { estado, estadoDoPar, falha, mudo, parMudo, cameraLigada } = chamada;
 
   if (chamada.conversationId !== conversa.conversationId) return null;
   if (estado !== "chamando" && estado !== "na-chamada") return null;
 
   const deVideo = acoesDeVideo(conversa.state, estado, falha);
   const situacao = rotuloDoPainelDeChamada(estado, estadoDoPar, falha);
-  const deFalha = falha !== null ? faixaDeChamada(estado, falha) : null;
-  const deCamera = faixaDeCamera(chamada.erroDeCamera);
-  const deMicrofone = faixaDeMicrofone(chamada.erroDeMicrofone);
-  const deTela = faixaDeTela(chamada.erroDeTela);
 
   return (
     <>
@@ -49,10 +38,7 @@ export function DmBarraDaChamada({ conversa, nome }: { conversa: DmConversationI
         aria-label="Chamada"
         className="flex shrink-0 items-center gap-1 border-b border-border-subtle bg-surface-sidebar px-4 py-2"
       >
-        <p
-          role="status"
-          className="flex min-w-0 flex-1 items-center gap-2 text-body-emphasis text-text-primary"
-        >
+        <p role="status" className="flex min-w-0 items-center gap-2 text-body-emphasis text-text-primary">
           <Phone
             size={16}
             strokeWidth={2}
@@ -68,12 +54,17 @@ export function DmBarraDaChamada({ conversa, nome }: { conversa: DmConversationI
           />
           <span className="truncate">{situacao}</span>
         </p>
+        {/* Fora do `status`: quem fala com a tecla abre e fecha o microfone a toda hora, e o leitor de tela anunciaria cada vez. */}
+        <div className="ml-2 min-w-0 flex-1">
+          {parMudo && situacao === "Em chamada" && (
+            <p className="flex min-w-0 items-center gap-1 text-meta text-text-secondary">
+              <MicOff size={14} strokeWidth={2} aria-hidden="true" className="shrink-0" />
+              <span className="truncate">Microfone de {nome} desligado</span>
+            </p>
+          )}
+        </div>
 
-        {/*
-          §9 (2.3.1) / **L-12** — o mudo do próprio microfone: o mesmo interruptor da barra de
-          usuário (§8, 1.1). Não há silenciar o outro (isso é moderação, e §31.15 remove a
-          moderação inteira) e não há volume por participante.
-        */}
+        {/* O mesmo interruptor da barra de usuário (§8, 1.1). */}
         <BotaoDaChamada
           rotulo={mudo ? "Ativar microfone" : "Silenciar microfone"}
           ligado={mudo}
@@ -86,11 +77,6 @@ export function DmBarraDaChamada({ conversa, nome }: { conversa: DmConversationI
             <Mic size={20} strokeWidth={2} aria-hidden="true" />
           )}
         </BotaoDaChamada>
-        {/*
-          §17.2 — a câmera na MESMA malha da voz, e a tela de §31.15. Só aparecem com a chamada
-          de pé: antes de o par atender não há a que anexar a trilha. Quem decide é
-          `acoesDeVideo`.
-        */}
         {deVideo.includes("camera") && (
           <BotaoDaChamada
             rotulo={cameraLigada ? "Desligar câmera" : "Ligar câmera"}
@@ -116,49 +102,35 @@ export function DmBarraDaChamada({ conversa, nome }: { conversa: DmConversationI
       </div>
 
       {/*
-        §31.15 — o desfecho da chamada é o diagnóstico de §99, sem oferta de relay: o do túnel já
-        é automático (§17.3). Dispositivo recusado tem faixa PRÓPRIA (§20.1): junto do
-        diagnóstico de rede, mandaria a pessoa procurar defeito na rede.
+        Uma faixa para cada coisa (§20.1). Misturar a câmera que o sistema negou com a rede que não passa
+        mandaria a pessoa procurar o defeito no lugar errado.
       */}
-      {deFalha && <StatusBanner tone={deFalha.tone}>{deFalha.texto}</StatusBanner>}
+      {falha !== null && <StatusBanner tone="failed">{falha}</StatusBanner>}
       {ensurdecido && (
         <FaixaComSaida
-          tone="degraded"
           texto={`Seu áudio está desligado. Você não ouve ${nome}, e ${nome} não ouve você.`}
           acao="Reativar áudio"
           onClick={() => useVoiceStore.getState().toggleDeafen()}
         />
       )}
-      {deMicrofone && (
+      {chamada.erroDeMicrofone !== null && (
         <FaixaComSaida
-          tone={deMicrofone.tone}
-          texto={deMicrofone.texto}
+          texto={`${chamada.erroDeMicrofone} Troque de microfone para voltar a falar.`}
           acao="Escolher microfone"
           onClick={() => useUiStore.getState().openAccountSettings("devices")}
         />
       )}
-      {deCamera && <StatusBanner tone={deCamera.tone}>{deCamera.texto}</StatusBanner>}
-      {deTela && <StatusBanner tone={deTela.tone}>{deTela.texto}</StatusBanner>}
+      {chamada.erroDeCamera !== null && <StatusBanner tone="degraded">{chamada.erroDeCamera}</StatusBanner>}
+      {chamada.erroDeTela !== null && <StatusBanner tone="degraded">{chamada.erroDeTela}</StatusBanner>}
 
-      {/* §17.2/§31.15 — as imagens da chamada. Nunca mais que duas câmeras e uma tela. */}
       <DmVideoPanel peer={conversa.peer} nomeDoPar={nome} />
     </>
   );
 }
 
-function FaixaComSaida({
-  tone,
-  texto,
-  acao,
-  onClick,
-}: {
-  tone: StatusBannerTone;
-  texto: string;
-  acao: string;
-  onClick: () => void;
-}) {
+function FaixaComSaida({ texto, acao, onClick }: { texto: string; acao: string; onClick: () => void }) {
   return (
-    <StatusBanner tone={tone}>
+    <StatusBanner tone="degraded">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <p className="min-w-0 flex-1 basis-60">{texto}</p>
         <Button size="sm" variant="secondary" onClick={onClick}>

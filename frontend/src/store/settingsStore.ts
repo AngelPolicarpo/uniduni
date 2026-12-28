@@ -2,16 +2,16 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { normalizarHex } from "../lib/cor";
+import type { AjudaNasChamadas } from "../ipc/dto";
 
 /**
  * Configurações de conta (§10, 3.1) — dispositivos, notificações e rede.
  *
  * Dispositivos e notificações são preferência de quem usa: persistem. O
  * diagnóstico de rede não — é uma medição do agora, como toda saúde de
- * conexão nesta spec (§12). A chave do STUN de terceiro e o indicador de
- * configuração não padrão também não persistem aqui: quem decide o valor
- * efetivo é o núcleo (o ambiente vence a chave), e `query.preferences` é a
- * fonte deles.
+ * conexão nesta spec (§12). A chave do STUN de terceiro, a ajuda nas chamadas e
+ * o indicador de configuração não padrão também não persistem aqui: quem decide
+ * o valor efetivo é o núcleo, e `query.preferences` é a fonte deles.
  */
 
 /** §10, 3.1 — "Tudo" / "Só menções" / "Nada" por comunidade. */
@@ -53,12 +53,10 @@ export interface StunDeTerceiro {
   source: "default" | "user" | "env";
 }
 
-/** §25.6/U-22 e §24.5/L-18 — a integridade de uma comunidade, como o núcleo a conta. */
+/** §25.6/U-22 e §24.5/L-18 — as ações com assinatura falsa que chegaram de uma comunidade. */
 export interface IntegridadeDaComunidade {
   communityId: string;
-  ackMismatch: number;
   badSignature: number;
-  badHostSignature: number;
 }
 
 /**
@@ -76,6 +74,7 @@ export interface ConfigInvalida {
 export interface RedeDoNucleo {
   thirdPartyStun: StunDeTerceiro;
   nonDefault: string[];
+  callHelp: AjudaNasChamadas;
   integrity?: IntegridadeDaComunidade[];
   invalidConfig?: ConfigInvalida[];
 }
@@ -88,7 +87,7 @@ export interface ResultadoDoDiagnostico {
 }
 
 /**
- * Porta de escrita das preferências no núcleo (§15.4 "sem host, sem fila") —
+ * Porta de escrita das preferências no núcleo (§15.4, sem fila) —
  * injetada pelo sincronizador, porque esta store não conhece IPC-R. A escrita
  * local é síncrona e imediata (o LS é dela); o núcleo persiste a MESMA decisão
  * para sobreviver ao reload — dono duplicado do ESTADO não há: quem manda é a
@@ -97,14 +96,17 @@ export interface ResultadoDoDiagnostico {
 export interface PortaDeEscritaPreferencias {
   setDevice(kind: "microphone" | "camera" | "output", deviceId: string): Promise<unknown>;
   setVolume(kind: "input" | "output", value: number): Promise<unknown>;
+  setParticipantVolume(communityId: string, identityKey: string, volume: number): Promise<unknown>;
   setNotifications(arg: { enabled?: boolean; communityId?: string; level?: string }): Promise<unknown>;
   /** §15.4 `settings.setThirdPartyStun` (emenda de 2026-12-01). */
   setThirdPartyStun(enabled: boolean): Promise<unknown>;
+  /** §17.7 — quando este computador leva a chamada entre duas outras pessoas. */
+  setCallHelp(mode: AjudaNasChamadas): Promise<unknown>;
   /** §15.4 `diag.run` — leitura, não escrita; mora aqui porque é a mesma tela e o mesmo núcleo. */
   diagnosticar(): Promise<ResultadoDoDiagnostico>;
   /**
    * `query.preferences` → `network`, relido ao abrir a aba Rede. As contagens de integridade
-   * mudam com o processo vivo (reconciliação, projeção), e a leitura do boot envelheceria.
+   * mudam com o processo vivo, e a leitura do boot envelheceria.
    */
   lerRede(): Promise<RedeDoNucleo>;
 }
@@ -112,40 +114,53 @@ export interface PortaDeEscritaPreferencias {
 let portaDeEscrita: PortaDeEscritaPreferencias | null = null;
 
 /**
- * §15.4 "Preferências locais" — o espelho no núcleo não tem fila (é escrita direta, sem
- * host e sem outbox), e o `.catch(() => {})` que estava em cada ação engolia a falha com o
- * LS já gravado. O resultado era divergência silenciosa: a tela dizia microfone B, o núcleo
- * guardava A, e no boot seguinte `aplicarRemoto` devolvia A sem avisar ninguém.
+ * §15.4 "Preferências locais" — a escolha vale na hora aqui, e o núcleo a guarda. A escrita que ele não
+ * confirmou é repetida no próximo resync, antes da leitura: sem isso a tela diria microfone B, o núcleo
+ * guardaria A, e a abertura seguinte devolveria A sem avisar ninguém.
  *
- * Fila não é a resposta (§15.4 é explícita: sem fila). A resposta é **repor**: a escrita que
- * não confirmou fica aqui por chave e é reenviada no próximo resync, ANTES da leitura. A
- * chave é o que a escrita significa, não a tentativa — trocar de microfone três vezes com o
- * núcleo fora repõe só a última.
+ * Por escolha, só a última: a falha de uma anterior não pode voltar por cima da que veio depois dela.
  */
-const espelhoPendente = new Map<string, () => Promise<unknown>>();
+const espelhos = new Map<string, { readonly envio: () => Promise<unknown>; falhou: boolean }>();
 
 function espelhar(chave: string, envio: () => Promise<unknown>): void {
-  espelhoPendente.delete(chave);
-  void envio().catch(() => {
-    espelhoPendente.set(chave, envio);
-  });
+  espelhos.set(chave, { envio, falhou: false });
+  void mandar(chave);
+}
+
+async function mandar(chave: string): Promise<void> {
+  const este = espelhos.get(chave)!;
+  try {
+    await este.envio();
+    if (espelhos.get(chave) === este) espelhos.delete(chave);
+  } catch {
+    este.falhou = true;
+  }
 }
 
 /**
- * Reenvia o que não confirmou. Chamado pelo resync (§15.2 4d) antes de `query.preferences`:
- * primeiro o núcleo recebe a escolha da pessoa, e só então a leitura confirma — na ordem
- * inversa, a leitura traria o valor velho e o apagaria do LS.
+ * Repete o que não confirmou. Chamado pelo resync (§15.2 4d) antes de `query.preferences`: na ordem
+ * inversa, a leitura traria o valor velho por cima do que a pessoa escolheu.
  */
 export async function reenviarPreferencias(): Promise<void> {
-  if (espelhoPendente.size === 0 || portaDeEscrita === null) return;
-  for (const [chave, envio] of [...espelhoPendente]) {
-    try {
-      await envio();
-      espelhoPendente.delete(chave);
-    } catch {
-      // Continua pendente: o próximo resync tenta de novo.
-    }
-  }
+  if (portaDeEscrita === null) return;
+  for (const [chave, { falhou }] of [...espelhos]) if (falhou) await mandar(chave);
+}
+
+function porComunidade(
+  volumes: ReadonlyArray<{ communityId: string; identityKey: string; volume: number }>,
+): Record<string, Record<string, number>> {
+  const r: Record<string, Record<string, number>> = {};
+  for (const v of volumes) (r[v.communityId] ??= {})[v.identityKey.toLowerCase()] = v.volume;
+  return r;
+}
+
+/** De 0 a 100, o volume desta pessoa neste computador. */
+export function volumeDaPessoa(
+  { volumePorPessoa }: Pick<SettingsState, "volumePorPessoa">,
+  communityId: string | null,
+  identityId: string,
+): number {
+  return (communityId === null ? undefined : volumePorPessoa[communityId]?.[identityId.toLowerCase()]) ?? 100;
 }
 
 interface SettingsState {
@@ -155,6 +170,8 @@ interface SettingsState {
   /** 0-100, §6 (Slider). */
   inputVolume: number;
   outputVolume: number;
+  /** §8, 1.4 — o volume que cada pessoa tem aqui, por comunidade. Quem não está na lista está em 100. */
+  volumePorPessoa: Record<string, Record<string, number>>;
   /**
    * Ajustes de áudio (Fatia do karaokê, Épico 4) — são preferência LOCAL de captura e
    * nunca atravessam o fio: aplicam-se nas constraints do `getUserMedia` e no loop de VAD.
@@ -208,6 +225,8 @@ interface SettingsState {
   stunReachable: boolean | null;
   /** `null` = o núcleo ainda não respondeu `query.preferences`. */
   stunDeTerceiro: StunDeTerceiro | null;
+  /** §17.7; `null` como acima. */
+  ajudaNasChamadas: AjudaNasChamadas | null;
   /** U-21 — chaves de rede fora do default por ambiente ou flag (`backend-v2.md` §25.5). */
   redeForaDoPadrao: string[];
   /** U-22 e L-18 — só as comunidades com algo a mostrar. */
@@ -219,12 +238,14 @@ interface SettingsState {
   /** `query.preferences` → espelho. Só no boot; depois, a palavra é da tela. */
   aplicarRemoto: (prefs: {
     device?: { microphoneId?: string; cameraId?: string; outputId?: string; inputVolume?: number; outputVolume?: number };
+    participantVolumes?: Array<{ communityId: string; identityKey: string; volume: number }>;
     notifications?: { enabled: boolean; byCommunity: Array<{ communityId: string; level: string }> };
     network?: RedeDoNucleo;
   }) => void;
 
   setDevice: (kind: "microphone" | "camera" | "output", id: string) => void;
   setVolume: (kind: "input" | "output", value: number) => void;
+  setVolumeDaPessoa: (communityId: string, identityId: string, volume: number) => void;
   setProcessamentoVoz: (v: boolean) => void;
   setSensibilidadeVoz: (v: number) => void;
   setPttAtivo: (v: boolean) => void;
@@ -243,16 +264,12 @@ interface SettingsState {
   registrarBackup: (comunidades: string[]) => void;
   /** §17.2 (emenda de 2026-12-01) — liga/desliga o STUN de terceiro. Travada quando a origem é o ambiente. */
   setStunDeTerceiro: (enabled: boolean) => void;
+  setAjudaNasChamadas: (mode: AjudaNasChamadas) => void;
   runDiagnostic: () => Promise<void>;
   /** Relê `network` do núcleo — a aba Rede chama ao abrir. */
   recarregarRede: () => Promise<void>;
 }
 
-/**
- * O que sobrevive ao reload. Fora: o diagnóstico, que é medição do agora (§12), e a chave
- * do STUN de terceiro, o indicador de rede e a integridade, cujo valor efetivo é do núcleo — guardá-los
- * aqui mostraria, no boot seguinte, um "definido pelo ambiente" que pode não valer mais.
- */
 /** U-35 — os campos desta store que são da máquina, e não da conta. */
 export const PREFERENCIAS_DA_MAQUINA = [
   "microphoneId",
@@ -266,6 +283,11 @@ export const PREFERENCIAS_DA_MAQUINA = [
   "pttTecla",
 ] as const;
 
+/**
+ * O que sobrevive ao reload. Fora: o diagnóstico, que é medição do agora (§12), e o que é do
+ * núcleo — a chave do STUN de terceiro, a ajuda nas chamadas, o indicador de rede e a
+ * integridade: guardá-los aqui mostraria, no boot seguinte, um valor que pode não valer mais.
+ */
 export function persistido({
   diagnosticRunning: _running,
   diagnosticFailed: _falhou,
@@ -273,6 +295,7 @@ export function persistido({
   stunReachable: _alcancavel,
   natType: _nat,
   stunDeTerceiro: _stun,
+  ajudaNasChamadas: _ajuda,
   redeForaDoPadrao: _fora,
   integridade: _integridade,
   configInvalida: _configInvalida,
@@ -293,6 +316,7 @@ export const useSettingsStore = create<SettingsState>()(
       outputId: "default",
       inputVolume: 80,
       outputVolume: 100,
+      volumePorPessoa: {},
       notificationsEnabled: true,
       notificationByCommunity: {},
       dmMutedByConversation: {},
@@ -306,6 +330,7 @@ export const useSettingsStore = create<SettingsState>()(
       connectedPeers: null,
       stunReachable: null,
       stunDeTerceiro: null,
+      ajudaNasChamadas: null,
       redeForaDoPadrao: [],
       integridade: [],
       configInvalida: [],
@@ -321,6 +346,7 @@ export const useSettingsStore = create<SettingsState>()(
           ...(prefs.device?.outputId !== undefined ? { outputId: prefs.device.outputId } : {}),
           ...(prefs.device?.inputVolume !== undefined ? { inputVolume: prefs.device.inputVolume } : {}),
           ...(prefs.device?.outputVolume !== undefined ? { outputVolume: prefs.device.outputVolume } : {}),
+          ...(prefs.participantVolumes !== undefined ? { volumePorPessoa: porComunidade(prefs.participantVolumes) } : {}),
           ...(prefs.notifications !== undefined ? { notificationsEnabled: prefs.notifications.enabled } : {}),
           ...(prefs.notifications !== undefined
             ? {
@@ -332,6 +358,7 @@ export const useSettingsStore = create<SettingsState>()(
           ...(prefs.network !== undefined
             ? {
                 stunDeTerceiro: { ...prefs.network.thirdPartyStun, servers: [...prefs.network.thirdPartyStun.servers] },
+                ajudaNasChamadas: prefs.network.callHelp,
                 redeForaDoPadrao: [...prefs.network.nonDefault],
                 integridade: (prefs.network.integrity ?? []).map((i) => ({ ...i })),
                 configInvalida: (prefs.network.invalidConfig ?? []).map((i) => ({ ...i })),
@@ -353,6 +380,16 @@ export const useSettingsStore = create<SettingsState>()(
       setVolume: (kind, value) => {
         set(kind === "input" ? { inputVolume: value } : { outputVolume: value });
         espelhar(`volume:${kind}`, () => portaDeEscrita?.setVolume(kind, value) ?? Promise.reject(new Error("sem núcleo")));
+      },
+
+      setVolumeDaPessoa: (communityId, identityId, volume) => {
+        const quem = identityId.toLowerCase();
+        set((s) => ({
+          volumePorPessoa: { ...s.volumePorPessoa, [communityId]: { ...s.volumePorPessoa[communityId], [quem]: volume } },
+        }));
+        espelhar(`volume:${communityId}:${quem}`, () =>
+          portaDeEscrita?.setParticipantVolume(communityId, quem, volume) ?? Promise.reject(new Error("sem núcleo")),
+        );
       },
 
       setProcessamentoVoz: (v) => set({ processamentoVoz: v }),
@@ -425,6 +462,13 @@ export const useSettingsStore = create<SettingsState>()(
         set({ stunDeTerceiro: { ...atual, enabled, source: "user" } });
         espelhar("rede:stunDeTerceiro", () =>
           portaDeEscrita?.setThirdPartyStun(enabled) ?? Promise.reject(new Error("sem núcleo")),
+        );
+      },
+
+      setAjudaNasChamadas: (ajudaNasChamadas) => {
+        set({ ajudaNasChamadas });
+        espelhar("rede:ajudaNasChamadas", () =>
+          portaDeEscrita?.setCallHelp(ajudaNasChamadas) ?? Promise.reject(new Error("sem núcleo")),
         );
       },
 

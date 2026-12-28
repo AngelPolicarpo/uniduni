@@ -106,9 +106,30 @@ declare module 'hypercore' {
     createIfMissing?: boolean;
   };
 
+  /** O banco de uma pasta: vários registros moram nele. */
+  export type BancoDeRegistros = {
+    readonly db: {
+      /** Um número que o RocksDB conta de si mesmo. */
+      getProperty(nome: string): Promise<string | null>;
+    };
+    ready(): Promise<void>;
+    hasCore(discoveryKey: Uint8Array): Promise<boolean>;
+    /** Refaz os arquivos sem o que foi apagado. `reclaim`: também os que têm só parte apagada, copiando o resto. */
+    compact(opts?: { reclaim?: boolean }): Promise<void>;
+    close(): Promise<void>;
+  };
+  /** Um registro aberto, por baixo das sessões que o usam. */
+  export type Nucleo = { close(): Promise<void> };
+
   export default class Hypercore extends EventEmitter {
     constructor(storage: string, opts?: HypercoreOptions);
     constructor(storage: string, key?: Buffer | null, opts?: HypercoreOptions);
+    /** Uma sessão a mais de um registro já aberto. `sessions` é a lista delas, que o próprio Hypercore mantém. */
+    constructor(storage: null, key: null, opts: { core: Nucleo; sessions: Hypercore[]; keyPair?: HypercoreKeyPair });
+
+    static defaultStorage(dir: string, opts?: { allowBackup?: boolean; writeBufferSize?: number }): BancoDeRegistros;
+    /** Abre um registro num banco que não é só dele: quem o abriu é quem o fecha. */
+    static createCore(banco: BancoDeRegistros, opts: HypercoreOptions & { eagerUpgrade: boolean; allowFork: boolean }): Nucleo;
 
     /** Chave pública do core (hash do manifest, ou a própria chave em modo `compat`). */
     readonly key: Buffer | null;
@@ -117,12 +138,30 @@ declare module 'hypercore' {
     readonly length: number;
     readonly remoteContiguousLength: number;
     readonly writable: boolean;
+    readonly opened: boolean;
     readonly closed: boolean;
+    readonly byteLength: number;
+    /** Até onde o log está aqui sem buracos. */
+    readonly contiguousLength: number;
+    /** Por dentro: a troca com cada vizinho e o cabeçalho com quem pode assinar. */
+    readonly core: {
+      readonly header: { readonly manifest: unknown };
+      /** Quais blocos estão aqui. */
+      readonly bitfield: { countSet(start: number, length: number): number };
+      readonly replicator: import('hypercore/lib/replicator.js').Replicador;
+    };
     /** Quantas vezes o log foi truncado. Comprimentos de pares só se comparam na mesma fork. */
     readonly fork: number;
 
     ready(): Promise<void>;
-    append(value: Uint8Array): Promise<number>;
+    /** Vários de uma vez entram juntos: ou todos, ou nenhum. */
+    append(value: Uint8Array | readonly Uint8Array[]): Promise<number>;
+    truncate(length: number): Promise<void>;
+    setUserData(key: string, value: Uint8Array): Promise<void>;
+    getUserData(key: string): Promise<Buffer | null>;
+    /** Um pedaço da árvore com a assinatura de quem escreveu. */
+    proof(opts: { block: null; upgrade: { start: number; length: number } }): Promise<Record<string, unknown>>;
+    applyProof(proof: unknown): Promise<unknown>;
     /**
      * Bloco `seq`. Com `{ wait: false }`, devolve `null` quando o bloco ainda não está
      * disponível (replicação em curso) — é o contrato de leitura do projector (§10.5).
@@ -163,6 +202,8 @@ declare module 'hypercore' {
      * meio-aberta). O dado continua na rede para quem o tiver; aqui só o disco sai.
      */
     clear(start: number, end?: number): Promise<void>;
+    /** Fecha todas as sessões e apaga o registro do banco. */
+    purge(): Promise<void>;
     /**
      * Pares replicando este core agora. `_remoteHasBlock` é a leitura que o próprio
      * replicator usa para decidir de quem pedir (fonte: `hypercore@11.35.1
@@ -171,6 +212,9 @@ declare module 'hypercore' {
     readonly peers: ReadonlyArray<{
       readonly remotePublicKey: Buffer | null;
       _remoteHasBlock(index: number): boolean;
+      /** Os blocos que o par disse ter, daqui em diante; antes disso, tem todos. */
+      readonly _remoteContiguousLength: number;
+      readonly remoteBitfield: { findFirst(val: boolean, position: number): number };
       /**
        * §18.7 — até onde este par tem o log de forma CONTÍGUA. É o que o `replicator` do
        * hypercore mantém a partir do bitfield remoto: não é declaração do par, é o que ele
@@ -190,10 +234,98 @@ declare module 'hypercore' {
       readonly remoteLength: number;
     }>;
     close(): Promise<void>;
+    /** O resumo dos primeiros `length` blocos. */
+    static treeHashFromStorage(core: Hypercore, length: number): Promise<Buffer>;
+    static createProtocolStream(isInitiator: unknown, opts?: { keyPair?: { publicKey: Buffer; secretKey: Buffer }; ondiscoverykey?: (discoveryKey: Buffer) => unknown }): any;
+  }
+}
+
+declare module 'hypercore/lib/replicator.js' {
+  /** Quem troca os blocos de um registro com cada vizinho. */
+  export type Replicador = {
+    readonly peers: readonly { readonly protomux: unknown }[];
+    attached(mux: unknown): boolean;
+    attachTo(mux: unknown): void;
+    detachFrom(mux: unknown): void;
+  };
+  const Replicator: { prototype: any };
+  export default Replicator;
+}
+
+declare module 'hypercore/lib/core.js' {
+  const Core: { prototype: any };
+  export default Core;
+}
+
+declare module 'hypercore/lib/merkle-tree.js' {
+  export type NoDaArvore = { readonly index: number; readonly size: number; readonly hash: Buffer };
+  export const MerkleTree: {
+    /** Lança se a prova não fecha. */
+    verifyFullyRemote(estado: object, prova: object): { nodes: NoDaArvore[]; roots: NoDaArvore[]; signature: Buffer };
+  };
+}
+
+declare module 'hypercore/lib/messages.js' {
+  /** Um pedaço de registro com as provas dele, no formato em que viaja. */
+  export const wire: { data: unknown };
+}
+
+declare module 'hypercore/lib/verifier.js' {
+  export default class Verifier {
+    constructor(manifestHash: Uint8Array, manifest: unknown);
+    static isValidManifest(key: Uint8Array, manifest: unknown): boolean;
+    verify(lote: unknown, signature: Uint8Array): boolean;
+  }
+}
+
+declare module 'hypercore-crypto' {
+  const crypto: {
+    discoveryKey(key: Uint8Array): Buffer;
+    randomBytes(n: number): Buffer;
+    /** O resumo de uma árvore pelas raízes dela. */
+    tree(raizes: readonly unknown[]): Buffer;
+  };
+  export default crypto;
+}
+
+declare module 'flat-tree' {
+  const flat: { fullRoots(index: number): number[] };
+  export default flat;
+}
+
+declare module 'b4a' {
+  const b4a: { compare(a: Uint8Array, b: Uint8Array): number };
+  export default b4a;
+}
+
+/** Vários registros numa pasta só. */
+declare module 'corestore' {
+  import type Hypercore from 'hypercore';
+  export default class Corestore {
+    constructor(banco: string | import('hypercore').BancoDeRegistros, opts?: { allowBackup?: boolean });
+    readonly closed: boolean;
+    ready(): Promise<void>;
+    get(opts: { name: string; active?: boolean } | { key: Uint8Array; writable?: boolean; active?: boolean }): Hypercore;
+    /** Apaga do disco. */
+    purge(key: Uint8Array, opts?: { force?: boolean }): Promise<Buffer[]>;
+    close(): Promise<void>;
   }
 }
 
 // ── Transporte de §14/§16.1 ───────────────────────────────────────────────────────────
+
+/** A travessia entre dois roteadores. Só o que `l0/swarm/religa.ts` muda dela. */
+declare module 'hyperdht/lib/holepuncher.js' {
+  type Travessia = {
+    readonly _sleeper: { pause: (ms: number) => Promise<void> };
+    _randomProbes(alvo: unknown): Promise<void>;
+    _keepAliveRandomNat(alvo: unknown): Promise<void>;
+    /** Acaba, se não deu certo ainda. */
+    _autoDestroy(): void;
+  };
+  const Holepuncher: { readonly prototype: Travessia };
+  export default Holepuncher;
+}
 
 declare module 'hyperswarm' {
   import { EventEmitter } from 'node:events';
@@ -202,8 +334,13 @@ declare module 'hyperswarm' {
   export type SwarmStream = {
     readonly remotePublicKey: Buffer;
     readonly publicKey: Buffer;
-    on(event: 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
-    once(event: 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
+    on(event: 'open' | 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
+    once(event: 'open' | 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
+    readonly destroyed: boolean;
+    /** Já se mandou fechar, mesmo que ainda não tenha acabado. */
+    readonly destroying: boolean;
+    /** Resolve quando o outro lado confirma ter recebido tudo o que já foi mandado; `false` se a conexão caiu antes. */
+    flush(): Promise<boolean>;
     /**
      * `@hyperswarm/secret-stream` 6.9 — datagrama cifrado e **não confiável** pela mesma
      * conexão UDX, fora do fluxo ordenado. `enableSend` vem ligado por padrão. Medido em
@@ -215,9 +352,12 @@ declare module 'hyperswarm' {
      * que §12.6 lê para a metade por /24 do rate limit. O `PeerInfo` do hyperswarm 4 não o
      * traz (medido em 2026-12-07: `info.peer` não existe), e é daqui que ele sai.
      */
-    readonly rawStream?: { readonly remoteHost?: string | null } | null;
+    readonly rawStream?: { readonly remoteHost?: string | null; readonly packetsReceived?: number; readonly rtt?: number } | null;
+    /** Manda um pacote vazio, que o outro lado confirma. */
+    sendKeepAlive?(): void;
     on(event: 'message', listener: (buffer: Buffer) => void): SwarmStream;
     off(event: 'message', listener: (buffer: Buffer) => void): SwarmStream;
+    off(event: 'open' | 'close' | 'error', listener: (err?: Error) => void): SwarmStream;
     destroy(err?: Error): void;
   };
 
@@ -230,16 +370,24 @@ declare module 'hyperswarm' {
   export type PeerInfo = {
     readonly publicKey: Buffer;
     readonly topics: Buffer[];
+    /** Os nós públicos por onde se chega a ele, se já se sabe. */
+    readonly relayAddresses: ReadonlyArray<{ readonly host: string; readonly port: number }> | null;
+    /** Quantas vezes seguidas ele não atendeu. Depois de três, o hyperswarm só o chama a cada dez minutos. */
+    attempts: number;
+    /** Procura-se por ele pela chave, e não só por um ponto de encontro. */
+    readonly explicit: boolean;
     on(event: 'topic', listener: (topic: Buffer) => void): PeerInfo;
     off(event: 'topic', listener: (topic: Buffer) => void): PeerInfo;
   };
 
-  export type DiscoverySession = { flushed(): Promise<void>; refresh(): Promise<boolean>; destroy(): Promise<void> };
+  export type DiscoverySession = { flushed(): Promise<void>; refresh(papel?: { readonly server: boolean; readonly client: boolean }): Promise<boolean>; destroy(): Promise<void> };
 
   export type HyperswarmOptions = {
     bootstrap?: Array<{ host: string; port: number }>;
     keyPair?: { publicKey: Buffer; secretKey: Buffer };
     maxPeers?: number;
+    /** Quantos se tentam ao mesmo tempo. */
+    maxParallel?: number;
     /** §14.3(4) — devolve `true` para **recusar** a conexão antes de qualquer trabalho. */
     firewall?: (remotePublicKey: Buffer) => boolean;
   };
@@ -248,6 +396,8 @@ declare module 'hyperswarm' {
     constructor(opts?: HyperswarmOptions);
     readonly keyPair: { publicKey: Buffer; secretKey: Buffer };
     readonly connections: Set<SwarmStream>;
+    /** Pela chave pública, em hex. */
+    readonly peers: ReadonlyMap<string, PeerInfo>;
     join(topic: Buffer, opts?: { server?: boolean; client?: boolean }): DiscoverySession;
     leave(topic: Buffer): Promise<void>;
     /** §31.8 — anuncia este nó na DHT sob o próprio par de identidade, sem tópico. */
@@ -262,23 +412,25 @@ declare module 'hyperswarm' {
 }
 
 declare module 'protomux' {
-  export type ProtomuxMessage = {
-    send(data: Uint8Array): boolean;
+  export type ProtomuxMessage<T = Uint8Array> = {
+    send(data: T): boolean;
   };
 
   export type ProtomuxChannel = {
+    readonly closed: boolean;
     open(handshake?: unknown): void;
     close(): void;
-    addMessage(opts: {
+    addMessage<T = Uint8Array>(opts: {
       encoding: unknown;
-      onmessage?: (data: Uint8Array) => void;
-    }): ProtomuxMessage;
+      onmessage?: (data: T) => void;
+    }): ProtomuxMessage<T>;
   };
 
   export default class Protomux {
     static from(stream: unknown): Protomux;
+    readonly stream: { readonly destroyed: boolean };
     /** Registra o lado **respondedor**: o canal só nasce quando o par o pede (§16.1). */
-    pair(opts: { protocol: string; id?: Buffer }, onpair: () => void): void;
+    pair(opts: { protocol: string; id?: Buffer }, onpair: (id: Buffer | null) => void): void;
     unpair(opts: { protocol: string; id?: Buffer }): void;
     createChannel(opts: {
       protocol: string;
@@ -294,8 +446,17 @@ declare module 'protomux' {
 }
 
 declare module 'compact-encoding' {
-  /** Bytes crus com prefixo de comprimento — a codificação dos quadros de §16.1. */
-  export const raw: unknown;
+  export type Estado = { start: number; end: number; buffer: Buffer | null };
+  export type Codificacao<T> = { preencode(s: Estado, v: T): void; encode(s: Estado, v: T): void; decode(s: Estado): T };
+  const c: {
+    /** Bytes crus com prefixo de comprimento — a codificação dos quadros de §16.1. */
+    readonly raw: Codificacao<Uint8Array>;
+    readonly json: Codificacao<any>;
+    encode(enc: unknown, v: unknown): Buffer;
+    decode(enc: unknown, b: Uint8Array): unknown;
+  };
+  export default c;
+  export const raw: Codificacao<Uint8Array>;
 }
 
 declare module 'hyperdht/testnet.js' {
@@ -326,6 +487,9 @@ declare module '@hyperswarm/secret-stream' {
     readonly remotePublicKey: Buffer;
     /** Resolve quando o handshake fecha. É o que o `hypercore` espera em `attachTo`. */
     readonly opened: Promise<boolean>;
+    /** Sem um fio dado, há um de memória: o que se escreve aqui é o que chega. */
+    readonly rawStream: { on(event: 'data', listener: (d: Buffer) => void): unknown; write(d: Buffer): boolean };
+    readonly destroyed: boolean;
     destroy(err?: Error): void;
     on(event: string, listener: (...args: unknown[]) => void): SecretStream;
     once(event: string, listener: (...args: unknown[]) => void): SecretStream;

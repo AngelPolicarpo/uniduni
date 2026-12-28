@@ -4,8 +4,8 @@
  *
  * O que se afirma: o campo aceita vazio (sem limite) e inteiros da faixa, e não sugere número;
  * a ocupação usa a contagem do evento, que passa da lista de cinco chaves; o adaptador leva o
- * limite e a contagem; e a recusa da sala cheia — como toda recusa nomeada do host — chega à
- * tela com o nome dela, e não como falha de microfone.
+ * limite e a contagem; e a recusa da sala cheia, como toda recusa nomeada, chega à tela com o
+ * nome dela, e não como falha de microfone.
  */
 
 import { describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
   type ChannelFormValue,
 } from "../channelFormModel";
 import { canal } from "../../../live/adaptadores";
+import { motivoDoErroDeMicrofone } from "../../../live/som";
 import { useCommunityStore } from "../../../store/communityStore";
 import { motivoDaEntrada } from "../../../store/voiceStore";
 import { IpcCommandError } from "../../../ipc/frames";
@@ -70,7 +71,7 @@ const dto = (sobre?: Partial<ChannelDto>): ChannelDto => ({
 
 describe("o adaptador e a ocupação", () => {
   it("o limite e a contagem da estrutura chegam ao Channel", () => {
-    const c = canal("com", "cat", dto({ maxParticipants: 8, voice: { count: 7, first: [] } }));
+    const c = canal("com", "cat", dto({ maxParticipants: 8, voice: { count: 7, firstKeys: [] } }));
     expect(c.maxParticipants).toBe(8);
     expect(c.voiceParticipantCount).toBe(7);
     expect(canal("com", "cat", dto()).maxParticipants).toBeUndefined();
@@ -97,9 +98,9 @@ describe("a recusa de entrada chega com o nome dela", () => {
     expect(motivoDaEntrada(recusa("E_CHANNEL_FULL"))).toContain("O canal está cheio");
   });
 
-  it("toda recusa nomeada do host deixa de virar falha de microfone", () => {
+  it("toda recusa nomeada tem a frase dela, e nenhuma vira falha de microfone", () => {
     expect(motivoDaEntrada(recusa("E_PERMISSION_DENIED"))).toBe("Você não tem permissão para falar neste canal.");
-    expect(motivoDaEntrada(recusa("E_HOST_UNAVAILABLE"))).toBe("Sem conexão com quem hospeda a comunidade.");
+    expect(motivoDaEntrada(recusa("E_NOT_READY"))).toContain("ainda está abrindo");
     expect(motivoDaEntrada(recusa("E_TIMED_OUT"))).toContain("timeout");
     for (const code of ["E_CHANNEL_FULL", "E_PERMISSION_DENIED", "E_BANNED", "E_NOT_MEMBER"]) {
       expect(motivoDaEntrada(recusa(code))).not.toContain("microfone");
@@ -108,6 +109,6 @@ describe("a recusa de entrada chega com o nome dela", () => {
 
   it("a falha de captura continua sendo de microfone", () => {
     const negado = Object.assign(new Error("negado"), { name: "NotAllowedError" });
-    expect(motivoDaEntrada(negado)).toBe("O sistema não autorizou o acesso ao microfone.");
+    expect(motivoDoErroDeMicrofone(negado)).toBe("O sistema não autorizou o acesso ao microfone.");
   });
 });

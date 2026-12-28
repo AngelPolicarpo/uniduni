@@ -31,6 +31,8 @@ type LadoDoCorte = {
   /** §31.7.5 (emenda de 2026-12-08). Opcionais: corte gravado antes da emenda não os tem. */
   readonly avatarRgb?: number;
   readonly avatarImageId?: string;
+  /** Os bytes da foto, em base64: o registro que a trouxe está entre os apagados, e não volta. */
+  readonly foto?: string;
   readonly blobsCoreKey: string | null;
 };
 
@@ -43,6 +45,8 @@ export type DmCorte = {
   readonly unknownVersions: readonly number[];
   readonly sides: Readonly<Record<DmOrigin, LadoDoCorte>>;
 };
+
+export type DmFotos = Readonly<Partial<Record<DmOrigin, Buffer>>>;
 
 /** O que identifica a conversa — não vai no corte, porque é derivado (§31.2). */
 export type DmIdentidadeDaConversa = {
@@ -57,7 +61,7 @@ export type DmIdentidadeDaConversa = {
  * esquecimento), não o que já tinha sido interpretado: um bloco que ainda não tinha replicado
  * quando a pessoa esqueceu está abaixo da marca, e é esquecido como os outros.
  */
-export function corteDoEstado(state: DmState, marcas: Readonly<Record<DmOrigin, number>>): DmCorte {
+export function corteDoEstado(state: DmState, marcas: Readonly<Record<DmOrigin, number>>, fotos: DmFotos = {}): DmCorte {
   const lado = (o: DmOrigin): LadoDoCorte => {
     const s = state.sides[o];
     return {
@@ -69,10 +73,9 @@ export function corteDoEstado(state: DmState, marcas: Readonly<Record<DmOrigin, 
       coreKey: s.coreKey?.toString('hex') ?? null,
       displayName: s.displayName,
       avatarColor: s.avatarColor,
-      // A linha de `dm_participants` sobrevive ao esquecimento com os bytes da foto: o id
-      // vai no corte para a retomada continuar apontando para eles.
       ...(s.avatarRgb !== undefined ? { avatarRgb: s.avatarRgb } : {}),
       ...(s.avatarImageId !== undefined ? { avatarImageId: s.avatarImageId } : {}),
+      ...(s.avatarImageId !== undefined && fotos[o] !== undefined ? { foto: fotos[o].toString('base64') } : {}),
       blobsCoreKey: s.blobsCoreKey?.toString('hex') ?? null,
     };
   };
@@ -115,6 +118,15 @@ export function estadoDoCorte(corte: DmCorte, id: DmIdentidadeDaConversa): DmSta
   return s;
 }
 
+/** A foto de cada lado, que não faz parte do estado: só a tabela a tem. */
+export function fotosDoCorte(corte: DmCorte): DmFotos {
+  const { lo, hi } = corte.sides;
+  return {
+    ...(lo.foto === undefined ? {} : { lo: Buffer.from(lo.foto, 'base64') }),
+    ...(hi.foto === undefined ? {} : { hi: Buffer.from(hi.foto, 'base64') }),
+  };
+}
+
 export function serializarCorte(corte: DmCorte): string {
   return JSON.stringify(corte);
 }
@@ -153,6 +165,7 @@ export function lerCorte(texto: string | null | undefined): DmCorte | null {
     if (!inteiro(l['avatarColor'])) return null;
     if (l['avatarRgb'] !== undefined && !inteiro(l['avatarRgb'])) return null;
     if (l['avatarImageId'] !== undefined && !(typeof l['avatarImageId'] === 'string' && /^[0-9a-f]{64}$/.test(l['avatarImageId']))) return null;
+    if (l['foto'] !== undefined && typeof l['foto'] !== 'string') return null;
     if (!hexOuNulo(l['coreKey']) || !hexOuNulo(l['blobsCoreKey'])) return null;
   }
   return bruto as DmCorte;

@@ -11,7 +11,6 @@
 // comunidade impede que um id atravesse fronteira, e derivar de `(author, sequenceScope,
 // authorSeq)` — que é único por construção — garante que a mesma op produza o mesmo id em
 // **toda** reprojeção.
-// Nenhum id é gerado pelo host; era isso que quebrava a reprojeção determinística em v1.
 
 import sodium from 'sodium-native';
 

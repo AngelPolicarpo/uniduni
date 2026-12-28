@@ -13,10 +13,10 @@ import { MessageContent } from "./MessageContent";
 import { MessageEditor } from "./MessageEditor";
 import { ReactionBar } from "./ReactionBar";
 import { corDoCargoComoTexto } from "../../lib/role";
-import { rotuloDoMembro, selectCommunity, selectHighestRole, useCommunityStore, useFindMember, useHasChannelPermission, useLocalMemberId } from "../../store/communityStore";
+import { rotuloDoMembro, selectHighestRole, useCommunityStore, useFindMember, useHasChannelPermission, useLocalMemberId } from "../../store/communityStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { textoDoTimeout, useMeuTimeout } from "../../store/meuTimeout";
-import { anexosDaMensagem, useMessageStore, useAnexoRemoto } from "../../store/messageStore";
+import { useMessageStore } from "../../store/messageStore";
 import { useUiStore } from "../../store/uiStore";
 import { ProfilePopover } from "../members/ProfilePopover";
 import { MemberContextMenu } from "../members/MemberContextMenu";
@@ -35,6 +35,7 @@ import {
   type Citacao,
 } from "./citacao";
 import { explicarFalha } from "../../live/recusas";
+import { useSessao } from "../../live/sessao";
 import { marcaDeHorario } from "./horario";
 import { LinhaDaMensagem } from "../mensagens/LinhaDaMensagem";
 import { LinhaDeResposta } from "../mensagens/LinhaDeResposta";
@@ -74,17 +75,17 @@ const ICONE_DA_ENTREGA = "mr-1 inline align-[-1px]";
 
 /**
  * §6 — estados de entrega da linha de mensagem. "Enviando" é só opacidade
- * reduzida; fila offline e falha ganham uma linha explicando o que houve,
+ * reduzida; o que espera e o que falhou ganham uma linha explicando o que houve,
  * porque nenhum ícone sozinho diz "sua mensagem ainda não saiu daqui".
  */
 function DeliveryStatus({
   message,
-  communityId,
   parado,
+  soAqui,
 }: {
   message: Message;
-  communityId: string;
   parado: string | undefined;
+  soAqui: number | undefined;
 }) {
   const retrySend = useMessageStore((state) => state.retrySend);
   const descartarEnvio = useMessageStore((state) => state.descartarEnvio);
@@ -98,46 +99,36 @@ function DeliveryStatus({
       Descartar
     </button>
   );
-  // Recuperada da fila e descartada pelo núcleo: dela só o texto voltou (§15.6 `preview`), e
-  // mandá-lo de novo perderia calado a resposta, o anexo e as menções. "Copiar texto" está no menu.
+  // A que valeu e deixou de valer com um anexo (`desfazerAceita`): só o texto voltou, e mandá-lo de
+  // novo perderia calado o arquivo. "Copiar texto" está no menu.
   const daParaReenviar = useMessageStore(
     (state) => state.opIdPorRef[message.id] !== undefined || state.envioPorRef[message.id] !== undefined,
   );
-  // O motivo nomeado de §11.3/§20 — recusa do fold ou descarte, não "erro".
+  // O motivo nomeado de §11.3/§20 — a regra que a recusou, não "erro".
   const erro = useMessageStore((state) => state.errosPorRef[message.id]);
-  const communityName = useCommunityStore(
-    (state) => selectCommunity(state, communityId)?.name ?? "o host",
-  );
-  const hospedadaAqui = useCommunityStore(
-    (state) => selectCommunity(state, communityId)?.isHostedByMe === true,
-  );
-  const semEspaco = useMessageStore((state) => state.semEspacoPorRef[message.id] === true);
-
-  // B65 (emenda de 2026-12-01) — o host recusou por disco cheio e a mensagem segue na fila
-  // (§11.9). Vale para "queued" e para "sending": o estado da fila muda a cada retentativa,
-  // o motivo não. Quando o host é esta máquina, a faixa do shell já diz o resto.
-  if (semEspaco && (message.deliveryState === "queued" || message.deliveryState === "sending")) {
-    return (
-      <p className={`${LINHA_DE_ENTREGA} text-text-tertiary`}>
-        <span>
-          <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
-          {hospedadaAqui
-            ? "Pendente: o disco deste computador está cheio"
-            : `Pendente: ${communityName} está sem espaço em disco`}
-        </span>
-        {message.deliveryState === "queued" && descartar}
-      </p>
-    );
-  }
+  const discoCheio = useSessao((s) => s.status?.storage === "full");
 
   if (message.deliveryState === "queued") {
     return (
       <p className={`${LINHA_DE_ENTREGA} text-text-tertiary`}>
         <span>
           <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
-          Pendente até {communityName} voltar
+          {discoCheio ? "Aguardando: o disco deste computador está cheio" : "Aguardando envio"}
         </span>
         {descartar}
+      </p>
+    );
+  }
+
+  if (soAqui !== undefined) {
+    return (
+      <p className={`${LINHA_DE_ENTREGA} text-text-tertiary`}>
+        <Tooltip label="Fica guardada neste computador e chega quando alguém da comunidade aparecer." side="top">
+          <span>
+            <Clock size={12} strokeWidth={2} aria-hidden="true" className={ICONE_DA_ENTREGA} />
+            {soAqui === 1 ? "Ainda não chegou a ninguém" : `${soAqui} mensagens ainda não chegaram a ninguém`}
+          </span>
+        </Tooltip>
       </p>
     );
   }
@@ -238,6 +229,8 @@ export interface MessageRowProps {
   aoIrAteCitada?: (messageId: string) => void;
   /** A mensagem a caminho da tela, enquanto as páginas até ela chegam. */
   indoPara?: string | null;
+  /** Quantas das minhas, até esta, ainda não chegaram a ninguém (`ultimaSoAqui`). */
+  soAqui?: number | undefined;
 }
 
 /**
@@ -261,10 +254,10 @@ export function MessageRow({
   naThread = false,
   aoIrAteCitada,
   indoPara,
+  soAqui,
 }: MessageRowProps) {
   const author = useAuthorLabel(communityId, message.authorId, message.autor);
   const localMemberId = useLocalMemberId(communityId);
-  const anexoRemoto = useAnexoRemoto(message.id);
   const rascunhoNaThread = useTemRascunho(
     message.threadId && threadReplies !== undefined
       ? destinoCanal({ communityId, id: message.channelId }, message.threadId)
@@ -415,7 +408,7 @@ export function MessageRow({
         <MessageContent message={message} communityId={communityId} />
       )}
 
-      {anexosDaMensagem(message, anexoRemoto).map((attachment) => (
+      {!semAcao && message.attachments.map((attachment) => (
         <AttachmentCard
           key={attachment.id}
           attachment={attachment}
@@ -479,7 +472,7 @@ export function MessageRow({
         </button>
       )}
 
-      <DeliveryStatus message={message} communityId={communityId} parado={parado} />
+      <DeliveryStatus message={message} parado={parado} soAqui={soAqui} />
 
       {autorMontado && (
         <MemberContextMenu

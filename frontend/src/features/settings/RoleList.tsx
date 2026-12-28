@@ -16,7 +16,7 @@ export interface RoleListProps {
   onSelect: (roleId: string, origem: "clique" | "teclado") => void;
   /** Uma op de §15.4 por movimento, com o índice em que o cargo fica. */
   mover: (roleId: string, paraIndice: number) => void;
-  /** Por que a ordem não muda agora (host fora do ar); `null` libera. */
+  /** Por que a ordem não muda agora (a comunidade parada neste computador); `null` libera. */
   motivoParado: string | null;
   /** Cargo com a mudança de ordem no ar. */
   movendoId: string | null;

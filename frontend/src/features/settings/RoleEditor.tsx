@@ -24,8 +24,6 @@ import { api } from "../../ipc/api";
 import { ColorPicker } from "../../components/ui/ColorPicker";
 import { AMOSTRAS_DE_CARGO } from "../../lib/amostrasDeCor";
 import { CONTRASTE_DO_NOME, FUNDO_DO_NOME } from "../../lib/role";
-import { dicaSemHost } from "../../live/recusas";
-import { useHostStatus } from "../../store/connectionStore";
 import { useToastStore } from "../../store/toastStore";
 import { PERMISSION_GROUPS } from "../../mocks/dataset";
 import { selectCanActOnRole, selectCanModerate, selectLocalPermissions, selectMemberRoleIds, useCommunityStore, rotuloDoMembro } from "../../store/communityStore";
@@ -45,7 +43,8 @@ export interface RoleEditorProps {
   /** Os campos que entraram; o que foi mexido durante a escrita continua por salvar. */
   onSalvo: (enviado: RascunhoDeCargo) => void;
   membersWithRole: Member[];
-  semHost: boolean;
+  /** Por que não dá para mexer agora (`motivoParada`), ou `null`. */
+  parada: string | null;
   /** A escrita no ar (`criar`, `salvar:<cargo>`, `excluir:<cargo>`, `remover:<cargo>:<pessoa>`…), ou `null`. */
   emCurso: string | null;
   recusa: { de: string; texto: string } | null;
@@ -76,7 +75,7 @@ export function RoleEditor({
   onRascunho,
   onSalvo,
   membersWithRole,
-  semHost,
+  parada,
   emCurso,
   recusa,
   escrever,
@@ -90,7 +89,6 @@ export function RoleEditor({
 }: RoleEditorProps) {
   const campoDoNome = useRef<HTMLInputElement>(null);
   const [tentouCriar, setTentouCriar] = useState(false);
-  const dicaHost = dicaSemHost(useHostStatus(community));
   const showToast = useToastStore((state) => state.showToast);
   /**
    * §20.3 (regra 8): a tela não oferece o que o `fold` já recusa. Três eixos independentes
@@ -335,7 +333,7 @@ export function RoleEditor({
                 /* O cargo base é de todo mundo por R-3: retirá-lo de alguém é
                    `E_BASE_ROLE_REQUIRED`, então nem se oferece. */
                 removivel={!selected.isDefault}
-                parado={semHost || (emCurso !== null && emCurso !== `${REMOVER}${member.identityId}`)}
+                parado={parada !== null || (emCurso !== null && emCurso !== `${REMOVER}${member.identityId}`)}
                 removendo={emCurso === `${REMOVER}${member.identityId}`}
                 onRemove={() =>
                   escrever(`${REMOVER}${member.identityId}`, async () => {
@@ -363,14 +361,14 @@ export function RoleEditor({
               <div className="w-full">
                 <Recusa texto={recusa.texto} />
               </div>
-            ) : semHost ? (
-              <p className="w-full text-meta text-text-secondary">Este cargo {dicaHost}.</p>
+            ) : parada !== null ? (
+              <p className="w-full text-meta text-text-secondary">{parada}.</p>
             ) : null}
             <Button
               size="sm"
               onClick={novo ? criar : salvar}
               loading={emCurso === (novo ? "criar" : SALVAR)}
-              disabled={semHost || emCurso !== null || (!novo && (!sujo || semNome))}
+              disabled={parada !== null || emCurso !== null || (!novo && (!sujo || semNome))}
             >
               {novo ? "Criar cargo" : "Salvar alterações"}
             </Button>
@@ -390,10 +388,10 @@ export function RoleEditor({
                 variant="ghost"
                 size="sm"
                 className="ml-auto hover:bg-feedback-danger/10!"
-                disabled={semHost || emCurso !== null}
+                disabled={parada !== null || emCurso !== null}
                 onClick={() => setExcluindo(true)}
               >
-                <span className={semHost ? undefined : "text-feedback-danger"}>Excluir cargo</span>
+                <span className={parada !== null ? undefined : "text-feedback-danger"}>Excluir cargo</span>
               </Button>
             )}
           </div>
@@ -419,7 +417,7 @@ export function RoleEditor({
           <AcoesComMotivo
             className="mt-6"
             recusa={recusa?.de === EXCLUIR ? recusa.texto : null}
-            motivo={semHost ? `Este cargo ${dicaHost}.` : null}
+            motivo={parada === null ? null : `${parada}.`}
           >
             <Button
               variant="secondary"
@@ -432,7 +430,7 @@ export function RoleEditor({
             <Button
               variant="danger"
               loading={emCurso === EXCLUIR}
-              disabled={semHost}
+              disabled={parada !== null}
               onClick={() =>
                 escrever(
                   EXCLUIR,
@@ -459,8 +457,8 @@ export function RoleEditor({
  * Linha da aba "Membros com este cargo".
  *
  * O "Remover" é `member.setRoles` sobre outra pessoa, e por isso passa pelo estágio 12 de
- * §9.3: Fundador original e host corrente são imunes, e alvo com hierarquia igual ou
- * superior é `E_HIERARCHY`. Aqui é ação de moderação, então a regra de §15 é **esconder** —
+ * §9.3: quem criou a comunidade é imune, e alvo com hierarquia igual ou superior é
+ * `E_HIERARCHY`. Aqui é ação de moderação, então a regra de §15 é **esconder** —
  * o botão some, não fica desabilitado. Precisa ser um componente próprio porque
  * `selectCanModerate` é um hook e a lista é um `map`.
  */

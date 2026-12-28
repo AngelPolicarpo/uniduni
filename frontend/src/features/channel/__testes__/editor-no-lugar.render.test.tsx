@@ -66,7 +66,7 @@ it("com uma edição aberta, abrir o canal para escrever foca a caixa, e não o 
   } as unknown as Channel;
   const comunidade = {
     id: "c1", name: "Clã", iconColor: "accent", categoryIds: ["cat1"], roleIds: [],
-    connectionHealth: { hostStatus: "online" },
+    connection: { status: "connected", peers: 2 },
   } as unknown as Community;
   const minha = {
     id: "m1", seq: 1, channelId: "ch1", authorId: EU, content: "oi", timestamp: "2026-12-07T12:00:00.000Z",
@@ -90,7 +90,7 @@ it("com uma edição aberta, abrir o canal para escrever foca a caixa, e não o 
 it("na conversa direta é o mesmo editor: abre com o foco, segura o texto longo demais e devolve o foco", async () => {
   const mensagem = {
     id: "m1", ordSum: 1, conversationId: "cc", author: { key: EU, displayName: "Ana", handle: "@ana", avatarColor: 1 },
-    content: "oi", ts: 1_700_000_000_000, clockSkewed: false, ackAhead: false, hasAttachment: false, deleted: false,
+    content: "oi", ts: 1_700_000_000_000, clockSkewed: false, ackAhead: false, authorSeq: 1, reactions: [], deleted: false,
   } as unknown as DmMessageDto;
   render(<DmMessageRow mensagem={mensagem} agrupada={false} agora={0} propria />);
   const linha = screen.getByRole("article");

@@ -11,7 +11,6 @@ import "../../../testes/dialogoJsdom";
 
 import type { Channel, Community, Role } from "../../../domain/types";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
-import { useConnectionStore } from "../../../store/connectionStore";
 import { useUiStore } from "../../../store/uiStore";
 import { AppShell } from "../AppShell";
 import { ChannelList } from "../ChannelList";
@@ -23,17 +22,17 @@ const comunidade = {
   id: C,
   name: "Clã Teste",
   iconColor: "accent",
-  hostPeerId: "chave-do-host",
-  isHostedByMe: true,
+  founderId: EU,
+  isFounder: true,
+  memberCount: 3,
   categoryIds: [],
   roleIds: ["r1"],
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 const sala = { id: "v1", communityId: C, categoryId: "k1", type: "voice", name: "Sala" } as Channel;
 
 const inicial = {
   comunidade: useCommunityStore.getState(),
-  conexao: useConnectionStore.getState(),
   ui: useUiStore.getState(),
 };
 
@@ -58,7 +57,6 @@ function montar(patch: Partial<Community> = {}, canais: Channel[] = [], gerencia
 
 beforeEach(() => {
   useCommunityStore.setState(inicial.comunidade, true);
-  useConnectionStore.setState(inicial.conexao, true);
   useUiStore.setState(inicial.ui, true);
 });
 afterEach(cleanup);
@@ -84,21 +82,24 @@ describe("área de conteúdo sem canal de texto", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("com o host fora, não manda entrar numa sala que não abre, e a ação fica à vista desligada", () => {
-    montar({ connectionHealth: { hostStatus: "offline" } }, [sala]);
-    expect(screen.getByText("Voz precisa do host conectado.")).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Criar canal de texto" }).disabled).toBe(true);
+  it("em uso noutro computador, a ação fica à vista desligada; sem ninguém online, dá para criar", () => {
+    const criar = () => screen.getByRole<HTMLButtonElement>("button", { name: "Criar canal de texto" });
+    montar({ connection: { status: "elsewhere", peers: 0 } }, [sala]);
+    expect(criar().disabled).toBe(true);
+    cleanup();
+    montar({ connection: { status: "alone", peers: 0 } }, [sala]);
+    expect(criar().disabled).toBe(false);
   });
 
   it("encerrada: o aviso de U-17 e o botão de excluir continuam alcançáveis", () => {
-    montar({ endedAt: Date.UTC(2026, 11, 1, 12), connectionHealth: { hostStatus: "offline" } }, [sala]);
+    montar({ endedAt: Date.UTC(2026, 11, 1, 12), connection: { status: "alone", peers: 0 } }, [sala]);
     expect(screen.getByText(/Esta comunidade foi encerrada em/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Excluir cópia" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Criar canal de texto" })).toBeNull();
   });
 
   it("antes da primeira leitura não afirma que está vazia, e a lista mostra que carrega", () => {
-    const naoLida = { hostPeerId: C };
+    const naoLida = { founderId: undefined };
     montar(naoLida);
     expect(screen.queryByRole("heading")).toBeNull();
     cleanup();

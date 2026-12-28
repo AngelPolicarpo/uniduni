@@ -38,26 +38,26 @@ function canal(id: string, categoryId: string, type: "text" | "voice" = "text"):
   return { id, communityId: C, categoryId, type, name: id, unreadCount: 0, pendingMentions: 0, muted: false } as unknown as Channel;
 }
 
-function comunidade(hostStatus = "online"): Community {
+function comunidade(status = "connected"): Community {
   return {
     id: C,
     name: "Clã Teste",
     iconColor: "accent",
-    isHostedByMe: false,
+    isFounder: false,
     categoryIds: ["cat1", "cat2"],
     memberCount: 1,
-    connectionHealth: { hostStatus },
+    connection: { status, peers: 1 },
   } as unknown as Community;
 }
 
 const inicial = { comunidade: useCommunityStore.getState(), ui: useUiStore.getState(), toast: useToastStore.getState() };
 
-function montar({ gestor = true, hostStatus = "online", recolhidas = [] as string[] } = {}) {
+function montar({ gestor = true, status = "connected", recolhidas = [] as string[] } = {}) {
   const canais = [canal("geral", "cat1"), canal("avisos", "cat1"), canal("sala", "cat1", "voice"), canal("lobby", "cat2")];
   useCommunityStore.setState({
     remote: {
       ...ESPELHO_VAZIO,
-      communities: { [C]: comunidade(hostStatus) },
+      communities: { [C]: comunidade(status) },
       order: [C],
       categories: {
         cat1: { id: "cat1", communityId: C, name: "Geral", channelIds: ["geral", "avisos", "sala"] } as never,
@@ -75,7 +75,7 @@ function montar({ gestor = true, hostStatus = "online", recolhidas = [] as strin
     collapsedCategoryIds: { [C]: recolhidas },
   } as never);
   const r = render(
-    <ChannelList community={comunidade(hostStatus)} activeChannelId="geral" onSelectChannel={vi.fn()} onJoinVoice={vi.fn()} />,
+    <ChannelList community={comunidade(status)} activeChannelId="geral" onSelectChannel={vi.fn()} onJoinVoice={vi.fn()} />,
   );
   dispor(r.container);
   return r;
@@ -211,7 +211,7 @@ describe("§8 1.1 — arrastar canal", () => {
     expect(api.channelMove).not.toHaveBeenCalled();
     cleanup();
 
-    montar({ hostStatus: "offline" });
+    montar({ status: "elsewhere" });
     arrastar(linhaDe("geral"), centro(3) + 10);
     expect(api.channelMove).not.toHaveBeenCalled();
     cleanup();

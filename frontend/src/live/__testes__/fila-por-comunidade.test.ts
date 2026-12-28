@@ -1,15 +1,18 @@
 /**
- * `query.outbox` se lê uma comunidade por vez, e a linha `dropped` nunca sai da fila (§11.2).
+ * `query.outbox` se lê uma comunidade por vez, e o que foi recusado fica nela até a pessoa decidir.
  *
  * O que se afirma: a releitura da fila de uma comunidade não mexe nas pendentes da outra; a
- * mensagem que o núcleo descarta numa comunidade que não está aberta espera lá, com o motivo, até
- * a pessoa a descartar (§18: "nunca some calada"); e a do canal que outra pessoa excluiu, que não
- * tem mais linha onde aparecer, vira um aviso, uma vez.
+ * mensagem recusada numa comunidade que não está aberta espera lá, com o motivo, até a pessoa a
+ * descartar (§18: "nunca some calada"); e o que não tem mais linha onde aparecer, por ser de um
+ * canal que não existe mais ou por não ser mensagem, vira um aviso, uma vez, e sai da fila.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OutboxItem } from "../../ipc/dto";
 
-const api = vi.hoisted(() => ({ outbox: vi.fn<(communityId: string) => Promise<unknown>>() }));
+const api = vi.hoisted(() => ({
+  outbox: vi.fn<(communityId: string) => Promise<unknown>>(),
+  messageCancelQueued: vi.fn<(opId: string) => Promise<unknown>>(),
+}));
 const ouvintes = vi.hoisted(() => new Map<string, (d: unknown) => void>());
 vi.mock("../../ipc/api", () => ({
   api,
@@ -36,12 +39,9 @@ const item = (communityId: string, ref: string, sobre: Partial<OutboxItem> = {})
   communityId,
   channelId: communityId === A ? CANAL_A : CANAL_B,
   channelName: "geral",
-  kind: 1,
-  kindLabel: "Mensagem",
+  kind: "message.send",
   state: "queued",
-  attempts: 0,
   enqueuedAt: 1_757_030_400_000,
-  nextAttemptAt: 0,
   preview: { content: ref },
   ...sobre,
 });
@@ -53,21 +53,22 @@ const mudouAFila = async (communityId: string) => {
   await vi.waitFor(() => expect(api.outbox).toHaveBeenLastCalledWith(communityId));
   await new Promise((r) => setTimeout(r, 0));
 };
-/** O núcleo descarta: o evento, a linha `dropped` na fila e o `outbox.changed` do mesmo passe. */
-const descartar = async (communityId: string, refs: string[], reason: string) => {
+/** A regra recusa: o evento, a linha com o motivo na fila e o `outbox.changed` do mesmo passe. */
+const recusar = async (communityId: string, refs: string[], code: string) => {
   for (const i of fila[communityId]!.filter((x) => refs.includes(x.clientRef!))) {
-    i.state = "dropped";
-    i.droppedReason = reason;
-    ouvintes.get("message.dropped")!({ opId: i.opId, clientRef: i.clientRef, reason, channelId: i.channelId });
+    Object.assign(i, { state: "failed", lastError: code });
+    ouvintes.get("message.failed")!({ opId: i.opId, clientRef: i.clientRef, code, terminal: true });
   }
   await mudouAFila(communityId);
 };
 const tela = (canal: string) => {
   const s = useMessageStore.getState();
-  return compose([canal], s.sentByChannel, s.filaPorCanal, s.overrides, s.deletedIds, s.remoteMessages, s.aceitasRefs, s.remoteReactions)
+  return compose([canal], s.sentByChannel, s.filaPorCanal, s.overrides, s.remoteMessages, s.aceitasRefs)
     .map((m) => [m.content, m.deliveryState]);
 };
 const avisos = () => useToastStore.getState().toasts.map((t) => [t.message, t.variant]);
+/** Os avisos de uma mesma mudança saem juntos, pouco depois. */
+const esperaOsAvisos = () => new Promise((r) => setTimeout(r, 350));
 
 const mensagens = useMessageStore.getState();
 beforeEach(() => {
@@ -83,8 +84,13 @@ beforeEach(() => {
   });
   fila = { [A]: [], [B]: [] };
   api.outbox.mockImplementation(async (communityId) => ({
-    items: fila[communityId]!.map((i) => ({ ...i })), counts: { queued: 0, sending: 0, failed: 0 }, accepted: [],
+    items: fila[communityId]!.map((i) => ({ ...i })), counts: { queued: 0, failed: 0 },
   }));
+  const tira = async (opId: string): Promise<void> => {
+    for (const c of [A, B]) fila[c] = fila[c]!.filter((i) => i.opId !== opId);
+  };
+  api.messageCancelQueued.mockImplementation(tira);
+  useMessageStore.getState().configurarEscrita({ cancelar: tira } as never);
   assinarSincronizacao();
 });
 
@@ -104,62 +110,76 @@ describe("a fila de cada comunidade", () => {
   });
 });
 
-describe("a mensagem que o núcleo descarta numa comunidade que não está aberta", () => {
+describe("a mensagem recusada numa comunidade que não está aberta", () => {
   it("espera lá com o motivo, e só sai quando a pessoa a descarta", async () => {
     fila[B] = [item(B, "caiu"), item(B, "espera")];
-    await descartar(B, ["caiu"], "expired");
+    await recusar(B, ["caiu"], "E_TIMED_OUT");
     expect(tela(CANAL_B)).toEqual([["caiu", "failed"], ["espera", "queued"]]);
-    expect(useMessageStore.getState().errosPorRef["caiu"]).toBe("descartada (expired)");
+    expect(useMessageStore.getState().errosPorRef["caiu"]).toBe("E_TIMED_OUT");
 
     await mudouAFila(B);
     expect(tela(CANAL_B)).toHaveLength(2);
+    expect(api.messageCancelQueued).not.toHaveBeenCalled();
 
     useMessageStore.getState().descartarEnvio("caiu");
     await mudouAFila(B);
     expect(tela(CANAL_B)).toEqual([["espera", "queued"]]);
+    await esperaOsAvisos();
+    expect(avisos()).toEqual([]);
   });
 
-  it("aparece com o motivo mesmo quando o evento se perdeu", async () => {
+  it("aparece com o motivo mesmo quando o evento se perdeu, ou se foi noutra sessão", async () => {
     fila[B] = [item(B, "caiu")];
     await mudouAFila(B);
-    fila[B] = [item(B, "caiu", { state: "dropped", droppedReason: "banned" })];
+    fila[B] = [item(B, "caiu", { state: "failed", lastError: "E_CHANNEL_READ_ONLY" }), item(B, "de ontem", { state: "failed", lastError: "E_TIMED_OUT" })];
     await mudouAFila(B);
-    expect(tela(CANAL_B)).toEqual([["caiu", "failed"]]);
-    expect(useMessageStore.getState().errosPorRef["caiu"]).toBe("descartada (banned)");
-  });
-
-  it("a que caiu numa sessão anterior e a que a própria pessoa descartou não voltam", async () => {
-    fila[B] = [item(B, "do mês passado", { state: "dropped", droppedReason: "expired" }), item(B, "desisti"), item(B, "espera")];
-    await descartar(B, ["desisti"], "cancelled");
-    expect(tela(CANAL_B)).toEqual([["espera", "queued"]]);
+    expect(tela(CANAL_B)).toEqual([["caiu", "failed"], ["de ontem", "failed"]]);
+    expect(useMessageStore.getState().errosPorRef).toMatchObject({ caiu: "E_CHANNEL_READ_ONLY", "de ontem": "E_TIMED_OUT" });
   });
 });
 
-describe("§18 — o canal foi excluído com mensagens minhas na fila", () => {
-  it("um aviso diz quantas e onde, uma vez, e nenhuma fica pendente", async () => {
-    fila[B] = [item(B, "uma"), item(B, "duas"), item(B, "antiga", { state: "dropped", droppedReason: "channel-deleted" })];
+describe("§18 — o que foi recusado e não tem linha onde ficar", () => {
+  it("canal excluído: um aviso diz quantas e onde, uma vez, e nenhuma fica na fila", async () => {
+    fila[B] = [item(B, "uma"), item(B, "duas")];
     await mudouAFila(B);
-    await descartar(B, ["uma", "duas"], "channel-deleted");
+    await recusar(B, ["uma", "duas"], "E_CHANNEL_NOT_FOUND");
+    await esperaOsAvisos();
     expect(avisos()).toEqual([["2 mensagens não foram enviadas: #geral de Vale do Código não existe mais.", "error"]]);
     expect(tela(CANAL_B)).toEqual([]);
+    expect(fila[B]).toEqual([]);
 
     await mudouAFila(B);
+    await esperaOsAvisos();
     expect(avisos()).toHaveLength(1);
   });
 
   it("fala de uma só no singular", async () => {
-    fila[A] = [item(A, "uma")];
-    await descartar(A, ["uma"], "channel-deleted");
+    fila[A] = [item(A, "sozinha")];
+    await recusar(A, ["sozinha"], "E_CHANNEL_NOT_FOUND");
+    await esperaOsAvisos();
     expect(avisos()).toEqual([["1 mensagem não foi enviada: #geral de Estúdio Norte não existe mais.", "error"]]);
   });
 
-  it("quem excluiu o canal já leu o número no próprio aviso: a fila não repete", async () => {
-    fila[A] = [item(A, "uma")];
+  it("a que já estava recusada na linha dela não ganha outro aviso quando o canal some", async () => {
+    fila[A] = [item(A, "de antes")];
+    await recusar(A, ["de antes"], "E_TIMED_OUT");
+    // Outro canal ficou, e o dela não: é assim que se sabe que ele foi excluído.
+    const { remote } = useCommunityStore.getState();
+    useCommunityStore.setState({ remote: { ...remote, channels: { outro: { id: "outro", communityId: A } as never } } });
     await mudouAFila(A);
-    ouvintes.get("message.dropped")!({ opId: "op-uma", clientRef: "uma", reason: "channel-deleted", channelId: CANAL_A });
-    expect(useMessageStore.getState().descartarCanal([CANAL_A])).toBe(1);
-    fila[A] = [item(A, "uma", { state: "dropped", droppedReason: "channel-deleted" })];
-    await mudouAFila(A);
+    await esperaOsAvisos();
+    expect(fila[A]).toEqual([]);
     expect(avisos()).toEqual([]);
+  });
+
+  it("uma edição escrita antes de reabrir o app: um aviso diz o que não valeu, e ela sai da fila", async () => {
+    fila[B] = [item(B, "edição", { kind: "message.edit", preview: { content: undefined as never, targetMessageId: "m1" } })];
+    delete fila[B][0]!.preview!.content;
+    await mudouAFila(B);
+    await recusar(B, ["edição"], "E_MESSAGE_DELETED");
+    await esperaOsAvisos();
+    expect(avisos()).toHaveLength(1);
+    expect(avisos()[0]![0]).toMatch(/^Você tinha editado uma mensagem em Vale do Código, mas isso não valeu: /);
+    expect(fila[B]).toEqual([]);
   });
 });

@@ -36,10 +36,8 @@ export function LinhaDeDigitando({ nomes }: { nomes: readonly string[] }) {
 /**
  * "X está digitando…" (§9, 2.1) — rodapé do canal, acima do composer.
  *
- * Quem alimenta este estado é `typing.changed` (§15.5), e o delta do host é o conjunto
- * INTEIRO de quem digita no canal, mandado igual a todo assinante (§17.6) — inclusive a quem
- * está digitando, que também assinou o canal que tem aberto. Sem tirar a identidade local,
- * quem escrevia lia o próprio nome no rodapé: "Ana está digitando…" para a Ana (B20).
+ * `typing.changed` (§15.5) traz o conjunto inteiro de quem digita no canal. A pessoa daqui sai dele:
+ * com a conta aberta em dois computadores, ela leria o próprio nome no rodapé.
  */
 export function TypingIndicator({
   channelId,

@@ -44,8 +44,8 @@ const WEBP = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x
 const EM_BASE64 = "UklGRgQAAABXRUJQ";
 
 const base = {
-  id: C, name: "Oficina", iconColor: "role-blue", isHostedByMe: true, memberCount: 1,
-  categoryIds: [], roleIds: ["fundadora"], connectionHealth: { hostStatus: "online" },
+  id: C, name: "Oficina", iconColor: "role-blue", isFounder: true, memberCount: 1,
+  categoryIds: [], roleIds: ["fundadora"], connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 
 const inicial = {
@@ -174,7 +174,7 @@ describe("nas Configurações", () => {
 
 describe("onde a comunidade aparece", () => {
   it("o id atravessa o adaptador", () => {
-    const item = { id: C, name: "Oficina", iconColor: "1", iconImageId: ID, memberCount: 1, isHostedByMe: true, hostStatus: "online" } as unknown as CommunityListItem;
+    const item = { id: C, name: "Oficina", iconColor: "1", iconImageId: ID, memberCount: 1, isFounder: true, connection: { status: "connected", peers: 1 } } as unknown as CommunityListItem;
     expect(adaptar(item).iconImageId).toBe(ID);
     const { iconImageId: _, ...sem } = item;
     expect(adaptar(sem as CommunityListItem)).not.toHaveProperty("iconImageId");

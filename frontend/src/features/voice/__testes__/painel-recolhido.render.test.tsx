@@ -29,8 +29,8 @@ beforeEach(() => {
       ...ESPELHO_VAZIO,
       communities: {
         [C]: {
-          id: C, name: "Clã Teste", iconColor: "accent", isHostedByMe: true, categoryIds: ["cat1"],
-          roleIds: ["r1"], memberCount: 1, connectionHealth: { hostStatus: "online" },
+          id: C, name: "Clã Teste", iconColor: "accent", isFounder: true, categoryIds: ["cat1"],
+          roleIds: ["r1"], memberCount: 1, connection: { status: "connected", peers: 2 },
         },
       },
       order: [C],
@@ -108,19 +108,15 @@ describe("o estado da chamada no painel recolhido", () => {
     expect(botao("Câmera")).toBeTruthy();
   });
 
-  it("reconectando, diz isso e não liga câmera nem tela numa sessão que não existe", () => {
-    const toggleCamera = vi.fn();
-    act(() => useVoiceStore.setState({ stage: "reconnecting", toggleCamera }));
-    expect(screen.getByRole("status").textContent).toBe("Reconectando…");
-    fireEvent.click(botao("Câmera"));
-    expect(toggleCamera).not.toHaveBeenCalled();
-    expect(botao("Câmera").getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(botao("Tela"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+  it("refazendo a chamada, diz que está conectando até a sala responder", () => {
+    act(() => voz().retryJoin());
+    expect(screen.getByRole("status").textContent).toBe("Conectando…");
+    act(() => voz().aplicarRoster([{ keyHex: EU }]));
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("encerrada enquanto a pessoa estava num canal de texto, diz por quê", () => {
-    act(() => voz().encerradaPeloHost("O canal desta chamada foi excluído."));
+    act(() => voz().encerrada("O canal desta chamada foi excluído."));
     expect(screen.getByRole("status").textContent).toBe("O canal desta chamada foi excluído.");
     expect(screen.queryByRole("button", { name: "Câmera" })).toBeNull();
   });

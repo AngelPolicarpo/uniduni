@@ -17,10 +17,9 @@ const comunidade = {
   id: C,
   name: "Clã Teste",
   iconColor: "accent",
-  hostPeerId: "chave-do-host",
   categoryIds: ["k1"],
   roleIds: [],
-  connectionHealth: { hostStatus: "online" },
+  connection: { status: "connected", peers: 2 },
 } as unknown as Community;
 const canal = (id: string, patch: Partial<Channel> = {}) =>
   ({ id, communityId: C, categoryId: "k1", type: "text", name: id, unreadCount: 0, pendingMentions: 0, muted: false, ...patch }) as Channel;

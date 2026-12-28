@@ -1,38 +1,22 @@
 // `swarm` — L0. Orquestração de rede P2P de §14.
 //
-// §4: depende só de `config`. Não contém regra de domínio — a decisão de autorizar
-// replicação lives no `fold`/`DecisionState`, este módulo apenas a consulta.
-// §14.2: escalonador multicomunidade com orçamento, reservas e anti-starvation.
-// §14.3: autorização de canal por comunidade + firewall de conexão corrigido.
-// §14.5: sinais de replicação são do `communityClient`; o swarm apenas expõe `degraded`.
+// §4: depende só de `config`. Não contém regra de domínio: quem pode receber o quê é da comunidade
+// e da conversa, e quem monta o grafo pergunta a elas.
+// §14.2: com quantas pessoas de cada comunidade se procura ligação.
+// §14.3: o firewall de conexão.
 
 import type { SwarmBackendPort, SwarmConnection } from './ports.ts';
 
 export type SwarmConnectionBudget = {
+  /** Quantas ligações este computador procura ter, somando todas as comunidades. */
   readonly swarmMaxConnections: number;
-  readonly hostMaxPeers: number;
-  readonly bgRotationMs: number;
   readonly preMemberBudget: number;
 };
 
 export const DEFAULT_SWARM_BUDGET: SwarmConnectionBudget = {
   swarmMaxConnections: 128,
-  hostMaxPeers: 256,
-  bgRotationMs: 60_000,
   preMemberBudget: 8,
 };
-
-/**
- * §14.3(1)(2): autoriza abrir canal `protomux` de replicação para o core de uma
- * comunidade. Cada nó consulta o próprio `DecisionState` daquela comunidade.
- * `memberActive && !banned` → abre, senão recusa com `E_NOT_AUTHORIZED_FOR_COMMUNITY`.
- */
-export function authorizeReplicationChannel(args: {
-  readonly isMemberActive: boolean;
-  readonly banned: boolean;
-}): boolean {
-  return args.isMemberActive && !args.banned;
-}
 
 /**
  * §14.3(4): firewall de conexão (`hyperswarm.firewall`) corrigido.
@@ -62,100 +46,19 @@ export function firewallShouldRejectConnection(args: {
 }
 
 /**
- * §14.2: escalonador de conexões entre comunidades.
+ * §14.2 — com quantas pessoas de uma comunidade vale a pena procurar ligação. O que se escreve chega a qualquer um
+ * passando pelos outros, então numa comunidade pequena se fala com todos e numa grande com alguns: ligação a mais só
+ * gasta rede. A que está na tela leva a maior parte, e nenhuma fica com menos do que precisa para continuar inteira.
  *
- * - Orçamento total: SWARM_MAX_CONNECTIONS (default 128)
- * - Reserva ativa: 40% do orçamento, mínimo 8
- * - Reserva host: 40% por comunidade hospedada, teto HOST_MAX_PEERS
- * - Restante: round-robin entre comunidades de background
- * - Garantia anti-starvation: toda background recebe ≥1 janela a cada BG_ROTATION_MS
- *
- * A função é pura e testável — não toca rede. Quem chama decide repriorização
- * periódica com base em a atividade.
+ * É até onde se procura, e não um teto: quem procura este computador é sempre atendido.
  */
-export function allocateConnections(args: {
-  readonly communityIds: readonly string[];
-  readonly activeCommunityId: string | null;
-  readonly hostedCommunityIds: ReadonlySet<string>;
-  readonly budget?: SwarmConnectionBudget;
-}): ReadonlyMap<string, number> {
-  const budget = args.budget ?? DEFAULT_SWARM_BUDGET;
-  const total = budget.swarmMaxConnections;
-  const activeId = args.activeCommunityId;
-  const hosted = args.hostedCommunityIds;
-  const all = [...args.communityIds];
-
-  if (all.length === 0) return new Map();
-
-  const allocation = new Map<string, number>();
-
-  // 40% para ativa, mínimo 8 (quando há ativa)
-  let remaining = total;
-  if (activeId !== null && all.includes(activeId)) {
-    const activeReserve = Math.max(8, Math.floor(total * 0.4));
-    const give = Math.min(activeReserve, remaining);
-    allocation.set(activeId, give);
-    remaining -= give;
-  }
-
-  // 40% por hospedada, até HOST_MAX_PEERS cada, mas limitado ao restante
-  for (const hid of hosted) {
-    if (!all.includes(hid)) continue;
-    // se já recebeu como ativa, não duplica
-    if (allocation.has(hid)) continue;
-    const hostReserve = Math.min(budget.hostMaxPeers, Math.floor(total * 0.4));
-    const give = Math.min(hostReserve, remaining, Math.max(1, Math.floor(remaining / 2)));
-    if (give <= 0) break;
-    allocation.set(hid, give);
-    remaining -= give;
-    if (remaining <= 0) break;
-  }
-
-  // Restante round-robin para background
-  const background = all.filter((id) => !allocation.has(id));
-  if (background.length > 0 && remaining > 0) {
-    const perBg = Math.max(1, Math.floor(remaining / background.length));
-    for (const id of background) {
-      const give = Math.min(perBg, remaining);
-      if (give <= 0) break;
-      allocation.set(id, give);
-      remaining -= give;
-    }
-    // sobra distribui 1 a 1
-    let idx = 0;
-    while (remaining > 0) {
-      const id = background[idx % background.length]!;
-      allocation.set(id, (allocation.get(id) ?? 0) + 1);
-      remaining--;
-      idx++;
-    }
-  }
-
-  // Anti-starvation: garante ≥1 para todo background mesmo quando saturado
-  // (quando remaining zerou antes de atender todos, redistribui 1 de quem tem >1).
-  //
-  // O piso da ativa é REGRA de §14.2 ("40 % do orçamento, mínimo 8"), não sobra: sem ele o
-  // laço confiscava sempre do primeiro item do mapa — que é invariavelmente a ativa — e com
-  // comunidades de fundo suficientes derrubava a comunidade em foco a 1 conexão.
-  const pisoDaAtiva = Math.min(8, total);
-  for (const id of background) {
-    if ((allocation.get(id) ?? 0) === 0) {
-      // rouba 1 de quem tem mais de 1 e não está no próprio piso
-      for (const [donor, count] of allocation) {
-        const piso = donor === activeId ? pisoDaAtiva : 1;
-        if (count > piso) {
-          allocation.set(donor, count - 1);
-          allocation.set(id, 1);
-          break;
-        }
-      }
-    }
-  }
-
-  return allocation;
+export function quantosLigados(a: { readonly comunidades: number; readonly emFoco: boolean; readonly total?: number }): number {
+  const total = a.total ?? DEFAULT_SWARM_BUDGET.swarmMaxConnections;
+  const entre = (min: number, max: number, n: number): number => Math.max(min, Math.min(max, Math.floor(n)));
+  return a.emFoco ? entre(8, 64, 0.4 * total) : entre(6, 32, (0.6 * total) / Math.max(1, a.comunidades - 1));
 }
 
-export type SwarmTopicKind = 'community-log' | 'member-blobs' | 'invite';
+export type SwarmTopicKind = 'community-log' | 'invite';
 
 export type SwarmTopic = {
   readonly topicHex: string;
@@ -190,8 +93,7 @@ export type SwarmOptions = {
  *
  * Em produção envolve `hyperdht`/`hyperswarm` real (§14.1). Na suíte unitária opera
  * em modo memória, com `join`/`leave` e contagem de peers simulada — o suficiente
- * para exercitar §14.2/§14.3 sem rede. `swarm` nunca decide autorização sozinha:
- * quem decide é o `DecisionState` via `authorizeReplicationChannel`.
+ * para exercitar §14.2/§14.3 sem rede.
  */
 export class Swarm {
   readonly #budget: SwarmConnectionBudget;
@@ -202,11 +104,12 @@ export class Swarm {
   #roles = new Map<string, { server: boolean; client: boolean }>();
   #peerCountByTopic = new Map<string, Set<string>>();
   /**
-   * §31.8 — pares procurados por chave, sem tópico, e por quem: a conversa direta e o host que
-   * restaurou o backup (§5.5) podem querer o mesmo par, e um não pode soltar o do outro.
+   * §31.8 — pares procurados por chave, sem tópico, e por quem: uma conversa direta e a sala de
+   * uma comunidade podem querer o mesmo par, e uma não pode soltar o da outra.
    */
   #pares = new Map<string, Set<string>>();
   #anunciando = false;
+  readonly #naLinha = new Set<string>();
   #onConnection: ((peer: SwarmPeer) => void) | undefined = undefined;
   /**
    * Assinantes da conexão **crua** — os que precisam do stream para montar canal em cima
@@ -252,9 +155,9 @@ export class Swarm {
   }
 
   /**
-   * §14.1 — `role` diz quem anuncia e quem procura o tópico na DHT: o host da comunidade
-   * anuncia (`server`), o membro procura (`client`). O default é o do membro, porque é o
-   * caso de toda comunidade que esta instalação apenas replica.
+   * §14.1 — `role` diz se este nó se anuncia no tópico (`server`) e se procura quem está nele
+   * (`client`). Numa comunidade faz as duas coisas; num convite, quem recebe anuncia e quem
+   * chega procura.
    */
   join(topicHex: string, topic: SwarmTopic, role: { server: boolean; client: boolean } = { server: false, client: true }): void {
     this.#topics.set(topicHex, topic);
@@ -272,9 +175,23 @@ export class Swarm {
     this.#backend?.leave(topicHex);
   }
 
+  /** §14.2 — passa a procurar, ou a só ser achado, num tópico em que este nó já está. */
+  papel(topicHex: string, role: { server: boolean; client: boolean }): void {
+    const antes = this.#roles.get(topicHex);
+    if (antes === undefined || (antes.server === role.server && antes.client === role.client)) return;
+    this.#roles.set(topicHex, role);
+    this.#backend?.papel?.(topicHex, role);
+  }
+
   /** §22.3 (emenda de 2026-12-25) — consulta de novo um tópico em que este nó já está. */
   procurar(topicHex: string): void {
     if (this.#topics.has(topicHex)) this.#backend?.procurar?.(topicHex);
+  }
+
+  /** §31.8 — anuncia-se sob o próprio par de identidade. Idempotente no backend. */
+  announceSelf(): void {
+    this.#anunciando = true;
+    this.#backend?.listenSelf?.();
   }
 
   /**
@@ -283,16 +200,13 @@ export class Swarm {
    * já é o nó na DHT. Idempotente; o backend que não sabe fazer isso simplesmente não faz, e
    * a conversa fica `peer-offline` em vez de fingir conexão.
    */
-  /** §31.8 — anuncia-se sob o próprio par de identidade. Idempotente no backend. */
-  announceSelf(): void {
-    this.#anunciando = true;
-    this.#backend?.listenSelf?.();
-  }
-
   joinPeer(peerKeyHex: string, motivo = 'dm'): void {
     const motivos = this.#pares.get(peerKeyHex);
     if (motivos !== undefined) {
+      if (motivos.has(motivo)) return;
       motivos.add(motivo);
+      // Um motivo novo é uma falta nova: quem estava à espera da vez é chamado já.
+      this.#backend?.chamar?.(peerKeyHex);
       return;
     }
     this.#pares.set(peerKeyHex, new Set([motivo]));
@@ -304,6 +218,20 @@ export class Swarm {
     if (motivos === undefined || !motivos.delete(motivo) || motivos.size > 0) return;
     this.#pares.delete(peerKeyHex);
     this.#backend?.leavePeer?.(peerKeyHex);
+  }
+
+  /** Esta pessoa faz falta agora. Só vale para quem já se procura pela chave. */
+  chamar(peerKeyHex: string): void {
+    if (this.#pares.has(peerKeyHex)) this.#backend?.chamar?.(peerKeyHex);
+  }
+
+  /** Há sinais de que, do lado desta pessoa, a ligação que se vê daqui já acabou. */
+  conferir(peerKeyHex: string): void { this.#backend?.conferir?.(peerKeyHex); }
+
+  /** `quem` está, ou deixou de estar, com gente na linha: uma sala, ou uma conversa direta. */
+  naLinha(quem: string, sim: boolean): void {
+    if (sim) this.#naLinha.add(quem); else this.#naLinha.delete(quem);
+    this.#backend?.naLinha?.(this.#naLinha.size > 0);
   }
 
   listPeers(): string[] {
@@ -400,19 +328,5 @@ export class Swarm {
 
   get budget(): SwarmConnectionBudget {
     return this.#budget;
-  }
-
-  /** §14.2: expõe o escalonador puro para quem compõe o boot. */
-  allocateForCommunities(
-    communityIds: readonly string[],
-    activeCommunityId: string | null,
-    hostedCommunityIds: ReadonlySet<string>,
-  ): ReadonlyMap<string, number> {
-    return allocateConnections({
-      communityIds,
-      activeCommunityId,
-      hostedCommunityIds,
-      budget: this.#budget,
-    });
   }
 }

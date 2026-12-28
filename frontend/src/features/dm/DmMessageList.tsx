@@ -1,17 +1,18 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { Avatar } from "../../components/ui/Avatar";
-import { Spinner } from "../../components/ui/Spinner";
 import { MESSAGE_GROUP_WINDOW_MS, isSameDay } from "../../lib/format";
-import { carregarMensagens } from "../../live/dm";
+import { carregarAnteriores, marcarConversaLida } from "../../live/dm";
 import { useIrAteMensagemDireta } from "../../live/irAteMensagem";
-import { useDmStore } from "../../store/dmStore";
+import { useAtrasadasDaConversa, useDmStore } from "../../store/dmStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useUiStore } from "../../store/uiStore";
+import { ChegaramNoMeio } from "../mensagens/ChegaramNoMeio";
 import { DivisorDeNovas, SeparadorDeDia } from "../mensagens/Divisores";
 import { InicioDaConversa } from "../mensagens/InicioDaConversa";
 import { TopoDoHistorico } from "../mensagens/TopoDoHistorico";
 import { VoltarAoFim } from "../mensagens/VoltarAoFim";
+import { useLeitura } from "../mensagens/useLeitura";
 import { PERTO_DO_TOPO, useRolagemDaConversa } from "../mensagens/useRolagemDaConversa";
 import { useSetasNasMensagens } from "../mensagens/useSetasNasMensagens";
 import { DmMessageRow } from "./DmMessageRow";
@@ -43,27 +44,45 @@ export function DmMessageList({
   const euHex = useIdentityStore((s) => s.identity?.publicKey ?? null);
   const minha = (m: DmMessageDto) => euHex !== null && m.author.key.toLowerCase() === euHex.toLowerCase();
 
-  // A mensagem que escrevo entra no fim já final (§31.10), e enviar leva até ela. Em
-  // `dm.reordered` (U-33) a faixa sai e volta: a leitura espera onde estava.
+  // A mensagem que escrevo entra no fim já final (§31.10), e enviar leva até ela.
   const ultima = mensagens.at(-1);
   const rolagem = useRolagemDaConversa({
     conversa: conversationId,
     enviada: ultima !== undefined && minha(ultima) ? ultima.id : undefined,
-    suspensa: carregada?.recarregando === true,
   });
   const aoTeclar = useSetasNasMensagens(rolagem.lista);
 
+  // U-33 — o divisor "Novas mensagens" e a marca de leitura são os do canal.
+  const leuAte = useDmStore((s) => s.leuAte[conversationId]);
+  const naoLidas = useDmStore((s) => s.conversas.find((c) => c.conversationId === conversationId)?.unread.count ?? 0);
+  const { primeiraNova, lerSeNoFim } = useLeitura({
+    conversa: conversationId,
+    pronta: carregada !== undefined,
+    naoLidas,
+    mensagens: mensagens.length,
+    noFim: rolagem.noFim,
+    marcar: () => marcarConversaLida(conversationId),
+    parouEm: primeiraNaoLida(mensagens, leuAte, euHex) === undefined ? undefined : leuAte,
+    acha: (onde) => {
+      const nova = primeiraNaoLida(mensagens, onde, euHex);
+      if (nova === undefined) return undefined;
+      // Se as dela que estão na tela já começam depois de onde se parou, pode haver outra nova antes.
+      const primeiraDela = mensagens.find((m) => !minha(m))!;
+      return carregada?.temMais === true && primeiraDela.authorSeq > onde + 1 ? undefined : { id: nova.id, em: nova.ts };
+    },
+  });
+
   /** O pedido de mensagens anteriores. Trocar de conversa remonta a tela (`DmDestino`). */
   const [anteriores, setAnteriores] = useState<"carregando" | "falhou">();
-  async function carregarAnteriores() {
-    if (carregada === undefined || !carregada.temMais || anteriores === "carregando") return;
+  async function pedirAnteriores() {
+    if (carregada?.temMais !== true || anteriores === "carregando") return;
     setAnteriores("carregando");
-    const chegou = await carregarMensagens(conversationId, carregada.cursorAnterior);
-    setAnteriores(chegou ? undefined : "falhou");
+    setAnteriores((await carregarAnteriores(conversationId)) ? undefined : "falhou");
   }
   function aoRolar(evento: React.UIEvent<HTMLDivElement>) {
     rolagem.aoRolar();
-    if (evento.currentTarget.scrollTop <= PERTO_DO_TOPO && anteriores === undefined) void carregarAnteriores();
+    if (rolagem.noFim.current) lerSeNoFim();
+    if (evento.currentTarget.scrollTop <= PERTO_DO_TOPO && anteriores === undefined) void pedirAnteriores();
   }
 
   // A citação leva à mensagem citada, como no canal. A ida é da lista, e não da linha: pedir outra
@@ -77,15 +96,11 @@ export function DmMessageList({
     alvo.focus({ preventScroll: true });
   }, [destacada]);
 
-  /*
-    U-33 — o divisor de "Novas mensagens", que a conversa herda da anatomia de 2.1.
-    O corte vem do watermark de §31.12 (`query.dmMessages`, emenda de 2026-09-05) e está
-    congelado na abertura pela store: abrir marca como lida logo em seguida, e um divisor
-    que seguisse o watermark sumiria no mesmo quadro em que apareceu.
-  */
-  const corte = useDmStore((s) => s.cortes[conversationId]);
-  const idDaPrimeiraNova = primeiraNaoLida(mensagens, corte, euHex);
-  const ultimaEntregue = mensagens.findLast((m) => m.delivery === "delivered")?.id;
+  const atrasadas = useAtrasadasDaConversa(conversationId);
+  // "Entregue" vale para tudo o que veio antes (§31.11): só a última entregue leva o rótulo.
+  const entregueAte = useDmStore((s) => s.entregueAte[conversationId] ?? 0);
+  const ultimaEntregue = mensagens.findLast((m) => minha(m) && m.authorSeq <= entregueAte);
+  const entrega = (m: DmMessageDto) => (!minha(m) ? undefined : m.authorSeq > entregueAte ? false : m === ultimaEntregue || undefined);
   const agora = Date.now();
   let dia: Date | undefined;
 
@@ -103,7 +118,7 @@ export function DmMessageList({
             <TopoDoHistorico
               temMais={carregada.temMais}
               anteriores={anteriores}
-              aoCarregar={() => void carregarAnteriores()}
+              aoCarregar={() => void pedirAnteriores()}
             >
               {par !== undefined && (
                 <InicioDaConversa
@@ -122,21 +137,9 @@ export function DmMessageList({
             </TopoDoHistorico>
           )}
 
-          {/*
-            §31.13 — a faixa foi descartada por `dm.reordered` e a reconsulta está em voo.
-            Mostrar o carregando é o que impede a tela de exibir a história antiga com as
-            mensagens novas penduradas no fim.
-          */}
-          {carregada?.recarregando && (
-            <div className="flex items-center justify-center gap-2 py-3 text-meta text-text-tertiary">
-              <Spinner />
-              A ordem da conversa mudou. Recarregando…
-            </div>
-          )}
-
           {mensagens.map((m, i) => {
             const anterior = mensagens[i - 1];
-            const nova = m.id === idDaPrimeiraNova;
+            const nova = m.id === primeiraNova;
             // A ordem da conversa não é a do relógio (§31.6): o horário incoerente vem marcado na
             // linha e não abre um dia fora do lugar.
             const data = new Date(m.ts);
@@ -158,7 +161,7 @@ export function DmMessageList({
                   agrupada={agrupada}
                   agora={agora}
                   propria={propria}
-                  mostrarEntregue={m.id === ultimaEntregue}
+                  entregue={entrega(m)}
                   somenteLeitura={somenteLeitura}
                   destacada={m.id === destacada}
                   indoPara={indoPara}
@@ -178,8 +181,14 @@ export function DmMessageList({
         lista={rolagem.lista}
         mensagens={mensagens}
         ultimaDeOutros={mensagens.findLast((m) => !minha(m))?.id}
-        suspensa={carregada?.recarregando === true}
         irAoFim={rolagem.irAoFim}
+      />
+      <ChegaramNoMeio
+        lista={rolagem.lista}
+        mensagens={mensagens}
+        atrasadas={atrasadas}
+        tirar={(ids) => useDmStore.getState().tirarAtrasadas(conversationId, ids)}
+        aoIr={(messageId) => ir({ conversationId, messageId })}
       />
     </div>
   );

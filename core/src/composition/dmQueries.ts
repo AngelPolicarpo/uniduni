@@ -31,7 +31,8 @@ import type {
 
 /** §23.3 — o mesmo lote de `query.messages`; §31.16.3 declara `limit = 50`. */
 const LIMITE_MENSAGENS = 50;
-const LIMITE_REATORES = 24;
+/** Quanto de uma mensagem vai na citação e na prévia da lista. */
+const TRECHO = 120;
 
 function recusar(code: string): never {
   throw Object.assign(new Error(code), { code });
@@ -111,9 +112,18 @@ export type DmPeerRef = {
   readonly avatarImageId?: string;
 };
 
+export type DmReactionDto = {
+  readonly emoji: string;
+  readonly count: number;
+  readonly mine: boolean;
+  readonly reactors: readonly DmPeerRef[];
+};
+
 export type DmMessageDto = {
   readonly id: string;
   readonly ordSum: number;
+  /** Qual registro do autor ela é, contado desde 1. É por ele que se diz até onde se leu (`readUpTo`). */
+  readonly authorSeq: number;
   readonly conversationId: string;
   readonly author: DmPeerRef;
   /** `null` quando tombstonada (A26) — a linha fica, o conteúdo não. */
@@ -128,14 +138,27 @@ export type DmMessageDto = {
     readonly excerpt: string | null;
     readonly deleted: boolean;
   };
-  readonly hasAttachment: boolean;
+  readonly reactions: readonly DmReactionDto[];
+  readonly attachment?: DmAttachmentDto;
   readonly deleted: boolean;
-  /** §31.11 — só nas **próprias**; ausente nas do par, que não têm entrega a observar. */
-  readonly delivery?: 'written' | 'delivered';
+};
+
+/** §31.14 — o `AttachmentDto` de §15.6.1, inteiro: o cartão é o mesmo do canal. */
+export type DmAttachmentDto = {
+  readonly name: string;
+  readonly sizeBytes: number;
+  readonly kind: number;
+  readonly revealMode: ReturnType<typeof modoDeRevelacao>;
+  readonly hash: string;
+  readonly ownerKey: string;
+  readonly blobsCoreKey: string;
+  readonly blobId: unknown;
+  readonly state: string;
+  readonly progress: number;
+  readonly localPath?: string;
 };
 
 type LinhaMensagem = {
-  conversation_id: string;
   id: string;
   ord_sum: number;
   author_key: Buffer;
@@ -147,7 +170,6 @@ type LinhaMensagem = {
   edited_at: number | null;
   reply_to_id: string | null;
   deleted_at: number | null;
-  has_attachment: number;
 };
 
 type LinhaParticipante = {
@@ -181,16 +203,8 @@ export type DmQueryDeps = {
     readonly unknownVersions: readonly number[];
   };
   /**
-   * §31.14 / §31.16.3 — o estado de download deste blob, em `local_blob_cache` (§13.4).
-   *
-   * Ele existe porque §31.16.3 declara que o `attachment` de `query.dmMessage` é o
-   * `AttachmentDto` de §15.6.1 **sem alteração**, e metade daquele DTO é estado de download:
-   * `state`, `progress` e `localPath`. Sem esta porta a query devolvia só o que está em
-   * `dm_attachments` — nome, tamanho e ponteiro —, e o cartão da conversa nascia congelado em
-   * "Baixar" mesmo com o arquivo já no disco desta máquina.
-   *
-   * Ausente = sem `BlobManager` montado (o rig de teste): o DTO responde `not-downloaded`,
-   * que é a verdade quando não há cache a consultar.
+   * §31.14 — o estado de download deste arquivo, em `local_blob_cache` (§13.4): sem ele o cartão diria "Baixar" com o
+   * arquivo já neste computador. Ausente = sem `BlobManager` montado, e tudo é `not-downloaded`.
    */
   blobCache?(blobsCoreKey: Buffer, blobIdHex: string): {
     readonly state: string;
@@ -240,7 +254,7 @@ export function dmQueryPorts(deps: DmQueryDeps) {
   function ref(keyHex: string, p?: LinhaParticipante): DmPeerRef {
     return {
       key: keyHex,
-      displayName: p?.display_name ?? keyHex.slice(0, 8),
+      displayName: p?.display_name || keyHex.slice(0, 8),
       handle: computeHandle(Buffer.from(keyHex, 'hex')),
       avatarColor: p?.avatar_color ?? 0,
       ...(p?.avatar_rgb !== null && p?.avatar_rgb !== undefined ? { avatarRgb: p.avatar_rgb } : {}),
@@ -248,113 +262,87 @@ export function dmQueryPorts(deps: DmQueryDeps) {
     };
   }
 
-  function dto(
-    conversationId: string,
-    r: LinhaMensagem,
-    porChave: Map<string, LinhaParticipante>,
-    eu: string | null,
-    entregueAte: number,
-    respondida?: { id: string; content: string | null; author_key: Buffer; deleted_at: number | null },
-  ): DmMessageDto {
-    const autor = r.author_key.toString('hex');
-    const propria = eu !== null && autor === eu;
-    return {
-      id: r.id,
-      ordSum: r.ord_sum,
-      conversationId,
-      author: ref(autor, porChave.get(autor)),
-      content: r.content,
-      ts: r.ts,
-      clockSkewed: r.clock_skewed !== 0,
-      ackAhead: r.ack_ahead !== 0,
-      ...(r.edited_at !== null ? { editedAt: r.edited_at } : {}),
-      ...(respondida !== undefined
-        ? {
-            replyTo: {
-              messageId: respondida.id,
-              author: ref(respondida.author_key.toString('hex'), porChave.get(respondida.author_key.toString('hex'))),
-              excerpt: respondida.content === null ? null : respondida.content.slice(0, 120),
-              deleted: respondida.deleted_at !== null,
-            },
-          }
-        : {}),
-      hasAttachment: r.has_attachment !== 0,
-      deleted: r.deleted_at !== null,
-      // §31.11 — `delivered` quando `entregueAté ≥ índice + 1`. **Ausente** nas do par: a
-      // entrega da mensagem do outro é observação dele, não minha, e inventá-la aqui seria
-      // afirmar o que nenhum atestado sustenta.
-      ...(propria
-        ? { delivery: entregueAte >= r.author_seq ? ('delivered' as const) : ('written' as const) }
-        : {}),
+  /**
+   * As mensagens de uma consulta, como a tela as mostra: a citação, as reações e o arquivo vão junto. Buscados linha por
+   * linha, a conversa aberta aparecia primeiro sem eles.
+   */
+  function dtos(conversationId: string, linhas: readonly LinhaMensagem[]): DmMessageDto[] {
+    const porChave = participantes(conversationId);
+    const eu = deps.selfKeyHex();
+    const quem = (chave: Buffer): DmPeerRef => {
+      const hex = chave.toString('hex');
+      return ref(hex, porChave.get(hex));
     };
+    return linhas.map((r) => {
+      const apagada = r.deleted_at !== null;
+      const citada = r.reply_to_id === null ? undefined : citadaDe(conversationId, r.reply_to_id);
+      const anexo = apagada ? undefined : anexoDe(conversationId, r.id);
+      return {
+        id: r.id,
+        ordSum: r.ord_sum,
+        authorSeq: r.author_seq,
+        conversationId,
+        author: quem(r.author_key),
+        content: r.content,
+        ts: r.ts,
+        clockSkewed: r.clock_skewed !== 0,
+        ackAhead: r.ack_ahead !== 0,
+        ...(r.edited_at !== null ? { editedAt: r.edited_at } : {}),
+        ...(citada !== undefined
+          ? {
+              replyTo: {
+                messageId: citada.id,
+                author: quem(citada.author_key),
+                excerpt: citada.content === null ? null : citada.content.slice(0, TRECHO),
+                deleted: citada.deleted_at !== null,
+              },
+            }
+          : {}),
+        reactions: apagada ? [] : reacoesDe(conversationId, r.id, eu, quem),
+        ...(anexo !== undefined ? { attachment: anexo } : {}),
+        deleted: apagada,
+      };
+    });
   }
 
-  /**
-   * §31.16.3 — o `AttachmentDto` de §15.6.1, **inteiro**, para a conversa direta.
-   *
-   * §31.14 manda reutilizar §13 sem alteração, e isso vale para o DTO tanto quanto para o
-   * fluxo: o cartão da DM precisa das mesmas quatro coisas que o da comunidade — o estado do
-   * cache, o quanto já chegou, o caminho local quando existe e o `revealMode` de §13.6 regra
-   * 1. Devolver metade do tipo declarado é o defeito que fazia o cartão da DM nascer parado.
-   *
-   * `availablePeers`/`hostAvailable` são `0`/`false` pela mesma razão de §15.6.1 (emenda de
-   * 2026-08-22): eles são leitura do bitfield **vivo**, e fora de um download em curso não há
-   * par conectado àquele core. Numa DM `hostAvailable` é `false` por construção — não há host.
-   *
-   * A correlação com `blob.progress` é o `blobIdHex` de §13.2 (§15.6.1, emenda de
-   * 2026-09-05): os 16 primeiros bytes do `hash`, em hex, que é a chave do fio.
-   */
-  function anexoDto(anexo: {
-    owner_key: Buffer;
-    blobs_core_key: Buffer;
-    blob_id: string;
-    name: string;
-    size_bytes: number;
-    kind: number;
-    hash: Buffer;
-  }) {
-    const hashHex = anexo.hash.toString('hex');
-    const cache = deps.blobCache?.(anexo.blobs_core_key, hashHex.slice(0, 32)) ?? null;
-    const baixados = cache?.bytesDownloaded ?? 0;
+  function citadaDe(conversationId: string, messageId: string) {
+    return view
+      .prepare('SELECT id, content, author_key, deleted_at FROM dm_messages WHERE conversation_id = ? AND id = ?')
+      .get(conversationId, messageId) as { id: string; content: string | null; author_key: Buffer; deleted_at: number | null } | undefined;
+  }
+
+  function reacoesDe(conversationId: string, messageId: string, eu: string | null, quem: (chave: Buffer) => DmPeerRef): DmReactionDto[] {
+    const porEmoji = new Map<string, DmPeerRef[]>();
+    const linhas = view
+      .prepare('SELECT emoji, identity_key FROM dm_reactions WHERE conversation_id = ? AND message_id = ? ORDER BY emoji, identity_key')
+      .all(conversationId, messageId) as Array<{ emoji: string; identity_key: Buffer }>;
+    for (const { emoji, identity_key } of linhas) porEmoji.set(emoji, [...(porEmoji.get(emoji) ?? []), quem(identity_key)]);
+    return [...porEmoji].map(([emoji, reactors]) => ({ emoji, count: reactors.length, mine: reactors.some((r) => r.key === eu), reactors }));
+  }
+
+  /** `blobIdHex`, a chave de `blob.progress`, são os 16 primeiros bytes do `hash` (§13.2). */
+  function anexoDe(conversationId: string, messageId: string): DmAttachmentDto | undefined {
+    const linha = view
+      .prepare('SELECT owner_key, blobs_core_key, blob_id, name, size_bytes, kind, hash FROM dm_attachments WHERE conversation_id = ? AND message_id = ?')
+      .get(conversationId, messageId) as
+      | { owner_key: Buffer; blobs_core_key: Buffer; blob_id: string; name: string; size_bytes: number; kind: number; hash: Buffer }
+      | undefined;
+    if (linha === undefined) return undefined;
+    const hash = linha.hash.toString('hex');
+    const cache = deps.blobCache?.(linha.blobs_core_key, hash.slice(0, 32)) ?? null;
     return {
-      name: anexo.name,
-      sizeBytes: anexo.size_bytes,
-      kind: anexo.kind,
-      // §13.6 regra 1 / B74 — o mesmo campo do `AttachmentDto` de §15.6.1, que
-      // §31.16.2 declara reusado sem alteração. Quem classifica é o núcleo.
-      revealMode: modoDeRevelacao(anexo.name),
-      hash: hashHex,
-      ownerKey: anexo.owner_key.toString('hex'),
-      blobsCoreKey: anexo.blobs_core_key.toString('hex'),
-      blobId: JSON.parse(anexo.blob_id) as unknown,
+      name: linha.name,
+      sizeBytes: linha.size_bytes,
+      kind: linha.kind,
+      // §13.6 regra 1 (B74) — quem classifica é o núcleo.
+      revealMode: modoDeRevelacao(linha.name),
+      hash,
+      ownerKey: linha.owner_key.toString('hex'),
+      blobsCoreKey: linha.blobs_core_key.toString('hex'),
+      blobId: JSON.parse(linha.blob_id) as unknown,
       state: cache?.state ?? 'not-downloaded',
-      progress: anexo.size_bytes > 0 ? Math.min(1, baixados / anexo.size_bytes) : 0,
-      availablePeers: 0,
-      hostAvailable: false,
+      progress: linha.size_bytes > 0 ? Math.min(1, (cache?.bytesDownloaded ?? 0) / linha.size_bytes) : 0,
       ...(cache?.path != null ? { localPath: cache.path } : {}),
-    };
-  }
-
-  /**
-   * §31.16.3 (emenda de 2026-09-05) — a marca de leitura desta conversa, para o divisor de
-   * "Novas mensagens" que **U-33** exige ("a conversa reusa a anatomia de 2.1 — … divisor de
-   * Novas mensagens …").
-   *
-   * Ela é o `ordKey` de §31.6 do watermark de `dm_local_read_state` (A28) — os **dois**
-   * eixos —, e não a contagem: o contador diz **quantas**, o divisor precisa saber **onde**.
-   * `-1` com a chave zerada é o sentinela de "nada lido"; a ordem canônica começa em 0, e
-   * nesse caso tudo é novo.
-   */
-  function marcaDeLeitura(conversationId: string): {
-    readonly lastReadOrdSum: number;
-    readonly lastReadAuthorKey: string;
-  } {
-    const marca = manifest.getDmReadState(conversationId);
-    return {
-      lastReadOrdSum: marca?.last_read_ord_sum ?? -1,
-      // O segundo eixo do `ordKey` de §31.6, e ele não é decoração: o corte do divisor tem
-      // de ser **o mesmo** que `naoLidas` usa, senão o selo diz "1" e o divisor não aparece.
-      lastReadAuthorKey: marca?.last_read_author.toString('hex') ?? '',
     };
   }
 
@@ -364,26 +352,26 @@ export function dmQueryPorts(deps: DmQueryDeps) {
   }
 
   /**
-   * §31.12 — as não-lidas são uma **query** sobre `ordKey > lastRead`, nunca um acumulador
-   * (A28). É por isso que não há contagem dupla e que a reprojeção as recomputa do zero.
+   * §31.12 — não lida é a mensagem que a outra pessoa escreveu depois da última dela que se leu. A conta é feita na ordem
+   * em que **ela** escreveu, e não na da conversa: o que ela escreveu enquanto eu também escrevia entra antes do fim, e pelo
+   * lugar pareceria lido. É uma consulta, nunca um acumulador (A28): nada se conta duas vezes.
    */
-  function naoLidas(conversationId: string, eu: string | null): number {
-    const marca = manifest.getDmReadState(conversationId);
-    const params: unknown[] = [conversationId];
-    let cond = '';
-    if (marca !== null) {
-      cond = 'AND (ord_sum > ? OR (ord_sum = ? AND hex(author_key) > ?)) ';
-      params.push(marca.last_read_ord_sum, marca.last_read_ord_sum, marca.last_read_author.toString('hex').toUpperCase());
-    }
-    // A minha própria mensagem nunca é não-lida.
-    if (eu !== null) {
-      cond += 'AND hex(author_key) <> ? ';
-      params.push(eu.toUpperCase());
-    }
-    const r = view
-      .prepare(`SELECT COUNT(*) AS n FROM dm_messages WHERE conversation_id = ? ${cond}AND deleted_at IS NULL`)
-      .get(...params) as { n: number };
-    return r.n;
+  function naoLidas(conversationId: string): number {
+    const row = manifest.getDmConversation(conversationId);
+    if (row === null) return 0;
+    const { n } = view
+      .prepare('SELECT COUNT(*) AS n FROM dm_messages WHERE conversation_id = ? AND author_key = ? AND author_seq > ? AND deleted_at IS NULL')
+      .get(conversationId, row.peer_key, leuAte(conversationId)) as { n: number };
+    return n;
+  }
+  const leuAte = (conversationId: string): number => manifest.getDmReadState(conversationId)?.read_up_to ?? 0;
+
+  /** A última mensagem que a outra pessoa escreveu, contada como `authorSeq`. `0`: nenhuma. */
+  function ultimaDela(conversationId: string): number {
+    const row = manifest.getDmConversation(conversationId);
+    if (row === null) return 0;
+    const r = view.prepare('SELECT MAX(author_seq) AS n FROM dm_messages WHERE conversation_id = ? AND author_key = ?').get(conversationId, row.peer_key) as { n: number | null };
+    return r.n ?? 0;
   }
 
   /**
@@ -422,11 +410,11 @@ export function dmQueryPorts(deps: DmQueryDeps) {
 
   return {
     naoLidas,
+    ultimaDela,
     bytesNaMaquina,
 
     /** `query.dmConversations` (§31.16.3) — mais recente primeiro. */
     conversations() {
-      const eu = deps.selfKeyHex();
       const saida = manifest.listDmConversations().map((row) => {
         const id = row.conversation_id;
         const porChave = participantes(id);
@@ -446,13 +434,13 @@ export function dmQueryPorts(deps: DmQueryDeps) {
           peer: ref(par, porChave.get(par)),
           state: row.state,
           sync: dm.sync(id),
-          unread: { count: naoLidas(id, eu) },
+          unread: { count: naoLidas(id) },
           ...(ultima !== undefined
             ? {
                 lastMessage: {
                   ordSum: ultima.ord_sum,
                   ts: ultima.ts,
-                  excerpt: ultima.content === null ? null : ultima.content.slice(0, 120),
+                  excerpt: ultima.content === null ? null : ultima.content.slice(0, TRECHO),
                   author: ref(ultima.author_key.toString('hex'), porChave.get(ultima.author_key.toString('hex'))),
                 },
               }
@@ -460,13 +448,13 @@ export function dmQueryPorts(deps: DmQueryDeps) {
           // §31.9 — quantos registros do par já chegaram, para a UI do pedido. Só faz sentido
           // em `pending-in`, onde a replicação é limitada.
           ...(pendentes !== undefined ? { pendingRecords: pendentes } : {}),
-          _ord: ultima?.ord_sum ?? -1,
-          _criada: row.created_at,
+          // Pela hora, e não por `ord_sum`, que é o lugar dentro de uma conversa e não se compara entre duas.
+          _em: ultima?.ts ?? row.created_at,
         };
       });
       // "Mais recente primeiro": pela última mensagem, e pela criação quando não há nenhuma.
-      saida.sort((a, b) => b._ord - a._ord || b._criada - a._criada);
-      return saida.map(({ _ord, _criada, ...resto }) => resto);
+      saida.sort((a, b) => b._em - a._em);
+      return saida.map(({ _em, ...resto }) => resto);
     },
 
     /** `query.dmConversation` (§31.16.3). */
@@ -489,10 +477,6 @@ export function dmQueryPorts(deps: DmQueryDeps) {
         selfInvalid: eu !== null && (porChave.get(eu)?.invalid ?? 0) !== 0,
         peerInvalid: (porChave.get(par)?.invalid ?? 0) !== 0,
         partialInterpretation: parcial.partial,
-        // §31.16.3 (emenda de 2026-09-05) — onde fica o corte do divisor de "Novas
-        // mensagens" de U-33. Sem ele o renderer sabia **quantas** não lidas havia e não
-        // sabia **onde** elas começam.
-        ...marcaDeLeitura(a.conversationId),
         ...(row.blocked_at !== null ? { blockedAt: row.blocked_at } : {}),
         ...(row.retain_until !== null ? { retainUntil: row.retain_until } : {}),
         ...avisoDeArmazenamento(a.conversationId),
@@ -508,7 +492,6 @@ export function dmQueryPorts(deps: DmQueryDeps) {
      */
     messages(a: { conversationId: string; cursor?: string; limit?: number; direction?: string }) {
       linha(a.conversationId);
-      const eu = deps.selfKeyHex();
       const n = limite(a.limit, LIMITE_MENSAGENS);
       const direcao = a.direction ?? 'before';
       if (direcao !== 'before' && direcao !== 'after') recusar('E_VALIDATION');
@@ -516,33 +499,21 @@ export function dmQueryPorts(deps: DmQueryDeps) {
 
       // O trio inteiro entra na comparação: `ordSum` empata (§31.6 desempata pela chave do
       // autor) e `id` fecha o caso em que os dois primeiros ainda coincidem.
-      const cmp = direcao === 'before' ? '<' : '>';
-      const cond =
-        cursor === null
-          ? ''
-          : `AND (ord_sum ${cmp} ? OR (ord_sum = ? AND (hex(author_key) ${cmp} ? OR (hex(author_key) = ? AND id ${cmp} ?)))) `;
-      const ordem = direcao === 'before' ? 'DESC' : 'ASC';
-      const params: unknown[] = [a.conversationId];
-      if (cursor !== null) {
-        const hex = cursor.authorKey.toUpperCase();
-        params.push(cursor.ordSum, cursor.ordSum, hex, hex, cursor.id);
-      }
+      const antes = direcao === 'before';
+      const ordem = antes ? 'DESC' : 'ASC';
       const linhas = view
         .prepare(
-          'SELECT m.*, (SELECT COUNT(*) FROM dm_attachments x WHERE x.conversation_id = m.conversation_id AND x.message_id = m.id) AS has_attachment ' +
-            `FROM dm_messages m WHERE m.conversation_id = ? ${cond}` +
-            `ORDER BY m.ord_sum ${ordem}, m.author_key ${ordem}, m.id ${ordem} LIMIT ?`,
+          `SELECT * FROM dm_messages WHERE conversation_id = ? ${cursor === null ? '' : `AND (ord_sum, author_key, id) ${antes ? '<' : '>'} (?, ?, ?) `}` +
+            `ORDER BY ord_sum ${ordem}, author_key ${ordem}, id ${ordem} LIMIT ?`,
         )
-        .all(...params, n + 1) as LinhaMensagem[];
+        .all(a.conversationId, ...(cursor === null ? [] : [cursor.ordSum, Buffer.from(cursor.authorKey, 'hex'), cursor.id]), n + 1) as LinhaMensagem[];
 
       const hasMore = linhas.length > n;
       const pagina = hasMore ? linhas.slice(0, n) : linhas;
-      const ordenada = direcao === 'before' ? [...pagina].reverse() : pagina;
-      const borda = direcao === 'before' ? ordenada[0] : ordenada[ordenada.length - 1];
-      const porChave = participantes(a.conversationId);
-      const entregueAte = deps.deliveredUpTo(a.conversationId);
+      const ordenada = antes ? [...pagina].reverse() : pagina;
+      const borda = antes ? ordenada[0] : ordenada[ordenada.length - 1];
       return {
-        messages: ordenada.map((r) => dto(a.conversationId, r, porChave, eu, entregueAte)),
+        messages: dtos(a.conversationId, ordenada),
         ...(hasMore && borda !== undefined
           ? {
               nextCursor: encodeDmCursor({
@@ -554,68 +525,19 @@ export function dmQueryPorts(deps: DmQueryDeps) {
           : {}),
         hasMore,
         sync: dm.sync(a.conversationId),
-        // A página e o corte vêm juntos: buscá-lo numa segunda query deixaria a marca
-        // avançar entre as duas, e o divisor apareceria no lugar errado por uma corrida.
-        ...marcaDeLeitura(a.conversationId),
+        // U-33 — onde fica o divisor "Novas mensagens". Vem com a página: numa segunda consulta a marca poderia avançar entre
+        // as duas, e ele apareceria no lugar errado.
+        readUpTo: leuAte(a.conversationId),
+        // §31.11 — das minhas, até esta (`authorSeq`) chegaram à outra pessoa.
+        deliveredUpTo: deps.deliveredUpTo(a.conversationId),
       };
     },
 
-    /** `query.dmMessage` (§31.16.3) — com reações e anexo. `null` quando não existe. */
+    /** `query.dmMessage` (§31.16.3). `null` quando não existe. */
     message(a: { conversationId: string; messageId: string }) {
       linha(a.conversationId);
-      const r = view
-        .prepare(
-          'SELECT m.*, (SELECT COUNT(*) FROM dm_attachments x WHERE x.conversation_id = m.conversation_id AND x.message_id = m.id) AS has_attachment ' +
-            'FROM dm_messages m WHERE m.conversation_id = ? AND m.id = ?',
-        )
-        .get(a.conversationId, a.messageId) as LinhaMensagem | undefined;
-      if (r === undefined) return null;
-
-      const porChave = participantes(a.conversationId);
-      const eu = deps.selfKeyHex();
-      const respondida =
-        r.reply_to_id === null
-          ? undefined
-          : (view
-              .prepare('SELECT id, content, author_key, deleted_at FROM dm_messages WHERE conversation_id = ? AND id = ?')
-              .get(a.conversationId, r.reply_to_id) as
-              | { id: string; content: string | null; author_key: Buffer; deleted_at: number | null }
-              | undefined);
-
-      const reacoes = view
-        .prepare('SELECT emoji, identity_key FROM dm_reactions WHERE conversation_id = ? AND message_id = ? ORDER BY emoji, identity_key')
-        .all(a.conversationId, a.messageId) as Array<{ emoji: string; identity_key: Buffer }>;
-      const porEmoji = new Map<string, string[]>();
-      for (const re of reacoes) {
-        const lista = porEmoji.get(re.emoji) ?? [];
-        lista.push(re.identity_key.toString('hex'));
-        porEmoji.set(re.emoji, lista);
-      }
-
-      const anexo = view
-        .prepare('SELECT owner_key, blobs_core_key, blob_id, name, size_bytes, kind, hash FROM dm_attachments WHERE conversation_id = ? AND message_id = ?')
-        .get(a.conversationId, a.messageId) as
-        | {
-            owner_key: Buffer;
-            blobs_core_key: Buffer;
-            blob_id: string;
-            name: string;
-            size_bytes: number;
-            kind: number;
-            hash: Buffer;
-          }
-        | undefined;
-
-      return {
-        ...dto(a.conversationId, r, porChave, eu, deps.deliveredUpTo(a.conversationId), respondida),
-        reactions: [...porEmoji.entries()].map(([emoji, chaves]) => ({
-          emoji,
-          count: chaves.length,
-          mine: eu !== null && chaves.includes(eu),
-          reactors: chaves.slice(0, LIMITE_REATORES).map((k) => ref(k, porChave.get(k))),
-        })),
-        ...(anexo !== undefined ? { attachment: anexoDto(anexo) } : {}),
-      };
+      const r = view.prepare('SELECT * FROM dm_messages WHERE conversation_id = ? AND id = ?').get(a.conversationId, a.messageId) as LinhaMensagem | undefined;
+      return r === undefined ? null : dtos(a.conversationId, [r])[0]!;
     },
 
     /** `query.dmPrefs` (§31.16.3) — hoje só a política de contato de §31.9 regra 5. */

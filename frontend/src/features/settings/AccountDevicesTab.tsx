@@ -9,44 +9,35 @@ import { escolhaValida, useDispositivos } from "../../live/dispositivos";
 import { useTesteDeDispositivo } from "./useTesteDeDispositivo";
 import { escreveNoCampo, nomeDaTecla, serveDeAtalho } from "./nomeDaTecla";
 import { tocarSom } from "../../live/sons";
-import { criarDetectorDeVoz } from "../../live/vad";
+import { nivelDe } from "../../live/vad";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
-/**
- * §10, 3.1 — medidor de nível ao vivo enquanto o microfone é testado. O nível é REAL:
- * RMS da trilha capturada (Épico 4), não um número inventado — um medidor falso não mede
- * nada e ainda convence a pessoa de que o microfone funciona quando não funciona.
- */
+/** §10, 3.1 — o nível do microfone enquanto ele é testado, medido na captura do teste. */
 function LevelMeter({ stream, volume }: { stream: MediaStream | null; volume: number }) {
   const [nivel, setNivel] = useState(0);
   useEffect(() => {
-    if (!stream) return;
-    const detector = criarDetectorDeVoz(stream);
-    if (!detector) return;
-    const timer = window.setInterval(() => setNivel(detector.nivel()), 100);
+    if (!stream || typeof globalThis.AudioContext !== "function") return;
+    const ctx = new AudioContext();
+    // Um contexto pode nascer suspenso, e suspenso ele mede silêncio.
+    void ctx.resume().catch(() => undefined);
+    const medidor = ctx.createAnalyser();
+    medidor.fftSize = 4_096;
+    ctx.createMediaStreamSource(stream).connect(medidor);
+    const amostras = new Uint8Array(medidor.fftSize);
+    const timer = window.setInterval(() => setNivel(nivelDe(medidor, amostras)), 100);
     return () => {
       window.clearInterval(timer);
-      detector.encerrar();
+      void ctx.close().catch(() => undefined);
     };
   }, [stream]);
 
   // O ganho na chamada é volume / 100. O medidor mostra a porcentagem após esse ganho.
   const pct = stream ? Math.max(0, Math.min(100, Math.round(nivel * volume))) : 0;
   return (
-    // `<meter>` nativo, e não `<div role="meter">`: a faixa e o valor saem dos atributos
-    // do próprio elemento, então a leitura assistiva não depende de três `aria-*`
-    // continuarem em dia com o `pct`.
-    //
-    // A objeção antiga era que `<meter>` não pinta os FILHOS — verdade, eles são fallback
-    // para quem não suporta o elemento. Mas o preenchimento aqui não vem de filho nenhum:
-    // vem do pseudo-elemento de agente de usuário, e o alvo é Chromium sozinho, porque o
-    // produto é Electron. `::-webkit-meter-*` cobre 100% do v1, e os valores continuam
-    // sendo os tokens da spec — o desenho é o mesmo pixel a pixel.
-    //
-    // A pintura vive em `index.css` (`.meter-nivel`): os pseudo-elementos do Chromium
-    // trazem um `background-image` nativo que só o atalho `background` zera, e `bg-*` do
-    // Tailwind emite `background-color` sozinho.
+    // `<meter>` nativo: a leitura assistiva sai dos atributos dele. A pintura vive em `index.css`
+    // (`.meter-nivel`), porque os pseudo-elementos do Chromium trazem um `background-image` que só o
+    // atalho `background` zera.
     <meter
       min={0}
       max={100}
@@ -209,7 +200,7 @@ export function AccountDevicesTab() {
         onChange={(value) => settings.setSensibilidadeVoz(value)}
         valueLabel={`${settings.sensibilidadeVoz}%`}
       />
-      {/* 100% é o limiar mais baixo (`sincronizacao.ts`); a frase antiga dizia o contrário. */}
+      {/* 100% é o limiar mais baixo. */}
       <p className="text-meta text-text-tertiary">
         Diminua se o anel da sua foto acender com o barulho do ambiente.
       </p>

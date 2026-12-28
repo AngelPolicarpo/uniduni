@@ -1,322 +1,298 @@
-// §31.15 — mídia numa conversa direta. Raiz de composição (§4).
+// A chamada de uma conversa direta (§31.15): quem está nela, e por onde as duas pontas se acham.
 //
-// A seção é uma tabela de **remoções** sobre §17, e este arquivo é o que sobra depois delas.
-// Vale §17.2 sem alteração — toda mídia é WebRTC no renderer, ponta a ponta, com DTLS-SRTP, e
-// o núcleo nunca vê mídia. O que muda é quem faz o papel que §17 dá ao host:
+// A voz e as imagens vão de uma tela à outra, cifradas de ponta a ponta, e nada delas passa por aqui (§17.2). O que passa
+// são os recados com que as telas se acham e o "estou na chamada", pela conexão que a conversa já tem. Ela já provou quem
+// é a outra pessoa, e a conversa já foi aceita: é só isso que autoriza a chamada, e por isso quem não foi aceito não faz
+// este computador tocar.
 //
-//   | Peça de §17                       | Aqui                                              |
-//   |-----------------------------------|---------------------------------------------------|
-//   | Sinalização encaminhada pelo host | **Não existe.** SDP e ICE viajam no `p2p-dm/1`     |
-//   | Ticket de mídia (§17.4)           | **Não existe.** A `remotePublicKey` é a autorização|
-//   | STUN/TURN do host (§17.3)         | **Simétrico** — cada lado serve o outro            |
-//   | STUN de terceiro                  | **Reutilizado sem alteração**                     |
-//   | Roster, ocupação e fila           | **Não existem** — numa dupla o roster é a conversa |
-//   | Revogação por moderação           | **Não existe** — não há moderação                 |
-//   | Relay voluntário (§17.7)          | **Não existe** — **L-29**                         |
+// **Cada lado serve o outro** (§17.3). O "estou na chamada" leva junto o endereço em que este computador responde, se
+// houver um, e a credencial com que o outro usa este como caminho de reserva.
 //
-// **O que este arquivo NÃO tem, e cada ausência é a linha de cima.** Não há `MediaTicket`, não
-// há `ticketId`, não há `signalIsAuthorized`, não há roster a difundir, não há revogação e não
-// há caminho de relay a oferecer. Procurar aqui o análogo de `voiceCoordinator` é procurar a
-// peça que §31.15 remove: `voiceCoordinator` existe para decidir **quem pode falar com quem**
-// dentro de um conjunto, e num conjunto de dois autenticados por Noise não sobra decisão.
+// **Cair não é desligar.** A conexão da conversa pode piscar no meio da chamada, e a mídia, que tem outro caminho, nem
+// sente. Espera-se ela voltar, e cada lado diz de novo que está na chamada. Cada entrada tem um nome sorteado: é por ele
+// que o mesmo aviso, repetido, não vira outra ligação.
 //
-// **O serviço de §17.3, simétrico, e o que "simétrico" custa.** O serviço é por **nó**: o
-// `MediaServer` do processo já escuta STUN/TURN na mesma socket UDP do UDX, demultiplexando
-// pelo magic cookie, e uma conversa se registra nele como uma comunidade hospedada se
-// registra — com o `conversationId` no slot do `communityId`, a mesma substituição de §31.14.
-// O que a simetria obriga é a **travessia da oferta**: a credencial TURN que eu uso contra o
-// serviço do par foi emitida com o `dmTurnSecret` DELE, e não é derivável aqui. Ela chega pelo
-// `dm.call{on:true}` do par (§31.8), junto do endereço que ele serve. É por isso que a
-// resposta de `dm.callJoin` pode nascer **sem** o par: numa dupla não há host que já saiba a
-// resposta dos dois lados, e o que o outro serve chega quando ele entra.
-//
-// **O relay pela conexão da conversa (emenda de 2026-12-06, B52).** Cada renderer recebe DUAS
-// entradas `turn:` em loopback: a do próprio núcleo e a que leva, pelo túnel, ao núcleo do
-// par. O repasse entre duas alocações só é interno quando as duas estão no MESMO núcleo, e
-// com as duas entradas cada lado tem uma alocação em cada núcleo — o par de candidatos
-// relayados que fecha é o que mora no mesmo lugar. Era aqui que a L-29 mordia: numa dupla não
-// há terceiro a quem recorrer, e agora não é preciso, porque a conexão da conversa já
-// atravessou.
+// **Quem fecha o microfone conta.** Com ele fechado não sai nada, e sem saber disso a outra ponta não distingue quem se
+// calou de um caminho que parou.
 
-import { MEDIA_TICKET_TTL_MS } from '../l1/fold/constants.ts';
+import { randomBytes } from 'node:crypto';
+
 import { dmTurnSecretFrom } from '../l0/corestore/index.ts';
-import { issueTurnCredential, type TurnCredential } from '../l2/communityHost/stunTurn.ts';
-import type { IceServer } from '../l2/voiceCoordinator/index.ts';
-import type { DmOfertaDeMidia, DmTransport } from './dm.ts';
-
-/** O recorte do `MediaHost` que uma conversa usa. Porta, e não import: ver `boot.ts`. */
-export type DmMediaPort = {
-  /** §17.3 — o que ESTE nó serve, mais o STUN de terceiro de §17.2 (marcado `terceiro`). */
-  iceServers(): readonly IceServer[];
-  registrar(c: { communityId: string; voice: { participantKeys(sessionId: string): ReadonlySet<string> }; turnSecret: Buffer }): void;
-  esquecer(escopo: string): void;
-};
-
-export type DmCallDeps = {
-  readonly transport: Pick<DmTransport, 'sinalizar' | 'anunciarChamada' | 'ofertaDoPar'>;
-  /** §5.1 — a identidade local; `null` em `awaiting-identity`. */
-  identity(): { readonly publicKey: Buffer } | null;
-  /** §5.4 — a Data Key, insumo de `dmTurnSecret` (§31.3). Nunca sai daqui. */
-  readonly dataKey: Buffer;
-  /**
-   * A chave do par desta conversa, do estado de `directMessages`. `null` quando a conversa
-   * não existe ou não está em estado que autoriza canal (§31.8(4)) — e aí não há chamada.
-   */
-  peerKeyOf(conversationId: string): Buffer | null;
-  /** `null` quando esta instalação não tem socket de mídia: sem serviço a oferecer. */
-  midia(): DmMediaPort | null;
-  /**
-   * §17.3 (emenda de 2026-12-06, B52) — a entrada `turn:` de loopback que leva o renderer ao
-   * relay do núcleo `servidorHex` (este, ou o do par pelo túnel). Ausente na suíte que monta
-   * a chamada sem rede: aí não há relay a oferecer.
-   */
-  entradaDeTurn?(servidorHex: string, credencial: TurnCredential): Promise<IceServer | null>;
-  onEvent(topic: string, data: Readonly<Record<string, unknown>>): void;
-  now?(): number;
-};
-
-export type DmCallJoinOk = {
-  readonly ok: true;
-  /** §31.15 — o escopo do serviço é a conversa; não há `sessionId` de host a inventar. */
-  readonly sessionId: string;
-  readonly peerKey: string;
-  readonly iceServers: readonly IceServer[];
-  /** Presente só quando o par já está na chamada e já ofereceu o serviço dele. */
-  readonly peerOnCall: boolean;
-};
-
-export type DmCall = {
-  join(conversationId: string): Promise<DmCallJoinOk | { ok: false; code: string }>;
-  leave(conversationId: string): { ok: true } | { ok: false; code: string };
-  signal(conversationId: string, a: { sdp?: string; ice?: string }): { ok: true } | { ok: false; code: string };
-  /**
-   * O ouvinte de `dm.call` do transporte (§31.8). Ele faz duas coisas: reanuncia a minha
-   * oferta quando o par entra depois de mim, e emite o `dm.callState` de §31.16.2 com a
-   * lista de ICE já composta.
-   */
-  aoMudarChamadaDoPar(a: { conversationId: string; peerKeyHex: string; on: boolean }): void;
-  /** As conversas em que ESTE nó está na chamada. Efêmero, como o roster que substitui. */
-  ativas(): ReadonlySet<string>;
-  close(): void;
-};
+import { issueTurnCredential, type TurnCredential } from '../l2/relay/stunTurn.ts';
+import type { DmTransport } from './dm.ts';
+import type { IceServer } from './media.ts';
+import type { Midia, OfertaDeMidia } from './midia.ts';
 
 /**
- * A união do que os dois lados servem, na forma que o renderer consome.
- *
- * Três regras, as duas primeiras de §17.2/§99.13 e a terceira da emenda de 2026-12-06 (B52):
- *
- *   1. **O do par não é de terceiro.** Ele é o outro nó da conversa — o análogo exato do
- *      host —, então entra sem a marca e a coleta em duas fases o põe na fase 1. Marcá-lo
- *      faria o renderer esperar 2,5 s antes de tentar o único serviço que existe aqui.
- *   2. **O terceiro é o MEU**, e continua marcado. §31.15 reutiliza o STUN de terceiro "sem
- *      alteração", inclusive o carimbo `terceiro: true` — o servidor externo vê o IP de quem
- *      entra em chamada numa DM exatamente como vê numa comunidade.
- *   3. **O relay é pedido em loopback, aos dois núcleos.** O `turn:` que o par anunciasse no
- *      endereço público não entra: o relay vem das entradas compostas pelo núcleo daqui.
- *
- * O `stun:` deste nó não entra: um `stun:` para o próprio endereço público não descobre
- * mapeamento nenhum. Quem o usa é o par.
+ * A credencial só serve à chave que o caminho provou, e só enquanto dura a chamada. O prazo cobre uma chamada longa e o
+ * relógio errado de um dos lados.
  */
-function listaParaOAgente(
-  locais: readonly IceServer[],
-  doPar: DmOfertaDeMidia | null,
-  relays: readonly (IceServer | null)[],
-): readonly IceServer[] {
-  const terceiros = locais.filter((s) => s.terceiro === true);
-  const doOutro: IceServer[] = (doPar?.iceServers ?? [])
-    .filter((s) => s.urls.startsWith('stun:') || s.urls.startsWith('stuns:'))
-    .map((s) => ({ urls: s.urls }));
-  return [...doOutro, ...relays.filter((r): r is IceServer => r !== null), ...terceiros];
+const CREDENCIAL_MS = 24 * 3_600_000;
+/** Quanto se espera, dentro da chamada, a volta de quem caiu. A reconexão leva de um a vinte segundos. */
+export const VOLTA_EM_MS = 45_000;
+/** E quanto o toque continua, para quem ainda não atendeu. */
+export const TOCA_SEM_ELA_MS = 10_000;
+/** A conexão voltou e ela não disse que está na chamada: é que não está mais. */
+export const VOLTOU_CALADA_MS = 10_000;
+/** De quanto em quanto se chama por ela, na chamada, enquanto não há conexão. */
+const INSISTE_MS = 4_000;
+/** Quem fala com a tecla abre e fecha o microfone a toda hora: o que muda dentro disto vai num aviso só. */
+const JUNTA_MS = 1_000;
+
+export type DmCallDeps = {
+  readonly transport: Pick<DmTransport, 'diz' | 'procura'>;
+  readonly midia: Pick<Midia, 'registrar' | 'esquecer' | 'ofereco' | 'paraQuemConversa'>;
+  /** Quem sou eu. `null` sem identidade. */
+  identity(): { readonly publicKey: Buffer } | null;
+  readonly dataKey: Buffer;
+  /** A outra pessoa desta conversa, se ela já foi aceita. */
+  parDe(conversationId: string): Buffer | null;
+  emite(topic: 'dm.callState' | 'dm.callMuted' | 'dm.signal', data: Readonly<Record<string, unknown>>): void;
+  /** Estou, ou deixei de estar, numa chamada. */
+  naLinha(sim: boolean): void;
+  now(): number;
+};
+
+type Recusa = { readonly ok: false; readonly code: string };
+export type DmCallJoinOk = {
+  readonly ok: true;
+  /** O escopo do serviço é a conversa. */
+  readonly sessionId: string;
+  readonly peerKey: string;
+  /** A outra pessoa já está na chamada. Chamar antes de ela atender é o caso normal. */
+  readonly peerOnCall: boolean;
+  /** E está com o microfone fechado. */
+  readonly peerMuted: boolean;
+};
+
+type Ela = { readonly id: string; readonly oferta: OfertaDeMidia; readonly muda: boolean; prazo: NodeJS.Timeout | null };
+type Chamada = {
+  /** O nome da minha entrada. `null`: não estou na chamada. */
+  eu: string | null;
+  /** O meu microfone está fechado, e o que ela já sabe disso. Com `junta`, acabei de contar. */
+  mudo: boolean;
+  dito: boolean;
+  junta: NodeJS.Timeout | null;
+  /** Com o que ela usa este computador. */
+  ofereco: OfertaDeMidia;
+  /** Ela está na chamada. Com `prazo`, caiu e ainda pode voltar. */
+  ela: Ela | null;
+  /** A entrada dela que já acabou para mim: ouvir falar dela de novo não é outra ligação. */
+  acabou: string | null;
+  /** Saí sem ter como dizer. */
+  devo: boolean;
+  /** Estou na chamada e não há conexão com ela. */
+  insiste: NodeJS.Timeout | null;
+};
+
+const nomeValido = (x: unknown): x is string => typeof x === 'string' && /^[0-9a-f]{16}$/.test(x);
+
+/** O que ela oferece, como veio do computador dela: o que não tem a forma certa fica de fora. */
+function leOferta(corpo: Readonly<Record<string, unknown>>): OfertaDeMidia {
+  const { stun, turn } = corpo;
+  const { username, password } = (typeof turn === 'object' && turn !== null ? turn : {}) as Record<string, unknown>;
+  return {
+    stun: typeof stun === 'string' ? stun : null,
+    turn: typeof username === 'string' && typeof password === 'string' ? { username, password } : null,
+  };
 }
 
-export function criarDmCall(deps: DmCallDeps): DmCall {
-  const now = deps.now ?? Date.now;
-  /** `conversationId` → a chave do par, enquanto ESTE nó está na chamada. */
-  const ativas = new Map<string, string>();
-  /**
-   * As conversas em que o PAR está na chamada, pelo último `dm.call` dele.
-   *
-   * Existe por uma razão só, e ela é um defeito real desta fatia: sem memória do estado
-   * anterior, o reanúncio vira **ping-pong**. Eu recebo `on:true`, reanuncio; o par recebe o
-   * meu `on:true`, reanuncia; e os dois lados ficam trocando notificação para sempre pelo
-   * mesmo cabo — medido em duas pontas antes de existir esta linha. O reanúncio é resposta a
-   * uma **transição** (o par entrou), não à repetição de um nível.
-   */
-  const parNaChamada = new Set<string>();
+export class DmCall {
+  readonly #d: DmCallDeps;
+  readonly #chamadas = new Map<string, Chamada>();
+  constructor(deps: DmCallDeps) { this.#d = deps; }
 
-  /**
-   * O roster de §17.3 para o `MediaServer`, numa dupla: as duas chaves da conversa.
-   *
-   * Não é uma concessão — é o que §31.15 quer dizer com "numa chamada de duas pessoas o
-   * roster é a própria conversa". A permissão de RFC 5766 §9 continua valendo sobre este
-   * conjunto, e ele é o menor possível: um TURN meu só encaminha para o par com quem eu
-   * estou falando, nunca para quem obteve a credencial de outra forma.
-   */
-  const rosterDaConversa = {
-    participantKeys(sessionId: string): ReadonlySet<string> {
-      const peerHex = ativas.get(sessionId);
-      if (peerHex === undefined) return new Set<string>();
-      const eu = deps.identity();
-      const s = new Set<string>([peerHex]);
-      if (eu !== null) s.add(eu.publicKey.toString('hex'));
-      return s;
-    },
-  };
+  // ── O que a tela pede ─────────────────────────────────────────────────────────────────
 
-  /** §31.15 — a credencial que ESTE nó emite, com o PRÓPRIO `dmTurnSecret`, para o par. */
-  const credencialParaOPar = (conversationId: string, peerKey: Buffer): TurnCredential =>
-    issueTurnCredential(
-      dmTurnSecretFrom(deps.dataKey, conversationId),
-      conversationId,
-      peerKey,
-      now() + MEDIA_TICKET_TTL_MS,
-    );
+  /** Chamar e atender são a mesma coisa: entrar na chamada desta conversa. Já nela, só o microfone pode mudar. */
+  join(id: string, mudo: boolean): DmCallJoinOk | Recusa {
+    const par = this.#d.parDe(id);
+    if (par === null) return { ok: false, code: 'E_NOT_FOUND' };
+    const c = this.#de(id);
+    if (c.eu !== null) this.setSelf(id, { muted: mudo });
+    else {
+      c.eu = randomBytes(8).toString('hex');
+      c.mudo = mudo;
+      c.acabou = null;
+      c.devo = false;
+      // Primeiro o serviço, depois o aviso: a outra ponta pode usar a credencial assim que a recebe.
+      this.#d.midia.registrar({ escopo: id, participantKeys: () => this.#asDuas(id), turnSecret: dmTurnSecretFrom(this.#d.dataKey, id) });
+      this.#anuncia(id, c, par);
+      this.#d.naLinha(true);
+      if (c.ela !== null && c.ela.prazo !== null) this.#espera(id, c, c.ela, VOLTA_EM_MS);
+    }
+    return { ok: true, sessionId: id, peerKey: par.toString('hex'), peerOnCall: c.ela !== null, peerMuted: c.ela?.muda === true };
+  }
 
-  /** O que eu ofereço: só o que EU sirvo. O terceiro é configuração de cada lado (§17.2). */
-  const minhaOferta = (conversationId: string, peerKey: Buffer): DmOfertaDeMidia => {
-    const m = deps.midia();
-    const meus = (m?.iceServers() ?? []).filter((s) => s.terceiro !== true);
-    return {
-      iceServers: meus.map((s) => ({ urls: s.urls })),
-      // §17.3 (emenda de 2026-12-06, B52) — a credencial vai sempre que há serviço: o relay
-      // deste nó é alcançado pelo túnel da conversa, e não depende de endereço público.
-      ...(m !== null ? { turnCredential: credencialParaOPar(conversationId, peerKey) } : {}),
-    };
-  };
+  /** O meu microfone abriu ou fechou. */
+  setSelf(id: string, a: { readonly muted: boolean }): { readonly ok: true } | Recusa {
+    const c = this.#chamadas.get(id);
+    if (c === undefined || c.eu === null) return { ok: false, code: 'E_SESSION_GONE' };
+    c.mudo = a.muted;
+    if (c.junta === null && c.mudo !== c.dito) this.#diz(id, c);
+    return { ok: true };
+  }
 
-  /**
-   * As duas entradas de relay de §17.3 (emenda de 2026-12-06): a do meu núcleo, com a
-   * credencial que EU emito para mim mesmo, e a do núcleo do par pelo túnel, com a que ele
-   * mandou na oferta. Cada uma é `null` quando não há como compô-la.
-   */
-  const entradasDeRelay = async (
-    conversationId: string,
-    peerKeyHex: string,
-    doPar: DmOfertaDeMidia | null,
-  ): Promise<readonly (IceServer | null)[]> => {
-    const entrada = deps.entradaDeTurn;
-    const eu = deps.identity();
-    if (entrada === undefined || eu === null || deps.midia() === null) return [];
-    const minha = entrada(eu.publicKey.toString('hex'), credencialParaOPar(conversationId, eu.publicKey)).catch(() => null);
-    const cred = doPar?.turnCredential;
-    const dele = cred === undefined ? Promise.resolve(null) : entrada(peerKeyHex, cred).catch(() => null);
-    return Promise.all([minha, dele]);
-  };
+  /** Desligar é contado à outra pessoa. Recusar, de quem não tinha entrado, não é (L-28). */
+  leave(id: string): void {
+    const c = this.#chamadas.get(id);
+    if (c === undefined) return;
+    if (c.ela !== null) this.#esquece(c, c.ela);
+    if (c.eu === null) return;
+    c.eu = null;
+    this.#sossega(c);
+    this.#d.midia.esquecer(id);
+    this.#d.naLinha(this.ativas().size > 0);
+    c.devo = !this.#d.transport.diz(id, 'dm.call', { on: false });
+  }
 
-  /**
-   * §31.16.2 `dm.callState` — o único evento de chamada, e ele leva a lista **já composta**.
-   *
-   * Compor no núcleo, e não no renderer, é a mesma disciplina de `voiceJoin`: quem sabe o que
-   * é serviço do par e o que é terceiro local é quem tem o `MediaHost`. Um renderer que
-   * juntasse as duas listas teria de saber a diferença, e é justamente ela que a coleta em
-   * duas fases de §99.13 usa para decidir a fase.
-   */
-  /**
-   * A geração do estado do par por conversa. Compor as entradas de relay espera a porta de
-   * loopback abrir, e um `on:false` que chegue nesse meio-tempo sairia ANTES do `on:true` que
-   * o precedeu — a tela ficaria com o par na chamada depois de ele sair. O que voltou de uma
-   * geração vencida não é emitido.
-   */
-  const geracaoDoEstado = new Map<string, number>();
-  const emitirEstado = async (conversationId: string, peerKeyHex: string, on: boolean): Promise<void> => {
-    const geracao = (geracaoDoEstado.get(conversationId) ?? 0) + 1;
-    geracaoDoEstado.set(conversationId, geracao);
-    const doPar = on ? deps.transport.ofertaDoPar(conversationId) : null;
-    // As portas de relay só abrem para quem está NA chamada: o par entrando enquanto eu só
-    // vejo o toque não me faz escutar nada. Se eu atender, `join` compõe a lista inteira.
-    const relays = on && ativas.has(conversationId) ? await entradasDeRelay(conversationId, peerKeyHex, doPar) : [];
-    if (geracaoDoEstado.get(conversationId) !== geracao) return;
-    deps.onEvent('dm.callState', {
-      conversationId,
-      peerKey: peerKeyHex,
-      on,
-      ...(on ? { iceServers: listaParaOAgente(deps.midia()?.iceServers() ?? [], doPar, relays) } : {}),
-    });
-  };
+  /** Um recado da minha tela para a dela. */
+  signal(id: string, a: { readonly sdp?: string; readonly ice?: string }): { readonly ok: true } | Recusa {
+    if (!this.#estou(id)) return { ok: false, code: 'E_SESSION_GONE' };
+    return this.#d.transport.diz(id, 'dm.signal', a) ? { ok: true } : { ok: false, code: 'E_PEER_UNREACHABLE' };
+  }
 
-  return {
-    async join(conversationId: string): Promise<DmCallJoinOk | { ok: false; code: string }> {
-      const peerKey = deps.peerKeyOf(conversationId);
-      if (peerKey === null) return { ok: false, code: 'E_NOT_FOUND' };
-      const m = deps.midia();
-      if (m !== null && !ativas.has(conversationId)) {
-        // O escopo se registra ANTES do anúncio: o par pode responder com um Allocate no
-        // instante seguinte, e um `dm.call` que sai antes do registro abriria a janela em
-        // que a credencial que EU acabei de emitir é recusada pelo MEU próprio serviço.
-        ativas.set(conversationId, peerKey.toString('hex'));
-        m.registrar({
-          communityId: conversationId,
-          voice: rosterDaConversa,
-          turnSecret: dmTurnSecretFrom(deps.dataKey, conversationId),
-        });
-      } else {
-        ativas.set(conversationId, peerKey.toString('hex'));
-      }
-      // §31.15 — não há roster a difundir; o que existe é a notificação efêmera de que eu
-      // estou na chamada, e ela leva o serviço junto. `E_PEER_UNREACHABLE` do transporte
-      // **não** derruba a entrada: o par pode estar offline, e a chamada de um lado só é
-      // uma chamada que ninguém atendeu ainda.
-      deps.transport.anunciarChamada(conversationId, true, minhaOferta(conversationId, peerKey));
-      const doPar = deps.transport.ofertaDoPar(conversationId);
-      const relays = await entradasDeRelay(conversationId, peerKey.toString('hex'), doPar);
-      return {
-        ok: true,
-        sessionId: conversationId,
-        peerKey: peerKey.toString('hex'),
-        iceServers: listaParaOAgente(m?.iceServers() ?? [], doPar, relays),
-        peerOnCall: doPar !== null,
-      };
-    },
+  /** Por onde chegar a ela, agora. `semCaminho`: a voz com ela parou, e a conexão que se vê daqui pode já não existir. */
+  async iceFor(id: string, semCaminho = false): Promise<{ readonly ok: true; readonly iceServers: readonly IceServer[] } | Recusa> {
+    const eu = this.#d.identity();
+    const par = this.#d.parDe(id);
+    if (eu === null || par === null || !this.#estou(id)) return { ok: false, code: 'E_SESSION_GONE' };
+    const minha = this.#credencial(id, eu.publicKey);
+    return { ok: true, iceServers: await this.#d.midia.paraQuemConversa(par.toString('hex'), minha, this.#chamadas.get(id)?.ela?.oferta ?? null, semCaminho) };
+  }
 
-    leave(conversationId: string): { ok: true } | { ok: false; code: string } {
-      if (!ativas.has(conversationId)) return { ok: true };
-      ativas.delete(conversationId);
-      // Sair esquece o que eu sabia do outro: entrar de novo tem de reaprender, senão a
-      // próxima chamada nasceria com o par marcado como presente sem ninguém ter dito.
-      parNaChamada.delete(conversationId);
-      // O escopo sai do serviço junto: manter o `turnSecret` registrado deixaria a
-      // credencial que eu emiti valendo depois de a chamada acabar, que é a revogação de
-      // §17.4 acontecendo pela única via que sobrou aqui — sair encerra (§31.15).
-      deps.midia()?.esquecer(conversationId);
-      deps.transport.anunciarChamada(conversationId, false);
-      return { ok: true };
-    },
+  /** As conversas em que estou na chamada: é isto que autoriza a captura da tela numa delas. */
+  ativas(): ReadonlySet<string> {
+    return new Set([...this.#chamadas].filter(([, c]) => c.eu !== null).map(([id]) => id));
+  }
 
-    signal(conversationId, a) {
-      if (!ativas.has(conversationId)) return { ok: false, code: 'E_SESSION_GONE' };
-      return deps.transport.sinalizar(conversationId, a);
-    },
+  // ── O que chega dela ──────────────────────────────────────────────────────────────────
 
-    aoMudarChamadaDoPar(a: { conversationId: string; peerKeyHex: string; on: boolean }): void {
-      // Ele entrou depois de mim: o `dm.call` que eu mandei foi para um canal em que ninguém
-      // estava esperando, e ele não tem a minha oferta. Reanunciar é o análogo do
-      // instantâneo que §16.3 manda o host mandar na conexão de um membro novo — só que aqui
-      // não há host, então quem já está dentro é quem reanuncia.
-      const jaSabia = parNaChamada.has(a.conversationId);
-      if (a.on) parNaChamada.add(a.conversationId);
-      else parNaChamada.delete(a.conversationId);
-      // Repetição do mesmo nível não é notícia: nem para mim, nem para a tela. Reanunciar
-      // aqui seria o ping-pong descrito em `parNaChamada`; reemitir seria acordar a UI sem
-      // ter o que dizer.
-      if (a.on === jaSabia) return;
-      if (a.on && ativas.has(a.conversationId)) {
-        const peerKey = deps.peerKeyOf(a.conversationId);
-        if (peerKey !== null) {
-          deps.transport.anunciarChamada(a.conversationId, true, minhaOferta(a.conversationId, peerKey));
-        }
-      }
-      void emitirEstado(a.conversationId, a.peerKeyHex, a.on);
-    },
+  chegou(id: string, topico: 'dm.call' | 'dm.signal', corpo: Readonly<Record<string, unknown>>): void {
+    const par = this.#d.parDe(id);
+    if (par === null) return;
+    if (topico === 'dm.signal') {
+      const { sdp, ice } = corpo;
+      if (!this.#estou(id) || (typeof sdp !== 'string' && typeof ice !== 'string')) return;
+      this.#d.emite('dm.signal', { conversationId: id, peerKey: par.toString('hex'), ...(typeof sdp === 'string' ? { sdp } : {}), ...(typeof ice === 'string' ? { ice } : {}) });
+      return;
+    }
+    const c = this.#de(id);
+    if (corpo['on'] !== true) {
+      this.#saiu(id, c);
+      return;
+    }
+    const nome = corpo['id'];
+    if (!nomeValido(nome) || nome === c.acabou) return;
+    const antes = c.ela;
+    const ela = (c.ela = { id: nome, oferta: leOferta(corpo), muda: corpo['muted'] === true, prazo: null });
+    // O mesmo aviso de novo só traz o microfone dela. Responder a ele faria os dois lados se avisarem para sempre.
+    if (antes?.id === nome && antes.prazo === null) {
+      if (antes.muda !== ela.muda) this.#d.emite('dm.callMuted', { conversationId: id, peerKey: par.toString('hex'), muted: ela.muda });
+      return;
+    }
+    clearTimeout(antes?.prazo ?? undefined);
+    // Ela entrou depois de mim, ou voltou: o que eu tinha avisado pode não ter chegado.
+    if (c.eu !== null) this.#anuncia(id, c, par);
+    this.#conta(id, par, ela);
+  }
 
-    ativas(): ReadonlySet<string> {
-      return new Set(ativas.keys());
-    },
+  /** A conexão da conversa caiu, ou voltou. */
+  conexao(id: string, ha: boolean): void {
+    const c = this.#chamadas.get(id);
+    if (c === undefined) return;
+    if (!ha) {
+      if (c.ela !== null) this.#espera(id, c, c.ela, c.eu === null ? TOCA_SEM_ELA_MS : VOLTA_EM_MS);
+      if (c.eu !== null) this.#insiste(id, c);
+      return;
+    }
+    this.#sossega(c);
+    if (c.ela !== null && c.ela.prazo !== null) this.#espera(id, c, c.ela, VOLTOU_CALADA_MS);
+    if (c.devo) c.devo = !this.#d.transport.diz(id, 'dm.call', { on: false });
+    const par = this.#d.parDe(id);
+    if (c.eu !== null && par !== null) this.#anuncia(id, c, par);
+  }
 
-    close(): void {
-      const m = deps.midia();
-      for (const id of ativas.keys()) m?.esquecer(id);
-      ativas.clear();
-      parNaChamada.clear();
-    },
-  };
+  /** O app fecha: quem está do outro lado fica sabendo já, e não depois de esperar a minha volta. */
+  close(): void {
+    for (const [id, c] of this.#chamadas) {
+      clearTimeout(c.ela?.prazo ?? undefined);
+      clearTimeout(c.junta ?? undefined);
+      this.#sossega(c);
+      if (c.eu === null) continue;
+      this.#d.transport.diz(id, 'dm.call', { on: false });
+      this.#d.midia.esquecer(id);
+    }
+    this.#chamadas.clear();
+  }
+
+  // ── Por dentro ────────────────────────────────────────────────────────────────────────
+
+  #de(id: string): Chamada {
+    let c = this.#chamadas.get(id);
+    if (c === undefined) {
+      c = { eu: null, mudo: false, dito: false, junta: null, ofereco: { stun: null, turn: null }, ela: null, acabou: null, devo: false, insiste: null };
+      this.#chamadas.set(id, c);
+    }
+    return c;
+  }
+  #estou(id: string): boolean { return (this.#chamadas.get(id)?.eu ?? null) !== null; }
+
+  /** Quem pode usar este computador como caminho nesta conversa: as duas pontas dela, e só durante a chamada. */
+  #asDuas(id: string): ReadonlySet<string> {
+    const eu = this.#d.identity();
+    const par = this.#d.parDe(id);
+    return new Set(this.#estou(id) && eu !== null && par !== null ? [eu.publicKey.toString('hex'), par.toString('hex')] : []);
+  }
+  #credencial(id: string, chave: Buffer): TurnCredential {
+    return issueTurnCredential(dmTurnSecretFrom(this.#d.dataKey, id), id, chave, this.#d.now() + CREDENCIAL_MS);
+  }
+  #anuncia(id: string, c: Chamada, par: Buffer): void {
+    c.ofereco = { stun: this.#d.midia.ofereco(), turn: this.#credencial(id, par) };
+    this.#diz(id, c);
+  }
+  /** Estou na chamada, e como: vai sempre tudo, porque um aviso destes pode se perder. */
+  #diz(id: string, c: Chamada): void {
+    c.dito = c.mudo;
+    clearTimeout(c.junta ?? undefined);
+    c.junta = setTimeout(() => {
+      c.junta = null;
+      if (c.eu !== null && c.mudo !== c.dito) this.#diz(id, c);
+    }, JUNTA_MS).unref();
+    if (!this.#d.transport.diz(id, 'dm.call', { on: true, id: c.eu, muted: c.mudo, ...c.ofereco })) this.#insiste(id, c);
+  }
+  /** Sozinha, a rede chama cada vez mais devagar quem não atende; quem está numa chamada não pode esperar por isso. */
+  #insiste(id: string, c: Chamada): void {
+    if (c.insiste !== null) return;
+    this.#d.transport.procura(id);
+    c.insiste = setInterval(() => { this.#d.transport.procura(id); }, INSISTE_MS).unref();
+  }
+  #sossega(c: Chamada): void {
+    clearInterval(c.insiste ?? undefined);
+    c.insiste = null;
+  }
+  #conta(id: string, par: Buffer, ela: Ela | null): void {
+    this.#d.emite('dm.callState', { conversationId: id, peerKey: par.toString('hex'), on: ela !== null, ...(ela === null ? {} : { muted: ela.muda }) });
+  }
+
+  #espera(id: string, c: Chamada, ela: Ela, ms: number): void {
+    clearTimeout(ela.prazo ?? undefined);
+    ela.prazo = setTimeout(() => {
+      // Para quem estava na chamada, ela acabou aqui: a pessoa que volta depois disso não está ligando.
+      if (c.eu !== null) c.acabou = ela.id;
+      this.#saiu(id, c);
+    }, ms).unref();
+  }
+  #saiu(id: string, c: Chamada): void {
+    if (c.ela === null) return;
+    clearTimeout(c.ela.prazo ?? undefined);
+    c.ela = null;
+    const par = this.#d.parDe(id);
+    if (par !== null) this.#conta(id, par, null);
+  }
+  #esquece(c: Chamada, ela: Ela): void {
+    clearTimeout(ela.prazo ?? undefined);
+    c.acabou = ela.id;
+    c.ela = null;
+  }
 }

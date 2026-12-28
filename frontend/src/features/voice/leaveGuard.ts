@@ -24,17 +24,12 @@ export interface LeaveVoiceGuard {
  * Vive num hook porque os dois pontos de saída — barra persistente (2.3.1) e
  * grade expandida (2.3) — precisam da mesma regra.
  *
- * **A pergunta é local, e a resposta também.** Ler só o `sharingScreen` do participante
- * deixava duas janelas sem confirmação: o roster do host chega depois do gesto (e antes de
- * §6.16 passar a escrever `sharing`, chegava dizendo `false` para sempre), e a fase
- * `starting` — entre escolher a fonte e a captura voltar — não tem `sharingScreen` nenhum.
- * Nos dois casos a sessão JÁ existe no host e sair a mata: `shares` é quem sabe disso na
- * hora, em qualquer fase.
+ * **Quem sabe do meu compartilhamento é `shares`**, em qualquer fase. O `sharingScreen` do
+ * participante chega depois do gesto, e não existe enquanto a captura ainda não voltou.
  *
- * **A gravação local também (emenda de 2026-12-11).** Ela é do canal e não sobrevive à chamada
- * (`backend-v2.md` §17.2 regra 5): sair joga fora o que foi gravado, e a pessoa só descobria
- * depois, sem arquivo nenhum. O estado mora fora do React (`live/gravacao.ts`) e é lido no
- * gesto, que é quando importa.
+ * **A gravação local também conta.** Ela é do canal e não sobrevive à chamada (`backend-v2.md` §17.2
+ * regra 5): sair joga fora o que foi gravado. O estado mora fora do React (`live/gravacao.ts`) e é
+ * lido no gesto, que é quando importa.
  */
 export function useLeaveVoiceGuard(): LeaveVoiceGuard {
   const sharing = useVoiceStore((state) => {

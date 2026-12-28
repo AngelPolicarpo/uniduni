@@ -3,12 +3,8 @@
 // §4: não depende de nenhum módulo, congelada no boot.
 // §1.5 e §4: nunca expõe valores ao fold.
 //
-// **Emenda de 2026-12-01 (B82).** Até esta data o módulo lia do ambiente 15 das 54
-// variáveis da tabela, não lia `config.json`, não clampava nada e três das que lia
-// (`P2P_BLOB_CACHE_MAX_BYTES`, `P2P_STAGING_TICKET_TTL_MS`, `P2P_STAGING_ORPHAN_MS`) nunca
-// chegavam ao `BlobManager`. Agora a tabela de §27.2 inteira mora em `VARIAVEIS`, num lugar
-// só, e quem aplica cada valor o recebe daqui. O teste de §27.3 confere a tabela da spec
-// contra este registro nos dois sentidos — foi a falta dele que deixou o B82 acontecer.
+// A tabela de §27.2 inteira mora em `VARIAVEIS`, num lugar só, e quem aplica cada valor o recebe daqui. O teste de §27.3
+// confere a tabela da spec contra este registro nos dois sentidos (B82).
 
 import fs from 'node:fs';
 
@@ -45,49 +41,25 @@ export type AppConfig = {
   readonly logLevel: LogLevel;
   readonly logRetentionDays: number;
   readonly logMaxTotalBytes: number;
-  /** §14.2 — sem efeito até o B46 (o escalonador não tem chamador). */
+  /** §14.2 — com quantas pessoas se fica ligado ao mesmo tempo, somando todas as comunidades. */
   readonly swarmMaxConnections: number;
-  /** §14.2 — sem efeito até o B46. */
-  readonly hostMaxPeers: number;
-  /** §14.2 — sem efeito até o B46. */
-  readonly bgRotationMs: number;
   readonly preMemberConnBudget: number;
-  readonly projectorBatch: number;
-  readonly dsSnapshotInterval: number;
-  readonly reprojectProgressSeq: number;
-  readonly outboxMaxItems: number;
-  readonly outboxMaxAgeMs: number;
-  readonly outboxReconcileMs: number;
-  readonly groupCommitWindowMs: number;
-  readonly groupCommitMax: number;
-  readonly hostQueueDepth: number;
-  /** §5.5 (emenda de 2026-12-25) — quanto o host restaurado espera notícia dos membros. */
-  readonly hostRestoreWaitMs: number;
-  readonly flushRatePerS: number;
-  readonly reconnectFlushDelayMs: number;
-  readonly replicationWatchMs: number;
-  readonly replicationStallMs: number;
   readonly ipcSubWindow: number;
   readonly ipcStaleMs: number;
   readonly blobCacheMaxBytes: number;
   readonly stagingTicketTtlMs: number;
   readonly drainBudgetMs: number;
   readonly removedRetentionDays: number;
-  readonly inactiveCommunityDays: number;
-  readonly presenceTickMs: number;
   readonly turnRateKbps: number;
   readonly relayMaxBytesPerDay: number;
   readonly rpcMaxFrameBytes: number;
   readonly preMemberMaxFrameBytes: number;
   readonly inviteRatePerPeer: Taxa;
   readonly inviteRatePerSubnet: Taxa;
-  readonly helloIntervalMs: number;
-  readonly hostClockAlarmMs: number;
   readonly stagingOrphanMs: number;
   readonly rejectedLogMax: number;
   readonly turnAllocTtlMs: number;
   readonly turnAllocPerMember: number;
-  readonly turnSessionMaxBytes: number;
   readonly relayMaxAllocs: number;
   readonly dmMaxConversations: number;
   readonly dmPendingMax: number;
@@ -140,22 +112,13 @@ export type Variavel = (
 ) & {
   /** §25.5 — nunca vem de `config.json`; o arquivo que a traz recebe `config.invalid`. */
   readonly soAmbiente?: true;
-  /**
-   * Item do backlog que dá efeito a esta variável. Hoje só o B46: o escalonador de §14.2
-   * é código sem chamador, e o número que ele aplicaria é política sem medida. A variável
-   * é lida e clampada, mas não muda nada até lá — e o teste de §27.3 só aceita esta exceção
-   * nomeada.
-   */
-  readonly semEfeitoAte?: 'B46';
 };
 
 const int = (campo: Campo, padrao: number, min: number, max: number): VariavelInteira => ({ tipo: 'int', campo, padrao, min, max });
 
 /**
  * §27.2 — a tabela, na ordem da spec. A chave é o nome da variável; é com ele que o ambiente
- * e o `config.json` a escrevem. Três linhas da spec não estão aqui porque saíram dela na
- * mesma emenda: `P2P_DHT_PERSIST`, `P2P_OPEN_CONCURRENCY` e `P2P_TESTNET` configuravam
- * mecanismos que não existem.
+ * e o `config.json` a escrevem.
  */
 export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_DATA_DIR: { tipo: 'shell', soAmbiente: true },
@@ -164,24 +127,8 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_LOG_LEVEL: { tipo: 'enum', campo: 'logLevel', padrao: 'info', valores: LOG_LEVELS },
   P2P_LOG_RETENTION_DAYS: int('logRetentionDays', 7, 1, 90),
   P2P_LOG_MAX_TOTAL_BYTES: int('logMaxTotalBytes', 200 * MiB, 10 * MiB, SEM_TETO),
-  P2P_SWARM_MAX_CONNECTIONS: { ...int('swarmMaxConnections', 128, 8, 512), semEfeitoAte: 'B46' },
-  P2P_HOST_MAX_PEERS: { ...int('hostMaxPeers', 256, 16, 1024), semEfeitoAte: 'B46' },
+  P2P_SWARM_MAX_CONNECTIONS: int('swarmMaxConnections', 128, 8, 512),
   P2P_PREMEMBER_CONN_BUDGET: int('preMemberConnBudget', 8, 1, 64),
-  P2P_BG_ROTATION_MS: { ...int('bgRotationMs', 60_000, 5_000, 600_000), semEfeitoAte: 'B46' },
-  P2P_PROJECTOR_BATCH: int('projectorBatch', 256, 32, 2048),
-  P2P_DS_SNAPSHOT_INTERVAL: int('dsSnapshotInterval', 5_000, 500, 100_000),
-  P2P_REPROJECT_PROGRESS_SEQ: int('reprojectProgressSeq', 100_000, 1_000, SEM_TETO),
-  P2P_OUTBOX_MAX_ITEMS: int('outboxMaxItems', 500, 10, 5_000),
-  P2P_OUTBOX_MAX_AGE_MS: int('outboxMaxAgeMs', 72 * HORA, HORA, SEM_TETO),
-  P2P_OUTBOX_RECONCILE_MS: int('outboxReconcileMs', 30_000, 5_000, 600_000),
-  P2P_GROUP_COMMIT_WINDOW_MS: int('groupCommitWindowMs', 4, 0, 50),
-  P2P_GROUP_COMMIT_MAX: int('groupCommitMax', 64, 1, 512),
-  P2P_HOST_QUEUE_DEPTH: int('hostQueueDepth', 512, 32, 8_192),
-  P2P_HOST_RESTORE_WAIT_MS: int('hostRestoreWaitMs', 60_000, 5_000, 3_600_000),
-  P2P_FLUSH_RATE_PER_S: int('flushRatePerS', 20, 1, 500),
-  P2P_RECONNECT_FLUSH_DELAY_MS: int('reconnectFlushDelayMs', 1_000, 0, 30_000),
-  P2P_REPLICATION_WATCH_MS: int('replicationWatchMs', 5_000, 1_000, 60_000),
-  P2P_REPLICATION_STALL_MS: int('replicationStallMs', 20_000, 5_000, 300_000),
   P2P_IPC_SUB_WINDOW: int('ipcSubWindow', 256, 16, 4_096),
   P2P_IPC_STALE_MS: int('ipcStaleMs', 3_000, 500, 30_000),
   P2P_BLOB_CACHE_MAX_BYTES: int('blobCacheMaxBytes', 20 * GiB, GiB, SEM_TETO),
@@ -190,8 +137,6 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   // (§3.3). Um orçamento acima disso nunca seria cumprido — o teto é o que cabe nele.
   P2P_DRAIN_BUDGET_MS: int('drainBudgetMs', 5_000, 1_000, 7_000),
   P2P_REMOVED_RETENTION_DAYS: int('removedRetentionDays', 7, 0, 365),
-  P2P_INACTIVE_COMMUNITY_DAYS: int('inactiveCommunityDays', 30, 1, 365),
-  P2P_PRESENCE_TICK_MS: int('presenceTickMs', 2_000, 500, 30_000),
   P2P_TURN_RATE_KBPS: int('turnRateKbps', 512, 64, 4_096),
   P2P_RELAY_MAX_BYTES_PER_DAY: int('relayMaxBytesPerDay', 5 * GiB, 100 * MiB, SEM_TETO),
   P2P_BUILD_CHANNEL: { tipo: 'enum', campo: 'p2pBuildChannel', padrao: 'prod', valores: ['prod', 'dev'], soAmbiente: true },
@@ -200,7 +145,7 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_INVITE_RATE_PER_PEER: {
     tipo: 'taxa',
     campo: 'inviteRatePerPeer',
-    padrao: { max: 10, janelaMs: 60_000 },
+    padrao: { max: 30, janelaMs: 60_000 },
     maxMin: 1,
     maxMax: 1_000,
     janelaMinS: 1,
@@ -209,19 +154,16 @@ export const VARIAVEIS: Readonly<Record<string, Variavel>> = {
   P2P_INVITE_RATE_PER_SUBNET: {
     tipo: 'taxa',
     campo: 'inviteRatePerSubnet',
-    padrao: { max: 30, janelaMs: 60_000 },
+    padrao: { max: 120, janelaMs: 60_000 },
     maxMin: 1,
     maxMax: 1_000,
     janelaMinS: 1,
     janelaMaxS: 3_600,
   },
-  P2P_HELLO_INTERVAL_MS: int('helloIntervalMs', 30_000, 5_000, 300_000),
-  P2P_HOST_CLOCK_ALARM_MS: int('hostClockAlarmMs', 300_000, 60_000, 3_600_000),
   P2P_STAGING_ORPHAN_MS: int('stagingOrphanMs', 24 * HORA, HORA, SEM_TETO),
   P2P_REJECTED_LOG_MAX: int('rejectedLogMax', 2_000, 0, 100_000),
   P2P_TURN_ALLOC_TTL_MS: int('turnAllocTtlMs', 600_000, 60_000, 3_600_000),
-  P2P_TURN_ALLOC_PER_MEMBER: int('turnAllocPerMember', 2, 1, 8),
-  P2P_TURN_SESSION_MAX_BYTES: int('turnSessionMaxBytes', 2 * GiB, 64 * MiB, SEM_TETO),
+  P2P_TURN_ALLOC_PER_MEMBER: int('turnAllocPerMember', 4, 1, 8),
   P2P_RELAY_MAX_ALLOCS: int('relayMaxAllocs', 4, 1, 32),
   P2P_DM_MAX_CONVERSATIONS: int('dmMaxConversations', 500, 1, 5_000),
   P2P_DM_PENDING_MAX: int('dmPendingMax', 100, 0, 1_000),

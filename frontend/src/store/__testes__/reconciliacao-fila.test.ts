@@ -1,12 +1,11 @@
 /**
- * §11.6 (emenda de 2026-09-06) — o desfecho que o evento não entregou, lido de
- * `query.outbox`.
+ * §11.6 — o desfecho que o evento não entregou, lido de `query.outbox`.
  *
- * O que se afirma: presença na fila é "ainda pendente"; `dropped` é descarte com motivo;
- * **ausência** é aceite, porque §11.6 só tira item da fila por observação na réplica. É o
- * que fecha o buraco de `message.accepted`/`dropped` perdido num `evStale` (§15.1 r. 4) ou
- * num reinício do núcleo — sem isso a bolha otimista ficava viva ao lado da linha real
- * (mensagem duplicada na tela para sempre) ou presa em "enviando".
+ * O que se afirma: estar na fila é esperar, ou ter sido recusada com o motivo; a **ausência**
+ * é aceite, porque só sai dela o que foi gravado. É o que fecha o buraco de um
+ * `message.accepted`/`message.failed` perdido num `evStale` (§15.1 r. 4) ou num reinício do
+ * núcleo — sem isso a bolha otimista ficava viva ao lado da linha real (mensagem duplicada na
+ * tela para sempre) ou presa em "enviando".
  *
  * Verificado por mutação: tirar a guarda de `opIdPorRef` faz a bolha recém-criada — cujo
  * `message.send` ainda está em voo — ser lida como aceita e sumir da tela.
@@ -44,7 +43,7 @@ beforeEach(() => {
 });
 
 describe("reconciliarPelaFila", () => {
-  it("op que saiu da fila sem descarte é ACEITE: a bolha some e sobra a linha real", () => {
+  it("op que saiu da fila sem recusa é ACEITE: a bolha some e sobra a linha real", () => {
     useMessageStore.setState({
       sentByChannel: { [CANAL]: [bolha("ref-1")] },
       opIdPorRef: { "ref-1": "op-1" },
@@ -53,7 +52,7 @@ describe("reconciliarPelaFila", () => {
 
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(),
-      desfeitas: [],
+      recusadas: [],
       canais: CANAIS,
     });
 
@@ -62,10 +61,8 @@ describe("reconciliarPelaFila", () => {
       useMessageStore.getState().sentByChannel,
       useMessageStore.getState().filaPorCanal,
       useMessageStore.getState().overrides,
-      useMessageStore.getState().deletedIds,
       useMessageStore.getState().remoteMessages,
       useMessageStore.getState().aceitasRefs,
-      useMessageStore.getState().remoteReactions,
     );
     expect(linhas.map((m) => m.id)).toEqual(["msg-100"]);
   });
@@ -78,14 +75,14 @@ describe("reconciliarPelaFila", () => {
 
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(["ref-1"]),
-      desfeitas: [],
+      recusadas: [],
       canais: CANAIS,
     });
 
     expect(useMessageStore.getState().sentByChannel[CANAL]).toHaveLength(1);
   });
 
-  it("`dropped` vira falha nomeada, e não sumiço silencioso", () => {
+  it("a recusada vira falha nomeada, e não sumiço silencioso", () => {
     useMessageStore.setState({
       sentByChannel: { [CANAL]: [bolha("ref-1")] },
       opIdPorRef: { "ref-1": "op-1" },
@@ -93,11 +90,11 @@ describe("reconciliarPelaFila", () => {
 
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(),
-      desfeitas: [{ ref: "ref-1", motivo: "descartada (channel-deleted)" }],
+      recusadas: [{ ref: "ref-1", motivo: "E_CHANNEL_READ_ONLY" }],
       canais: CANAIS,
     });
 
-    expect(useMessageStore.getState().errosPorRef["ref-1"]).toBe("descartada (channel-deleted)");
+    expect(useMessageStore.getState().errosPorRef["ref-1"]).toBe("E_CHANNEL_READ_ONLY");
     expect(useMessageStore.getState().sentByChannel[CANAL]).toHaveLength(1);
   });
 
@@ -108,7 +105,7 @@ describe("reconciliarPelaFila", () => {
 
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(),
-      desfeitas: [],
+      recusadas: [],
       canais: CANAIS,
     });
 
@@ -125,7 +122,7 @@ describe("reconciliarPelaFila", () => {
 
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(),
-      desfeitas: [],
+      recusadas: [],
       canais: CANAIS,
     });
 
@@ -134,18 +131,18 @@ describe("reconciliarPelaFila", () => {
     expect(useMessageStore.getState().aceitasRefs["ref-e"]).toBe("msg-9");
   });
 
-  it("descarte já tratado não é remarcado a cada resync", () => {
+  it("a recusa já tratada não é remarcada a cada releitura", () => {
     useMessageStore.setState({
       sentByChannel: { [CANAL]: [bolha("ref-1")] },
       opIdPorRef: { "ref-1": "op-1" },
     });
-    const desfeitas = [{ ref: "ref-1", motivo: "descartada (banned)" }];
+    const recusadas = [{ ref: "ref-1", motivo: "E_TIMED_OUT" }];
 
-    // A linha `dropped` fica em `local_outbox` para sempre (§11.2) e volta em toda resposta.
-    useMessageStore.getState().reconciliarPelaFila({ vivas: new Set(), desfeitas, canais: CANAIS });
+    // Ela fica na fila até a pessoa a descartar, e volta em toda resposta.
+    useMessageStore.getState().reconciliarPelaFila({ vivas: new Set(), recusadas, canais: CANAIS });
     useMessageStore.setState({ errosPorRef: {} });
     useMessageStore.setState({ sentByChannel: {} });
-    useMessageStore.getState().reconciliarPelaFila({ vivas: new Set(), desfeitas, canais: CANAIS });
+    useMessageStore.getState().reconciliarPelaFila({ vivas: new Set(), recusadas, canais: CANAIS });
 
     // Sem otimismo na tela não há o que marcar: nenhum `ref` órfão em `errosPorRef`.
     expect(useMessageStore.getState().errosPorRef).toEqual({});
@@ -159,7 +156,7 @@ describe("reconciliarPelaFila", () => {
 
     useMessageStore.getState().reconciliarPelaFila({
       vivas: new Set(),
-      desfeitas: [],
+      recusadas: [],
       canais: CANAIS,
     });
 

@@ -75,7 +75,7 @@ describe("o código digitado", () => {
     expect(resolver).toHaveBeenCalledTimes(2);
   });
 
-  it("convite que o host recusou deixa usar outro, sem fechar", async () => {
+  it("convite recusado deixa usar outro, sem fechar", async () => {
     vi.spyOn(api, "inviteResolve").mockResolvedValueOnce({ status: "invalid" }).mockResolvedValueOnce(OFICINA);
     digitar(CODIGO);
     fireEvent.click(await screen.findByRole("button", { name: "Usar outro convite" }));
@@ -83,7 +83,7 @@ describe("o código digitado", () => {
     expect(await screen.findByText("Oficina")).toBeTruthy();
   });
 
-  it("sem resposta de quem hospeda, mostra o código usado: uma letra trocada também acaba aqui", async () => {
+  it("sem ninguém para responder, mostra o código usado: uma letra trocada também acaba aqui", async () => {
     vi.spyOn(api, "inviteResolve").mockResolvedValue({ status: "unreachable" });
     digitar(CODIGO);
     expect(await screen.findByText(/O convite pode estar bom/)).toBeTruthy();
@@ -116,7 +116,7 @@ describe("chegando por link", () => {
   it("abre procurando, sem passar pela tela de falha", () => {
     vi.spyOn(api, "inviteResolve").mockReturnValue(new Promise(() => {}));
     abrirLink(CODIGO);
-    expect(screen.getByText(/Procurando quem hospeda esta comunidade/)).toBeTruthy();
+    expect(screen.getByText(/Procurando alguém desta comunidade/)).toBeTruthy();
     expect(screen.queryByText(/Não foi possível/)).toBeNull();
   });
 

@@ -7,9 +7,8 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { api } from "../../ipc/api";
 import { codigoDoErro } from "../../ipc/frames";
 import { formatCountdown, formatRelativeTime, formatTimeUntil } from "../../lib/format";
-import { dicaSemHost, motivoDaRecusa } from "../../live/recusas";
+import { motivoDaRecusa, motivoParada } from "../../live/recusas";
 import { sincronizarMembros, sincronizarModeracao } from "../../live/sincronizacao";
-import { useHostStatus } from "../../store/connectionStore";
 import type { BanRecord, TimeoutRecord } from "../../store/moderationStore";
 import { useToastStore } from "../../store/toastStore";
 import type { Community } from "../../domain/types";
@@ -26,7 +25,7 @@ interface ListaProps<T> {
 
 /** Banidos vivos (§10, 3.3). */
 export function ModerationBans({ community, registros, lido, podeDesfazer }: ListaProps<BanRecord>) {
-  const { emCurso, semHost, desfazer, motivo } = useDesfazer(community, podeDesfazer);
+  const { emCurso, parada, desfazer, motivo } = useDesfazer(community, podeDesfazer);
   return (
     <div className="flex flex-col gap-3">
       {/* Nota de honestidade, nunca escondida num tooltip (§10). Sem banidos, ela não fala de ninguém. */}
@@ -52,7 +51,7 @@ export function ModerationBans({ community, registros, lido, podeDesfazer }: Lis
                   size="sm"
                   aria-label={`Revogar banimento de ${ban.label}`}
                   loading={emCurso === ban.identityId}
-                  disabled={semHost || (emCurso !== null && emCurso !== ban.identityId)}
+                  disabled={parada || (emCurso !== null && emCurso !== ban.identityId)}
                   onClick={() =>
                     desfazer(
                       ban.identityId,
@@ -74,7 +73,7 @@ export function ModerationBans({ community, registros, lido, podeDesfazer }: Lis
 
 /** Timeouts que ainda valem (§10, 3.3), com o tempo que falta. */
 export function ModerationTimeouts({ community, registros, lido, podeDesfazer }: ListaProps<TimeoutRecord>) {
-  const { emCurso, semHost, desfazer, motivo } = useDesfazer(community, podeDesfazer);
+  const { emCurso, parada, desfazer, motivo } = useDesfazer(community, podeDesfazer);
   return (
     <div className="flex flex-col gap-3">
       {motivo}
@@ -98,7 +97,7 @@ export function ModerationTimeouts({ community, registros, lido, podeDesfazer }:
                   size="sm"
                   aria-label={`Remover timeout de ${timeout.label}`}
                   loading={emCurso === timeout.identityId}
-                  disabled={semHost || (emCurso !== null && emCurso !== timeout.identityId)}
+                  disabled={parada || (emCurso !== null && emCurso !== timeout.identityId)}
                   onClick={() =>
                     desfazer(
                       timeout.identityId,
@@ -120,8 +119,7 @@ export function ModerationTimeouts({ community, registros, lido, podeDesfazer }:
 
 /** Revogar e remover: uma escrita por vez, com o botão ocupado até a linha sair da lista. */
 function useDesfazer(community: Community, podeDesfazer: boolean) {
-  const hostStatus = useHostStatus(community);
-  const semHost = hostStatus !== "online";
+  const porQue = motivoParada(community);
   const showToast = useToastStore((state) => state.showToast);
   const [emCurso, setEmCurso] = useState<string | null>(null);
   // O estado só vale no render seguinte: dois cliques no mesmo quadro mandavam duas ops.
@@ -147,12 +145,10 @@ function useDesfazer(community: Community, podeDesfazer: boolean) {
 
   return {
     emCurso,
-    semHost,
+    parada: porQue !== null,
     desfazer,
     motivo:
-      semHost && podeDesfazer ? (
-        <p className="text-meta text-text-secondary">A moderação {dicaSemHost(hostStatus)}.</p>
-      ) : null,
+      porQue !== null && podeDesfazer ? <p className="text-meta text-text-secondary">{porQue}.</p> : null,
   };
 }
 

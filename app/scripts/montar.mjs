@@ -1,6 +1,6 @@
 // Monta os recursos que o pacote leva DENTRO do app.asar (§3.1):
 //   dist/renderer/**  ← frontend/dist   (o main procura ../renderer/index.html)
-//   dist/core/**      ← core/dist       (o utility procura ../core)
+//   dist/core/**      ← core/dist/src   (o utility procura ../core)
 // Rodar depois dos builds do frontend e do core; quem chama é o script `dist`.
 import { cpSync, existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,13 +17,15 @@ function copiar(de, para, rotulo) {
     process.exit(1);
   }
   rmSync(destino, { recursive: true, force: true });
-  cpSync(origem, destino, { recursive: true });
+  // O mapa das fontes só serve a quem tem as fontes.
+  cpSync(origem, destino, { recursive: true, filter: (arquivo) => !arquivo.endsWith(".map") });
   const mb = (statSync(destino).size / 1024 / 1024).toFixed(1);
   console.log(`[montar] ${rotulo}: ${para} (${mb} MB)`);
 }
 
 copiar("../frontend/dist", "dist/renderer", "renderer");
-copiar("../core/dist", "dist/core", "core");
+// Só o programa: os testes e os ensaios são compilados junto, e não vão no pacote.
+copiar("../core/dist/src", "dist/core", "core");
 
 // O núcleo é ESM (`core/package.json` declara `type: module`), mas o app é CJS. Fora do
 // lugar de origem, o Node decide o tipo pelo `package.json` mais próximo subindo a árvore

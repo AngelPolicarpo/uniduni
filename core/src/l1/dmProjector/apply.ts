@@ -10,28 +10,12 @@
 // não há `ftsIndex`/`ftsRemove` (sem FTS para DM no v1, §31.12), não há `audit` (não há
 // moderação numa conversa de dois) e não há `recount` (nada é derivado de população).
 
-import { DM_KEY_COLS, type DmContentTableName, type ViewDb, type ViewStatement } from '../../l0/view/index.ts';
+import { DM_KEY_COLS, type DmContentTableName, type ViewDb } from '../../l0/view/index.ts';
 import type { DmEffect, DmEntityKey, DmPrimitive } from '../dmFold/index.ts';
-
-export type DmStmtCache = Map<string, ViewStatement>;
-
-export function newDmStmtCache(): DmStmtCache {
-  return new Map();
-}
-
-function prep(view: ViewDb, cache: DmStmtCache, sql: string): ViewStatement {
-  let s = cache.get(sql);
-  if (s === undefined) {
-    s = view.prepare(sql);
-    cache.set(sql, s);
-  }
-  return s;
-}
 
 /** `INSERT ... ON CONFLICT` com os campos da linha. Escopo é sempre `conversation_id`. */
 function applyUpsert(
   view: ViewDb,
-  cache: DmStmtCache,
   conversationId: string,
   eff: DmEffect & { t: 'upsert' },
 ): void {
@@ -45,7 +29,7 @@ function applyUpsert(
     (updatables.length > 0
       ? `UPDATE SET ${updatables.map((c) => `${c} = excluded.${c}`).join(', ')}`
       : 'NOTHING');
-  prep(view, cache, sql).run(conversationId, ...cols.map((c) => eff.row[c]));
+  view.prepare(sql).run(conversationId, ...cols.map((c) => eff.row[c]));
 }
 
 /**
@@ -59,7 +43,6 @@ function whereClause(table: DmContentTableName, key: DmEntityKey): { cols: reado
 
 function applyPatch(
   view: ViewDb,
-  cache: DmStmtCache,
   conversationId: string,
   eff: DmEffect & { t: 'patch' },
 ): void {
@@ -69,18 +52,17 @@ function applyPatch(
   const sql =
     `UPDATE ${eff.table} SET ${set.map((c) => `${c}=?`).join(',')} ` +
     `WHERE conversation_id=?${cols.map((c) => ` AND ${c}=?`).join('')}`;
-  prep(view, cache, sql).run(...set.map((c) => eff.fields[c]), conversationId, ...vals);
+  view.prepare(sql).run(...set.map((c) => eff.fields[c]), conversationId, ...vals);
 }
 
 function applyDelete(
   view: ViewDb,
-  cache: DmStmtCache,
   conversationId: string,
   eff: DmEffect & { t: 'delete' },
 ): void {
   const { cols, vals } = whereClause(eff.table, eff.key);
   const sql = `DELETE FROM ${eff.table} WHERE conversation_id=?${cols.map((c) => ` AND ${c}=?`).join('')}`;
-  prep(view, cache, sql).run(conversationId, ...vals);
+  view.prepare(sql).run(conversationId, ...vals);
 }
 
 /**
@@ -97,19 +79,18 @@ export const DM_SQL_EFFECT_FORMS = ['upsert', 'patch', 'delete'] as const;
  */
 export function applyDmEffect(
   view: ViewDb,
-  cache: DmStmtCache,
   conversationId: string,
   eff: DmEffect,
 ): void {
   switch (eff.t) {
     case 'upsert':
-      applyUpsert(view, cache, conversationId, eff);
+      applyUpsert(view, conversationId, eff);
       return;
     case 'patch':
-      applyPatch(view, cache, conversationId, eff);
+      applyPatch(view, conversationId, eff);
       return;
     case 'delete':
-      applyDelete(view, cache, conversationId, eff);
+      applyDelete(view, conversationId, eff);
       return;
     case 'notify':
       return;

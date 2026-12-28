@@ -14,8 +14,8 @@ import { useToastStore } from "../../../store/toastStore";
 import { CommunityInvitesSection } from "../CommunityInvitesSection";
 
 const comunidade = {
-  id: "c1", name: "Oficina", iconColor: "accent", hostPeerId: "bb".repeat(32), isHostedByMe: true, memberCount: 1,
-  categoryIds: [], roleIds: [], connectionHealth: { hostStatus: "online" },
+  id: "c1", name: "Oficina", iconColor: "accent", isFounder: true, memberCount: 1,
+  categoryIds: [], roleIds: [], connection: { status: "connected", peers: 2 },
 } as Community;
 const convite = { communityId: "c1", invitePublicKey: "cc".repeat(32), code: "X7K2QM9FRT4BN8ZP", createdById: "aa".repeat(32), uses: 0 } as Invite;
 
@@ -36,7 +36,7 @@ afterEach(() => {
 
 it.each([
   ["E_LIMIT_EXCEEDED", "Esta comunidade já tem o máximo de convites ativos. Revogue um para criar outro."],
-  ["E_HOST_UNAVAILABLE", "Sem conexão com quem hospeda agora."],
+  ["E_NOT_READY", "Esta comunidade ainda não está pronta neste computador. Tente de novo em instantes."],
   ["EACCES", "Algo deu errado. Tente de novo. Se continuar, feche e abra o Uniduni."],
 ])("criar recusado com %s diz o motivo, e o formulário continua aberto", async (code, frase) => {
   vi.spyOn(api, "inviteCreate").mockRejectedValue(recusa(code));
@@ -65,10 +65,10 @@ it("revogar diz ao leitor de tela qual convite saiu", async () => {
 });
 
 it.each([
-  ["offline", "A lista de convites só muda com o host conectado."],
-  ["forked", "A lista de convites só muda depois da escolha da cópia que fica."],
-] as const)("com o host %s, o motivo está escrito na tela, e copiar continua valendo", (hostStatus, motivo) => {
-  render(<CommunityInvitesSection community={{ ...comunidade, connectionHealth: { ...comunidade.connectionHealth, hostStatus } }} />);
+  ["elsewhere", "Você está usando esta conta em outro computador."],
+  ["joining", "Você ainda está entrando nesta comunidade."],
+] as const)("com a comunidade parada (%s), o motivo está escrito na tela, e copiar continua valendo", (status, motivo) => {
+  render(<CommunityInvitesSection community={{ ...comunidade, connection: { status, peers: 0 } }} />);
   expect(screen.getByText(motivo)).toBeTruthy();
   const desligado = (name: RegExp) => (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
   expect([/^Criar convite/, /^Revogar/, /^Copiar link/].map(desligado)).toEqual([true, true, false]);

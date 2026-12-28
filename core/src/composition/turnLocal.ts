@@ -12,13 +12,12 @@
 //      Binding voltaria com o endereço virtual que quem serve dá a este cliente, e o
 //      renderer o anunciaria como `srflx` — um endereço que não leva a lugar nenhum. A
 //      resposta é um erro, na hora: sem candidato, e sem espera.
-//   2. **Sem caminho, ou sem resposta.** Quando não há para onde encaminhar (o túnel caiu, o
-//      núcleo de quem serve fechou), o pedido recebe 508 na hora; quando foi encaminhado e
-//      nada voltou em `PRAZO_DE_RESPOSTA_MS` (quem serve é de uma versão que não conhece o
-//      túnel, ou a conexão morreu calada), recebe 508 no prazo. Foi um TURN que não respondia
-//      que quebrou chamada em 2026-08-28: o Chromium retransmite por perto de um minuto e
-//      meio antes de desistir, e a coleta de candidatos não termina enquanto isso. Recusar
-//      daqui é o que faz o `TurnPort` sair logo.
+//   2. **O pedido sem resposta.** A conexão com quem serve cai e volta no meio de uma chamada.
+//      O pedido que ficou sem resposta espera aqui e sai de novo assim que ela volta
+//      (`voltou`): o Chromium sozinho repete cada vez mais espaçado, e a chamada ficaria muda
+//      até a próxima vez dele. Uma vaga nova que não vem em `PRAZO_DE_RESPOSTA_MS` recebe
+//      508, e a porta é solta. Renovar o que já se tem nunca é recusado daqui: a recusa
+//      derruba na hora uma ligação que a volta da conexão salvaria.
 //
 // **Só loopback.** A socket liga em `127.0.0.1`: nenhuma outra máquina a alcança. Outro
 // processo desta máquina alcança, e é por isso que a credencial de curta duração de §17.3
@@ -26,19 +25,17 @@
 
 import dgram from 'node:dgram';
 
-import { BINDING_REQUEST, decode, encodeTurnError, isChannelData, type MediaAddr } from '../l2/communityHost/stunTurn.ts';
+import { BINDING_REQUEST, decode, encodeTurnError, isChannelData, TURN_ALLOCATE, type MediaAddr } from '../l2/relay/stunTurn.ts';
 
 /** Classe de requisição STUN (RFC 5389 §6): os dois bits de classe zerados. */
 function ehRequisicao(tipo: number): boolean {
   return (tipo & 0x0110) === 0;
 }
 
-/**
- * Quanto um pedido encaminhado espera resposta antes de ser recusado aqui. Folgado para um
- * túnel entre operadoras (a ida e volta normal fica abaixo de meio segundo) e muito abaixo
- * do minuto e meio que o Chromium levaria para desistir sozinho.
- */
-export const PRAZO_DE_RESPOSTA_MS = 5_000;
+/** Quanto um pedido espera a resposta de quem serve. Uma queda mais longa refaz a ligação inteira. */
+export const PRAZO_DE_RESPOSTA_MS = 30_000;
+/** Pedidos esperando ao mesmo tempo. Uma chamada cheia não chega perto disso. */
+const MAX_ESPERANDO = 1_000;
 
 /** Um socket de renderer sem tráfego por este tempo libera o índice que ocupava. */
 const INATIVO_MS = 10 * 60_000;
@@ -48,14 +45,13 @@ export type PortaDeTurnLocal = {
   readonly porta: number;
   /** Devolve ao socket do renderer de índice `cliente` o que quem serve respondeu. */
   responder(cliente: number, datagrama: Uint8Array): void;
+  /** A conexão com quem serve voltou: o que ficou sem resposta vai de novo, agora. */
+  voltou(): void;
   close(): void;
 };
 
 export type PortaDeTurnLocalOptions = {
-  /**
-   * Leva a quem serve o que o cliente `cliente` mandou. `false` quando não há caminho — e aí
-   * o pedido é recusado aqui, na hora.
-   */
+  /** Leva a quem serve o que o cliente `cliente` mandou. `false` quando não há caminho agora. */
   encaminhar(cliente: number, datagrama: Uint8Array): boolean;
   readonly now?: () => number;
   /** Default `PRAZO_DE_RESPOSTA_MS`; a suíte encurta. */
@@ -78,8 +74,8 @@ export async function abrirPortaDeTurnLocal(opts: PortaDeTurnLocalOptions): Prom
   socket.unref();
 
   const prazo = opts.prazoDeRespostaMs ?? PRAZO_DE_RESPOSTA_MS;
-  /** `txId` (hex) de pedido encaminhado → o timer que o recusa se nada voltar. */
-  const emVoo = new Map<string, ReturnType<typeof setTimeout>>();
+  /** `txId` (hex) → o pedido que ainda não teve resposta, e até quando se espera por ela. */
+  const esperando = new Map<string, { readonly cliente: number; readonly pedido: Uint8Array; readonly prazo: ReturnType<typeof setTimeout> }>();
   const porEndereco = new Map<string, { cliente: number; visto: number }>();
   const porCliente = new Map<number, MediaAddr>();
   let proximo = 1;
@@ -130,22 +126,25 @@ export async function abrirPortaDeTurnLocal(opts: PortaDeTurnLocalOptions): Prom
       return;
     }
     const cliente = clienteDe(de);
-    const foi = cliente !== null && opts.encaminhar(cliente, data);
-    if (!ehRequisicao(dec.type)) return;
-    const recusa = encodeTurnError(dec.type, dec.txId, 508, 'Insufficient Capacity');
-    if (!foi) {
-      enviar(recusa, de);
-      return;
-    }
     const tx = dec.txId.toString('hex');
     // Retransmissão do mesmo pedido não rearma o prazo: ele conta desde a primeira cópia.
-    if (emVoo.has(tx)) return;
-    const timer = setTimeout(() => {
-      emVoo.delete(tx);
-      enviar(recusa, de);
-    }, prazo);
-    timer.unref?.();
-    emVoo.set(tx, timer);
+    if (ehRequisicao(dec.type) && !esperando.has(tx)) {
+      const recusa = (): void => {
+        if (dec.type === TURN_ALLOCATE) enviar(encodeTurnError(dec.type, dec.txId, 508, 'Insufficient Capacity'), de);
+      };
+      if (cliente === null || esperando.size >= MAX_ESPERANDO) {
+        recusa();
+        return;
+      }
+      const relogio = setTimeout(() => {
+        esperando.delete(tx);
+        recusa();
+      }, prazo);
+      relogio.unref?.();
+      // Antes de encaminhar: quando quem serve é este computador, a resposta vem na mesma hora.
+      esperando.set(tx, { cliente, pedido: data, prazo: relogio });
+    }
+    if (cliente !== null) opts.encaminhar(cliente, data);
   });
 
   const porta = socket.address().port;
@@ -160,20 +159,20 @@ export async function abrirPortaDeTurnLocal(opts: PortaDeTurnLocalOptions): Prom
         const dec = decode(datagrama);
         if (dec !== null) {
           const tx = dec.txId.toString('hex');
-          const timer = emVoo.get(tx);
-          if (timer !== undefined) {
-            clearTimeout(timer);
-            emVoo.delete(tx);
-          }
+          clearTimeout(esperando.get(tx)?.prazo);
+          esperando.delete(tx);
         }
       }
       enviar(datagrama, addr);
     },
+    voltou() {
+      for (const { cliente, pedido } of esperando.values()) opts.encaminhar(cliente, pedido);
+    },
     close() {
       if (fechada) return;
       fechada = true;
-      for (const t of emVoo.values()) clearTimeout(t);
-      emVoo.clear();
+      for (const { prazo: relogio } of esperando.values()) clearTimeout(relogio);
+      esperando.clear();
       porEndereco.clear();
       porCliente.clear();
       try {

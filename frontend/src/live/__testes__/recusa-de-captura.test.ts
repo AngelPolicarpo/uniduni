@@ -1,13 +1,12 @@
 /**
- * §17.5 (emenda de 2026-12-22) — a captura que não acontece diz por quê, e não tranca a próxima.
+ * A captura de tela que não acontece diz por quê, e não tranca a próxima (§17.5).
  *
- * O caminho é o do produto: `capturarTela` lê o motivo no main, a `EstrelaDeTela` real o avisa
- * e o `voiceStore` real o mostra. O host daqui faz o que o de verdade faz e que escondia o
- * erro: `share.stopped` chega ANTES da resposta de `share.stop`.
+ * O caminho é o do produto: `capturarTela` lê o motivo no processo principal, a `EstrelaDeTela` o passa e o `voiceStore` o
+ * mostra. O núcleo daqui faz o que o de verdade faz: `share.stopped` chega ANTES da resposta de `share.stop`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useVoiceStore, type PortaDeTelaStore } from "../../store/voiceStore";
+import { useVoiceStore } from "../../store/voiceStore";
 import { capturarTela, motivoDaFalhaDeCaptura } from "../recusaDeCaptura";
 import { EstrelaDeTela } from "../tela";
 
@@ -30,7 +29,7 @@ function streamDeTela(): MediaStream {
   } as unknown as MediaStream;
 }
 
-/** Store e estrela reais, ligados como em `configurarTela` (`sincronizacao.ts`). */
+/** Store e estrela reais, ligados como em `configurarTela` (`vozDaSala.ts`). */
 function montar() {
   const voz = () => useVoiceStore.getState();
   let sessoes = 0;
@@ -45,30 +44,31 @@ function montar() {
       stop: async ({ sessionId }) => {
         voz().telaParou(sessionId);
       },
-      join: async () => ({ ticketId: "t", presenterKey: "" }),
+      join: async () => ({ presenterKey: "" }),
       leave: async () => undefined,
       setQuality: async () => ({ applied: true }),
       report: async () => undefined,
     },
-    { pares: () => [], enviarTrilha: async () => null, viaRelay: async () => false },
+    { enviarTrilha: () => null, viaAjuda: () => false },
     {
       declararSessao: async () => undefined,
       capturar: ({ audio }) => capturarTela({ video: true, audio }),
     },
-    { aoFalhar: (motivo) => voz().telaFalhou(motivo), aoEncerrarNaFonte: () => voz().stopShare() },
+    { aoFalhar: (motivo) => voz().telaFalhou(motivo), aoEncerrarNaFonte: () => voz().stopShare(), aoMudarSemCaminho: () => undefined },
   );
   voz().configurarTela({
-    apresentar: async (a: Parameters<PortaDeTelaStore["apresentar"]>[0]) => {
-      const r = await estrela.apresentar({ ...a, euHex: EU });
+    apresentar: async (a) => {
+      const r = await estrela.apresentar(a);
       return { sessionId: r.sessionId, sourceLabel: estrela.rotuloDaFonte, comAudio: estrela.comAudio };
     },
     parar: () => estrela.parar(),
     assistir: async () => ({ erro: null }),
     deixarDeAssistir: async () => undefined,
     definirQualidade: async () => true,
-    definirCaptura: async (a: { height: number | null; frameRate: number | null }) => a,
+    definirCaptura: async (a) => a,
     perfilDeCaptura: () => ({ height: null, frameRate: null }),
-  } as unknown as PortaDeTelaStore);
+    viaAjuda: () => false,
+  });
   voz().configurarVoz(null);
   voz().join(CANAL as never, EU);
   return { start, estrela };

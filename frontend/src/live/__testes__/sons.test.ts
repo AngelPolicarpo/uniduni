@@ -120,7 +120,7 @@ describe("entrar e sair de um canal de voz", () => {
     expect(AudioFalso.tocados).toEqual(["entrarNoCanal"]);
   });
 
-  it("a reentrada de B43 não é entrada: o `retryJoin` mantém o canal e não toca nada", () => {
+  it("refazer a chamada não é entrar: o canal é o mesmo, e nada toca", () => {
     useVoiceStore.getState().join(CANAL, EU);
     AudioFalso.tocados = [];
     useVoiceStore.getState().retryJoin();
@@ -130,7 +130,7 @@ describe("entrar e sair de um canal de voz", () => {
   it("e a sala que volta com a reentrada não é gente chegando", () => {
     useVoiceStore.getState().join(CANAL, EU);
     useVoiceStore.getState().aplicarRoster(roster(EU, OUTRA, TERCEIRA));
-    // B43: o núcleo reiniciou, o `retryJoin` esvazia o roster local e o host o republica.
+    // O núcleo reiniciou: a lista recomeça só comigo, e a sala volta a dizer quem está nela.
     useVoiceStore.getState().retryJoin();
     AudioFalso.tocados = [];
     useVoiceStore.getState().aplicarRoster(roster(EU, OUTRA, TERCEIRA));
@@ -163,13 +163,13 @@ describe("quem entra e quem sai da chamada", () => {
   it("o primeiro roster é linha de base: entrar num canal cheio não anuncia ninguém", () => {
     useVoiceStore.getState().join({ ...CANAL, voiceParticipantIds: [] }, EU);
     AudioFalso.tocados = [];
-    // O host publica quem já estava lá — três pessoas que NÃO acabaram de entrar.
+    // A sala diz quem já estava lá: ninguém acabou de entrar.
     useVoiceStore.getState().aplicarRoster(roster(EU, OUTRA, TERCEIRA));
     expect(AudioFalso.tocados).toEqual([]);
   });
 
-  it("nem com a lista do clique já velha: quem o host diz que estava lá não acabou de chegar", () => {
-    // A lista que o `join` semeia é a da coluna de canais, e o host sabe mais que ela.
+  it("nem com a lista do clique já velha: quem a sala diz que estava lá não acabou de chegar", () => {
+    // A lista do clique é a da coluna de canais, e a sala sabe mais que ela.
     useVoiceStore.getState().join({ ...CANAL, voiceParticipantIds: [OUTRA] }, EU);
     AudioFalso.tocados = [];
     useVoiceStore.getState().aplicarRoster(roster(EU, OUTRA, TERCEIRA));
@@ -229,7 +229,7 @@ describe("quem entra e quem sai da chamada", () => {
 
 describe("a chamada de uma conversa direta (§31.15)", () => {
   it("receber toca a chamada em laço; atender a interrompe e anuncia o par", () => {
-    useDmCallStore.getState().recebendo({ conversationId: "c1", peerKey: OUTRA });
+    useDmCallStore.getState().recebendo("c1");
     expect(AudioFalso.tocados).toEqual(["chamadaRecebida"]);
     AudioFalso.tocados = [];
     useDmCallStore.getState().conectou();
@@ -238,12 +238,12 @@ describe("a chamada de uma conversa direta (§31.15)", () => {
   });
 
   it("`chamando` NÃO toca: deste lado não há atestado de que o outro esteja tocando", () => {
-    useDmCallStore.getState().chamando({ conversationId: "c1", peerKey: OUTRA });
+    useDmCallStore.getState().chamando("c1");
     expect(AudioFalso.tocados).toEqual([]);
   });
 
   it("a chamada que acabou depois de conectar anuncia a saída", () => {
-    useDmCallStore.getState().chamando({ conversationId: "c1", peerKey: OUTRA });
+    useDmCallStore.getState().chamando("c1");
     useDmCallStore.getState().conectou();
     AudioFalso.tocados = [];
     useDmCallStore.getState().encerrou();
@@ -251,7 +251,7 @@ describe("a chamada de uma conversa direta (§31.15)", () => {
   });
 
   it("a chamada que nunca conectou não perdeu ninguém: ela falhou, e quem diz é a faixa", () => {
-    useDmCallStore.getState().chamando({ conversationId: "c1", peerKey: OUTRA });
+    useDmCallStore.getState().chamando("c1");
     useDmCallStore.getState().falhou("Nenhum dos dois lados tem endereço público.");
     AudioFalso.tocados = [];
     useDmCallStore.getState().encerrou();
@@ -259,14 +259,14 @@ describe("a chamada de uma conversa direta (§31.15)", () => {
   });
 
   it("desistir de atender interrompe o laço", () => {
-    useDmCallStore.getState().recebendo({ conversationId: "c1", peerKey: OUTRA });
+    useDmCallStore.getState().recebendo("c1");
     useDmCallStore.getState().encerrou();
     expect(AudioFalso.pausados).toContain("chamadaRecebida");
   });
 
   it("ensurdecido não ouve os avisos dela, como no canal de voz; a chamada recebida toca", () => {
     useVoiceStore.setState({ selfDeafened: true });
-    useDmCallStore.getState().recebendo({ conversationId: "c1", peerKey: OUTRA });
+    useDmCallStore.getState().recebendo("c1");
     expect(AudioFalso.tocados).toEqual(["chamadaRecebida"]);
     AudioFalso.tocados = [];
     useDmCallStore.getState().conectou();

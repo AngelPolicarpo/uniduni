@@ -78,7 +78,7 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     expect(api.inviteResolve).toHaveBeenCalledWith(CODIGO);
   });
 
-  it("link que não serve abre direto no desfecho inválido, sem perguntar ao host", () => {
+  it("link que não serve abre direto no desfecho inválido, sem perguntar a ninguém", () => {
     const resolve = vi.spyOn(api, "inviteResolve");
     abrirPorLink("uniduni://join/CURTO");
     expect(screen.getByText("Este convite não é válido ou expirou")).toBeTruthy();
@@ -91,7 +91,7 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     useSessao.setState({ entrarComunidade: vi.fn(() => resgate) } as never);
     abrirPorLink(CODIGO);
     fireEvent.click(await screen.findByRole("button", { name: /Entrar em Oficina/ }));
-    expect(screen.getByText(/Pode fechar: se der certo, a comunidade aparece na lista/)).toBeTruthy();
+    expect(screen.getByText(/Pode fechar: a comunidade aparece na lista/)).toBeTruthy();
     const cancelar = screen.getByRole("button", { name: "Cancelar" });
     expect(cancelar.hasAttribute("disabled")).toBe(false);
     expect(useUiStore.getState().overlay).toBe("join-community");
@@ -119,7 +119,7 @@ describe("prévia de convite (§132.3, §132.8)", () => {
     expect(screen.getByRole("button", { name: /Entrar em Oficina/ })).toBeTruthy();
   });
 
-  it("host inalcançável na resolução é desfecho com \"Tentar de novo\", que pergunta de novo", async () => {
+  it("ninguém alcançável na resolução é desfecho com \"Tentar de novo\", que pergunta de novo", async () => {
     const resolve = vi
       .spyOn(api, "inviteResolve")
       .mockRejectedValueOnce(recusa("E_TIMEOUT"))
@@ -136,25 +136,24 @@ describe("prévia de convite — emenda de 2026-12-07 (§12.4, §12.6, §20.3 re
     id: "c9",
     name: "Oficina",
     iconColor: "accent",
-    hostPeerId: "bb".repeat(32),
-    isHostedByMe: false,
+    isFounder: false,
     memberCount: 3,
     categoryIds: [],
     roleIds: [],
-    connectionHealth: { hostStatus: "online" },
+    connection: { status: "connected", peers: 2 },
   } as Community;
   const JA_MEMBRO: InvitePreview = {
     status: "already-member",
     community: { id: "c9", name: "Oficina", iconColor: 2 },
   };
 
-  it("orçamento cheio do host é recusa de taxa com o prazo, não erro genérico; repetir pergunta de novo", async () => {
+  it("convidados demais no mesmo minuto é recusa de taxa com o prazo, não erro genérico; repetir pergunta de novo", async () => {
     const resolve = vi
       .spyOn(api, "inviteResolve")
       .mockRejectedValueOnce(recusa("E_RATE_LIMITED", 10_000))
       .mockResolvedValueOnce(PREVIA_OK);
     abrirPorLink(CODIGO);
-    expect(await screen.findByText(/recebendo convidados demais agora/)).toBeTruthy();
+    expect(await screen.findByText(/Há convidados demais chegando nesta comunidade agora/)).toBeTruthy();
     expect(screen.getByText(/Tente de novo em 10 s/)).toBeTruthy();
     // §20.3 regra 4 — nem o banner de erro com o código cru, nem a cara de host fora do ar.
     expect(screen.queryByText(/Não foi possível conferir este convite/)).toBeNull();
@@ -212,12 +211,11 @@ describe("lista de convites (§133.3, U-04)", () => {
     id: "c1",
     name: "Oficina",
     iconColor: "accent",
-    hostPeerId: "bb".repeat(32),
-    isHostedByMe: true,
+    isFounder: true,
     memberCount: 1,
     categoryIds: [],
     roleIds: [],
-    connectionHealth: { hostStatus: "online" },
+    connection: { status: "connected", peers: 2 },
   } as Community;
 
   function convite(extra: Partial<Invite>): Invite {

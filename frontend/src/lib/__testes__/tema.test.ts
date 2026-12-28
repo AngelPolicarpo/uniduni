@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { TINTA_CLARA, contraste } from "../cor";
-import { DESTAQUE_PADRAO, aplicarCorDeDestaque, coresDoDestaque, destaqueLegivel } from "../tema";
+import { DESTAQUE_PADRAO, aplicarCorDeDestaque, coresDoDestaque } from "../tema";
 
 function raizFalsa() {
   const props = new Map<string, string>();
@@ -44,11 +44,6 @@ describe("coresDoDestaque", () => {
     expect(c.hover).not.toBe(c.padrao);
     expect(c.pressionado).not.toBe(c.padrao);
     expect(c.fundoSuave).toBe("rgba(76, 195, 138, 0.16)");
-  });
-
-  it("legibilidade sobre o fundo do app", () => {
-    expect(destaqueLegivel(DESTAQUE_PADRAO)).toBe(true);
-    expect(destaqueLegivel("#1a1030")).toBe(false);
   });
 });
 

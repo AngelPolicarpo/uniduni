@@ -4,16 +4,9 @@ import type { Message } from "../domain/types";
  * Link de mensagem — `uniduni://m/<MSGREF>` (`backend-v2.md` §3.5; emenda de 2026-11-30,
  * B77).
  *
- * O MSGREF é do núcleo (`MessageDto.ref`, §15.6.1): base64url de `communityId ‖ opId` da op
- * que criou a mensagem. A interface não tem o `opId`, e é por isso que não monta a referência
- * sozinha. O que este módulo copiava antes era `https://p2p.app/m/<json>`: o JSON era
- * `[communityId, channelId, messageId]` legível por qualquer um, `p2p.app` é o domínio de
- * exemplo do dataset — que ninguém do projeto possui —, e o link não abria nada no app (a rota
- * `/m/:code` do `MemoryRouter` era inalcançável). Colado num app de mensagens, a prévia
- * automática entregava os ids a um servidor alheio sem ninguém clicar.
- *
- * A forma nativa é a que o sistema operacional abre (§3.5), e é a mesma escolha que o link de
- * convite já tinha feito (`linkDeConvite`).
+ * O MSGREF é do núcleo (`MessageDto.ref`, §15.6.1), e a interface não o monta sozinha. A forma
+ * nativa é a que o sistema operacional abre (§3.5), como a do link de convite (`linkDeConvite`):
+ * nenhum servidor é consultado por ela.
  */
 export function linkDeMensagem(ref: string): string {
   return `uniduni://m/${ref}`;

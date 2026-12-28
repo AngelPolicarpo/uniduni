@@ -227,7 +227,7 @@ export function genesis(world = new World(), founder = keypairFromSeed('founder'
     kind: 'community.create',
     author: founder,
     hostTs,
-    payload: { name: 'Comunidade', iconColor: 0, blobsKey: keypairFromSeed('blobs').publicKey },
+    payload: { name: 'Comunidade', iconColor: 0 },
   });
   world.submit({
     kind: 'role.create',
