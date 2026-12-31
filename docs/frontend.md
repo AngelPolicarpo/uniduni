@@ -41,7 +41,7 @@
 > Tudo que é decisão de UX/UI — arquitetura de informação, design system, telas, fluxos,
 > estados — continua valendo, corrigido por `deltas-ux-v2.md` como o aviso acima diz.
 
-O Uniduni é um app de comunidade (texto, voz, vídeo e tela) 100% P2P, sem servidor central: cada comunidade é hospedada pela máquina de quem a criou. É um produto publicado (versão 1.8.0 em 2026-12-24), com todas as fases do v1 implementadas (`docs/backend-v2.md` §29) e dividido em três partes:
+O Uniduni reúne texto, voz, vídeo e compartilhamento de tela em comunidades P2P. A partir da versão 1.9.0, os participantes sincronizam os registros entre si e podem conversar com o criador offline. O aplicativo se divide em três partes.
 
 - **`core/`** — o núcleo e a rede: o estado da comunidade como `fold` de um log, a réplica em Hypercore/Corestore e a descoberta de pares por Hyperswarm (`core/src/l0/swarm/hyperswarm.ts`).
 - **`app/`** — o shell Electron: roda o núcleo num `utilityProcess`, liga o `HyperswarmBackend` à DHT e cuida do que é do sistema operacional, como captura de tela, seletor de arquivo e deep links.
@@ -550,7 +550,7 @@ O painel “Sua primeira comunidade” oferece “Criar comunidade” (0.4) e �
 
 Os ícones de áudio silenciado ficam sobre o fundo da barra. O fundo vermelho aparece ao passar o ponteiro ou pressionar o botão. No Mobile, cada alvo de 44px inclui 3px transparentes de cada lado. Isso mantém os 6px entre os fundos e deixa mais espaço para o nome e a presença.
 
-**Mudo e ensurdecer são preferência da instalação, não estado da chamada.** Os dois ficam nesta barra justamente porque valem fora de uma chamada: desligar o microfone aqui faz Ana **entrar já muda** no próximo canal de voz, e a escolha sobrevive ao reload. Dentro da chamada, os mesmos dois controles continuam existindo na barra de chamada (2.3.1) e na grade (2.3), sobre o mesmo estado — não são três interruptores, é um só em três lugares. Enquanto a chamada existe, quem a barra reflete é o participante local do roster (o host publica o que a máquina pediu); fora dela, a preferência é tudo que há. Aplicar a preferência ao entrar é **efeito, não ícone**: a trilha do microfone entra desligada (§17.4, L-12), como no mudo de dentro da chamada. **Emenda de 2026-12-22:** a preferência vale também na chamada direta, que nascia com o microfone aberto enquanto a barra o mostrava cortado. E voltar a ouvir devolve o microfone **como ele estava**: quem já estava mudo ao ensurdecer continua mudo, e com "segurar para falar" ele só abre com a tecla. Antes, sair do ensurdecido abria o microfone sempre. O botão de microfone da chamada direta é o mesmo interruptor da barra; ensurdecer cala lá a voz do par, o som da tela dele e os sons de entrada e saída (§10, 3.1a), e nada disso vai ao fio. **Emenda de 2026-12-23:** a trilha nasce como a barra mostra, antes de haver conexão que a leve: quem entrava mudo era ouvido até o host responder. Com "Apertar para falar", entra-se sempre com o microfone fechado, mesmo que o aplicativo tenha fechado com a tecla apertada.
+**Microfone e ensurdecer** guardam a preferência neste computador. Quem fecha o microfone entra na próxima chamada com ele fechado, inclusive em conversas diretas. A trilha já nasce com essa escolha antes de haver conexão. Durante a chamada, o botão reflete também a restrição de fala do canal. No karaokê, a dica indica quando é preciso esperar a vez. Ensurdecer fecha o microfone e interrompe o som das vozes, das telas e dos avisos de entrada e saída. Voltar a ouvir respeita o estado anterior do microfone. Com “Apertar para falar”, ele só abre com a tecla pressionada.
 
 **Ações:** trocar comunidade, trocar canal, colapsar/expandir categoria, abrir busca, abrir configurações, abrir painel de membros, entrar/sair de voz, e — com `gerenciar canais` — criar/editar/excluir canal e categoria (3.4).
 **Interações:** hover no ícone de comunidade mostra tooltip com o nome; clique em canal de voz entra direto sem confirmação (sair pode ter aviso — ver flow C11); botão direito num canal ou no header de uma categoria abre o menu de contexto de 3.4 (só com permissão). Reordenar canal/categoria por drag-and-drop fica **fora do v1** (não mencionado no CLAUDE.md — ordem é fixa por ordem de criação).
@@ -585,8 +585,8 @@ Os ícones de áudio silenciado ficam sobre o fundo da barra. O fundo vermelho a
 1. **Barra de título** de 28px, com a marca e o nome pequenos no canto esquerdo, alinhados aos ícones do rail: arrasta a janela, o duplo clique maximiza ou restaura, e à direita ficam minimizar, maximizar e fechar.
 2. **O rail** desce a janela inteira. O escudo de "sem o cofre do sistema" (3.1) fica no pé dele.
 3. **A barra de usuário** e o painel da chamada (2.3.1) são o rodapé da lista, e não da moldura: 240px, em `surface-sidebar`, a cor da lista, com uma linha `border-subtle` em cima de cada um. O nome que não cabe aparece inteiro no tooltip. No Hub vazio (0.2), o avatar no pé do rail dá acesso às configurações da conta.
-4. **Com a grade da chamada aberta** (2.3), a barra de usuário mostra só foto, nome e presença, e o clique neles continua abrindo o perfil. Mudo, ensurdecer e engrenagem estão nos controles da grade, e apareciam duas vezes na tela. Eles voltam quando a grade recolhe, porque o painel da chamada (2.3.1) não os tem, e quando a chamada cai.
-5. **Os controles da grade** têm a altura da barra de usuário (64px) e são sempre a última fileira, com a fila do karaokê e os ajustes de música acima deles: a linha de cima das duas é uma só, e os botões não saem do lugar. O fundo não é o mesmo: os controles ficam em `surface-primary`, como o cabeçalho da grade, e a barra na cor da lista, para cada coluna ter uma cor só de cima a baixo.
+4. **O perfil permanece no rodapé** com microfone, ensurdecer e configurações, tanto na grade aberta quanto com a chamada recolhida. Abaixo de 640px, com a grade aberta, o avatar e os três controles ficam em coluna no pé do rail.
+5. **A barra da chamada** ocupa a última linha da grade em `surface-primary`. Seus 64px de altura alinham a borda superior ao rodapé da lista. As ações da fila ficam no cabeçalho do karaokê. A seta da música abre um painel flutuante, sem mover a grade.
 6. **O destaque da lista** é do que está na tela. Com a grade aberta, a sala fica no verde de "ao vivo" com contorno, e o canal de texto que continua atrás perde o dele até a grade recolher.
 7. **Gravar** é um círculo com o miolo cheio; gravando, um quadrado em vermelho.
 8. **No Mobile**, modais e telas cheias começam abaixo da barra de título, que cobria o alto do cabeçalho deles.
@@ -671,6 +671,13 @@ O botão Buscar da barra lateral e Ctrl+K abrem a busca da comunidade. A lupa do
 
 ### 2.1 Canal de texto
 
+**Foco ao escrever (29/12/2026).** Abrir ou selecionar novamente um canal de texto ou
+uma conversa direta leva o cursor à caixa disponível. Abrir uma thread leva à caixa de
+resposta dela. Enviar pelo botão devolve o foco imediatamente. Se um clique no fundo
+deixou o teclado sem destino, digitar uma letra leva à caixa e preserva a primeira letra.
+Uma busca, um diálogo, uma seleção de texto e a tecla configurada para falar têm prioridade.
+Chegadas de mensagens e atualizações de presença não deslocam o foco.
+
 **Objetivo:** ler e enviar mensagens, com recursos completos — markdown, menções, reações, resposta inline, threads, fixar, editar/deletar, anexos (escopo "completo, estilo Discord" confirmado com o usuário).
 **Layout:** header do canal (nome, tópico, ícones: thread/fixados/busca/membros) + lista de mensagens (scroll cronológico, scroll-to-bottom ao entrar) + composer fixo na base.
 **Hierarquia visual:** header em `surface-primary` com `border-subtle` na base; mensagens consecutivas do mesmo autor agrupadas (avatar/nome só na primeira, <5min de intervalo); hover revela barra de ações flutuante à direita da mensagem.
@@ -738,7 +745,11 @@ O botão Buscar da barra lateral e Ctrl+K abrem a busca da comunidade. A lupa do
 2. **Carregando e falha da primeira leitura.** Até a primeira página chegar, o skeleton de "carregando histórico"; se ela falhar, "Não foi possível carregar as mensagens de #canal." com "Tentar de novo". Antes, os dois casos mostravam "Ninguém enviou mensagem neste canal ainda".
 3. **Lido.** O canal aberto, rolado até o fim e com a janela à vista e em foco chama `channel.markRead` (`backend-v2.md` §6.15: "`lastReadSeq` avança com o canal aberto e rolado até o fim, ou por `channel.markRead`"), e o mesmo fazem "Marcar como lido", `Shift+clique` e `Esc` no fim (§8 1.1). Antes, nenhum deles chegava ao núcleo, e a releitura seguinte trazia as não-lidas de volta. O divisor "Novas mensagens" fica onde a leitura parou **ao abrir** o canal (o corte congelado da conversa direta, U-33); a mensagem que chega enquanto se lê no fim é lida na hora, sem divisor.
 4. **A mensagem que ainda não saiu.** A bolha que o log não projetou (enviando, pendente, falhou) não tem id que uma op conheça: reagir, responder, abrir thread, fixar, editar e deletar saem do menu dela, que fica com "Copiar texto". A própria **pendente** ou que **falhou** ganha "Descartar" — no menu ("Descartar mensagem", "Ela ainda não saiu daqui") e na linha de entrega, ao lado de "Tentar novamente" —, que é `message.cancelQueued` (`backend-v2.md` §11.7): sem modal, porque nada chegou ao registro. Enviando não se descarta (`E_ALREADY_SENT`). O motivo entre parênteses de "Não foi possível enviar (…)" e dos avisos de B18 é frase, nunca o código cru: as recusas de §20.2 e os descartes de §11.7 têm texto.
-5. **Anexo.** No canal o texto é obrigatório com ou sem anexo (`backend-v2.md` §8.6, `content` de 1 a 4000; ~~a conversa direta aceita anexo sozinho, §31.5~~ — **emenda de 2026-12-23:** na conversa direta também, §31.7.5): com o anexo pronto e o campo vazio, "Escreva uma mensagem para enviar o anexo." abaixo do chip. Enquanto o anexo é preparado, "Preparando o anexo…", e o envio espera — antes, `Enter` nesse intervalo mandava a mensagem sem o arquivo, e ele ia parar na seguinte. O chip diz "pronto para enviar". Arrastar ou colar arquivo não anexa: o caminho do anexo só vem do diálogo do sistema (ADR A15), e a forma de aceitar um arquivo solto é B93. **Emenda de 2026-12-22:** o anexo é uma faixa dentro da caixa, e não um chip acima dela. “pronto para enviar” só aparece quando dá para enviar; sem texto, a faixa diz “Escreva uma mensagem para enviar o anexo.” **Emenda de 2026-12-23:** escolher o arquivo não tem prazo, e guardá-lo também não: quem responde é a pessoa, na caixa do sistema, ou o tamanho do arquivo. Antes a escolha falhava depois de 10 s com a caixa aberta, e o anexo grande aos 30 s. O arquivo aparece assim que é escolhido, com nome, tamanho, “preparando…” e “Cancelar anexo”; pronto e sem texto, a faixa diz “escreva algo para enviar”. A recusa ocupa o mesmo lugar, com o motivo e “Fechar aviso”. Colar ou soltar um arquivo continua sem anexar, e agora a tela diz “Para anexar, use o clipe” (ou por que não dá: “Cada mensagem leva um arquivo só”, “Você não pode anexar arquivos aqui”).
+5. **Anexo (emenda de 2026-12-29).** O canal, a thread e a conversa direta aceitam um anexo por mensagem com legenda opcional. Se o campo ficar vazio ou contiver só espaços, a caixa envia “Imagem”, “Vídeo”, “Áudio”, “Documento” ou “Arquivo”, conforme o tipo. Os dois registros continuam exigindo um texto de 1 a 4.000 caracteres (`backend-v2.md` §8.6 e §31.7.5). O nome do arquivo aparece no cartão e fica fora do Markdown e das menções.
+   - Com a prévia pronta, a conversa mostra só a imagem ou o primeiro quadro do vídeo e a eventual legenda. Uma legenda sem edição exatamente igual ao rótulo automático do tipo (“Imagem” ou “Vídeo”) fica oculta. O registro original continua disponível para edição e busca.
+   - Clique na mídia para ampliar a imagem ou reproduzir o vídeo. O botão “⋯” aparece com o mouse, com foco pelo teclado ou em telas de toque. Ele reúne nome, tamanho, disponibilidade, abertura no sistema quando permitida e acesso à pasta. O clique direito e o toque longo também abrem esse menu. O cartão de arquivo continua disponível durante o download, na visualização manual e quando a prévia falha.
+   - O clipe abre o diálogo do sistema (ADR A15). A escolha e a gravação não têm prazo. A faixa exibe nome, tamanho e “preparando…” com a opção “Cancelar anexo”. O envio espera o preparo. Quando termina, a faixa diz “pronto para enviar”. Em caso de recusa, ela mostra o motivo e “Fechar aviso”.
+   - `Ctrl+V` com uma imagem de até 32 MiB cria uma miniatura no rascunho em memória. Remover a miniatura preserva o texto. Ao confirmar com `Enter` ou com o botão de envio, a caixa chama `file.stageImage` e aguarda o resultado antes de enviar. Colar texto, inclusive células de uma planilha com prévia, continua inserindo o texto. Arrastar arquivos ou colar outros tipos orienta a usar o clipe (B93).
 6. **Teclado.** `↑` com o composer vazio abre em edição a última mensagem própria já projetada e não apagada; `Esc` no composer desfaz o "respondendo a"; "Responder" leva o foco ao campo.
 7. **Seletor de emoji.** Abre do lado preferido (para baixo na mensagem, para cima no composer) e vira quando não cabe dentro do que rola — na última mensagem do canal ele abria cortado sob o composer.
 8. **Uma caixa só (emenda de 2026-12-22).** Canal, thread e conversa direta usam a mesma caixa de escrever. `Ctrl+B`, `Ctrl+I` e `Ctrl+E` põem e tiram a marca. Quando ela tem menos de 400px, o texto ocupa a linha inteira e os botões descem. **Emenda de 2026-12-23:** o limite é 560px, e os botões de formatação aparecem em qualquer largura; antes sumiam nas janelas menores.
@@ -825,11 +836,33 @@ O botão Buscar da barra lateral e Ctrl+K abrem a busca da comunidade. A lupa do
 
 ### 2.3 Canal de voz
 
+**Controles da chamada (30/12/2026).** Nos canais comuns, a ordem é câmera, tela,
+música, gravação e sair. No karaokê, música e gravação vêm antes de câmera e tela.
+A navegação por teclado segue a mesma ordem. As ações dependem das permissões
+e do suporte a gravação local.
+
+A nota musical liga e desliga o envio do som do computador. A seta ao lado abre
+os ajustes antes ou durante a transmissão. O volume vai de 0% a 300% e fica
+salvo neste computador. O botão de restaurar volta ao nível capturado de 100%.
+Ligar **Reverb** revela os destinos Voz, Música e Voz e música e o ajuste de
+intensidade. Esc fecha o painel e devolve o foco à seta. Iniciar, interromper ou
+perder a captura mantém o microfone no estado escolhido no perfil.
+
+O tratamento de voz escolhido em Dispositivos se aplica ao microfone. Ao capturar o
+som do sistema, o aplicativo pede dois canais a 48 kHz e desliga cancelamento de eco,
+supressão de ruído e ganho automático nessa fonte.
+
+**Captura no Linux.** Se a música e o som da tela ficarem baixos ao mesmo tempo,
+confira o volume do monitor da saída padrão em `pavucontrol`, na aba **Dispositivos
+de entrada**, ou use `pactl get-source-volume @DEFAULT_MONITOR@`. Esse nível afeta
+todos os aplicativos que capturam a saída. Os controles do Uniduni ajustam apenas
+o áudio da chamada.
+
 Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma coluna. Duas ou quatro usam duas colunas. No desktop, três ou mais de quatro usam três colunas. Sem câmera, as linhas dividem a altura disponível e permitem rolagem quando necessário. O cabeçalho mostra a contagem e a borda destaca a fala ativa.
 
 **Objetivo:** comunicação de voz em mesh P2P direto entre participantes (`CLAUDE.md:11`).
 **Layout:** ao entrar, a área de conteúdo principal (se Ana estava olhando aquele canal) muda pra grade de participantes; se Ana estava em outro canal de texto, abre como overlay expandido a partir do painel da chamada (§4).
-**Estrutura:** grade de tiles de participante (avatar + anel de fala + ícones de estado sobrepostos) + barra de controles inferior (mudo, ensurdecer, câmera, compartilhar tela, sair, atalho de configuração de dispositivo).
+A grade reúne os participantes com avatar, anel de fala e ícones de estado. A barra inferior concentra as ações de mídia e o botão de sair. Os controles pessoais ficam no perfil (§8, 1.1).
 **Conteúdo mockado:** `Sala de Estudos` com Rafael, Diego, Bianca conectados (dataset §2); Diego com anel de fala ativo no momento inicial da tela.
 **Ações:** mutar/desmutar microfone, ensurdecer/desensurdecer, ativar câmera, compartilhar tela (abre 2.4), sair do canal, ajustar volume individual por participante (slider no popover de perfil, 1.4, quando aberto durante a chamada).
 **Interações:** clicar num tile abre popover de perfil (1.4) com slider de volume adicional específico da chamada. O popover abre ao lado do clique (pelo teclado, a partir do centro do tile), e não ao lado do tile: sozinho na sala, ele ocupa a área toda e não sobra lado.
@@ -870,9 +903,11 @@ Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma
 
 **Emenda de 2026-12-23 — a gravação acompanha a chamada.** O arquivo leva quem entra depois de ela começar e o microfone trocado no meio. Antes ficava só com quem estava lá no primeiro instante.
 
-**Emenda de 2026-12-23 — a grade na janela mínima.** Em 800×600 as pessoas continuam à vista: quem encolhe e rola é a fila do karaokê. Com mais de uma transmissão, ou com alguém fixado ao lado, cada uma diz de quem é, sempre à vista: “Tela de Caio Nunes”, “Sua tela”. A conexão de quem assiste fica no canto de cima, longe dos botões, que quebram a linha em vez de sair do quadro.
+**Emenda de 2026-12-23 — a grade na janela mínima.** Em 800×600 o painel da fila ocupa temporariamente a área do palco. Com mais de uma transmissão, ou com alguém fixado ao lado, cada uma diz de quem é, sempre à vista: “Tela de Caio Nunes”, “Sua tela”. A conexão de quem assiste fica no canto de cima, longe dos botões, que quebram a linha em vez de sair do quadro.
 
-**Emenda de 2026-12-24 — a vez no karaokê é dita.** A vez abre o microfone sozinha. Com a grade recolhida, um aviso diz “É a sua vez no karaokê. Seu microfone está aberto”, e o painel de 2.3.1 mostra o lugar na fila e a vez. Quem está com o microfone fechado, e sem música tocando, lê “É a sua vez. Ative o microfone para cantar.” A fila só aparece como fechada quando está fechada, não enquanto ela chega.
+**Emenda de 2026-12-31 — o palco do karaokê.** O centro mostra quem está na vez, com avatar ou câmera e contagem regressiva. O aro do avatar acompanha o relógio. Falar anima as ondas laterais quando o sistema permite movimento. A vez autoriza o envio de áudio e preserva o estado do microfone escolhido no perfil. Com a chamada recolhida, um aviso informa a chegada do turno. O Modo Música começa desligado em cada turno e só pode ser ativado por quem está no palco. Na barra de chamada e na versão recolhida, a seta mantém os ajustes disponíveis durante a espera.
+
+O cabeçalho reúne **Fila** e a ação da vez (**Entrar na fila**, **Sair da fila** ou **Passar a vez**). O lugar de quem espera aparece sob o nome do canal. Abra **Fila** para ver a ordem e estimativas, escolher se deseja voltar ao fim e moderar conforme as permissões do canal. O painel de participantes e o chat temporário abrem pelo cabeçalho. A conversa cresce a partir do campo de escrita e conserva a ordem cronológica. A rolagem automática para quando a pessoa sobe para ler o histórico. Os três painéis compartilham o mesmo espaço e fecham com Esc. O painel usa o mesmo componente da lista de membros. Na janela larga, o cabeçalho e o rodapé se alinham aos da chamada. Abaixo de 1280 px, o painel abre sobre a chamada e oferece ali as ações da fila. O aro se esvazia no sentido horário, a partir das 12h. Pausar congela o tempo e o aro de quem já está no palco. A fila, as reações e a conversa estão descritas em [Karaokê](recursos-locais-e-voz.md#karaokê).
 
 **Emenda de 2026-12-24 — parar está sempre à mão.** Quem perde a permissão de compartilhar com a tela ou a música no ar continua vendo o botão que as encerra. Sem permissão e sem nada no ar, os dois somem, como antes.
 
@@ -885,7 +920,7 @@ Na grade expandida sem transmissão ou participante fixado, uma pessoa ocupa uma
 **Desktop e Tablet — e o Mobile com a lista de canais em foco** (é o mesmo componente; o que muda é só o alvo de toque, 44px onde não há ponteiro):
 - Container: a largura da lista de canais, ancorado **logo acima da barra de usuário** (§8, 1.1) e nunca no lugar dela: uma é a chamada de agora, a outra é a identidade permanente. Fundo `surface-sidebar`, `border-subtle` no topo, padding 8px, duas linhas com 8px de gap.
 - **Linha 1.** O alto-falante de 18px em `conn-ok` acompanha o nome do canal em `text-body-emphasis`. A seta para cima ao lado do nome indica que essa área expande a grade (§4). Quando a chamada é de outra comunidade, o nome dela aparece abaixo do canal em `text-meta` e `text-tertiary`. Cada nome tem sua própria linha com reticências. O tooltip mostra os nomes completos ao passar o mouse ou focar pelo teclado. À direita, o telefone na horizontal sobre fundo vermelho suave indica **sair da chamada**.
-- **Linha 2.** **Música**, **Câmera** e **Tela** dividem uma faixa de 48px em `surface-primary`, com separadores curtos entre as ações disponíveis. Os botões têm larguras iguais, altura de 44px, ícone de 18px e rótulo embaixo. Uma ação ligada troca de ícone e ganha fundo `accent-muted-bg` e ícone na cor de destaque. Durante a captura inicial, “Ligando…” vem com uma dica que identifica o recurso. O botão mantém o foco e ignora novos cliques. Sem `voice_share_screen`, as opções de iniciar música e tela somem (§15). Quem já transmite pode parar. **Tela** abre o seletor de fonte de 2.4 ou encerra a transmissão em curso.
+- **Linha 2.** Câmera, Tela e Música dividem uma faixa de 48px em `surface-primary`. No karaokê, Música vem primeiro. Cada ação tem 44px de altura, ícone de 18px e rótulo embaixo. Música reserva espaço para a seta de ajustes. A captura ativa troca de ícone e ganha fundo `accent-muted-bg`. Durante a captura inicial, “Ligando…” vem com uma dica que identifica o recurso. O botão mantém o foco e ignora novos cliques. Sem `voice_share_screen`, as opções de iniciar música e tela somem (§15). Quem já transmite pode parar. **Tela** abre o seletor de fonte de 2.4 ou encerra a transmissão em curso.
 - **Mudo e ensurdecer** ficam na barra de usuário (§8, 1.1) e valem também fora da chamada.
 - **Sem stack de avatares.** A versão anterior deste painel carregava a miniatura de quem estava dentro, e o argumento era que ela seria a única pista visual disso. Deixou de ser: a lista de canais mostra os participantes por nome, um por linha (§8, 1.1), e quem está numa comunidade diferente da chamada tem o nome da comunidade escrito na linha 1 e a grade a um clique. O Mobile mantém a stack, porque lá a lista de canais não está na tela junto do conteúdo.
 
@@ -922,6 +957,16 @@ está começando, e parar ali cancela a tentativa.
 **Responsividade:** Mobile → no máximo 2 tiles de vídeo visíveis por vez no carrossel de 2.3; o resto continua acessível rolando.
 
 ### 2.4 Compartilhamento de tela/vídeo
+
+**Som da transmissão (29/12/2026).** Na sala e na chamada direta, o botão de alto-falante
+abre o volume da tela, com opção de silenciar e voltar a 100%. O intervalo é de 0% a 300%.
+
+- Quem apresenta pode ajustar **Volume enviado com a tela** se a fonte forneceu áudio.
+  Vale para todos os espectadores e cada nova transmissão começa em 100%.
+- Quem assiste altera só o que ouve. O aplicativo lembra a escolha por conta,
+  comunidade e apresentador, separada da conversa direta. A saída geral, o ensurdecimento
+  e o silenciamento da pessoa continuam valendo. A voz tem seu próprio controle.
+- Em tela cheia, o primeiro Esc fecha o ajuste aberto. Outro Esc reduz a tela.
 
 **Objetivo:** representar a parte mais diferenciadora da arquitetura do produto — estrela vs. multicast em árvore, fallback TURN, reparo de árvore (`CLAUDE.md:12-19`). É o item de maior originalidade de toda a spec (sem equivalente direto no Discord).
 **Layout:** dentro do canal de voz (2.3) — sub-modo, não tela irmã. Tile do compartilhamento ativo ocupa a maior área, thumbnail strip dos demais participantes abaixo/lateral.

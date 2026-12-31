@@ -123,6 +123,24 @@
 }
 
 @layer components {
+  /* Uma só linha de base, mesmo quando um painel tem subtítulo e o outro não.
+     A borda é opaca para atravessar as duas superfícies sem mudar de tom. */
+  .shell-header {
+    @apply flex h-14 shrink-0 items-center border-b;
+    border-bottom-color: color-mix(in srgb, var(--color-surface-primary) 92%, white);
+  }
+
+  .conversation-item {
+    @apply relative flex min-h-14 w-full items-center gap-3 rounded-md px-2 py-2 text-left;
+    @apply transition-colors duration-(--duration-fast) ease-out;
+  }
+  .conversation-item:hover {
+    @apply bg-surface-primary;
+  }
+  .conversation-item[aria-current="true"] {
+    @apply bg-accent-muted-bg inset-ring inset-ring-accent-default/25;
+  }
+
   .welcome {
     background: radial-gradient(ellipse at 38% 40%, var(--color-accent-muted-bg), transparent 68%),
       var(--color-surface-app);

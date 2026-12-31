@@ -17,10 +17,6 @@ import { DM_VERSION } from '../src/l1/dmCodec/index.ts';
 import {
   DM_MAX_ENVELOPE_BYTES_ATTACHMENT,
   dmFoldRecord,
-  limparPanico,
-  newDmMetrics,
-  ultimoPanico,
-  type DmFoldMetrics,
   type DmOrigin,
   type DmState,
 } from '../src/l1/dmFold/index.ts';
@@ -155,9 +151,8 @@ function corpus(w: DmWorld, next: () => number): Buffer {
 
 describe('§31.26 critério 2 — totalidade sob fuzzer', () => {
   it('60 000 registros hostis, zero pânico, zero desfecho fora dos três', () => {
-    limparPanico();
     const w = dmWorld();
-    const metrics: DmFoldMetrics = newDmMetrics();
+    const metrics = { APPLIED: 0, REJECTED: 0, IGNORED: 0 };
     const next = rng(0x5eed);
     let s = aberta(w);
 
@@ -165,7 +160,9 @@ describe('§31.26 critério 2 — totalidade sob fuzzer', () => {
       const rec = corpus(w, next);
       const origin: DmOrigin = next() % 2 === 0 ? 'lo' : 'hi';
       const index = next() % 5;
-      const r = dmFoldRecord(s, rec, origin, index, w.ctx, metrics);
+      const r = dmFoldRecord(s, rec, origin, index, w.ctx);
+      assert.equal(r.panico, undefined);
+      metrics[r.decision]++;
       assert.ok(DESFECHOS.has(r.decision), `desfecho fora dos três: ${r.decision}`);
       assert.ok(Number.isInteger(r.ordSum), 'ordSum é sempre um número');
       assert.ok(r.next !== undefined, 'next existe em todo desfecho');
@@ -173,11 +170,9 @@ describe('§31.26 critério 2 — totalidade sob fuzzer', () => {
       s = r.next;
     }
 
-    assert.equal(metrics.panic, 0, `dmFold.panic ≠ 0 — ${ultimoPanico?.err ?? ''}`);
-    assert.equal(ultimoPanico, null);
-    assert.equal(metrics.applied + metrics.rejected + metrics.ignored, 60_000);
+    assert.equal(metrics.APPLIED + metrics.REJECTED + metrics.IGNORED, 60_000);
     // O corpus precisa ter alcançado os três desfechos, senão ele não mede o que promete.
-    assert.ok(metrics.rejected > 0 && metrics.ignored > 0);
+    assert.ok(metrics.REJECTED > 0 && metrics.IGNORED > 0);
   });
 
   it('o registro no teto exato e um byte acima dele são tratados, não explodem', () => {

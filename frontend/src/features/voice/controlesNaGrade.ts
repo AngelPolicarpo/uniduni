@@ -20,13 +20,3 @@ export function useGradeNaTela(): boolean {
   );
   return naComunidade && desenhavel;
 }
-
-/**
- * A grade está na tela com a barra de controles. É quando a barra de usuário tira os botões dela:
- * microfone, áudio e Configurações estariam duas vezes na tela. A chamada recusada ou encerrada
- * mostra a grade sem controles, e aí eles ficam: microfone sem botão nenhum é pior que repetido.
- */
-export function useControlesNaGrade(): boolean {
-  const haChamada = useVoiceStore((s) => s.semChamada === null);
-  return useGradeNaTela() && haChamada;
-}

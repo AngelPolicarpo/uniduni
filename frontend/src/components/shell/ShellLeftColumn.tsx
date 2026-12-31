@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
+import { useIsMobile } from "../../lib/useMediaQuery";
+import { useGradeNaTela } from "../../features/voice/controlesNaGrade";
 import { ChannelList } from "./ChannelList";
 import { CommunityRail } from "./CommunityRail";
 import { IndicadorDoCofre } from "./IndicadorDoCofre";
@@ -45,6 +47,9 @@ export function ShellLeftColumn({
   const temLista = Boolean(community) || lista !== undefined;
   const recolhida = temLista && contentPaneVisible;
   const some = cn(recolhida && "hidden tablet:flex");
+  const mobile = useIsMobile();
+  const grade = useGradeNaTela();
+  const perfilNoRail = mobile && recolhida && inVoice && grade;
 
   return (
     <div
@@ -61,6 +66,7 @@ export function ShellLeftColumn({
       <div className={cn("flex min-h-0 shrink-0 flex-col", !temLista && "flex-1")}>
         <CommunityRail />
         <IndicadorDoCofre />
+        {perfilNoRail && <UserBar compacta />}
       </div>
 
       {/*
@@ -71,7 +77,8 @@ export function ShellLeftColumn({
         className={cn(
           "flex min-h-0 flex-col",
           // O canto arredondado encaixa a lista na moldura.
-          temLista && "min-w-0 overflow-hidden rounded-tl-lg tablet:w-60 tablet:flex-none",
+          temLista && "min-w-0 overflow-hidden rounded-tl-lg tablet:flex-none",
+          temLista && "tablet:w-60",
           temLista && !recolhida && "flex-1",
         )}
       >
@@ -100,9 +107,8 @@ export function ShellLeftColumn({
         */}
         <DmCallPanel className={some} />
 
-        {/* §16: no Mobile a barra acompanha a lista — com o conteúdo em foco, a coluna da
-            esquerda é só o rail de 72px, que não comporta nome nem controles. */}
-        <UserBar compacta={!temLista} className={some} />
+        {/* Na chamada estreita o perfil e os controles cabem em coluna no rail. */}
+        {!perfilNoRail && <UserBar compacta={!temLista} className={some} />}
       </div>
     </div>
   );

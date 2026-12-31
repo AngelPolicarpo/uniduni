@@ -11,6 +11,7 @@ type Fila = ReturnType<typeof useVoiceStore.getState>["fila"];
 export function minhaVez(fila: Fila, localId: string | null, semVoz: boolean): { vez: boolean; texto: string } | null {
   if (fila === null || localId === null) return null;
   if (fila.turn?.keyHex === localId) {
+    if (fila.turn.pausedRemainingMs !== undefined) return { vez: true, texto: "Sua vez está em pausa." };
     return { vez: true, texto: semVoz ? "É a sua vez. Ative o microfone para cantar." : "É a sua vez" };
   }
   const lugar = fila.items.findIndex((i) => i.keyHex === localId);

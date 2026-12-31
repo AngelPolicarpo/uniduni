@@ -182,7 +182,6 @@ describe('ordem do estágio 12 (§9.3) — fecha HOLE-16', () => {
   it('imunidade de pessoa vem antes do rank', () => {
     const alto = { authorTopRank: 'z', targetTopRank: '1' } as const;
     assert.equal(authorizeOverTarget({ ...alto, targetIsOriginalFounder: true }), 'E_FOUNDER_IMMUNE');
-    assert.equal(authorizeOverTarget({ ...alto, targetIsCurrentHost: true }), 'E_HOST_IMMUNE');
     assert.equal(authorizeOverTarget({ ...alto, targetIsSelf: true }), 'E_SELF_TARGET');
   });
 

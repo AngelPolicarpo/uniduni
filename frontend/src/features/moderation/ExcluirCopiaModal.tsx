@@ -8,6 +8,7 @@ import { sincronizarComunidades } from "../../live/sincronizacao";
 import { useToastStore } from "../../store/toastStore";
 import type { Community } from "../../domain/types";
 import { AcoesComMotivo } from "../channels/Recusa";
+import { idSala, removerDaAgenda } from "../dm/agenda";
 
 /** Apaga deste computador uma comunidade em que não se escreve mais, ou que não abriu. */
 export function ExcluirCopiaModal({
@@ -31,6 +32,7 @@ export function ExcluirCopiaModal({
       // `community.forget` é main-confirmed (§15.3): o diálogo nativo é a segunda barreira,
       // e o `Modal` aqui é a primeira — apagar a cópia não tem desfazer.
       await api.communityForget(community.id);
+      if (community.room) removerDaAgenda(idSala(community.id));
       // Não existe evento de forget no fio: sem reler, a comunidade excluída continuava no
       // rail até o próximo boot.
       await sincronizarComunidades();

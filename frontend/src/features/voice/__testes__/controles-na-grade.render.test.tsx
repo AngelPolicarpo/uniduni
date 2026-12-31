@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-/**
- * Emenda de 2026-12-24 a `frontend.md` §8 1.1 — com a grade aberta, microfone, áudio e
- * Configurações estavam duas vezes na tela. Tirar os da barra de usuário só vale enquanto os da
- * grade existem: nenhum estado da chamada pode ficar sem botão de microfone.
- */
-import { act, cleanup, render, screen } from "@testing-library/react";
+/** Os três controles pessoais permanecem junto ao perfil em todos os estados da chamada. */
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import "../../../testes/dialogoJsdom";
 
@@ -70,17 +66,42 @@ function tela() {
   const grade = useVoiceStore.getState().expanded && useUiStore.getState().destino === "comunidade";
   render(<><UserBar />{grade && <VoiceOverlay />}</>);
   return {
-    microfones: screen.getAllByRole("button", { name: /(Silenciar|Ativar) microfone/ }).length,
+    microfones: screen.getAllByRole("button", { name: /(Silenciar|Ativar) microfone|Aguardando sua vez/ }).length,
     naBarra: screen.queryByRole("button", { name: "Configurações de conta" }) !== null,
   };
 }
 
-it("com a grade aberta, os botões são só os dela, e a barra fica com o nome e a presença", () => {
-  expect(tela()).toEqual({ microfones: 1, naBarra: false });
+it("com a grade aberta, os controles pessoais continuam ao lado do nome e da presença", () => {
+  expect(tela()).toEqual({ microfones: 1, naBarra: true });
+  const perfil = within(screen.getByRole("group", { name: "Controles do usuário" }));
+  const chamada = within(screen.getByRole("group", { name: "Controles da chamada" }));
+  for (const name of ["Silenciar microfone", "Ensurdecer", "Configurações de conta"]) {
+    expect(perfil.getByRole("button", { name })).toBeTruthy();
+    expect(chamada.queryByRole("button", { name })).toBeNull();
+  }
+  expect(chamada.queryByRole("button", { name: "Dispositivos" })).toBeNull();
+  fireEvent.click(perfil.getByRole("button", { name: "Silenciar microfone" }));
+  expect(useVoiceStore.getState().selfMuted).toBe(true);
+  fireEvent.click(perfil.getByRole("button", { name: "Ensurdecer" }));
+  expect(useVoiceStore.getState().selfDeafened).toBe(true);
   expect(screen.getByRole("button", { name: /Ana.*Ausente/ })).toBeTruthy();
 });
 
-it("recolhida, eles voltam à barra: o painel da chamada não tem microfone", () => {
+it("o perfil explica a espera no karaokê e impede abrir o microfone fora de hora", () => {
+  const { remote } = useCommunityStore.getState();
+  useCommunityStore.setState({ remote: { ...remote,
+    channels: { ...remote.channels, [CANAL.id]: { ...remote.channels[CANAL.id]!, speechMode: "queue" } },
+  } });
+  tela();
+  const perfil = within(screen.getByRole("group", { name: "Controles do usuário" }));
+  const microfone = perfil.getByRole("button", { name: "Aguardando sua vez na fila" });
+  expect(microfone.getAttribute("aria-disabled")).toBe("true");
+  const anterior = useVoiceStore.getState().acaoMicrofone;
+  fireEvent.click(microfone);
+  expect(useVoiceStore.getState().acaoMicrofone).toBe(anterior);
+});
+
+it("ao recolher, eles continuam na barra de usuário", () => {
   useVoiceStore.getState().setExpanded(false);
   expect(tela()).toEqual({ microfones: 1, naBarra: true });
 });

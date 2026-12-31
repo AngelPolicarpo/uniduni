@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
+import { useSettingsStore } from "../../../store/settingsStore";
 import { useVoiceStore, type ActiveShare, type PortaDeTelaStore } from "../../../store/voiceStore";
 import { ScreenShareStage } from "../ScreenShareStage";
 import { VoiceCallBar } from "../VoiceCallBar";
@@ -21,7 +22,7 @@ const BIA = "bb".repeat(32);
 const CAIO = "cc".repeat(32);
 const CANAL = { id: "ch-voz", communityId: C, name: "sala", type: "voice", categoryId: "cat1" };
 
-const inicial = { comunidade: useCommunityStore.getState(), voz: useVoiceStore.getState() };
+const inicial = { comunidade: useCommunityStore.getState(), voz: useVoiceStore.getState(), ajustes: useSettingsStore.getState() };
 const voz = () => useVoiceStore.getState();
 
 const membro = (identityId: string, displayName: string) => ({
@@ -64,6 +65,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useSettingsStore.setState(inicial.ajustes, true);
   voz().leave();
   voz().configurarTela(null);
   vi.unstubAllGlobals();
@@ -109,6 +111,25 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
 });
 
 describe("de quem é cada tela", () => {
+  it("cada tela tem seu volume, com a saída geral e os silenciamentos respeitados", () => {
+    useSettingsStore.setState({ outputVolume: 80, volumePorPessoa: { [C]: { [BIA]: 25 } } });
+    render(<>
+      <ScreenShareStage communityId={C} share={transmissao({ presenterId: BIA })} isPresenter={false} />
+      <ScreenShareStage communityId={C} share={transmissao({ sessionId: "s2", presenterId: CAIO })} isPresenter={false} />
+      <ScreenShareStage communityId={C} share={transmissao({ sessionId: "s3" })} isPresenter />
+    </>);
+    const tela = (nome: string) => screen.getByLabelText("Tela de " + nome) as HTMLVideoElement;
+    expect(screen.getAllByRole("button", { name: /^Volume da transmissão de / })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Volume da transmissão de Bia" }));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "50" } });
+    expect(tela("Bia").volume).toBeCloseTo(0.4);
+    expect(tela("Caio").volume).toBeCloseTo(0.8);
+    expect(useSettingsStore.getState().volumePorPessoa[C]![BIA]).toBe(25);
+    act(() => useSettingsStore.setState({ volumePorPessoa: { [C]: { [BIA]: 0 } } }));
+    expect(tela("Bia").muted).toBe(true);
+    expect(tela("Caio").muted).toBe(false);
+  });
+
   /** O selo some com os controles; fixo, não. */
   const some = (texto: string) => /opacity-(0|100)/.test(screen.getByText(texto).className);
 

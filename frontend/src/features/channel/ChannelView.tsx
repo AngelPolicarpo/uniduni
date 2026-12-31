@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn";
 import { AvisoDaLigacao } from "./AvisoDaLigacao";
 import { AvisoDeTimeout, CaixaFechada } from "./CaixaFechada";
 import { ChannelHeader } from "./ChannelHeader";
+import { CabecalhoSala } from "../dm/CabecalhoSala";
 import { Composer } from "./Composer";
 import { ModoHistorico } from "../moderation/ModoHistorico";
 import { MessageList } from "./MessageList";
@@ -82,16 +83,21 @@ export function ChannelView({
   const motivoSomenteLeitura: MotivoSomenteLeitura = suspensa ?? (porCargo ? "cargo" : "permissao");
   // Também não entra em `readOnly`: em timeout as ações continuam à vista, desligadas.
   const timeout = useMeuTimeout(community.id);
+  const silenciado = useCommunityStore(s => community.room?.mutedText.includes(s.remote.euId ?? ""));
 
   const painel = useRef<HTMLElement>(null);
   const escrever = useUiStore((s) => s.canalParaEscrever === channel.id);
   useEffect(() => {
-    if (!escrever) return;
-    useUiStore.setState({ canalParaEscrever: null });
-    const campo = painel.current?.querySelector("textarea[data-compositor]");
-    if (campo instanceof HTMLTextAreaElement) campo.focus();
-    else painel.current?.focus();
-  }, [escrever]);
+    if (inerte) return;
+    const ui = useUiStore.getState();
+    if (escrever) useUiStore.setState({ canalParaEscrever: null });
+    // Na abertura automática, respeite a busca, o salto para uma mensagem e o teclado
+    // já ocupado. Uma escolha explícita também vale ao voltar da grade de voz.
+    if (ui.overlay || ui.highlightedMessageId || document.querySelector("dialog[open]")) return;
+    if (!escrever && (document.activeElement !== document.body || ui.rightPanel || ui.searchScope)) return;
+    const campo = painel.current?.querySelector<HTMLTextAreaElement>("textarea[data-compositor]:enabled");
+    (campo ?? (escrever ? painel.current : null))?.focus({ preventScroll: true });
+  }, [escrever, inerte, channel.id]);
 
   const [replyTo, setReplyTo] = useCampoRascunho(destinoCanal(channel), "resposta");
 
@@ -100,13 +106,14 @@ export function ChannelView({
       ref={painel}
       tabIndex={-1}
       inert={inerte}
-      aria-label={`Canal ${channel.name}`}
+      aria-label={community.room ? "Sala " + community.name : "Canal " + channel.name}
       className={cn(
         "flex min-w-0 flex-1 flex-col bg-surface-primary",
         className,
       )}
     >
-      <ChannelHeader channel={channel} onBack={onBack} />
+      {community.room ? <CabecalhoSala sala={community} channel={channel} onBack={onBack} />
+        : <ChannelHeader channel={channel} onBack={onBack} />}
 
       {/* U-16 — o cabeçalho nomeado vem antes do aviso da ligação: é ele que explica. */}
       <ModoHistorico community={community} />
@@ -121,12 +128,13 @@ export function ChannelView({
 
       {readOnly || !podeEnviar ? (
         <CaixaFechada icone={Lock}>
-          <p>{TEXTO_SOMENTE_LEITURA[motivoSomenteLeitura]}</p>
+          <p>{silenciado && !suspensa ? "A liderança da sala silenciou suas mensagens." : TEXTO_SOMENTE_LEITURA[motivoSomenteLeitura]}</p>
         </CaixaFechada>
       ) : timeout !== null ? (
         <AvisoDeTimeout timeout={timeout} />
       ) : (
         <Composer
+          {...(community.room && { placeholder: "Conversar em " + community.name })}
           channel={channel}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}

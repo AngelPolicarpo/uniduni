@@ -5,6 +5,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useVoiceStore } from "../../../store/voiceStore";
 import "../../../testes/dialogoJsdom";
 import type { Community, Member, Role } from "../../../domain/types";
 import { api } from "../../../ipc/api";
@@ -36,7 +37,7 @@ const cargo = (id: string, name: string, position: number, outros: Partial<Role>
   ({ id, communityId: C, name, color: "role-blue", position, permissions: [], ...outros }) as unknown as Role;
 const cargos = {
   topo: cargo("topo", "Direção", 3, {
-    permissions: ["manage_roles", "timeout_members", "kick_members", "ban_members", "voice_mute_others"],
+    permissions: ["manage_roles", "timeout_members", "kick_members", "ban_members", "voice_mute_others", "voice_speak"],
   }),
   mod: cargo("mod", "Moderação", 2),
   eventos: cargo("eventos", "Eventos", 1),
@@ -87,6 +88,7 @@ afterEach(() => {
   useCommunityStore.setState(useCommunityStore.getInitialState(), true);
   useDmStore.setState(useDmStore.getInitialState(), true);
   useIdentityStore.setState(useIdentityStore.getInitialState(), true);
+  useVoiceStore.setState(useVoiceStore.getInitialState(), true);
 });
 
 describe("quem não está mais na comunidade", () => {
@@ -191,6 +193,7 @@ it("em comunidade encerrada, nem o cartão nem o menu oferecem moderar", () => {
 });
 
 it("na chamada, cartão e menu seguem a mesma ordem: conversar, a chamada, moderar", () => {
+  useVoiceStore.setState({ channelId: "voz", communityId: C });
   cartao(BIA, true);
   expect(screen.getAllByRole("button").map((botao) => botao.textContent)).toEqual([
     "Enviar pedido de conversa",
@@ -202,10 +205,11 @@ it("na chamada, cartão e menu seguem a mesma ordem: conversar, a chamada, moder
     "Banir",
   ]);
   cleanup();
-  expect(itensDoMenu(true).map((item) => item.replace("Vale só enquanto a chamada durar", ""))).toEqual([
+  expect(itensDoMenu(true).map((item) => item.replace("Só a própria pessoa pode reativar o microfone.", ""))).toEqual([
     "Ver perfil",
     "Enviar pedido de conversa",
     "Silenciar nesta chamada",
+    "Gerenciar na voz",
     "Aplicar timeout",
     "Expulsar",
     "Banir",

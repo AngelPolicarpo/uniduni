@@ -5,19 +5,22 @@
 <script>
 /*
  * A página do `smoke:portal` (§17.5, B32). Ela pede a captura como o produto pede
- * (`opcoesDeCaptura` de `frontend/src/live/sincronizacao.ts`), olha a cor do centro do que
+ * (`opcoesDeCaptura` de `frontend/src/live/opcoesDeCaptura.ts`), olha a cor do centro do que
  * chegou e manda a trilha a uma segunda `RTCPeerConnection` para ver a imagem do outro lado.
  * O fundo é magenta: é o que a PRIMEIRA tela mostra. A segunda mostra uma janela verde, e é
  * ela que o "clique" do smoke aponta na caixa do portal.
  */
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** As opções do produto — `opcoesDeCaptura` em `live/sincronizacao.ts`. */
+/** As opções do produto — `opcoesDeCaptura` em `live/opcoesDeCaptura.ts`. */
 function opcoes(kind, audio) {
   if (!audio) return { video: true, audio: false };
   return {
     video: true,
-    audio: true,
+    audio: {
+      restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false,
+      autoGainControl: false, channelCount: 2, sampleRate: 48000,
+    },
     ...(kind === 'window'
       ? { windowAudio: 'window', systemAudio: 'exclude' }
       : { windowAudio: 'exclude', systemAudio: 'include' }),
@@ -56,9 +59,14 @@ window.medir = async ({ kind, audio }) => {
     return { erro: e.name };
   }
   const t = s.getVideoTracks()[0];
+  const som = s.getAudioTracks()[0]?.getSettings();
   const out = {
     surface: t.getSettings().displaySurface ?? null,
     audioTracks: s.getAudioTracks().length,
+    som: som && {
+      eco: som.echoCancellation, ganho: som.autoGainControl, ruido: som.noiseSuppression,
+      canais: som.channelCount, taxa: som.sampleRate,
+    },
     centro: await centro(s),
   };
 
@@ -68,17 +76,49 @@ window.medir = async ({ kind, audio }) => {
   A.onicecandidate = (e) => e.candidate && B.addIceCandidate(e.candidate);
   B.onicecandidate = (e) => e.candidate && A.addIceCandidate(e.candidate);
   let recebido = null;
+  let somRecebido = null;
   B.ontrack = (ev) => {
     if (ev.track.kind === 'video') recebido = new MediaStream([ev.track]);
+    if (ev.track.kind === 'audio') somRecebido = new MediaStream([ev.track]);
   };
   A.addTrack(t, s);
+  for (const audio of s.getAudioTracks()) A.addTrack(audio, s);
   const oferta = await A.createOffer();
   await A.setLocalDescription(oferta);
   await B.setRemoteDescription(oferta);
   const resposta = await B.createAnswer();
   await B.setLocalDescription(resposta);
   await A.setRemoteDescription(resposta);
-  await espera(4000);
+  // Consome a trilha recebida sem reproduzi-la no monitor que estamos capturando.
+  if (somRecebido) {
+    const player = new Audio();
+    player.srcObject = somRecebido;
+    player.volume = 0;
+    await player.play();
+    const ctx = new AudioContext({ sampleRate: 48000 });
+    const medirNivel = (fluxo) => {
+      const medidor = ctx.createAnalyser();
+      medidor.fftSize = 8192;
+      const fonte = ctx.createMediaStreamSource(fluxo);
+      fonte.connect(medidor);
+      return () => {
+        const a = new Float32Array(medidor.fftSize);
+        medidor.getFloatTimeDomainData(a);
+        fonte.disconnect();
+        return Math.sqrt(a.reduce((soma, x) => soma + x * x, 0) / a.length);
+      };
+    };
+    const capturado = medirNivel(s);
+    const recebidoDoPar = medirNivel(somRecebido);
+    await ctx.resume();
+    await espera(4000);
+    out.nivelCapturado = capturado();
+    out.nivelRecebido = recebidoDoPar();
+    player.srcObject = null;
+    await ctx.close();
+  } else {
+    await espera(4000);
+  }
   out.bytesDoOutroLado = await bytesRecebidos(B);
   out.centroDoOutroLado = recebido === null ? null : await centro(recebido);
   A.close();

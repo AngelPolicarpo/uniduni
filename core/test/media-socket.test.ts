@@ -20,7 +20,7 @@ import createTestnet from 'hyperdht/testnet.js';
 
 import { HyperswarmBackend } from '../src/l0/swarm/hyperswarm.ts';
 import type { MediaSocketTap } from '../src/l0/swarm/ports.ts';
-import { MediaServer } from '../src/l2/communityHost/stunTurn.ts';
+import { MediaServer } from '../src/l2/relay/stunTurn.ts';
 import { MediaHost } from '../src/composition/media.ts';
 
 const MAGIC = 0x2112a442;
@@ -29,7 +29,7 @@ const MAGIC = 0x2112a442;
 function classificar(tap: MediaSocketTap): { udx: number; stun: number; server: MediaServer } {
   const server = new MediaServer({
     realm: 'comunidade',
-    hostTurnSecret: crypto.randomBytes(32),
+    turnSecret: crypto.randomBytes(32),
     socket: { send: (d, a) => tap.send(d, a) },
     openRelayPort: async () => {
       throw new Error('sem relay neste teste');
@@ -150,63 +150,5 @@ describe('§17.3 — socket compartilhada de STUN/TURN e UDX', () => {
       recebidos.some((b) => b.equals(udx)),
       'quem estava na socket antes precisa receber o datagrama, byte a byte',
     );
-  });
-
-  it('o MediaHost do processo anuncia o STUN observado e responde nele', async () => {
-    const backend = new HyperswarmBackend({});
-    paraFechar.push(() => backend.destroy());
-    await esperar(3_000);
-
-    const tap = backend.mediaSocket();
-    assert.ok(tap !== null);
-    const host = new MediaHost(tap, 'comunidade');
-    paraFechar.push(async () => {
-      host.close();
-    });
-
-    // §17.3 — o endereço vem do próprio hyperdht. Sem observação ainda, a lista é VAZIA:
-    // anunciar `0.0.0.0` seria pior do que não anunciar (o cliente tentaria e falharia).
-    const publico = tap.publicAddress();
-    // `iceServers` é montado com os terceiros de §17.2; aqui interessa só o do HOST, então
-    // a lista de terceiros vai vazia de propósito — o que se afirma é a parte comunitária.
-    // Cada `MediaHost` instala um classificador na socket; estes dois existem só para ler
-    // a lista, então saem do caminho na hora — senão roubariam o datagrama do `host` acima.
-    const semTerceiros = new MediaHost(tap, 'comunidade', []);
-    const soDoHost = semTerceiros.iceServers();
-    semTerceiros.close();
-    if (publico === null) {
-      assert.deepEqual(soDoHost, [], 'sem endereço observado, nada a anunciar (L-11)');
-    } else {
-      // **Só o `stun:`.** O `turn:` do host não é anunciado por padrão desde 2026-08-28:
-      // anunciá-lo mantinha o `TurnPort` do Chromium retentando, a coleta de candidatos
-      // nunca terminava e a chamada falhava — num caminho relayado que só tem teste de
-      // loopback e nenhuma medida em rede real (B4). Ver `composition/media.ts`.
-      assert.equal(soDoHost.length, 1);
-      assert.equal(soDoHost[0]!.urls, `stun:${publico.host}:${publico.port}`);
-    }
-
-    // A ordem é a guarda de privacidade da emenda de 2026-08-25: o ICE tenta em sequência,
-    // então o do host PRECISA vir primeiro — resolvendo nele, o terceiro nem é consultado.
-    const outro = new MediaHost(tap, 'comunidade', ['stun:exemplo.invalido:3478']);
-    const comTerceiro = outro.iceServers();
-    outro.close();
-    assert.equal(comTerceiro.at(-1)!.urls, 'stun:exemplo.invalido:3478');
-    if (publico !== null) {
-      assert.equal(comTerceiro[0]!.urls, `stun:${publico.host}:${publico.port}`);
-    }
-
-    // E o serviço está de fato no caminho da socket, montado pela composição.
-    const cliente = dgram.createSocket('udp4');
-    paraFechar.push(async () => {
-      cliente.close();
-    });
-    const resposta = new Promise<Buffer>((resolve, reject) => {
-      cliente.once('message', resolve);
-      setTimeout(() => reject(new Error('sem resposta')), 5_000);
-    });
-    cliente.send(bindingRequest(), tap.address().port, '127.0.0.1');
-    const msg = await resposta;
-    assert.equal(msg.readUInt16BE(0), 0x0101);
-    assert.equal(host.counters.bindingRequests, 1);
   });
 });

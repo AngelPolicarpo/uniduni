@@ -6,6 +6,7 @@ import { motivoDaRecusa } from "./recusas";
 import { TEXTO_CONVERSA_DESATUALIZADA, compararMensagens } from "../features/dm/dmRegras";
 import { useDmCallStore } from "../store/dmCallStore";
 import { useDmStore } from "../store/dmStore";
+import { removerDaAgenda } from "../features/dm/agenda";
 import { useSettingsStore } from "../store/settingsStore";
 import { useToastStore } from "../store/toastStore";
 import { notificarConversa } from "./sons";
@@ -37,9 +38,15 @@ const PAGINAS_RELIDAS = 40;
 const TYPING_TTL_MS = 5_000;
 
 const temporizadoresDeDigitacao = new Map<string, number>();
+let versaoDaLista = 0;
+let versaoAplicada = 0;
 
 export async function sincronizarConversas(): Promise<void> {
+  const versao = ++versaoDaLista;
   const r = await api.dmConversations().catch(() => null);
+  // Uma consulta anterior ao bloqueio pode voltar quando a nova lista já está na tela.
+  if (versao < versaoAplicada) return;
+  versaoAplicada = versao;
   if (r === null) {
     useDmStore.getState().listaFalhou();
     return;
@@ -95,6 +102,10 @@ export async function sincronizarPrefsDm(): Promise<void> {
 /** Abre uma conversa: detalhe, mensagens e `dm.activate`, que procura a outra pessoa já. */
 export async function abrirConversa(conversationId: string): Promise<void> {
   const store = useDmStore.getState();
+  const alvo = store.conversas.find(c => c.conversationId === conversationId);
+  if (alvo?.state === "blocked") useDmStore.setState({ filtro: "bloqueadas" });
+  else if (store.filtro === "bloqueadas" || (store.filtro === "favoritas" && !useSettingsStore.getState().dmAgenda.itens[conversationId]?.favorito))
+    useDmStore.setState({ filtro: "todas" });
   store.setAtiva(conversationId);
   store.setFalhouAoCarregar(conversationId, false);
   void api.dmActivate(conversationId).catch(() => null);
@@ -459,6 +470,7 @@ export async function bloquearConversa(conversationId: string): Promise<void> {
     await encerrarChamadaDe(conversationId);
     await api.dmBlock(conversationId);
     await sincronizarConversas();
+    if (useDmStore.getState().ativa === conversationId) useDmStore.setState({ filtro: "bloqueadas" });
   } catch (erro) {
     avisar(erro, "Não foi possível bloquear");
   }
@@ -468,6 +480,10 @@ export async function desbloquearConversa(conversationId: string): Promise<void>
   try {
     await api.dmUnblock(conversationId);
     await sincronizarConversas();
+    if (useDmStore.getState().ativa === conversationId) {
+      useDmStore.setState({ filtro: "todas" });
+      await abrirConversa(conversationId);
+    }
   } catch (erro) {
     avisar(erro, "Não foi possível desbloquear");
   }
@@ -476,6 +492,7 @@ export async function desbloquearConversa(conversationId: string): Promise<void>
 /** `true` quando ela foi esquecida: o rascunho mora na tela, e só some então. */
 export async function esquecerConversa(conversationId: string): Promise<boolean> {
   try {
+    const contato = useDmStore.getState().conversas.find(c => c.conversationId === conversationId);
     await api.dmForget(conversationId);
     await encerrarChamadaDe(conversationId);
     useDmStore.getState().limpar(conversationId);
@@ -484,7 +501,10 @@ export async function esquecerConversa(conversationId: string): Promise<boolean>
     useSettingsStore.getState().setDmMuted(conversationId, false);
     // O nome que eu dei ao contato também: esquecer é apagar desta máquina (L-25), e um
     // nome que sobrevivesse voltaria sozinho se a pessoa escrevesse de novo.
-    useSettingsStore.getState().setDmNomeDoContato(conversationId, null);
+    const prefs = useSettingsStore.getState();
+    prefs.setDmNomeDoContato(conversationId, contato?.state === "blocked"
+      ? prefs.dmNomeDoContato[conversationId] ?? contato.peer.displayName : null);
+    removerDaAgenda(conversationId);
     await sincronizarConversas();
     return true;
   } catch (erro) {

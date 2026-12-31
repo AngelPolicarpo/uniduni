@@ -1,4 +1,6 @@
-import { MessagesSquare } from "lucide-react";
+import { MessagesSquare, Star } from "lucide-react";
+import { abrirLista } from "./agenda";
+import { useCommunityStore } from "../../store/communityStore";
 
 import { Badge } from "../../components/ui/Badge";
 import { Tooltip } from "../../components/ui/Tooltip";
@@ -20,18 +22,25 @@ export function DmRailButton() {
   const mudas = useSettingsStore((s) => s.dmMutedByConversation);
   const notificacoesLigadas = useSettingsStore((s) => s.notificationsEnabled);
   const destino = useUiStore((s) => s.destino);
-  const abrirDm = useUiStore((s) => s.abrirDm);
-
-  const ativo = destino === "dm";
-  const { numero, traco, partes } = avisoNoRail(conversas, mudas, notificacoesLigadas);
+  const filtro = useDmStore(s => s.filtro);
+  const favoritos = destino === "dm" && filtro === "favoritas";
+  const naSala = useCommunityStore(s => !!s.remote.communities[s.activeCommunityId ?? ""]?.room);
+  const ativo = (destino === "dm" || naSala) && !favoritos;
+  const avisos = avisoNoRail(conversas, mudas, notificacoesLigadas);
+  const nasSalas = useCommunityStore(s => notificacoesLigadas ? Object.values(s.remote.channels).reduce((n, ch) =>
+    n + (s.remote.communities[ch.communityId]?.room && !ch.muted ? ch.unreadCount : 0), 0) : 0);
+  const numero = avisos.numero + nasSalas;
+  const traco = avisos.traco || nasSalas > 0;
+  const partes = nasSalas ? [...avisos.partes, nasSalas + (nasSalas === 1 ? " mensagem em sala" : " mensagens em salas")] : avisos.partes;
 
   return (
+    <>
     <div className="relative flex w-full justify-center">
       <Tooltip label={partes.join(" · ")}>
         <button
           type="button"
           data-linha-da-lista
-          onClick={abrirDm}
+          onClick={() => abrirLista("todas")}
           aria-label={partes.join(", ")}
           aria-current={ativo ? "true" : undefined}
           className={cn(
@@ -73,5 +82,18 @@ export function DmRailButton() {
         aria-hidden="true"
       />
     </div>
+    <div className="relative flex w-full justify-center">
+      <Tooltip label="Favoritos">
+        <button type="button" data-linha-da-lista aria-label="Favoritos" aria-current={favoritos ? "true" : undefined}
+          onClick={() => abrirLista("favoritas")}
+          className={cn("grid size-12 place-items-center transition-all duration-(--duration-base) ease-out",
+            favoritos ? "rounded-lg bg-accent-default text-text-on-accent" :
+            "rounded-full bg-surface-sidebar text-text-secondary hover:rounded-lg hover:bg-accent-default hover:text-text-on-accent")}>
+          <Star size={23} fill={favoritos ? "currentColor" : "none"} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {favoritos && <span aria-hidden="true" className="absolute top-2 left-0 h-8 w-1 rounded-r bg-accent-default" />}
+    </div>
+    </>
   );
 }

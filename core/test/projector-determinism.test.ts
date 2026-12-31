@@ -1,175 +1,108 @@
-/**
- * §28.4 — determinismo do `fold`/`projector`, em CI.
- *
- * Três testes, todos contra um core de referência com ≥ 5 000 registros cobrindo os 38
- * `kind`s **e** ≥ 200 registros deliberadamente inválidos:
- *
- *   1. **Reprojeção idêntica:** apagar `view.db` e reprojetar do `seq` 0 produz o mesmo hash
- *      de dump ordenado — e, além do que §28.4 pede, o **mesmo arquivo** byte a byte, que é
- *      a forma forte do "apagar e reprojetar reconstrói byte a byte" de §10.3.
- *   2. **Convergência entre réplicas:** réplicas independentes — cores e `view.db` distintos
- *      — produzem o mesmo hash.
- *   3. **Snapshot equivalente:** interpretar com snapshot a cada K registros produz o mesmo
- *      `DecisionState` (por serialização canônica) e o mesmo dump que interpretar sem.
- *
- * É o teste que protege a decisão-raiz A02. Se ele quebrar, a arquitetura deixou de ser
- * verdade e precisa ser reavaliada, não remendada (§28.4).
- */
-
+// A ordem pode confirmar só um prefixo e mudar o resto milhares de vezes. O banco que
+// desfez e refez precisa acabar com as mesmas linhas de um que só viu a ordem final.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, it } from 'node:test';
-
-import { dumpHash, openViewDb } from '../src/l0/view/index.ts';
-import { openCore } from '../src/l0/corestore/index.ts';
-import { Projector, serializeDs } from '../src/l1/projector/index.ts';
+import { dumpHash } from '../src/l0/view/index.ts';
+import { KINDS } from '../src/l1/opCodec/index.ts';
+import { Projector } from '../src/l1/projector/index.ts';
 import { buildCorpus } from './helpers/corpus.ts';
-import { BUILD_A, tempDir, writeCore } from './helpers/projector.ts';
-import { keypairFromSeed } from './helpers/world.ts';
+import { BUILD_A, BUILD_B, inicio, interpreta, projeta, setup } from './helpers/projector.ts';
+import { genesis, joinMember, makeRecord, T0 } from './helpers/world.ts';
 
-const buildId = BUILD_A;
-
-/** Hash do arquivo `view.db` depois de fechado — a forma forte de §10.3. */
-function fileHash(dbPath: string): string {
-  return createHash('sha256').update(fs.readFileSync(dbPath)).digest('hex');
-}
-
-/**
- * Relógio fixo para a forma forte de §10.3. O único byte não derivado de `view.db` é o
- * `taken_at` do snapshot (§10.6) — carimbo de relógio de parede, cache e não estado. Com o
- * relógio injetado fixo, o arquivo **inteiro**, inclusive o snapshot, reconstrói byte a
- * byte; sem ele, a divergência fica restrita a esses 8 bytes e o hash de dump — que exclui
- * `ds_snapshot` por definição — é idêntico do mesmo jeito.
- */
-const FIXED_NOW = 1_800_000_000_000;
-
-/** Projeta um log inteiro num diretório limpo e devolve dump + bytes do arquivo. */
-async function projectClean(
-  log: readonly Uint8Array[],
-  opts: { snapshotInterval?: number } = {},
-): Promise<{ hash: string; rows: number; file: string; dsHex: string }> {
-  const dir = tempDir();
-  const corePath = await writeCore(dir, keypairFromSeed('core'), log);
-  const core = await openCore(corePath, keypairFromSeed('core').publicKey);
-  const view = openViewDb(path.join(dir, 'view.db'));
-  const p = new Projector(view, core, {
-    foldBuildId: buildId,
-    now: () => FIXED_NOW,
-    ...(opts.snapshotInterval !== undefined ? { snapshotInterval: opts.snapshotInterval } : {}),
-  });
-  await p.boot();
-  const dsHex = serializeDs(p.ds).toString('hex');
-  const { hash, rows } = dumpHash(view, core.key.toString('hex'));
-  view.close();
-  await core.close();
-  const file = fileHash(path.join(dir, 'view.db'));
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-  return { hash, rows, file, dsHex };
-}
-
-describe('§28.4 — determinismo do projector', () => {
+const opcoes = { foldBuildId: BUILD_A, now: () => 1_800_000_000_000 };
+describe('projeção e retomada da ordem', () => {
   const corpus = buildCorpus();
-
-  it('o core de referência tem ≥ 5 000 registros, cobre os 38 kinds e ≥ 200 inválidos', () => {
-    assert.ok(corpus.size >= 5_000, `corpus de ${corpus.size} registros`);
-    assert.equal(corpus.kindsCovered.size, 38, '38 kinds de §7.4 (emenda de 2026-12-25)');
-    assert.ok(corpus.invalidCount >= 200, `${corpus.invalidCount} registros inválidos`);
-    assert.ok(corpus.applied > 3_000, 'o corpus tem tráfego aplicado de verdade');
+  it('o conjunto de referência cobre as operações atuais e inclui recusas', () => {
+    assert.ok(corpus.size >= 5_000);
+    assert.ok(corpus.invalidCount >= 200);
+    assert.deepEqual(corpus.kindsCovered, new Set(Object.values(KINDS)));
+    assert.ok(corpus.applied > 4_000);
   });
 
-  it('teste 1 — reprojeção idêntica: mesmo hash de dump e mesmo arquivo byte a byte', async () => {
-    const a = await projectClean(corpus.log);
-    const b = await projectClean(corpus.log);
-    assert.equal(a.hash, b.hash, 'hash de dump ordenado (§28.4)');
-    assert.equal(a.file, b.file, 'view.db reconstruído byte a byte (§10.3)');
-    assert.ok(a.rows > 0);
-  });
-
-  it('teste 2 — convergência entre réplicas: dois cores e duas views independentes', async () => {
-    // Dois cores escritos independentemente com os mesmos bytes.
-    const dir1 = tempDir();
-    const dir2 = tempDir();
+  it('o mesmo banco do zero, de um ponto salvo e depois de trocar a versão das regras', () => {
+    const completo = setup(corpus.log);
+    const outro = setup(corpus.log.slice(0, 2500));
     try {
-      const kp = keypairFromSeed('core');
-      await writeCore(dir1, kp, corpus.log);
-      await writeCore(dir2, kp, corpus.log);
-      const core1 = await openCore(path.join(dir1, 'core'), kp.publicKey);
-      const core2 = await openCore(path.join(dir2, 'core'), kp.publicKey);
-      const view1 = openViewDb(path.join(dir1, 'view.db'));
-      const view2 = openViewDb(path.join(dir2, 'view.db'));
-      const p1 = new Projector(view1, core1, { foldBuildId: buildId });
-      const p2 = new Projector(view2, core2, { foldBuildId: buildId });
-      await p1.boot();
-      await p2.boot();
-      const h1 = dumpHash(view1, core1.key.toString('hex'));
-      const h2 = dumpHash(view2, core2.key.toString('hex'));
-      assert.equal(h1.hash, h2.hash);
-      assert.equal(serializeDs(p1.ds).toString('hex'), serializeDs(p2.ds).toString('hex'));
-      view1.close();
-      view2.close();
-      await core1.close();
-      await core2.close();
-    } finally {
-      fs.rmSync(dir1, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-      fs.rmSync(dir2, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    }
+      const final = projeta(completo, opcoes);
+      const esperado = dumpHash(completo.view, completo.communityId);
+      projeta(outro, opcoes);
+      const volta = new Projector(outro.view, outro.communityId, opcoes);
+      const de = volta.abre();
+      assert.equal(de?.n, 2500);
+      assert.ok(de);
+      const resto = interpreta(corpus.log.slice(de.n), de);
+      volta.sincroniza(resto);
+      volta.fecha();
+      assert.equal(resto.ponto.e.ds.interpretedSeq, final.interpretedSeq);
+      assert.deepEqual(dumpHash(outro.view, outro.communityId), esperado);
+      const novo = new Projector(outro.view, outro.communityId, { foldBuildId: BUILD_B });
+      assert.equal(novo.abre(), null);
+      novo.fecha();
+      projeta({ ...outro, log: corpus.log }, { ...opcoes, foldBuildId: BUILD_B });
+      assert.deepEqual(dumpHash(outro.view, outro.communityId), esperado);
+    } finally { completo.close(); outro.close(); }
   });
 
-  it('teste 3 — snapshot equivalente: a cada K, com boot no meio, o estado não muda', async () => {
-    // O caminho do snapshot é diferente por construção: o DS do meio é reconstruído do
-    // snapshot + rematerialização de mensagens do view.db, e o resto do log é interpretado
-    // de cima dele. Precisa terminar idêntico ao caminho sem snapshot.
-    const K = 997;
-    const sem = await projectClean(corpus.log, { snapshotInterval: 1_000_000_000 });
-
-    const dir = tempDir();
+  it('dois mil rearranjos, fechamento e volta ao último ponto firme preservam mensagens e busca', () => {
+    const g = genesis();
+    const autores = ['Ana', 'Bia', 'Caio', 'Duda'].map((nome) => joinMember(g, nome));
+    const grupos = autores.map((author, j) => Array.from({ length: 4 }, (_, i) => makeRecord(g.world.core, {
+      kind: 'message.send', author, authorSeq: i + 2, hostTs: T0 + 1000,
+      payload: { channelId: g.channelId, content: `teste ${j} número ${i}`, mentions: [] },
+    })));
+    const h = setup(g.world.log);
+    const deZero = setup(g.world.log);
+    const p = new Projector(h.view, h.communityId, opcoes);
     try {
-      const kp = keypairFromSeed('core');
-      const corePath = await writeCore(dir, kp, corpus.log);
-      const viewPath = path.join(dir, 'view.db');
-      const core = await openCore(corePath, kp.publicKey);
-      const view = openViewDb(viewPath);
-      const p1 = new Projector(view, core, { foldBuildId: buildId, snapshotInterval: K });
-      await p1.boot();
-      // Um "boot" de verdade: projector novo sobre a mesma view, continuando do snapshot.
-      const p2 = new Projector(view, core, { foldBuildId: buildId, snapshotInterval: K });
-      await p2.boot();
-      const com = dumpHash(view, core.key.toString('hex'));
-      assert.equal(com.hash, sem.hash, 'dump idêntico com e sem snapshot');
-      assert.equal(serializeDs(p2.ds).toString('hex'), sem.dsHex, 'DecisionState idêntico (§28.4 teste 3)');
-      view.close();
-      await core.close();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    }
+      const base = interpreta(g.world.log);
+      p.sincroniza(base);
+      p.salva();
+      const esperado = dumpHash(h.view, h.communityId);
+      let sorteio = 142873;
+      for (let i = 0; i < 2_000; i++) {
+        const filas = grupos.map((v) => [...v]);
+        const ordem = [];
+        while (filas.length > 0) {
+          sorteio = (Math.imul(1664525, sorteio) + 1013904223) >>> 0;
+          const j = Math.floor(sorteio * filas.length / 2 ** 32);
+          ordem.push(filas[j]!.shift()!);
+          if (!filas[j]!.length) filas.splice(j, 1);
+        }
+        const lote = interpreta(ordem, base.ponto);
+        p.sincroniza({ ...lote, ponto: base.ponto, firmes: 0 });
+        if (i % 200 === 0 || i === 1999) {
+          projeta({ ...deZero, log: [...g.world.log, ...ordem] }, { foldBuildId: String(i) });
+          assert.deepEqual(dumpHash(h.view, h.communityId), dumpHash(deZero.view, deZero.communityId), `rodada ${i}`);
+          assert.equal((h.view.prepare("SELECT count(*) AS n FROM messages_fts WHERE messages_fts MATCH 'teste'").get() as {n: number}).n, 16);
+        }
+      }
+      p.fecha();
+      const volta = new Projector(h.view, h.communityId, opcoes);
+      assert.equal(volta.abre()?.n, base.ponto.n);
+      assert.deepEqual(dumpHash(h.view, h.communityId), esperado);
+      volta.fecha();
+    } finally { p.fecha(); h.close(); deZero.close(); }
   });
 
-  it('reprojeção total a partir de um view.db corrompido pela metade converge', async () => {
-    const dir = tempDir();
+  it('uma falha no meio do lote não adianta a posição, nem avisa a tela antes do commit', () => {
+    const g = genesis();
+    const h = setup(g.world.log);
+    let eventos = 0;
+    const p = new Projector(h.view, h.communityId, { ...opcoes, aoMudar: () => { eventos++; } });
     try {
-      const kp = keypairFromSeed('core');
-      const corePath = await writeCore(dir, kp, corpus.log);
-      const viewPath = path.join(dir, 'view.db');
-      const core = await openCore(corePath, kp.publicKey);
-      const view = openViewDb(viewPath);
-      const p = new Projector(view, core, { foldBuildId: buildId, snapshotInterval: 500 });
-      await p.boot();
-      // Simula o crash no meio do caminho: a view existe, o marcador e o snapshot estão
-      // atrás um do outro — o boot precisa detectar a inconsistência e reprojetar (§10.3).
-      view.transaction(() => {
-        view.setInterpretedSeqMarker(core.key.toString('hex'), 0);
-      });
-      const p2 = new Projector(view, core, { foldBuildId: buildId, snapshotInterval: 500 });
-      await p2.boot();
-      const { hash } = dumpHash(view, core.key.toString('hex'));
-      const referência = await projectClean(corpus.log);
-      assert.equal(hash, referência.hash);
-      view.close();
-      await core.close();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    }
+      const lote = interpreta(h.log, inicio());
+      const antes = dumpHash(h.view, h.communityId);
+      h.view.prepare("CREATE TRIGGER falha BEFORE INSERT ON channels BEGIN SELECT RAISE(ABORT, 'disco'); END").run();
+      assert.throws(() => p.sincroniza(lote), /disco/);
+      assert.equal(p.posicoes, 0);
+      assert.equal(eventos, 0);
+      assert.deepEqual(dumpHash(h.view, h.communityId), antes);
+      h.view.prepare('DROP TRIGGER falha').run();
+      p.sincroniza(lote);
+      assert.equal(p.posicoes, lote.itens.length);
+      assert.equal(eventos, 1);
+      p.fecha();
+      assert.equal(p.volta(0), false);
+    } finally { p.fecha(); h.close(); }
   });
 });

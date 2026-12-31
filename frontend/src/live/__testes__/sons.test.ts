@@ -105,6 +105,13 @@ afterEach(() => {
   esquecerSons();
 });
 
+it("o botão de microfone distingue fechar e abrir, sem tocar a cada mudança de presença", () => {
+  useVoiceStore.setState({ selfMuted: false, selfDeafened: false });
+  useVoiceStore.getState().toggleMute();
+  useVoiceStore.getState().toggleMute();
+  expect(AudioFalso.tocados).toEqual(["microfoneMudo", "microfoneAtivo"]);
+});
+
 describe("entrar e sair de um canal de voz", () => {
   it("entrar toca uma vez; sair toca uma vez", () => {
     useVoiceStore.getState().join(CANAL, EU);

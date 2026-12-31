@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, FolderPlus, PenLine, Plus, Star, Pin, UsersRound, ArrowLeft, Link2 } from "lucide-react";
+import { FilterField } from "../../components/ui/FilterField";
+import { abrirLista, atividade, atualizarAgenda, formatoArrasto, idSala, mover, organizar, termo, type Categoria } from "./agenda";
+import { EditarCategoria, MarcaDoContato } from "./Organizar";
+import { ItemSala, NovaSala } from "./Salas";
+import { useJoinedCommunities, useCommunityStore } from "../../store/communityStore";
+import { useToastStore } from "../../store/toastStore";
 import type { ReactNode } from "react";
-import { Ban, BellOff, Check, Clock, MoreHorizontal, PencilLine, Shield, UserPlus } from "lucide-react";
+import { Ban, BellOff, Check, Clock, MoreHorizontal, NotebookPen, PencilLine, Shield, UserPlus } from "lucide-react";
 
 import { Badge } from "../../components/ui/Badge";
+import { mostrarMensagem, useStorageStore } from "../../store/storageStore";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -55,7 +63,8 @@ const ACOES = "[data-acao-da-linha]";
 
 /** Abre a conversa no painel de conteúdo — no Mobile, a lista dá lugar a ela (§16). */
 function abrir(conversationId: string) {
-  useUiStore.getState().setMobilePane("content");
+  if (useUiStore.getState().destino !== "dm") useUiStore.getState().abrirDm();
+  useUiStore.setState({ mobilePane: "content", dmParaEscrever: conversationId });
   void abrirConversa(conversationId);
 }
 
@@ -82,6 +91,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
   const ref = useAVistaQuandoAtiva(ativa);
   const rascunho = useTemRascunho(destinoDm(item.conversationId));
   const bloqueada = item.state === "blocked";
+  const ajustes = useSettingsStore(s => s.dmAgenda.itens[item.conversationId]);
   const menu = useContextMenu();
   const gesto = useGestoDeContexto(menu.abrirNoPonto);
   const [dialogo, setDialogo] = useState<DialogoDaConversa | null>(null);
@@ -91,13 +101,18 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
   const alternarMudo = useSettingsStore((s) => s.setDmMuted);
   const euHex = useIdentityStore((s) => s.identity?.publicKey ?? null);
   const ultima = item.lastMessage;
-  const data = ultima && displayDate(new Date(ultima.ts));
+  const ultimaId = useDmStore((s) => ultima && s.porConversa[item.conversationId]?.mensagens.findLast((m) =>
+    m.ordSum === ultima.ordSum && m.author.key === ultima.author.key)?.id);
+  const exibirTrecho = useStorageStore((s) => !ultima || mostrarMensagem(s, item.conversationId, ultimaId ?? "", ultima.ts));
+  const ligacao = (ajustes?.chamada ?? 0) > (ultima?.ts ?? 0);
+  const data = (ultima || ligacao) && displayDate(new Date(atividade(ultima?.ts ?? 0, ajustes)));
   const naoLidas = item.unread.count;
   // Silenciada perde o destaque, como o canal silenciado (§6). O número fica, sem o vermelho.
   const destaque = naoLidas > 0 && !muda;
 
   return (
-    <li ref={ref} {...gesto} className="group relative">
+    <li ref={ref} {...gesto} className="group relative" draggable={!bloqueada}
+      onDragStart={e => { e.dataTransfer.setData(formatoArrasto, item.conversationId); e.dataTransfer.effectAllowed = "move"; }}>
       <DicaDoNome
         peer={item.peer}
         conversationId={item.conversationId}
@@ -110,22 +125,20 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
           data-linha-da-lista={item.conversationId}
           onClick={() => abrir(item.conversationId)}
           aria-current={ativa ? "true" : undefined}
-          className={cn(
-            "flex w-full rounded-md px-2 py-2 text-left",
-            "transition-colors duration-(--duration-fast) ease-out",
-            ativa
-              ? "bg-accent-muted-bg inset-ring inset-ring-accent-default/25"
-              : "hover:bg-surface-primary",
-          )}
+          className="conversation-item py-1.5"
         >
+          {!bloqueada && <MarcaDoContato peer={item.peer} id={item.conversationId} />}
           <DmPeerLabel
             peer={item.peer}
             conversationId={item.conversationId}
-            layout="stacked"
+            layout="lista"
             apagado={bloqueada}
-            className="flex-1"
+            className="relative flex-1"
             aoLado={
-              data && (
+              <>
+              {!bloqueada && ajustes?.favorito && <Star aria-label="Favorito" size={13} fill="currentColor" className="shrink-0 self-center text-role-gold" />}
+              {!bloqueada && ajustes?.fixado && <Pin aria-label="Fixado" size={13} className="shrink-0 self-center text-accent-readable" />}
+              {data && (
                 // Cede o canto ao "⋯", como os indicadores da linha de canal.
                 <span
                   className={cn(
@@ -137,10 +150,11 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
                 >
                   {formatListTimestamp(data)}
                 </span>
-              )
+              )}
+              </>
             }
             subtitulo={
-              <span className="flex h-5 min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 items-center gap-1.5 empty:hidden">
                 {/*
                   U-33 — o trecho da última mensagem. O estado que muda o que se pode fazer (pedido
                   sem resposta, bloqueio) ocupa o lugar dele. Nunca "recusado": recusa, bloqueio e
@@ -167,7 +181,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
                     )}
                   >
                     {/* Tombstone tem frase própria (A26): linha vazia seria silêncio no lugar do fato. */}
-                    {ultima &&
+                    {ligacao ? "Chamada de voz" : ultima && exibirTrecho &&
                       (ultima.excerpt === null
                         ? "Mensagem apagada"
                         : `${ultima.author.key === euHex ? "Você: " : ""}${textoSemMarcacao(ultima.excerpt)}`)}
@@ -175,7 +189,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
                 )}
                 {muda && (
                   <BellOff
-                    size={16}
+                    size={14}
                     strokeWidth={2}
                     role="img"
                     aria-label="Silenciada"
@@ -227,6 +241,7 @@ function ItemDeConversa({ item, ativa }: { item: DmConversationItem; ativa: bool
         ponto={menu.ponto}
         label={`Ações da conversa com ${nome}`}
         items={itensDoMenuDaConversa({
+          id: item.conversationId, ajustes,
           state: item.state,
           muda,
           alternarMudo: (m) => alternarMudo(item.conversationId, m),
@@ -352,57 +367,158 @@ function ListaCarregando() {
   );
 }
 
-export function DmList({ className }: { className?: string }) {
+function useArrastoDeConversa() {
+  const [arrastando, arrastar] = useState(false);
+  useEffect(() => {
+    function inicio(e: DragEvent) { if (e.dataTransfer?.types.includes(formatoArrasto)) arrastar(true); }
+    function fim() { arrastar(false); }
+    window.addEventListener("dragstart", inicio);
+    window.addEventListener("dragend", fim);
+    window.addEventListener("drop", fim);
+    return () => {
+      window.removeEventListener("dragstart", inicio);
+      window.removeEventListener("dragend", fim);
+      window.removeEventListener("drop", fim);
+    };
+  }, []);
+  return arrastando;
+}
+
+function Secao({ categoria, quantidade, editar, children, buscando, mostrar, arrastando }: {
+  categoria: Categoria; quantidade: number; editar: () => void; children: ReactNode; buscando: boolean; mostrar: boolean; arrastando: boolean;
+}) {
+  const [sobre, receber] = useState(false);
+  const id = categoria.id;
+  const aberta = !categoria.recolhida || buscando || arrastando;
+  return <section aria-label={categoria.nome} className={cn("rounded-lg", mostrar && "mb-2", sobre && arrastando && "bg-accent-muted-bg ring-1 ring-accent-default")}
+    onDragOver={e => {
+      if (!e.dataTransfer.types.includes(formatoArrasto)) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = "move"; receber(true);
+    }}
+    onDragLeave={e => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) receber(false); }}
+    onDrop={e => {
+      const chave = e.dataTransfer.getData(formatoArrasto);
+      if (!chave) return;
+      e.preventDefault(); receber(false);
+      if (!mover(chave, id)) useToastStore.getState().showToast("Esta categoria já tem uma sala. Mova a outra sala primeiro.", "info");
+    }}>
+    {mostrar && <div className="group/categoria flex h-8 items-center gap-1 pr-1 text-text-tertiary">
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1 py-1 text-left text-caption tracking-[0.08em] uppercase hover:text-text-secondary"
+        data-linha-da-lista={id || undefined}
+        aria-expanded={aberta} disabled={!id}
+        onClick={() => atualizarAgenda(a => ({ ...a, categorias: a.categorias.map(c => c.id === id ? { ...c, recolhida: !c.recolhida } : c) }))}>
+        {id && <ChevronDown size={16} className={cn("shrink-0 transition-transform duration-(--duration-fast)", !aberta && "-rotate-90")} />}
+        <span className="truncate">{categoria.nome}</span>
+        <span className="ml-1 text-caption font-normal tracking-normal tabular-nums">{quantidade}</span>
+      </button>
+      {id && <button type="button" aria-label={"Editar categoria " + categoria.nome} onClick={editar} data-acao-da-linha
+        className="grid size-7 shrink-0 place-items-center rounded-sm text-text-tertiary transition-opacity hover:bg-surface-elevated hover:text-text-primary
+          pointer-fine:opacity-0 group-hover/categoria:opacity-100 group-focus-within/categoria:opacity-100"><PenLine size={14} /></button>}
+    </div>}
+    {aberta && (quantidade ? <ul className="flex flex-col gap-1">{children}</ul> : mostrar &&
+      <div className="mx-1 rounded-lg border border-dashed border-border-default p-2 text-center text-caption text-text-tertiary">
+        {arrastando ? "Solte aqui" : "Arraste uma conversa aqui"}
+      </div>)}
+  </section>;
+}
+
+export function DmList(props: { className?: string }) {
+  const filtro = useDmStore(s => s.filtro);
+  return <ListaFiltrada key={filtro} {...props} />;
+}
+
+function ListaFiltrada({ className }: { className?: string }) {
   // O painel vazio da área de conteúdo oferece o mesmo ato, e as duas colunas não têm
   // componente em comum: quem guarda o modal é o `uiStore`.
   const onNovaConversa = useUiStore((s) => s.abrirNovaConversa);
   const conversas = useDmStore((s) => s.conversas);
   const lista = useDmStore((s) => s.lista);
   const ativa = useDmStore((s) => s.ativa);
+  const notas = useDmStore((s) => s.notasAbertas);
   const coluna = useRef<HTMLElement>(null);
   useParadaUnica(coluna, LINHAS, ACOES);
   const foco = useFocoDaLinhaQueSai(coluna, LINHAS);
 
-  const pedidos = selecionarPedidos(conversas);
-  const abertas = selecionarConversas(conversas);
-
+  const filtro = useDmStore(s => s.filtro);
+  const todas = filtro === "todas";
+  const bloqueadas = filtro === "bloqueadas";
+  const agenda = useSettingsStore(s => s.dmAgenda);
+  const nomes = useSettingsStore(s => s.dmNomeDoContato);
+  const comum = useDmStore(s => s.emComum);
+  const [busca, buscar] = useState("");
+  const [categoria, editar] = useState<Categoria | "nova" | null>(null);
+  const [novaSala, criarSala] = useState(false);
+  const acoes = useContextMenu();
+  const salas = useJoinedCommunities().filter(c => c.room);
+  const arrastando = useArrastoDeConversa();
+  const salaAtiva = useCommunityStore(s => s.activeCommunityId);
+  const naSala = useUiStore(s => s.destino !== "dm");
+  const selecionar = (novo: typeof filtro) => { buscar(""); abrirLista(novo); };
+  const consulta = termo(busca);
+  const visiveis = selecionarConversas(conversas);
+  const nBloqueios = visiveis.filter(c => c.state === "blocked").length;
+  const nomeDe = (c: DmConversationItem) => nomeDoContato(c.peer, nomes[c.conversationId], comum[c.peer.key]);
+  const achou = (c: DmConversationItem) => termo([nomeDe(c), c.peer.displayName, c.peer.handle].join(" ")).includes(consulta);
+  const pedidos = todas ? selecionarPedidos(conversas).filter(achou) : [];
+  const contatos = visiveis.filter(c => (c.state === "blocked") === bloqueadas && achou(c) &&
+    (filtro !== "favoritas" || agenda.itens[c.conversationId]?.favorito)).map(c => ({
+      id: c.conversationId, nome: nomeDe(c), atividade: atividade(c.activity ?? c.lastMessage?.ts ?? 0, agenda.itens[c.conversationId]), sala: false,
+      linha: <ItemDeConversa key={c.conversationId} item={c} ativa={!naSala && c.conversationId === ativa} />,
+    }));
+  const grupos = todas ? salas.filter(c => termo(c.name).includes(consulta)).map(c => ({
+    id: idSala(c.id), nome: c.name, atividade: atividade(c.room!.activity, agenda.itens[idSala(c.id)]), sala: true,
+    linha: <ItemSala key={idSala(c.id)} sala={c} ativa={naSala && salaAtiva === c.id} />,
+  })) : [];
+  const secoes = organizar(agenda, [...contatos, ...grupos], !todas);
+  const existentes = contatos.length + grupos.length;
+  const novoContato = () => { selecionar("todas"); onNovaConversa(); };
+  const titulo = todas ? "Conversas" : bloqueadas ? "Bloqueados" : "Favoritos";
   return (
-    <div
-      className={cn(
-        // A largura é a da coluna (`ShellLeftColumn`), como a da lista de canais.
-        "flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sidebar",
-        className,
-      )}
-    >
-      {/* A mesma medida do cabeçalho do `ChannelList`: os dois ocupam o MESMO slot de 240px e
-          trocam de lugar quando se alterna entre comunidades e conversas. */}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle pr-1 pl-4">
-        <h2 className="min-w-0 flex-1 truncate text-heading-3 text-text-primary">Conversas</h2>
-        {/*
-          §31.16.1 `dm.open` — a porta de entrada. **L-24** é o que a torna um campo de chave e
-          não uma busca: a chave de identidade É o endereço, e não há diretório a consultar.
-        */}
-        <Tooltip label="Nova conversa" side="bottom">
-          <Button variant="icon" size="sm" onClick={onNovaConversa} aria-label="Nova conversa">
-            <UserPlus size={20} strokeWidth={2} aria-hidden="true" />
-          </Button>
-        </Tooltip>
+    <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sidebar", className)}>
+      <header className="shell-header relative gap-0.5 pr-2 pl-4">
+        {!todas && <Button variant="icon" size="sm" aria-label="Todas as conversas" onClick={() => selecionar("todas")}><ArrowLeft size={18}/></Button>}
+        <h2 className="min-w-0 flex-1 truncate text-heading-3 text-text-primary">{titulo}</h2>
+        {todas && <>
+          <Tooltip label="Contatos bloqueados" side="bottom">
+            <Button variant="icon" size="sm" aria-label="Contatos bloqueados" onClick={() => selecionar("bloqueadas")}>
+              <Ban size={16} />
+            </Button>
+          </Tooltip>
+          <Tooltip label="Nova conversa" side="bottom">
+            <Button variant="icon" size="sm" onClick={novoContato} aria-label="Nova conversa"><UserPlus size={18}/></Button>
+          </Tooltip>
+          <div className="relative">
+            <Tooltip label="Salas e categorias" side="bottom">
+              <Button variant="icon" size="sm" aria-label="Salas e categorias" aria-expanded={acoes.open} aria-haspopup="menu" onClick={acoes.toggle}
+                className={cn(acoes.open && "bg-surface-elevated text-text-primary")}><Plus size={20}/></Button>
+            </Tooltip>
+            <Menu open={acoes.open} onClose={acoes.close} label="Salas e categorias" side="bottom-end" items={[
+              { id: "sala", label: "Criar sala privada", icon: <UsersRound size={16}/>, onSelect: () => criarSala(true) },
+              { id: "entrar", label: "Entrar com convite", icon: <Link2 size={16}/>, onSelect: () => useUiStore.getState().openJoinCommunity() },
+              { id: "categoria", label: "Nova categoria", divisorAntes: true, icon: <FolderPlus size={16}/>, onSelect: () => editar("nova") },
+            ]}/>
+          </div>
+        </>}
       </header>
-
-      {/*
-        §31.9 regra 4 — o teto de pedidos recebidos precisa aparecer aqui, e o núcleo ainda
-        não diz quando ele recusou um (B92). A faixa que havia acendia com o teto de
-        conversas de `dm.open`/`dm.accept` (§31.18), que é outro limite, e vira toast.
-      */}
-
-      <nav
-        ref={coluna}
-        aria-label="Conversas"
-        onKeyDown={(evento) => andarPelasSetas(evento, LINHAS, ACOES)}
-        {...foco}
-        // `scroll-py-2`: a linha trazida à vista pelas setas para antes da borda, com o anel inteiro.
-        className="min-h-0 flex-1 scroll-py-2 overflow-y-auto p-2"
-      >
+      <div className="px-3 pt-3 pb-2"><FilterField compacto label={todas ? "Buscar conversas" : bloqueadas ? "Buscar bloqueados" : "Buscar favoritos"} value={busca} onChange={buscar} /></div>
+      {categoria && <EditarCategoria {...(categoria === "nova" ? {} : { categoria })} fechar={() => editar(null)} />}
+      {novaSala && <NovaSala fechar={() => criarSala(false)} />}
+      <nav ref={coluna} aria-label="Conversas"
+        onKeyDown={(evento) => andarPelasSetas(evento, LINHAS, ACOES)} {...foco}
+        className="min-h-0 flex-1 scroll-py-2 overflow-y-auto px-2 pt-1 pb-3">
+        {todas && !consulta && <button type="button" aria-label="Notas" data-linha-da-lista="notas" aria-current={notas && !naSala ? "true" : undefined}
+          onClick={() => {
+            useDmStore.setState({ ativa: null, ultima: null, detalhe: null, notasAbertas: true });
+            useUiStore.setState({ destino: "dm", mobilePane: "content", dmParaEscrever: null, rightPanel: null, searchScope: null });
+          }}
+          className="conversation-item mb-2">
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-surface-elevated text-text-secondary"><NotebookPen size={18} /></span>
+          <span className="flex flex-col text-body-emphasis text-text-primary">
+            <span data-nome>Notas</span>
+            <span className="text-meta text-text-tertiary">Só neste dispositivo</span>
+          </span>
+        </button>}
+        {bloqueadas && nBloqueios > 0 && <p className="px-2 pt-1 pb-3 text-caption text-text-secondary">Os contatos bloqueados não podem enviar novos pedidos nem ligar para você.</p>}
         {pedidos.length > 0 && (
           <section aria-labelledby="dm-pedidos" className="mb-3">
             <h3
@@ -420,13 +536,13 @@ export function DmList({ className }: { className?: string }) {
           </section>
         )}
 
-        {abertas.length > 0 ? (
-          <ul className="flex flex-col gap-0.5">
-            {abertas.map((c) => (
-              <ItemDeConversa key={c.conversationId} item={c} ativa={c.conversationId === ativa} />
-            ))}
-          </ul>
-        ) : pedidos.length > 0 ? null : lista === "carregando" ? (
+        {secoes.map(secao => {
+          const categorizada = todas && agenda.categorias.length > 0;
+          if (!secao.linhas.length && (!categorizada || consulta || (!secao.id && !arrastando))) return null;
+          return <Secao key={secao.id} categoria={secao} quantidade={secao.linhas.length} editar={() => editar(secao)} arrastando={arrastando}
+            buscando={!!consulta} mostrar={categorizada}>{secao.linhas.map(l => l.linha)}</Secao>;
+        })}
+        {existentes || pedidos.length || (todas && agenda.categorias.length && !consulta) ? null : lista === "carregando" ? (
           <ListaCarregando />
         ) : lista === "falhou" ? (
           <div role="alert" className="flex flex-col items-center gap-3 px-2 py-8 text-center">
@@ -437,17 +553,19 @@ export function DmList({ className }: { className?: string }) {
           </div>
         ) : (
           <div className="flex flex-col items-center gap-2 px-2 py-8 text-center">
-            <p className="text-body text-text-tertiary">Nenhuma conversa ainda</p>
+            {filtro === "favoritas" && <Star className="text-role-gold" size={22} />}
+            <p className="text-body text-text-tertiary">{consulta ? "Nenhum resultado" : todas ? "Nenhuma conversa ainda" :
+              bloqueadas ? "Nenhum contato bloqueado" : "Use Favoritar contato no menu de uma conversa."}</p>
             {/*
               O vazio aponta a saída: com **L-24** não há busca, e sem esta indicação a
               tela deixava a pessoa sem próximo passo nenhum. Do Tablet para cima quem a
               aponta é o painel, que está vazio ao lado — dois convites para o mesmo ato
               deixavam o mais visível dos dois sem ação nenhuma.
             */}
-            <Button size="sm" variant="ghost" onClick={onNovaConversa} className="tablet:hidden">
+            {todas && !consulta && <Button size="sm" variant="ghost" onClick={novoContato} className="tablet:hidden">
               <UserPlus size={16} strokeWidth={2} aria-hidden="true" />
               Nova conversa
-            </Button>
+            </Button>}
           </div>
         )}
       </nav>

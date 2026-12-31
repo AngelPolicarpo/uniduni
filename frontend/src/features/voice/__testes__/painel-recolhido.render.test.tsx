@@ -129,7 +129,7 @@ describe("ligar mídia pelo painel", () => {
     act(() => useVoiceStore.setState({ musicaPendente: true, cameraPendente: true, toggleMusica, toggleCamera }));
     const aguardando = screen.getAllByRole("button", { name: "Ligando…", busy: true });
     expect(aguardando.map((b) => b.getAttribute("aria-description"))).toEqual([
-      "Ligando Modo Música…", "Ligando câmera…",
+      "Ligando câmera…", "Ligando Modo Música…",
     ]);
     for (const b of aguardando) {
       expect(b.getAttribute("aria-disabled")).toBe("true");

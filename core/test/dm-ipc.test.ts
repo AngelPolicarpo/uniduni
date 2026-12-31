@@ -28,7 +28,7 @@ import { IpcServer, MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { EventFanout } from '../src/l3/ipcRenderer/fanout.ts';
 import { registerDmCommands } from '../src/l3/ipcRenderer/dmCommands.ts';
 import { criarDmRuntime, type DmRuntime } from '../src/composition/dmRuntime.ts';
-import { criarDmCall } from '../src/composition/dmCall.ts';
+import { DmCall } from '../src/composition/dmCall.ts';
 import { decodeDmCursor, encodeDmCursor } from '../src/composition/dmQueries.ts';
 
 import { dmKeypair, type Keypair } from './helpers/dm.ts';
@@ -105,13 +105,18 @@ async function no(
   // de mídia": o `BackendDeMentira` não a tem, e o que sobra é exatamente o que §31.15 exige
   // que exista sem serviço nenhum — sinalização pelo próprio cabo. A lista de ICE nasce vazia,
   // e vazia é honesto (§17.3: sem STUN a chamada fecha só em rede local).
-  const dmCall = criarDmCall({
+  const dmCall = new DmCall({
     transport: dm.transport,
     identity: () => identity,
     dataKey: Buffer.alloc(32, 9),
-    peerKeyOf: (id) => dm.dm.conversa(id)?.peer_key ?? null,
-    midia: () => null,
-    onEvent: (topic, data) => {
+    parDe: (id) => {
+      const conversa = dm.dm.conversa(id);
+      return conversa?.state === 'accepted' ? conversa.peer_key : null;
+    },
+    midia: { registrar() {}, esquecer() {}, ofereco: () => null, paraQuemConversa: async () => [] },
+    naLinha() {},
+    now: Date.now,
+    emite: (topic, data) => {
       eventos.push({ topic, data: { ...data } });
       fanout.emit(
         { topic, data },
@@ -119,7 +124,7 @@ async function no(
       );
     },
   });
-  dm.transport.definirOuvinteDeChamada((a) => dmCall.aoMudarChamadaDoPar(a));
+  dm.transport.ouveAChamada(dmCall);
 
   registerDmCommands(ipc, {
     open: (peerKey) => dm.dm.abrir(peerKey),
@@ -146,7 +151,9 @@ async function no(
     activate: (id) => dm.activate(id),
     setTyping: (id, on) => dm.transport.setTyping(id, on),
     setContactPolicy: (p) => dm.dm.setContactPolicy(p),
-    callJoin: (id) => dmCall.join(id),
+    callJoin: (id, muted) => dmCall.join(id, muted),
+    callSetSelf: (id, a) => dmCall.setSelf(id, a),
+    callIceFor: (id, sem) => dmCall.iceFor(id, sem),
     callLeave: (id) => dmCall.leave(id),
     callSignal: (a) => dmCall.signal(a.conversationId, a),
     queries: dm.queries,
@@ -285,8 +292,6 @@ describe('§31.16.1/§31.10 — `dm.send` responde síncrono, com o registro já
     assert.notEqual(msg, undefined, 'a mensagem respondida não apareceu na projeção');
     assert.equal(msg?.['ordSum'], enviada['ordSum'], '§31.6 — o `ordSum` respondido é o projetado');
     assert.equal(msg?.['content'], 'oi');
-    // §31.11 — `delivery` só existe nas **próprias**; `written` ou `delivered` conforme a replicação
-    assert.ok(msg?.['delivery'] === 'written' || msg?.['delivery'] === 'delivered');
 
     // Quando Bob replica o log, a mensagem fica garantidamente `delivered` (sem Bob responder)
     await ate(
@@ -297,7 +302,7 @@ describe('§31.16.1/§31.10 — `dm.send` responde síncrono, com o registro já
       () => {
         const q = a.dm.queries.messages({ conversationId: id });
         const m = q.messages.find((x) => x.id === enviada['messageId']);
-        return m?.delivery === 'delivered';
+        return m !== undefined && q.deliveredUpTo >= m.authorSeq;
       },
       'não virou delivered após bob receber',
     );
@@ -340,7 +345,7 @@ describe('§31.16.1/§31.10 — `dm.send` responde síncrono, com o registro já
     // Como Bob ainda não recebeu, Alice vê como 'written' e não houve dm.delivered para esta msg
     const antes = ok(await a.request('query.dmMessages', { conversationId: id }));
     const msgAntes = (antes['messages'] as Array<Record<string, unknown>>).find((m) => m['id'] === enviada['messageId']);
-    assert.equal(msgAntes?.['delivery'], 'written');
+    assert.ok(Number(antes['deliveredUpTo']) < Number(msgAntes?.['authorSeq']));
 
     // Bob volta e conecta
     a.dm.transport.refresh();
@@ -362,7 +367,7 @@ describe('§31.16.1/§31.10 — `dm.send` responde síncrono, com o registro já
     // Na consulta de Alice, a mensagem agora é 'delivered'
     const depois = ok(await a.request('query.dmMessages', { conversationId: id }));
     const msgDepois = (depois['messages'] as Array<Record<string, unknown>>).find((m) => m['id'] === enviada['messageId']);
-    assert.equal(msgDepois?.['delivery'], 'delivered');
+    assert.ok(Number(depois['deliveredUpTo']) >= Number(msgDepois?.['authorSeq']));
 
     await a.close();
     await b.close();
@@ -698,7 +703,6 @@ describe('§31.16.3 — as cinco queries e o cursor por `(ordSum, authorKey, id)
       {},
       { identityKeys: [] },
       { identityKeys: 'k' },
-      { identityKeys: [k1.toUpperCase()] },
       { identityKeys: [k1.slice(2)] },
       { identityKeys: [k1, 7] },
       { identityKeys: Array.from({ length: 501 }, () => k1) },
@@ -706,6 +710,7 @@ describe('§31.16.3 — as cinco queries e o cursor por `(ordSum, authorKey, id)
       const r = await a.request('query.sharedCommunities', errado);
       assert.equal(r.code, 'E_VALIDATION', JSON.stringify(errado).slice(0, 80));
     }
+    assert.deepEqual(ok(await a.request('query.sharedCommunities', { identityKeys: [k1.toUpperCase()] })), { [k1]: [] });
     assert.ok(ok(await a.request('query.sharedCommunities', { identityKeys: Array.from({ length: 500 }, () => k1) })));
     await a.close();
   });
@@ -730,14 +735,17 @@ describe('§31.16.2 — os eventos, e o não-lido que é query e não acumulador
     ok(await a.request('dm.send', { conversationId: id, content: 'oi' }));
     await ate(() => b.eventos.some((e) => e.topic === 'dm.appended'), '`bob` não recebeu `dm.appended`');
 
-    // A28 — a contagem é uma **query** sobre `ordKey > lastRead`, nunca um acumulador. Por
-    // isso ela não conta duas vezes e a reprojeção a recomputa do zero.
+    // A contagem é relativa ao número da mensagem no registro da outra pessoa.
     await ate(() => {
       const c = ok2(b, id);
       return (c['unread'] as { count: number }).count === 1;
     }, '`bob` não contou a não-lida');
 
+    const pagina = () => b.dm.queries.messages({ conversationId: id });
+    assert.equal(pagina().readUpTo, 0);
     assert.deepEqual(ok(await b.request('dm.markRead', { conversationId: id })), { unreadCount: 0 });
+    assert.equal(pagina().readUpTo, pagina().messages.at(-1)!.authorSeq);
+    assert.equal(a.dm.queries.messages({ conversationId: id }).readUpTo, 0);
     assert.equal((ok2(b, id)['unread'] as { count: number }).count, 0);
     assert.ok(b.eventos.some((e) => e.topic === 'dm.unreadChanged' && e.data['unreadCount'] === 0));
 
@@ -748,60 +756,19 @@ describe('§31.16.2 — os eventos, e o não-lido que é query e não acumulador
     await b.close();
   });
 
-  it('§31.16.3 — a marca de leitura sai nas queries, e é ela que dá o ONDE do divisor', async () => {
-    // O selo dizia **quantas** e nada dizia **onde**: o watermark de `dm_local_read_state`
-    // não saía do núcleo, e U-33 pede o divisor de "Novas mensagens" na conversa. Emenda de
-    // 2026-09-05 em §31.16.3 — os dois eixos do `ordKey` de §31.6, porque `naoLidas`
-    // desempata pela chave do autor e um corte só por `ordSum` discordaria do selo.
-    const a = await no('alice');
-    const b = await no('bob');
-    const id = idEntre(a, b);
-    try {
-      ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
-      ok(await a.request('dm.send', { conversationId: id, content: 'oi' }));
-      await ate(
-        () => (a.view.prepare('SELECT COUNT(*) AS n FROM dm_messages WHERE conversation_id = ?').get(id) as { n: number }).n > 0,
-        'não projetou',
-      );
-
-      // Nunca marcada: `-1` é "tudo é novo" na ordem canônica, que começa em 0.
-      // `recomputarNaoLidas` já gravou a linha com o sentinela de §31.12 (`-1` e a chave
-      // zerada): nada foi lido, e é isso que o corte diz.
-      const antes = a.dm.queries.messages({ conversationId: id }) as unknown as Record<string, unknown>;
-      assert.equal(antes['lastReadOrdSum'], -1);
-
-      ok(await a.request('dm.markRead', { conversationId: id }));
-
-      const depois = a.dm.queries.messages({ conversationId: id }) as unknown as Record<string, unknown>;
-      const topo = a.view
-        .prepare('SELECT ord_sum, author_key FROM dm_messages WHERE conversation_id = ? ORDER BY ord_sum DESC, author_key DESC LIMIT 1')
-        .get(id) as { ord_sum: number; author_key: Buffer };
-      assert.equal(depois['lastReadOrdSum'], topo.ord_sum);
-      assert.equal(depois['lastReadAuthorKey'], topo.author_key.toString('hex'));
-
-      // A mesma marca no detalhe: a página e o detalhe não podem discordar do corte.
-      const detalhe = a.dm.queries.conversation({ conversationId: id }) as unknown as Record<string, unknown>;
-      assert.equal(detalhe['lastReadOrdSum'], topo.ord_sum);
-      assert.equal(detalhe['lastReadAuthorKey'], topo.author_key.toString('hex'));
-    } finally {
-      await a.close();
-      await b.close();
-    }
-  });
-
-  it('`dm.activate` decide residência e é `E_NOT_FOUND` para conversa que não existe', async () => {
+  it('`dm.activate` procura o par de uma conversa conhecida', async () => {
     const a = await no('alice');
     const b = await no('bob');
     const id = idEntre(a, b);
     ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
-    assert.deepEqual(ok(await a.request('dm.activate', { conversationId: id })), { residency: 'active' });
-    assert.deepEqual(ok(await a.request('dm.activate', { conversationId: null })), { residency: 'background' });
+    assert.deepEqual(ok(await a.request('dm.activate', { conversationId: id })), {});
+    assert.equal((await a.request('dm.activate', { conversationId: null })).code, 'E_VALIDATION');
     assert.equal((await a.request('dm.activate', { conversationId: '0'.repeat(64) })).code, 'E_NOT_FOUND');
     await a.close();
     await b.close();
   });
 
-  it('`dm.activate` em conversa que esteve em background projeta blocos acumulados', async () => {
+  it('a conversa recebe mensagens mesmo antes de dm.activate', async () => {
     const a = await no('alice');
     const b = await no('bob');
     const id = idEntre(a, b);
@@ -816,22 +783,15 @@ describe('§31.16.2 — os eventos, e o não-lido que é query e não acumulador
     await conectar(a, b);
     await ate(() => a.manifest.getDmConversation(id)?.peer_core_key !== null, 'alice não vinculou o core');
 
-    // Alice coloca a conversa em background
-    ok(await a.request('dm.activate', { conversationId: null }));
-
-    // Bob envia mensagem enquanto Alice está em background
     const env = ok(await b.request('dm.send', { conversationId: id, content: 'chegou no background' })) as {
       messageId: string;
     };
 
-    // Alice reativa a conversa
-    ok(await a.request('dm.activate', { conversationId: id }));
-
-    // Alice deve projetar e encontrar a mensagem
     await ate(() => {
       const q = a.dm.queries.messages({ conversationId: id });
       return q.messages.some((m) => m.id === env.messageId);
-    }, 'alice projetou após activate');
+    }, 'alice projetou antes de abrir a conversa');
+    ok(await a.request('dm.activate', { conversationId: id }));
 
     await a.close();
     await b.close();
@@ -970,20 +930,25 @@ describe('§31.19/§31.9 — esquecer não é bloquear: a conversa retoma sem o 
 // ─── §31.15 — mídia numa conversa direta, sobre o cabo de verdade (B62 / §109) ─────────
 
 describe('§31.15 — SDP e ICE viajam pelo próprio `p2p-dm/1`, sem host e sem ticket', () => {
+  async function aceitar(a: No, b: No, id: string) {
+    ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+    a.dm.transport.refresh();
+    b.dm.transport.refresh();
+    const primeira = await conectar(a, b);
+    await ate(() => b.manifest.getDmConversation(id) !== null, 'o pedido não chegou');
+    ok(await b.request('dm.accept', { conversationId: id }));
+    b.dm.transport.refresh();
+    const segunda = await conectar(a, b);
+    await ate(() => a.manifest.getDmConversation(id)?.state === 'accepted', 'alice não recebeu o aceite');
+    return () => { primeira.close(); segunda.close(); };
+  }
+
   it('a sinalização atravessa, e o núcleo do outro lado a entrega sem interpretar', async () => {
     const a = await no('alice');
     const b = await no('bob');
     const id = idEntre(a, b);
     try {
-      ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
-      a.dm.transport.refresh();
-      b.dm.transport.refresh();
-      await conectar(a, b);
-      await ate(() => b.manifest.getDmConversation(id) !== null, 'o pedido não chegou');
-      ok(await b.request('dm.accept', { conversationId: id }));
-      b.dm.transport.refresh();
-      await conectar(a, b);
-      await ate(() => a.manifest.getDmConversation(id)?.peer_core_key !== null, '`alice` não vinculou o core');
+      await aceitar(a, b, id);
 
       // §31.15 — não há `voice.join` no host a pedir: o escopo é a conversa, e a resposta
       // não tem roster nem ticket. `peerOnCall` nasce falso: `bob` ainda não atendeu.
@@ -1037,7 +1002,9 @@ describe('§31.15 — SDP e ICE viajam pelo próprio `p2p-dm/1`, sem host e sem 
     const b = await no('bob');
     const id = idEntre(a, b);
     try {
-      ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+      const desconectar = await aceitar(a, b, id);
+      desconectar();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       ok(await a.request('dm.callJoin', { conversationId: id }));
       const r = await a.request('dm.signal', { conversationId: id, ice: '{}' });
       assert.equal(r.ok, false);
@@ -1058,7 +1025,7 @@ describe('§31.15 — SDP e ICE viajam pelo próprio `p2p-dm/1`, sem host e sem 
     const b = await no('bob');
     const id = idEntre(a, b);
     try {
-      ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+      await aceitar(a, b, id);
       ok(await a.request('dm.callJoin', { conversationId: id }));
       ok(await a.request('dm.block', { conversationId: id }));
 
@@ -1076,7 +1043,7 @@ describe('§31.15 — SDP e ICE viajam pelo próprio `p2p-dm/1`, sem host e sem 
     const b = await no('bob');
     const id = idEntre(a, b);
     try {
-      ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+      await aceitar(a, b, id);
       ok(await a.request('dm.callJoin', { conversationId: id }));
       ok(await a.request('dm.forget', { conversationId: id }));
 
@@ -1094,7 +1061,7 @@ describe('§31.15 — SDP e ICE viajam pelo próprio `p2p-dm/1`, sem host e sem 
     const b = await no('bob');
     const id = idEntre(a, b);
     try {
-      ok(await a.request('dm.open', { peerKey: b.identity.publicKey.toString('hex') }));
+      await aceitar(a, b, id);
       ok(await a.request('dm.callJoin', { conversationId: id }));
       const r = await a.request('dm.signal', { conversationId: id });
       assert.equal(r.ok, false);

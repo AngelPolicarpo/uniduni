@@ -2,7 +2,7 @@
 // Pessoas inteiras: cada uma com a própria pasta, a própria rede e a própria tela.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { Rede, ate, dorme, type Pessoa } from '../helpers/pessoas.ts';
+import { Rede, ate, type Pessoa } from '../helpers/pessoas.ts';
 import { entra, formaCasa, iguais, manda, todosLeem, type Casa } from '../helpers/comunidade.ts';
 
 let rede: Rede;
@@ -81,16 +81,23 @@ describe('quem me recebeu fechou o app', () => {
     const [hugo, iris, joca, lia] = (await Promise.all(['Hugo', 'Iris', 'Joca', 'Lia'].map((n) => rede.pessoa(n, { vezes: 5 })))) as [Pessoa, Pessoa, Pessoa, Pessoa];
     const casa = await formaCasa(hugo, [iris]);
     const { code } = await hugo.pede<{ code: string }>('invite.create', { communityId: casa.communityId, maxUses: 1 });
-    await ate('Iris saber do convite', () => iris.core.comunidades.de(casa.communityId)?.ds.invites.size === 2);
+    await ate('Iris ter o convite confirmado', () => iris.core.comunidades.de(casa.communityId)?.ordem.firme.ds.invites.size === 2);
     await iris.fecha();
+    // Hugo recebe Joca, mas sai antes de votar. Se conseguir confirmar a
+    // entrada antes de fechar, não há disputa pela vaga neste cenário.
+    hugo.core.comunidades.de(casa.communityId)!.ordem.ensaio.cala = true;
     await entra(joca, code);
+    assert.equal(joca.core.comunidades.de(casa.communityId)!.porConfirmar, true);
     await hugo.fecha();
     await joca.fecha();
     // Sem saber de Joca, quem ficou recebe outra pessoa pela mesma vaga: só uma das duas entradas vale.
     await iris.abre();
     await entra(lia, code);
     await joca.abre();
-    await dorme(3_000);
+    await ate('Joca encontrar quem ainda não conhece sua entrada', () => {
+      const ordem = joca.core.comunidades.de(casa.communityId)?.ordem;
+      return ordem?.carregado && ordem.estranho && !ordem.conhecido;
+    });
     // Quem ficou não sabe que ela já tinha sido recebida: ainda não dá para dizer quem fica com a vaga.
     assert.equal((await joca.pede<{ status: string }>('query.connection', { communityId: casa.communityId })).status, 'joining');
     await hugo.abre();

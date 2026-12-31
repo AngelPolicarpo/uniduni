@@ -16,7 +16,7 @@ import { describe, it } from 'node:test';
 
 import { avatarImageId, decodePayload, encodePayload, KINDS, PAYLOAD_EXTENSIONS } from '../src/l1/opCodec/index.ts';
 import { AVATAR_IMAGE_MAX_BYTES, COLOR_RGB_MAX, foldRecord, type DecisionState } from '../src/l1/fold/index.ts';
-import { deserializeDs, serializeDs } from '../src/l1/projector/index.ts';
+import { serializeDs, deserializeDs } from './helpers/projector.ts';
 import {
   decodeDmPayload,
   dmAvatarImageId,
@@ -44,7 +44,8 @@ describe('§7.2 regra 1 — as extensões novas no fim do payload', () => {
     assert.deepEqual(PAYLOAD_EXTENSIONS['identity.update'], ['avatarRgb', 'avatarImage']);
     assert.deepEqual(PAYLOAD_EXTENSIONS['role.create'], ['colorRgb']);
     assert.deepEqual(PAYLOAD_EXTENSIONS['role.update'], ['colorRgb']);
-    assert.deepEqual(PAYLOAD_EXTENSIONS['community.update'], ['iconImage']);
+    assert.deepEqual(PAYLOAD_EXTENSIONS['community.create'], ['privateRoom']);
+    assert.deepEqual(PAYLOAD_EXTENSIONS['community.update'], ['iconImage', 'roomAction', 'roomTarget']);
     assert.deepEqual(DM_PAYLOAD_EXTENSIONS['dm.profile'], ['avatarRgb', 'avatarImage']);
   });
 
@@ -396,10 +397,7 @@ describe('§10.6 — o snapshot leva a aparência, e o antigo continua carregand
   it('sem os campos, o snapshot é o de antes', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
-    const json = JSON.parse(serializeDs(g.world.state).toString('utf8')) as Record<string, unknown>;
-    const texto = JSON.stringify(json);
-    assert.equal(/avatarRgb|avatarImageId|colorRgb/.test(texto), false);
-    const volta = deserializeDs(Buffer.from(texto));
+    const volta = deserializeDs(serializeDs(g.world.state));
     assert.equal(volta.members.get(hex(ana))?.avatarRgb, undefined);
   });
 });

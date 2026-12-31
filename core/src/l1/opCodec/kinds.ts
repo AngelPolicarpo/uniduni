@@ -117,9 +117,9 @@ export const PAYLOAD_LAYOUT = {
   'mod.removeTimeout': 'key targetKey',
 
   'community.create':
-    'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description',
+    'str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · opt<bool> privateRoom',
   'community.update':
-    'opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage',
+    'opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage · opt<str> roomAction · opt<key> roomTarget',
   'community.end': 'opt<str> reason',
   'invite.create':
     'key invitePublicKey · opt<u64> expiresAt · opt<u32> maxUses · opt<str> label',
@@ -147,7 +147,8 @@ export const PAYLOAD_EXTENSIONS: Partial<Record<KindName, readonly string[]>> = 
   'role.update': ['colorRgb'],
   'identity.update': ['avatarRgb', 'avatarImage'],
   // §6.4.2 (emenda de 2026-12-24) — a imagem da comunidade.
-  'community.update': ['iconImage'],
+  'community.create': ['privateRoom'],
+  'community.update': ['iconImage', 'roomAction', 'roomTarget'],
 };
 
 const BY_NUMBER = new Map<number, KindName>(KIND_NAMES.map((n) => [KINDS[n], n]));

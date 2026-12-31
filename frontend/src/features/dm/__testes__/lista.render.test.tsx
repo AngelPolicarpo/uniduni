@@ -93,10 +93,13 @@ describe("o estado de cada linha", () => {
       conversa(caio, { unread: { count: 1 }, lastMessage: ultima(1, 0, "oi", caio) }),
     ]);
     render(<DmList />);
-    const [linhaBia, linhaCaio] = linhas();
-    expect(within(linhaBia!).getByText("Bloqueada")).toBeTruthy();
+    const [linhaCaio] = linhas();
+    expect(linhas()).toHaveLength(1);
     expect(within(linhaCaio!).getByRole("img", { name: "Silenciada" })).toBeTruthy();
     expect(within(linhaCaio!).getByText("1 mensagem não lida")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Contatos bloqueados" }));
+    expect(linhas()).toHaveLength(1);
+    expect(within(linhas()[0]!).getByText("Bloqueada")).toBeTruthy();
   });
 
   it("a minha última mensagem diz que é minha", () => {
@@ -122,7 +125,7 @@ describe("teclado e menu", () => {
     fireEvent.keyDown(primeira!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(segunda);
     fireEvent.keyDown(segunda!, { key: "Home" });
-    expect(document.activeElement).toBe(primeira);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Notas" }));
   });
 
   it("o \"⋯\" da linha abre o mesmo menu do botão direito", () => {
@@ -143,6 +146,7 @@ function montar(ativa: string | null) {
   useDmStore.setState({ ativa });
   useDmStore.getState().setConversas([conversa(dora, { state: "pending-in" }), ...conhecidas]);
   render(<><DmList /><button type="button">depois</button></>);
+  screen.getByRole("button", { name: "Salas e categorias" }).focus();
 }
 const foco = () => {
   const el = document.activeElement as HTMLElement;
@@ -163,19 +167,23 @@ describe("uma parada de Tab na lista inteira (§6, emenda de 2026-12-23)", () =>
   it("o Tab entra na conversa aberta, passa pelo “⋯” dela e sai", async () => {
     const user = userEvent.setup();
     montar("id-Caio");
-    expect(await andar(user, "Tab", 4)).toEqual(["Nova conversa", "Caio", "Opções da conversa com Caio", "depois"]);
+    expect(await andar(user, "Tab", 4)).toEqual(["Buscar conversas", "Caio", "Opções da conversa com Caio", "depois"]);
   });
 
   it("sem conversa aberta entra pela primeira linha, e as ações do pedido ficam a um Tab dele", async () => {
     const user = userEvent.setup();
     montar(null);
-    expect(await andar(user, "Tab", 6)).toEqual(["Nova conversa", "Dora", "Aceitar", "Recusar", "Bloquear", "depois"]);
+    expect(await andar(user, "Tab", 2)).toEqual(["Buscar conversas", "Notas"]);
+    expect(await andar(user, "ArrowDown", 1)).toEqual(["Dora"]);
+    expect(await andar(user, "Tab", 4)).toEqual(["Aceitar", "Recusar", "Bloquear", "depois"]);
   });
 
   it("as setas passam pelo pedido e pelas conversas na ordem da tela, também a partir de uma ação", async () => {
     const user = userEvent.setup();
     montar(null);
-    await andar(user, "Tab", 4);
+    await andar(user, "Tab", 2);
+    await andar(user, "ArrowDown", 1);
+    await andar(user, "Tab", 2);
     expect(foco()).toBe("Recusar");
     expect(await andar(user, "ArrowDown", 3)).toEqual(["Bia", "Caio", "Caio"]);
     expect(await andar(user, "ArrowUp", 2)).toEqual(["Bia", "Dora"]);
@@ -199,7 +207,7 @@ describe("uma parada de Tab na lista inteira (§6, emenda de 2026-12-23)", () =>
     montar("id-Caio");
     await andar(user, "Tab", 2);
     await user.keyboard("{Home}");
-    expect(foco()).toBe("Dora");
+    expect(foco()).toBe("Notas");
     act(() => {
       (document.activeElement as HTMLElement).blur();
       useDmStore.setState({ ativa: "id-Bia" });
@@ -210,7 +218,7 @@ describe("uma parada de Tab na lista inteira (§6, emenda de 2026-12-23)", () =>
       useDmStore.setState({ ativa: null });
       useDmStore.getState().setConversas([conversa(caio)]);
     });
-    await waitFor(() => expect(linhas().map((l) => l.tabIndex)).toEqual([0]));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Notas" }).tabIndex).toBe(0));
   });
 });
 

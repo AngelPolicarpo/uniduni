@@ -25,12 +25,14 @@ export class Pessoa {
   #pagina = null;
   #processo = null;
   #saida = null;
+  #montado = false;
 
   /** `disco`: a pasta de dados mora num disco só dela, com tantos MB. */
-  constructor(lab, { nome, comando = [], env = {}, argumentos = [], disco, dir }) {
+  constructor(lab, { nome, comando = [], env = {}, argumentos = [], disco, dir, executavel }) {
     this.#lab = lab;
     this.nome = nome;
     this.comando = comando;
+    this.executavel = executavel;
     this.env = env;
     this.argumentos = argumentos;
     this.dir = dir;
@@ -40,7 +42,16 @@ export class Pessoa {
     this.erros = [];
     fs.mkdirSync(this.caixas, { recursive: true });
     fs.mkdirSync(this.dados, { recursive: true });
-    if (disco !== undefined) execFileSync('mount', ['-t', 'tmpfs', '-o', `size=${disco}m`, 'none', this.dados]);
+    if (disco !== undefined) {
+      execFileSync('mount', ['-t', 'tmpfs', '-o', `size=${disco}m`, 'none', this.dados]);
+      this.#montado = true;
+    }
+  }
+
+  desmontaDisco() {
+    if (!this.#montado) return;
+    execFileSync('umount', ['--', this.dados]);
+    this.#montado = false;
   }
 
   get pid() {
@@ -59,8 +70,10 @@ export class Pessoa {
       XDG_SESSION_TYPE: 'wayland',
       LAB_CAIXAS: this.caixas, ...this.#lab.env, ...this.env,
     };
-    const [programa, ...antes] = [...this.comando, ELECTRON];
-    const p = spawn(programa, [...antes, '-r', path.join(AQUI, 'gancho.cjs'), APP, `--user-data-dir=${this.dados}`,
+    // O pacote traz o próprio Electron e abre sem as substituições feitas pelo gancho.
+    const [programa, ...antes] = [...this.comando, this.executavel ?? ELECTRON];
+    const carregar = this.executavel ? [] : ['-r', path.join(AQUI, 'gancho.cjs'), APP];
+    const p = spawn(programa, [...antes, ...carregar, `--user-data-dir=${this.dados}`,
       '--no-sandbox', '--password-store=basic_text', '--ozone-platform=headless', '--remote-debugging-pipe', '--mute-audio', '--ozone-override-screen-size=1600,1000',
       '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
       ...this.argumentos], { env, stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], detached: true });
@@ -77,9 +90,10 @@ export class Pessoa {
     const cdp = (this.#cdp = new Cdp(p.stdio[3], p.stdio[4]));
     cdp.ouve((metodo, params, de) => void this.#evento(cdp, metodo, params, de));
     await cdp.manda('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    const pronto = this.executavel ? 'location.protocol === "file:" && !!window.electron' : 'typeof __lab === "object"';
     await this.ate(async () => {
       if (!this.aberta) throw new Error(`${this.nome}: o app fechou ao abrir (veja ${path.join(this.dir, 'app.log')})`);
-      return this.#pagina !== null && (await this.avalia('typeof __lab + document.readyState').catch(() => '')) === 'objectcomplete';
+      return this.#pagina !== null && (await this.avalia(`document.readyState === "complete" && ${pronto}`).catch(() => false));
     }, 'o app abrir', 30_000);
     return this;
   }
@@ -194,8 +208,14 @@ export class Pessoa {
     }
   }
 
-  async foto(nome) {
-    const { data } = await this.#manda('Page.captureScreenshot', { format: 'png' });
+  /** Exercita a mesma tela em diferentes larguras, medindo em pixels CSS. */
+  async tamanhoDaTela(width, height) {
+    await this.#manda('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await this.avalia('new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(true))))');
+  }
+
+  async foto(nome, trecho) {
+    const { data } = await this.#manda('Page.captureScreenshot', { format: 'png', ...(trecho && { clip: { scale: 1, ...trecho } }) });
     const arquivo = path.join(this.#lab.fotos, `${nome}.png`);
     fs.writeFileSync(arquivo, Buffer.from(data, 'base64'));
     return arquivo;
@@ -263,6 +283,17 @@ export class Pessoa {
     }
   }
 
+  async arrasta(papel, de, para, opcoes = {}) {
+    const p = await this.#ate_ponto(papel, de, opcoes);
+    const q = await this.#ate_ponto(papel, para, opcoes);
+    await this.#mouse('mouseMoved', p);
+    await this.#mouse('mousePressed', p, { button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 8; i++) {
+      await this.#mouse('mouseMoved', { x: p.x + (q.x - p.x) * i / 8, y: p.y + (q.y - p.y) * i / 8 }, { buttons: 1, button: 'left' });
+    }
+    await this.#mouse('mouseReleased', q, { button: 'left', clickCount: 1 });
+  }
+
   /** O mesmo, num elemento já achado. */
   async clicaEm(alvo, { botao = 'left' } = {}) {
     let p;
@@ -320,7 +351,7 @@ export class Pessoa {
     const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
     const comum = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: codigo, modifiers };
     // O Chromium só edita o campo se a tecla disser que comando é.
-    const commands = ctrl && key === 'a' ? ['selectAll'] : [];
+    const commands = ctrl && key === 'a' ? ['selectAll'] : ctrl && key === 'v' ? ['paste'] : [];
     const text = key === 'Enter' ? '\r' : !ctrl && !alt && key.length === 1 ? key : undefined;
     await this.#manda('Input.dispatchKeyEvent', { type: text === undefined ? 'rawKeyDown' : 'keyDown', ...comum, commands, ...(text === undefined ? {} : { text }) });
     await this.#manda('Input.dispatchKeyEvent', { type: 'keyUp', ...comum });

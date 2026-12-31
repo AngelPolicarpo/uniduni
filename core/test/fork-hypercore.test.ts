@@ -18,10 +18,20 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import Hypercore from 'hypercore';
-import { CoreHandleImpl, openCore, openWritableCore, type CoreHandle } from '../src/l0/corestore/index.ts';
+import { CoreHandleImpl, type CoreHandle } from '../src/l0/corestore/index.ts';
 import { tempDir } from './helpers/composition.ts';
 import { keypairFromSeed } from './helpers/world.ts';
 
+// Registros isolados permitem criar os dois ramos e controlar a reabertura de um deles.
+// O caso com vários registros no banco compartilhado fica em l0/corestore/loja.test.ts.
+async function abre(dir: string, chave: Buffer | ReturnType<typeof keypairFromSeed>) {
+  const abrir = async () => {
+    const h = new Hypercore(dir, Buffer.isBuffer(chave) ? { key: chave } : { key: chave.publicKey, keyPair: chave, compat: true });
+    await h.ready();
+    return h;
+  };
+  return new CoreHandleImpl(await abrir(), abrir);
+}
 type Fluxo = NodeJS.ReadWriteStream & { destroy(): void; on(ev: 'error', f: () => void): unknown };
 
 /** Liga dois cabos por um par de streams de protocolo, como o mux faz no produto. */
@@ -63,9 +73,9 @@ describe('§18.9 — o cabo do core diante do fork (L-4)', { timeout: 60_000 }, 
   it('avisa nas duas pontas, reabre antes de avisar e continua utilizável', async () => {
     const dir = tempDir('fork-hypercore');
     const kp = keypairFromSeed('fork-l4');
-    const a = await openWritableCore(path.join(dir, 'a'), kp);
-    const b = await openWritableCore(path.join(dir, 'b'), kp);
-    const m = await openCore(path.join(dir, 'm'), kp.publicKey);
+    const a = await abre(path.join(dir, 'a'), kp);
+    const b = await abre(path.join(dir, 'b'), kp);
+    const m = await abre(path.join(dir, 'm'), kp.publicKey);
     try {
       for (const w of [a, b]) await w.append([Buffer.from('genese'), Buffer.from('x')]);
       await a.append([Buffer.from('ramo-a')]);
@@ -120,8 +130,8 @@ describe('§18.9 — o cabo do core diante do fork (L-4)', { timeout: 60_000 }, 
       return h;
     };
     const a = new CoreHandleImpl(await abrirDeVerdade(), () => abrir(abrirDeVerdade));
-    const b = await openWritableCore(path.join(dir, 'b'), kp);
-    const m = await openCore(path.join(dir, 'm'), kp.publicKey);
+    const b = await abre(path.join(dir, 'b'), kp);
+    const m = await abre(path.join(dir, 'm'), kp.publicKey);
     for (const w of [a, b]) await w.append([Buffer.from('genese'), Buffer.from('x')]);
     await a.append([Buffer.from('ramo-a'), Buffer.from('mais-a')]);
     await b.append([Buffer.from('ramo-b')]);
@@ -197,7 +207,7 @@ describe('§18.9 — o cabo do core diante do fork (L-4)', { timeout: 60_000 }, 
   it('quem fecha o cabo não o vê reaberto', async () => {
     const dir = tempDir('fork-fechado');
     const kp = keypairFromSeed('fork-fechado');
-    const a = await openWritableCore(path.join(dir, 'a'), kp);
+    const a = await abre(path.join(dir, 'a'), kp);
     await a.append([Buffer.from('g')]);
     let avisos = 0;
     a.onConflict?.(() => avisos++);

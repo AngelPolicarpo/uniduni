@@ -24,31 +24,19 @@ import { describe, it } from 'node:test';
 
 import {
   DM_KEY_COLS,
-  META_DM_FOLD_PANIC,
-  META_DM_INTERPRETED,
-  META_FOLD_ALARM,
-  META_FOLD_PANIC,
   META_GLOBAL_KEYS,
-  META_INTERPRETED_SEQ,
   META_OP_VERSION,
-  META_PER_COMMUNITY_PREFIXES,
-  META_PER_CONVERSATION_PREFIXES,
   META_VIEW_SCHEMA_VERSION,
   openViewDb,
   type ViewDb,
 } from '../src/l0/view/index.ts';
 import { DM_SQL_EFFECT_FORMS } from '../src/l1/dmProjector/apply.ts';
 import {
-  DM_PROJECTOR_BATCH,
   DM_REJECTED_LOG_MAX,
-  DM_SNAPSHOT_INTERVAL,
 } from '../src/l1/dmProjector/constants.ts';
 import { SQL_EFFECT_FORMS } from '../src/l1/projector/apply.ts';
 import {
-  DS_SNAPSHOT_INTERVAL,
-  PROJECTOR_BATCH,
   REJECTED_LOG_MAX,
-  REPROJECT_PROGRESS_SEQ,
 } from '../src/l1/projector/constants.ts';
 import { openManifestDb } from '../src/l0/manifest/index.ts';
 import { tempDir } from './helpers/projector.ts';
@@ -81,7 +69,7 @@ function specCsTables(): Map<string, string[]> {
     const [, table, cell] = m as unknown as [string, string, string];
     // `ds_snapshot`, `rejected_records` e `meta` não são tabelas de CS — são conferidas à
     // parte. A linha do FTS5 não casa com o padrão de colunas.
-    if (table === 'ds_snapshot' || table === 'rejected_records' || table === 'meta' || table === 'messages_fts') continue;
+    if (table === 'pontos' || table === 'rejected_records' || table === 'meta' || table === 'messages_fts') continue;
     // Colunas começam com crase e carregam tipo (TEXT|INT|BLOB) — anotações de PK e índice
     // ficam de fora porque não casam com o padrão.
     const names = [...cell.matchAll(/`([a-z_]+) (?:TEXT|INT|BLOB)[^`]*`/g)].map(
@@ -102,7 +90,7 @@ function specTypes(): Map<string, Map<string, string>> {
     const m = /^\| `([a-z_]+)` \| (.*?) \|/.exec(line);
     if (m === null) continue;
     const [, table, cell] = m as unknown as [string, string, string];
-    if (table === 'ds_snapshot' || table === 'rejected_records' || table === 'meta' || table === 'messages_fts') continue;
+    if (table === 'pontos' || table === 'rejected_records' || table === 'meta' || table === 'messages_fts') continue;
     const cols = new Map<string, string>();
     for (const c of cell.matchAll(/`([a-z_]+) (TEXT|INT|BLOB)[^`]*`/g)) {
       const [, nome, tipo] = c as unknown as [string, string, string];
@@ -122,10 +110,10 @@ function openTempView(): { view: ViewDb; dir: string } {
 describe('paridade — §10.3 schema de view.db', () => {
   const tables = specCsTables();
 
-  it('as 17 tabelas de Estado de Conteúdo existem, com as colunas do normativo', () => {
+  it('as 15 tabelas de Estado de Conteúdo existem, com as colunas do normativo', () => {
     const { view, dir } = openTempView();
     try {
-      assert.equal(tables.size, 17, '§10.3 lista 17 tabelas de CS');
+      assert.equal(tables.size, 15, '§10.3 lista 15 tabelas de CS');
       for (const [table, cols] of tables) {
         const info = view.pragma(`table_info(${table})`) as Array<{ name: string; type: string; pk: number }>;
         assert.ok(info.length > 0, `tabela ${table} não existe`);
@@ -157,60 +145,6 @@ describe('paridade — §10.3 schema de view.db', () => {
       view.close();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
     }
-  });
-
-  it('ds_snapshot tem as colunas de §10.3, fold_build_id inclusive (H-22)', () => {
-    // A lista sai do normativo, não do teste: §10.3 ganhou `fold_build_id` porque §10.6 exige
-    // que o snapshot carregue a procedência do `fold`, e sem a coluna o requisito não cabe.
-    const md = fs.readFileSync(path.join(repoRoot(), 'docs', 'backend-v2.md'), 'utf8');
-    const s = section(md, '#### Estado de Decisão', '#### Estado de Conteúdo');
-    const linha = s.split('\n').find((l) => l.startsWith('| `ds_snapshot`'));
-    assert.ok(linha !== undefined, 'linha de ds_snapshot sumiu de §10.3');
-    const cols = [...linha.matchAll(/`([a-z_]+) (?:TEXT|INT|BLOB)[^`]*`/g)].map(
-      (m) => (m as unknown as [string, string])[1],
-    );
-    assert.ok(cols.includes('fold_build_id'), '§10.3 voltou a não declarar fold_build_id');
-
-    const { view, dir } = openTempView();
-    try {
-      const snap = view.pragma('table_info(ds_snapshot)') as Array<{ name: string; notnull: number }>;
-      assert.deepEqual(snap.map((c) => c.name), cols);
-      const build = snap.find((c) => c.name === 'fold_build_id');
-      assert.equal(build?.notnull, 1, 'snapshot sem procedência é snapshot inválido (§10.3)');
-      const rej = view.pragma('table_info(rejected_records)') as Array<{ name: string }>;
-      assert.deepEqual(rej.map((c) => c.name), ['community_id', 'seq', 'kind', 'author_key', 'reason']);
-      const meta = view.pragma('table_info(meta)') as Array<{ name: string }>;
-      assert.deepEqual(meta.map((c) => c.name), ['key', 'value']);
-    } finally {
-      view.close();
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    }
-  });
-
-  it('§10.3.1: as chaves de meta do código são exatamente as da lista fechada (H-23)', () => {
-    const md = fs.readFileSync(path.join(repoRoot(), 'docs', 'backend-v2.md'), 'utf8');
-    const s = section(md, '#### 10.3.1', '### 10.4');
-    const chaves = s
-      .split('\n')
-      .filter((l) => l.startsWith('| `'))
-      .map((l) => /^\| `([^`]+)`/.exec(l)?.[1])
-      .filter((k): k is string => k !== undefined);
-    assert.deepEqual(chaves, [
-      META_VIEW_SCHEMA_VERSION,
-      META_OP_VERSION,
-      `${META_FOLD_PANIC}:<communityId>`,
-      `${META_INTERPRETED_SEQ}:<communityId>`,
-      // §24.5 (emenda de 2026-12-01) — o alarme de assinatura, no lote como o marcador.
-      `${META_FOLD_ALARM}:<communityId>`,
-      // §31.12 acrescentou duas à lista fechada, e o `dmProjector` é quem as escreve.
-      `${META_DM_INTERPRETED}:<conversationId>`,
-      `${META_DM_FOLD_PANIC}:<conversationId>`,
-    ]);
-    // As de escopo são prefixo, não chave: um `view.db` serve todas as comunidades (§10.1) e
-    // todas as conversas (§31.12).
-    assert.deepEqual([...META_GLOBAL_KEYS], [META_VIEW_SCHEMA_VERSION, META_OP_VERSION]);
-    assert.deepEqual([...META_PER_COMMUNITY_PREFIXES], [META_FOLD_PANIC, META_INTERPRETED_SEQ, META_FOLD_ALARM]);
-    assert.deepEqual([...META_PER_CONVERSATION_PREFIXES], [META_DM_INTERPRETED, META_DM_FOLD_PANIC]);
   });
 
   it('messages_fts é FTS5 contentless-delete com rowid = messages.rowid', () => {
@@ -319,27 +253,6 @@ describe('paridade — §8.0 e §8.4, o que o normativo declara e o projector co
   });
 });
 
-describe('paridade — §27.2 defaults operacionais do projector', () => {
-  it('os quatro defaults batem com a tabela', () => {
-    const md = fs.readFileSync(path.join(repoRoot(), 'docs', 'backend-v2.md'), 'utf8');
-    const s = section(md, '| `P2P_PROJECTOR_BATCH`', '| `P2P_TURN_ALLOC_TTL_MS`');
-    const lidos = new Map<string, number>();
-    for (const line of s.split('\n')) {
-      const m = /^\| `(P2P_[A-Z_]+)` \| (\d+(?: \d{3})*)/.exec(line);
-      if (m === null) continue;
-      const [, nome, valor] = m;
-      lidos.set(nome as string, Number((valor as string).replace(/ /g, '')));
-    }
-    assert.equal(lidos.get('P2P_PROJECTOR_BATCH'), PROJECTOR_BATCH);
-    assert.equal(lidos.get('P2P_DS_SNAPSHOT_INTERVAL'), DS_SNAPSHOT_INTERVAL);
-    assert.equal(lidos.get('P2P_REPROJECT_PROGRESS_SEQ'), REPROJECT_PROGRESS_SEQ);
-    assert.equal(lidos.get('P2P_REJECTED_LOG_MAX'), REJECTED_LOG_MAX);
-  });
-});
-
-// ─── §31.12 — a persistência da conversa direta ────────────────────────────────────────
-
-/** Extrai as tabelas `dm_*` de §31.12: nome → colunas declaradas na linha da tabela. */
 function specDmTables(): Map<string, string[]> {
   const md = fs.readFileSync(path.join(repoRoot(), 'docs', 'backend-v2.md'), 'utf8');
   const s = section(md, '### 31.12 Persistência', '### 31.13');
@@ -397,26 +310,6 @@ describe('paridade — §31.12 as seis tabelas de view.db', () => {
           assert.match(row.sql, new RegExp(`\\b${c}\\b`), `${nome} sem a coluna ${c}`);
         }
       }
-    } finally {
-      view.close();
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    }
-  });
-
-  it('dm_ds_snapshot carrega fold_build_id NOT NULL — snapshot sem procedência é inválido', () => {
-    const { view, dir } = openTempView();
-    try {
-      const info = view.pragma('table_info(dm_ds_snapshot)') as Array<{ name: string; notnull: number }>;
-      assert.deepEqual(info.map((c) => c.name), [
-        'conversation_id',
-        'interpreted_ord_sum',
-        'lo_length',
-        'hi_length',
-        'blob',
-        'fold_build_id',
-        'taken_at',
-      ]);
-      assert.equal(info.find((c) => c.name === 'fold_build_id')?.notnull, 1);
     } finally {
       view.close();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
@@ -513,16 +406,5 @@ describe('paridade — §31.12 as seis tabelas de view.db', () => {
       db.close();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
     }
-  });
-
-  it('os defaults do dmProjector não fingem ser de §27.2', () => {
-    // §27.2 declara quatro `P2P_DM_*`, todas de admissão e teto (§31.18, §31.9) — nenhuma de
-    // projeção. Os defaults deste módulo moram no módulo, e o teste guarda essa fronteira.
-    const md = fs.readFileSync(path.join(repoRoot(), 'docs', 'backend-v2.md'), 'utf8');
-    assert.ok(!md.includes('P2P_DM_SNAPSHOT_INTERVAL'), '§27.2 ganhou a variável — mova o default');
-    assert.ok(!md.includes('P2P_DM_PROJECTOR_BATCH'), '§27.2 ganhou a variável — mova o default');
-    assert.equal(DM_PROJECTOR_BATCH, 256);
-    assert.equal(DM_SNAPSHOT_INTERVAL, 1_000);
-    assert.equal(DM_REJECTED_LOG_MAX, 2_000);
   });
 });

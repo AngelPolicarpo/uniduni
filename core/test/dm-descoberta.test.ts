@@ -26,7 +26,7 @@ import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
 import { startCommunityTransport } from '../src/composition/transport.ts';
 import { dmConversationKey } from '../src/l1/dmCodec/index.ts';
-import { discoveryKeyHexForBlobsCoreKey } from '../src/l2/blobs/index.ts';
+import hypercoreCrypto from 'hypercore-crypto';
 import { tempDir } from './helpers/composition.ts';
 import { T0, keypairFromSeed } from './helpers/world.ts';
 
@@ -71,7 +71,6 @@ async function no(opts: {
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     ...(opts.pickFile !== undefined ? { pickFile: opts.pickFile } : {}),
     logger: undefined,
     now: () => T0 + 5_000,
@@ -218,7 +217,7 @@ describe('§31.8 — descoberta na DHT real, sem comunidade nenhuma', { timeout:
     const enviado = await alice.request('dm.send', { conversationId, content: 'segue a planta', attachment: staged.data, clientRef: 'r-anexo' });
     assert.ok(enviado.ok, `dm.send recusou: ${JSON.stringify(enviado)}`);
 
-    const topico = discoveryKeyHexForBlobsCoreKey(Buffer.from(anexo.blobsCoreKey, 'hex'));
+    const topico = hypercoreCrypto.discoveryKey(Buffer.from(anexo.blobsCoreKey, 'hex')).toString('hex');
     assert.equal(alice.swarm.isJoined(topico), false, 'o core de blobs da conversa foi anunciado na DHT');
 
     await ate(() => {

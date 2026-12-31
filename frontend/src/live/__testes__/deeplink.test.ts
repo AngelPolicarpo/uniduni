@@ -96,18 +96,18 @@ describe("deep link de convite — prévia, nunca resgate", () => {
 
 describe("deep link de mensagem", () => {
   it("guarda o MSGREF sem resolver — quem chama o núcleo é a tela, com núcleo de pé", async () => {
-    await useDeeplinks.getState().receber({ route: "message", ref: "a".repeat(86) });
+    await useDeeplinks.getState().receber({ route: "message", ref: "A".repeat(69) });
 
     expect(useDeeplinks.getState().mensagem).toEqual({
-      ref: "a".repeat(86),
+      ref: "A".repeat(69),
       resultado: null,
     });
     expect(api.resolveMessageLink).not.toHaveBeenCalled();
   });
 
   it("o resultado só é aceito para o MSGREF que ainda está em voo", async () => {
-    await useDeeplinks.getState().receber({ route: "message", ref: "a".repeat(86) });
-    useDeeplinks.getState().definirResultado("b".repeat(86), { status: "deleted" });
+    await useDeeplinks.getState().receber({ route: "message", ref: "A".repeat(69) });
+    useDeeplinks.getState().definirResultado("B".repeat(69), { status: "deleted" });
 
     expect(useDeeplinks.getState().mensagem?.resultado).toBeNull();
   });

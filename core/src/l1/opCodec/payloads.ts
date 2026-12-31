@@ -205,7 +205,12 @@ function readValue(r: Reader, spec: Spec): unknown {
 export function encodePayload<K extends KindName>(kind: K, v: PayloadOf<K>): Buffer {
   const w = new Writer();
   const rec = v as Record<string, unknown>;
-  for (const f of PAYLOAD_FIELDS[kind]) writeValue(w, f.spec, rec[f.name]);
+  for (const f of PAYLOAD_FIELDS[kind]) {
+    // Os registros das comunidades comuns mantêm exatamente a codificação anterior.
+    if (f.name === 'privateRoom' && rec['privateRoom'] === undefined) break;
+    if (f.name === 'roomAction' && rec['roomAction'] === undefined && rec['roomTarget'] === undefined) break;
+    writeValue(w, f.spec, rec[f.name]);
+  }
   return w.toBuffer();
 }
 

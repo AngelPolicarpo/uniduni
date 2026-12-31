@@ -7,6 +7,7 @@ import { mencoesPendentes } from "../../lib/format";
 import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
 import { ChannelContextMenu } from "./ChannelContextMenu";
+import { arrastarPessoa, useDestinoDaVoz, usePodeGerirVoz } from "../../features/voice/moderacaoDeVoz";
 import { MemberContextMenu } from "../../features/members/MemberContextMenu";
 import { ProfilePopover } from "../../features/members/ProfilePopover";
 import { motivoDaSalaFechada } from "./estadoDaComunidade";
@@ -113,6 +114,7 @@ export function ChannelListItem({
   } | null>(null);
   const temRascunho = useTemRascunho(destinoCanal(channel));
   const isVoice = channel.type === "voice";
+  const destinoVoz = useDestinoDaVoz(channel);
   // A ocupação vem do núcleo; a chamada em curso sobrepõe, senão a lista não
   // mostraria a identidade local depois que ela entra.
   const participantIds = useVoiceChannelParticipantIds(channel);
@@ -278,10 +280,11 @@ export function ChannelListItem({
       // `destinoNoPonto` mede o `li` inteiro: a sala de voz leva junto a lista de quem
       // está nela, e soltar sobre essa lista é soltar perto daquele canal.
       data-alvo-canal={arrasto ? channel.id : undefined}
+      {...destinoVoz.eventos}
       data-categoria={arrasto?.categoryId}
       data-indice={arrasto?.indice}
       aria-busy={arrasto?.movendo || undefined}
-      className={arrasto ? "relative" : undefined}
+      className={cn(arrasto && "relative", destinoVoz.classe)}
     >
       {/*
         §17 (emenda de 2026-12-11) — o traço de destino. Absoluto, sobre a fresta entre
@@ -469,6 +472,7 @@ function ParticipanteDaChamada({
   onCloseMenu,
 }: ParticipanteDaChamadaProps) {
   const linha = useRef<HTMLButtonElement>(null);
+  const pode = usePodeGerirVoz(member.communityId, channelId, member.identityId);
   // Só da chamada em que se está: das outras salas o núcleo diz quem está, não o que faz.
   const participante = useVoiceStore((state) =>
     state.channelId === channelId
@@ -488,10 +492,13 @@ function ParticipanteDaChamada({
           ref={linha}
           type="button"
           data-linha-da-lista={member.identityId}
+          data-sem-arrasto=""
+          {...(pode ? arrastarPessoa({ communityId: member.communityId, channelId, identityKey: member.identityId }) : {})}
           onClick={(event) => onOpenProfile(event.currentTarget.getBoundingClientRect())}
           {...gesto}
           className={cn(
             "flex h-8 w-full items-center gap-2 rounded-md pr-2 pl-9 text-left",
+            pode && "cursor-grab active:cursor-grabbing",
             "text-text-secondary",
             "transition-colors duration-(--duration-fast) ease-out",
             "hover:bg-surface-primary hover:text-text-primary",
@@ -521,6 +528,7 @@ function ParticipanteDaChamada({
         ponto={menu?.ponto ?? null}
         onClose={onCloseMenu}
         inCall={inCall}
+        voiceChannelId={channelId}
         onOpenProfile={() => {
           if (menu) onOpenProfile(menu.anchor);
         }}

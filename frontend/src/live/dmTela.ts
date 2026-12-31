@@ -9,6 +9,7 @@
  * se a chamada está de pé, e só então a tela é capturada. No lugar da sessão vai a conversa.
  */
 import { CapturaRecusada, desistencia, motivoDaFalhaDeCaptura } from "./recusaDeCaptura";
+import { prepararEnvio, encerrarEnvio, somEnviado } from "./ganho";
 import type { EnvioDeTrilha } from "./voz";
 
 function log(msg: string): void {
@@ -87,6 +88,7 @@ export class TelaDaDm {
         : desistencia();
     }
     this.#stream = stream;
+    prepararEnvio(stream);
     imagem.onended = () => {
       log("encerrada pelo sistema");
       this.#eventos.aoEncerrarNaFonte();
@@ -98,7 +100,7 @@ export class TelaDaDm {
   /** Manda a quem está na chamada. De novo quando a pessoa volta: a ligação com ela é outra. */
   serve(): void {
     if (this.#stream === null || this.#envios.some((e) => e.vivo)) return;
-    const trilhas = this.#stream.getTracks();
+    const trilhas = (somEnviado(this.#stream)?.stream ?? this.#stream).getTracks();
     this.#envios = this.#malha
       .pares()
       .flatMap((par) => trilhas.map((t) => this.#malha.enviarTrilha(par, t)))
@@ -111,10 +113,7 @@ export class TelaDaDm {
     if (this.#stream === null) return;
     for (const e of this.#envios) void e.encerrar().catch(() => undefined);
     this.#envios = [];
-    for (const t of this.#stream.getTracks()) {
-      t.onended = null;
-      t.stop();
-    }
+    encerrarEnvio(this.#stream);
     this.#stream = null;
     log("encerrada");
   }

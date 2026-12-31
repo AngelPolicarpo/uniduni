@@ -10,12 +10,14 @@ import {
   type ActiveShare,
 } from "../../store/voiceStore";
 import { useSettingsStore, volumeDaPessoa } from "../../store/settingsStore";
+import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
 import { ShareControls } from "./ShareControls";
 import { ShareStatusChips } from "./ShareStatusChips";
 import {
   useAutoHideControls,
   useEscapeExitsFullscreen,
-  useShareVideoElement,
+  useVideoDaChamada,
+  useVolumeDaTela,
 } from "./screenShareHooks";
 
 export interface ScreenShareStageProps {
@@ -60,12 +62,11 @@ export function ScreenShareStage({
    * transmissão alheia, que é exatamente o que o botão promete calar.
    */
   const surdo = useLocalParticipant()?.deafened ?? false;
-  /**
-   * O volume que esta máquina deu a quem apresenta (§9, 2.3). Vale para o som da tela pelo
-   * mesmo motivo do surdo: baixar alguém para 0% e continuar ouvindo a transmissão dele
-   * seria o controle acender e não fazer nada.
-   */
-  const volume = useSettingsStore((state) => volumeDaPessoa(state, communityId, share.presenterId));
+  const som = useVolumeDaTela(share.presenterId, communityId);
+  // Silenciar a pessoa continua calando tudo o que chega dela.
+  const silenciado = useSettingsStore((s) => volumeDaPessoa(s, communityId, share.presenterId) === 0);
+  const mudo = isPresenter || surdo || silenciado;
+  const aviso = surdo ? "O áudio da chamada está desativado." : silenciado ? "Você silenciou esta pessoa." : undefined;
 
   const [fullscreen, setFullscreen] = useState(false);
   const [ajustesAbertos, setAjustesAbertos] = useState(false);
@@ -81,19 +82,12 @@ export function ScreenShareStage({
   const presenter = findMember(communityId, share.presenterId);
   const presenterName = presenter ? rotuloDoMembro(presenter) : "Participante";
 
-  useShareVideoElement({
-    videoRef,
-    isPresenter,
-    oculto,
-    presenterId: share.presenterId,
-    phase: share.phase,
-    volume,
-    surdo,
-  });
-
   const aoVivo = share.phase === "live";
-  // Ocultar é do espectador: o apresentador nunca esconde a própria conferência.
   const exibindo = aoVivo && (isPresenter || !oculto);
+  // A malha guarda a mídia fora do React. A sequência avisa inclusive sobre reconexões.
+  useVoiceStore((s) => s.telaSeq);
+  const stream = !exibindo ? null : isPresenter ? telaDoApresentador() : telaRecebida(share.presenterId);
+  useVideoDaChamada(videoRef, stream, { mudo, volume: isPresenter ? 100 : som.volume });
 
   /**
    * Os controles só somem quando há **imagem** para eles cobrirem, e nunca enquanto o
@@ -208,7 +202,7 @@ export function ScreenShareStage({
           onDoubleClick={() => setFullscreen((v) => !v)}
           // O apresentador não ouve a própria tela (seria eco da própria máquina); quem
           // assiste ouve o que vier junto, a menos que tenha ensurdecido.
-          muted={isPresenter || surdo}
+          muted={mudo || som.volume === 0}
           aria-label={
             isPresenter
               ? "Sua tela, como os outros a veem"
@@ -245,6 +239,7 @@ export function ScreenShareStage({
         />
 
         <ShareControls
+          som={{ ...som, nome: presenterName, aviso }}
           share={share}
           isPresenter={isPresenter}
           aoVivo={aoVivo}

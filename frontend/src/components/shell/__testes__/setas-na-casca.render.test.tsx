@@ -79,7 +79,7 @@ describe("rail", () => {
     await user.tab();
     await user.keyboard("{Home}");
     expect(foco()).toBe("Conversas diretas");
-    expect(await andar(user, "ArrowDown", 5)).toEqual(["Clã", "Banda", "Turma", "Criar ou entrar numa comunidade", "Criar ou entrar numa comunidade"]);
+    expect(await andar(user, "ArrowDown", 6)).toEqual(["Favoritos", "Clã", "Banda", "Turma", "Criar ou entrar numa comunidade", "Criar ou entrar numa comunidade"]);
     expect(await andar(user, "ArrowUp", 2)).toEqual(["Turma", "Banda"]);
     await user.keyboard("{End}");
     expect(foco()).toBe("Criar ou entrar numa comunidade");

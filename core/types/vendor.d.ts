@@ -280,6 +280,7 @@ declare module 'hypercore/lib/verifier.js' {
 
 declare module 'hypercore-crypto' {
   const crypto: {
+    keyPair(seed?: Uint8Array): { publicKey: Buffer; secretKey: Buffer };
     discoveryKey(key: Uint8Array): Buffer;
     randomBytes(n: number): Buffer;
     /** O resumo de uma árvore pelas raízes dela. */

@@ -14,6 +14,8 @@
  * (no Ubuntu: `sudo apt install --no-install-recommends sway xdg-desktop-portal-wlr pipewire
  * wireplumber`) e o `npm run build` de `app/`. Sem eles, sai com 2 e diz o que falta — nunca
  * aprovado.
+ * Para medir o sinal de áudio, use também `pipewire-pulse`, `pactl` e `paplay`.
+ * O ensaio cria um servidor de som próprio com uma saída virtual.
  *
  * Nada toca na sessão de quem roda: barramento D-Bus, PipeWire, compositor e portal sobem
  * num diretório de runtime próprio e morrem no fim. O sway roda sem tela, com DUAS saídas; o
@@ -72,8 +74,8 @@ const BIN = {
   swaymsg: achar(['swaymsg']),
   pipewire: achar(['pipewire']),
   wireplumber: achar(['wireplumber']),
-  'xdg-desktop-portal': achar(['/usr/libexec/xdg-desktop-portal', '/usr/lib/xdg-desktop-portal']),
-  'xdg-desktop-portal-wlr': achar(['/usr/libexec/xdg-desktop-portal-wlr', '/usr/lib/xdg-desktop-portal-wlr']),
+  'xdg-desktop-portal': achar(['/usr/libexec/xdg-desktop-portal', '/usr/lib/xdg-desktop-portal', 'xdg-desktop-portal']),
+  'xdg-desktop-portal-wlr': achar(['/usr/libexec/xdg-desktop-portal-wlr', '/usr/lib/xdg-desktop-portal-wlr', 'xdg-desktop-portal-wlr']),
 };
 const faltam = Object.entries(BIN).filter(([, p]) => p === null).map(([n]) => n);
 if (faltam.length > 0) {
@@ -132,25 +134,28 @@ fs.writeFileSync(
   ].join('\n'),
 );
 
-const runtimeOriginal = process.env.XDG_RUNTIME_DIR;
+const pulso = achar(['pipewire-pulse']);
+const paplay = achar(['paplay']);
+const testarVolume = pulso !== null && paplay !== null && achar(['pactl']) !== null;
+const socket = path.join(RT, 'pulse', 'native');
 const env = {
   ...process.env,
   XDG_RUNTIME_DIR: RT,
   XDG_CONFIG_HOME: CFG,
+  XDG_STATE_HOME: path.join(RT, 'estado'),
+  PIPEWIRE_RUNTIME_DIR: RT,
   XDG_CURRENT_DESKTOP: 'sway',
   XDG_SESSION_TYPE: 'wayland',
+  // O loopback da captura deve ficar dentro da sessão de teste, inclusive
+  // quando quem iniciou o roteiro já tem um servidor de som aberto.
+  PULSE_SERVER: `unix:${socket}`,
+  PULSE_RUNTIME_PATH: path.dirname(socket),
   DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(RT, 'bus')}`,
 };
 delete env.DISPLAY;
 delete env.WAYLAND_DISPLAY;
 delete env.SWAYSOCK;
-// O som da máquina (loopback) é do servidor de som de quem roda, não desta sessão: sem
-// `pipewire-pulse` aqui, ele é alcançado pelo socket de antes, se houver.
-const pulseOriginal = runtimeOriginal ? path.join(runtimeOriginal, 'pulse', 'native') : null;
-if (env.PULSE_SERVER === undefined && pulseOriginal !== null && fs.existsSync(pulseOriginal)) {
-  env.PULSE_SERVER = `unix:${pulseOriginal}`;
-}
-const SOM = env.PULSE_SERVER !== undefined;
+delete env.PIPEWIRE_REMOTE;
 
 const filhos = [];
 function subir(nome, cmd, args, extra = {}) {
@@ -223,12 +228,17 @@ function naoMedido(msg) {
 }
 
 let saida = '';
+let encerrou = false;
 try {
   subir('dbus', BIN['dbus-daemon'], ['--session', '--nofork', `--address=${env.DBUS_SESSION_BUS_ADDRESS}`]);
   await esperar('o D-Bus', () => fs.existsSync(path.join(RT, 'bus')));
   subir('pipewire', BIN.pipewire, []);
   await esperar('o PipeWire', () => fs.existsSync(path.join(RT, 'pipewire-0')));
   subir('wireplumber', BIN.wireplumber, []);
+  if (pulso !== null) {
+    subir('pulso', pulso, []);
+    await esperar('o servidor de som da bancada', () => fs.existsSync(socket));
+  }
   subir('sway', BIN.sway, ['-c', SWAY_CONF], {
     WLR_BACKENDS: 'headless',
     WLR_HEADLESS_OUTPUTS: '2',
@@ -239,7 +249,7 @@ try {
   const swaysock = await esperar('o IPC do sway', () => fs.readdirSync(RT).find((f) => /^sway-ipc\..*\.sock$/.test(f)));
   env.WAYLAND_DISPLAY = wayland;
   env.SWAYSOCK = path.join(RT, swaysock);
-  subir('xdpw', BIN['xdg-desktop-portal-wlr'], ['-r']);
+  subir('xdpw', BIN['xdg-desktop-portal-wlr'], ['-r', '-l', 'DEBUG']);
   subir('xdp', BIN['xdg-desktop-portal'], ['-r']);
 
   // O portal está de pé quando responde à pergunta que o PRODUTO faz a ele.
@@ -250,7 +260,7 @@ try {
       let out = '';
       f.stdout.on('data', (d) => (out += d));
       f.on('error', reject);
-      f.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} saiu com ${code}`))));
+      f.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} saiu com ${code}`))));
     });
   const ate = Date.now() + 15_000;
   let tipos = null;
@@ -259,6 +269,18 @@ try {
     if (tipos === null) await new Promise((r) => setTimeout(r, 300));
   }
   if (tipos === null) throw new Error(`o portal não respondeu AvailableSourceTypes (logs em ${RT})`);
+
+  if (testarVolume) {
+    // O sinal nunca toca na saída física. Todos os comandos falam com o socket privado.
+    const sink = 'uniduni_ensaio';
+    await executar('pactl', ['load-module', 'module-null-sink', 'sink_name=' + sink, 'rate=48000']);
+    await executar('pactl', ['set-default-sink', sink]);
+    const tom = Buffer.alloc(48_000 * 2);
+    for (let i = 0; i < 48_000; i++) tom.writeInt16LE(Math.round(4096 * Math.sin(2 * Math.PI * i / 48)), 2 * i);
+    const arquivo = path.join(RT, 'sinal.raw');
+    fs.writeFileSync(arquivo, Buffer.concat(Array(60).fill(tom)));
+    subir('sinal', paplay, ['-d', sink, '--raw', '--format=s16le', '--channels=1', '--rate=48000', arquivo]);
+  }
 
   saida = await new Promise((resolve) => {
     const partes = [];
@@ -269,17 +291,28 @@ try {
         JANELA,
         `--pagina=${PAGINA}`,
         `--rt=${RT}`,
+        ...(testarVolume ? ['--testar-volume=1'] : []),
         '--no-sandbox',
+        '--autoplay-policy=no-user-gesture-required',
         '--password-store=basic_text',
         `--user-data-dir=${path.join(RT, 'ud')}`,
       ],
       { env, stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    const morte = setTimeout(() => filho.kill('SIGKILL'), 150_000);
-    filho.stdout.on('data', (d) => partes.push(String(d)));
-    filho.stderr.on('data', (d) => partes.push(String(d)));
-    filho.on('exit', () => {
+    const registrar = (d) => {
+      partes.push(String(d));
+      fs.appendFileSync(path.join(RT, 'electron.log'), d);
+    };
+    const morte = setTimeout(() => {
+      registrar('Tempo esgotado ao executar o Electron.\n');
+      filho.kill('SIGKILL');
+    }, 150_000);
+    filho.stdout.on('data', registrar);
+    filho.stderr.on('data', registrar);
+    filho.on('close', (codigo, sinal) => {
       clearTimeout(morte);
+      encerrou = codigo === 0;
+      if (codigo !== 0) registrar(`Electron terminou com ${sinal ?? codigo}.\n`);
       resolve(partes.join(''));
     });
   });
@@ -306,6 +339,7 @@ if (marca('ERRO') !== undefined) {
 }
 
 console.log('\nportal real (sway sem tela + xdg-desktop-portal-wlr + PipeWire):');
+conferir(encerrou, 'o Electron terminou normalmente');
 const disp = marca('DISPOSICAO') ?? {};
 conferir(
   disp['uniduni-smoke-verde'] === 'HEADLESS-2' && disp['uniduni-smoke-magenta'] === 'HEADLESS-1',
@@ -342,10 +376,23 @@ conferir(
   `a imagem chega ao outro lado de uma RTCPeerConnection (${tela?.pagina?.bytesDoOutroLado ?? 0} B, ` +
     `${JSON.stringify(tela?.pagina?.centroDoOutroLado)})`,
 );
-if (SOM) {
+if (pulso !== null) {
   conferir(tela?.pagina?.audioTracks === 1, `o som da máquina sobe junto (${tela?.pagina?.audioTracks} trilha de áudio)`);
+  const som = tela?.pagina?.som;
+  conferir(som?.eco === false && som.ganho === false && som.ruido === false,
+    `a captura do sistema está sem o tratamento da voz (${JSON.stringify(som)})`);
+  if (testarVolume) {
+    for (const [modo, pagina] of [['música', marca('MUSICA')?.pagina], ['tela', tela?.pagina]]) {
+      const { nivelCapturado, nivelRecebido, som } = pagina ?? {};
+      conferir(som?.ganho === false, `ganho automático desligado para ${modo}`);
+      conferir(nivelCapturado > 0.078 && nivelCapturado < 0.099 && Math.abs(nivelRecebido - nivelCapturado) < 0.015,
+        `${modo} via WebRTC (RMS capturado ${nivelCapturado}, recebido ${nivelRecebido})`);
+    }
+  } else {
+    naoMedido('nível do monitor sem pactl e paplay');
+  }
 } else {
-  naoMedido('o som da máquina subindo junto — não há servidor de som alcançável nesta máquina');
+  naoMedido('trilha de áudio da sessão de teste indisponível sem pipewire-pulse');
 }
 
 const antigo = marca('PEDIDO_ANTIGO');

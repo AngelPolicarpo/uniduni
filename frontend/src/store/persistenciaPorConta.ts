@@ -20,6 +20,8 @@
 import type { PersistStorage, StorageValue } from "zustand/middleware";
 import type { AjudaNasChamadas } from "../ipc/dto";
 
+import { podarBases, removerBase } from "./arquivoLocal";
+
 export const CONTA_PADRAO = "padrao";
 const PREFIXO = "comunidade-p2p:";
 const CHAVE_DA_HERANCA = `${PREFIXO}heranca-da-conta-nova`;
@@ -143,6 +145,7 @@ function chavesPorConta(ls: Storage): Array<{ chave: string; conta: string }> {
 
 /** U-35 "Remover esta conta" — apaga o que o renderer guardava da conta. */
 export function esquecerConta(conta: string, ls: Storage | null = armazenamento()): void {
+  removerBase(conta);
   if (ls === null) return;
   for (const { chave } of chavesPorConta(ls).filter((c) => c.conta === conta)) ls.removeItem(chave);
 }
@@ -153,6 +156,7 @@ export function esquecerConta(conta: string, ls: Storage | null = armazenamento(
  * existe mais sai. Nunca roda sem a lista — sem ela, não se sabe o que é órfão.
  */
 export function podarContasAusentes(existentes: readonly string[], ls: Storage | null = armazenamento()): number {
+  podarBases(existentes);
   if (ls === null || existentes.length === 0) return 0;
   const vivas = new Set(existentes);
   const orfas = chavesPorConta(ls).filter((c) => !vivas.has(c.conta));

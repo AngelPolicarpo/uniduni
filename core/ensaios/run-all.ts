@@ -1,7 +1,7 @@
 // Roda todos os critérios e grava out/gate/gate.json. São os mesmos da POC-15, com os mesmos números de rodadas.
 //   node ensaios/run-all.ts            completo
 //   PERFIL=rapido node ...             fumaça, sem gravar o artefato
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,6 +9,13 @@ import { fileURLToPath } from 'node:url';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const rapido = process.env['PERFIL'] === 'rapido';
+// Um ambiente pode deixar o filho executar e não devolver nada pelo pipe.
+// Confira antes de gastar uma hora rodando e substituir o último relatório válido.
+const canal = spawnSync(process.execPath, ['-p', '1'], { encoding: 'utf8', timeout: 10_000 });
+if (canal.status !== 0 || canal.stdout?.trim() !== '1') {
+  throw new Error('O processo não recebeu a saída do filho. Confira as permissões do ambiente de testes.');
+}
+
 const trab = mkdtempSync(join(process.env['TRAB'] ?? tmpdir(), 'ordem-'));
 /** `linhas`: os ensaios de ataque escrevem um resultado por rodada. */
 type Saida = { codigo: number | null; json: any; linhas: any[]; erro: string; segundos: number };
@@ -44,7 +51,7 @@ const paralelo = Math.max(2, Math.min(12, cpus().length - 4));
 // `SO=c2,c4` repete só esses critérios e mantém os outros do resultado já gravado. Serve quando
 // só a medição deles mudou; se `src/` mudou, tem de rodar tudo.
 const so = (process.env['SO'] ?? '').split(',').filter(Boolean);
-const saida = join(aqui, '..', 'out', 'gate', 'gate.json');
+const saida = join(aqui, 'out', 'gate', 'gate.json');
 const r: Record<string, unknown> = so.length > 0 ? (JSON.parse(readFileSync(saida, 'utf8')) as { criterios: Record<string, unknown> }).criterios : {};
 const vale = (c: string): boolean => so.length === 0 || so.includes(c);
 
@@ -53,7 +60,15 @@ if (vale('c1')) r['c1'] = await passo('1. mesmo estado', async () => {
   const rs = await Promise.all(Array.from({ length: paralelo }, (_, p) => roda('c1-determinismo.ts', [join(trab, `c1-${p}`), 50_001 + p * cada, cada, 400], { G15_AVISO_MS: '200' }, 460)));
   const conta: Record<string, number> = {};
   for (const x of rs) for (const [k, v] of Object.entries((x.json.conta ?? {}) as Record<string, number>)) conta[k] = k.includes('máx') ? Math.max(conta[k] ?? 0, v) : Math.round(((conta[k] ?? 0) + v) * 10) / 10;
-  return { conta, falhas: rs.flatMap((x) => x.json.falhas ?? ['sem saída']) };
+  // O próprio roteiro pode atingir o prazo e devolver só as rodadas concluídas, mesmo com código zero.
+  const falhas: string[] = rs.flatMap((x) => x.json.falhas ?? ['sem saída']);
+  rs.forEach((x, i) => {
+    const feitas = x.json.conta?.rodadas ?? 0;
+    if (feitas !== cada || (x.codigo !== 0 && !x.json.falhas?.length)) {
+      falhas.push(`critério 1 a partir de ${50_001 + i * cada} terminou com ${feitas} de ${cada} rodadas, código ${x.codigo}`);
+    }
+  });
+  return { conta, falhas };
 });
 if (vale('c2')) r['c2'] = await passo('2. nada se perde', async () => (await Promise.all([1, 2, 3, 4].map((s) => roda('c2-quedas.ts', [join(trab, `c2-${s}`), s, rapido ? 6 : 60], { C2_RAPIDO: '1', ...(s > 2 ? { C2_JANELA: '1' } : {}) })))).map((x) => x.json));
 const CEN = ['banem-se', 'rebaixado-sem-rede', 'corrida', 'banido-volta', 'falsificar', 'ultima-vaga', 'relogio', 'guardiao-banido', 'volta-no-tempo-e-ouve', 'volta-no-tempo-e-escreve', 'copia-da-pasta'];
@@ -78,18 +93,26 @@ if (vale('c5')) r['c5'] = await passo('5. volume', async () => {
   o.push((await roda('c5-volume.ts', [join(trab, 'c5'), n[0]!, 'atual'], {}, 500)).json);
   return o;
 });
+const rodadasGuardioes = rapido ? 200 : 2000;
 if (vale('c6')) r['c6'] = await passo('6. guardiões', async () => ({
-  regra: (await roda('c6-guardioes.ts', [rapido ? 200 : 2000])).json,
+  regra: (await roda('c6-guardioes.ts', [rodadasGuardioes], {}, 600)).json,
   recomeco: (await Promise.all(['simples', 'dois-ao-mesmo-tempo', 'volta-com-novidade'].flatMap((m) => [1, 2, 3, 4].map((k) => roda('c6b-recomeco.ts', [join(trab, `c6-${m}-${k}`), m]))))).map((x) => x.json),
 }));
 /** Muitas rodadas sorteadas, em processos separados. Cada falha guarda a semente, para poder repetir. */
 const sorteadas = async (script: string, args: (semente: number) => (string | number)[], processos: number, cada: number, env: Record<string, string> = {}): Promise<{ rodadas: number; falhas: unknown[]; linhas: any[] }> => {
-  const rs = await Promise.all(Array.from({ length: processos }, (_, i) => roda(script, args(i), env, 580)));
+  // Cada rodada tem seu próprio prazo (50 s em c8, até 70 s nas demais).
+  // O prazo do processo precisa comportar todas, mais o fechamento dos bancos.
+  const limiteS = Math.max(200, cada * (script === 'c8-duplicado.ts' ? 55 : 75) + 20);
+  const rs = await Promise.all(Array.from({ length: processos }, (_, i) => roda(script, args(i), env, limiteS)));
   const linhas = rs.flatMap((x) => x.linhas);
   const ruim = (x: any): boolean => x.falhou === true || x.falha !== undefined || x.ok === false;
   const falhas: unknown[] = linhas.filter(ruim).map((x) => ({ semente: x.semente, falha: String(x.falha ?? '').slice(0, 200) || Object.entries(x).filter(([k, v]) => v === false && k !== 'ok' && k !== 'falhou' && k !== 'honesto' && k !== 'houve').map(([k]) => `não: ${k}`).join('; '), perdidas: x.perdidas, repetidas: x.repetidas, erros: x.erros, ...(x.terminou === false ? { etapa: x.etapa, difere: x.difere, situacao: x.situacao } : {}) }));
   // Um processo que travou ou morreu some da conta das rodadas: sem isto, pareceria que tudo passou.
-  rs.forEach((x, i) => { if (x.linhas.length < cada) falhas.push({ semente: `depois de ${x.linhas.at(-1)?.semente ?? `processo ${i}`}`, falha: `parou com ${x.linhas.length} de ${cada} rodadas, código ${x.codigo}, ${x.segundos} s`, erro: x.erro }); });
+  rs.forEach((x, i) => {
+    if (x.linhas.length !== cada || (x.codigo !== 0 && !x.linhas.some(ruim))) {
+      falhas.push({ semente: `depois de ${x.linhas.at(-1)?.semente ?? `processo ${i}`}`, falha: `parou com ${x.linhas.length} de ${cada} rodadas, código ${x.codigo}, ${x.segundos} s`, erro: x.erro });
+    }
+  });
   return { rodadas: linhas.length, falhas, linhas };
 };
 if (vale('c8')) r['c8'] = await passo('ataque 1. duas versões do mesmo registro', async () => {
@@ -138,6 +161,24 @@ if (vale('c12')) r['c12'] = await passo('9. a mesma conta em dois computadores',
 rmSync(trab, { recursive: true, force: true });
 // Um resumo que só diz "terminou" esconde ensaio que quebrou: aqui entra tudo o que não foi limpo.
 const x = r as any;
+// O critério 6 compara políticas. Uma simulação completa pode revelar riscos mesmo quando
+// a implementação seguiu todas as regras. Destaque os resultados da política atual sem moderadores.
+type Grupo = { comunidade: string; regra: string; 'criador some': boolean; falsas: number; 'tomadas %': number; 'presas %': number };
+const simulacao: { rodadas?: number; saida?: Grupo[] } = x.c6.regra;
+const atual = (simulacao.saida ?? []).filter((y) => y.regra === '4, cedem em 14d');
+// Três tamanhos de grupo, com ou sem o criador, com ou sem contas falsas, para cada uma das seis regras.
+const gruposPorRegra = 3 * 2 * 2;
+const alertas: string[] = [];
+for (const [chave, risco] of [
+  ['tomadas %', 'contas falsas chegaram à maioria dos guardiões'],
+  ['presas %', 'faltou a maioria dos guardiões ao fim dos 30 dias'],
+] as const) {
+  const pior = atual.reduce<Grupo | undefined>((a, b) => b[chave] > (a?.[chave] ?? 0) ? b : a, undefined);
+  if (pior) {
+    const grupo = `${pior.comunidade}, ${pior['criador some'] ? 'sem' : 'com'} o criador, ${pior.falsas} contas falsas`;
+    alertas.push(`Simulação sem moderadores (${grupo}) — ${risco} em ${pior[chave].toLocaleString('pt-BR')}% das rodadas.`);
+  }
+}
 const problemas: string[] = [
   ...x.c1.falhas,
   ...x.c2.filter((y: any) => y.totalFalhas !== 0).map((y: any) => `critério 2, semente ${y.semente ?? '?'}: ${y.falhas?.[0] ?? 'sem saída'}`),
@@ -147,6 +188,7 @@ const problemas: string[] = [
   ...(x.c11 ?? []).map((y: any) => (y.perdidas?.length === 0 && y.juntos && y.erros.length === 0 ? '' : `reconexão, semente ${y.semente ?? '?'}: ${y.perdidas?.join() ?? 'sem saída'}`)),
   ...(x.c12?.falhas ?? []).map((y: any) => `dois computadores, semente ${y.semente}: ${y.falha} ${[...(y.perdidas ?? []), ...(y.erros ?? [])].join()}`),
   ...x.c5.map((y: any) => (y['mesmo estado'] && y['ainda confirmado'] && y['quem chega: mesmo estado'] && y.juntou && y.erros.length === 0 ? '' : `critério 5, ${y.mensagens ?? '?'} mensagens`)),
+  simulacao.rodadas === rodadasGuardioes && simulacao.saida?.length === 6 * gruposPorRegra && atual.length === gruposPorRegra ? '' : 'critério 6, simulação de guardiões incompleta',
   ...x.c6.recomeco.map((y: any) => (recomecou(y) ? '' : `recomeço, ${y.modo ?? 'sem saída'}`)),
   ...x.c8.falhas.map((y: any) => `ataque 1, semente ${y.semente}: ${y.falha}`),
   ...x.c9.ataque.filter((y: any) => y.limite !== 'sem').map((y: any) => (y.naoChegou === 0 && y['parou de entrar'] === true && y.iguais && y.confirmando && y.erros.length === 0 ? '' : `ataque 2, ${y.modo ?? 'sem saída'}`)),
@@ -154,12 +196,13 @@ const problemas: string[] = [
   ...Object.entries(x.c10 as Record<string, any>).flatMap(([c, y]) => y.falhas.map((z: any) => `ataque 3, ${c}, semente ${z.semente}: ${z.falha}`)),
   ...x.c7.map((y: any) => (y['na volta confirmou'] === true && (y['registros sem ninguém escrever'] ?? [1]).every((z: number) => z === 0) ? '' : `critério 7, ${y.presentes ?? '?'} presentes`)),
 ].filter((y) => y !== '');
-const artefato = { gate: 'ordem própria', data: new Date().toISOString().slice(0, 10), node: process.version, sistema: `linux ${release()}`, processadores: cpus().length, problemas, criterios: r };
+const artefato = { gate: 'ordem própria', data: new Date().toISOString().slice(0, 10), node: process.version, sistema: `linux ${release()}`, processadores: cpus().length, problemas, alertas, criterios: r };
 if (rapido) console.log(JSON.stringify(artefato).slice(0, 4000));
 else {
   mkdirSync(dirname(saida), { recursive: true });
   writeFileSync(saida, `${JSON.stringify(artefato, null, 2)}\n`);
   console.log(`gravado em ${saida}`);
 }
-console.log(problemas.length === 0 ? 'nenhum problema' : `PROBLEMAS:\n  ${problemas.join('\n  ')}`);
+console.log(problemas.length === 0 ? 'Nenhuma falha nas verificações automáticas.' : `PROBLEMAS:\n  ${problemas.join('\n  ')}`);
+for (const alerta of alertas) console.log(`ATENÇÃO — ${alerta}`);
 process.exit(problemas.length === 0 ? 0 : 1);

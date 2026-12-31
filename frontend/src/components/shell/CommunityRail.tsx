@@ -73,7 +73,7 @@ const ITENS = "[data-linha-da-lista]";
  * quem faz os dois papéis agora é a barra de usuário (`UserBar`), embaixo da lista ao lado.
  */
 export function CommunityRail() {
-  const communities = useJoinedCommunities();
+  const communities = useJoinedCommunities().filter(c => !c.room);
   const activeCommunityId = useCommunityStore(
     (state) => state.activeCommunityId,
   );
@@ -120,6 +120,8 @@ export function CommunityRail() {
       const channelId = selectFirstTextChannelId(state, communityId);
       if (channelId) setActiveChannel(communityId, channelId);
     }
+    const canal = useCommunityStore.getState().activeChannelByCommunity[communityId];
+    if (canal) useUiStore.setState({ canalParaEscrever: canal });
   }
 
   return (

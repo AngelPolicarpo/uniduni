@@ -208,10 +208,15 @@ export function imagemDeBase64(base64: string): Buffer | null {
 
 export async function communityUpdate(
   deps: StructureDeps,
-  a: { readonly communityId: string; readonly name?: string; readonly iconEmoji?: string; readonly iconColor?: number; readonly description?: string; readonly iconImage?: string | null },
+  a: { readonly communityId: string; readonly name?: string; readonly iconEmoji?: string; readonly iconColor?: number; readonly description?: string; readonly iconImage?: string | null; readonly roomAction?: string; readonly roomTarget?: string },
 ): Promise<Gravado | Recusado> {
   const c = abrir(deps, a.communityId, 'manage_community');
   if ('ok' in c) return c;
+  if (a.roomAction !== undefined || a.roomTarget !== undefined) {
+    if (!c.ds.community.privateRoom || c.eu !== c.ds.community.founderKey.toString('hex')) return nao('E_PERMISSION_DENIED');
+    if (!a.roomAction || !a.roomTarget || a.roomTarget === c.eu || c.ds.members.get(a.roomTarget)?.state !== 'active') return nao('E_VALIDATION', 'roomTarget');
+    return gravado(await c.escrita.faz('community.update', { roomAction: a.roomAction, roomTarget: Buffer.from(a.roomTarget, 'hex') }));
+  }
   if (a.name !== undefined && !checkCommunityName(a.name).ok) return nao('E_VALIDATION', 'name');
   if (a.iconEmoji !== undefined && !checkIconEmoji(a.iconEmoji).ok) return nao('E_VALIDATION', 'iconEmoji');
   if (a.iconColor !== undefined && (!Number.isInteger(a.iconColor) || a.iconColor < 0 || a.iconColor > 255)) return nao('E_VALIDATION', 'iconColor');

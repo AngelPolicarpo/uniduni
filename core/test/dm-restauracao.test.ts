@@ -94,7 +94,6 @@ async function computador(o: { nome: string; bootstrap: Bootstrap; backup?: Buff
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     schedule: () => 0,
     cancel: () => {},
     logger: silentLogger(),
@@ -354,7 +353,6 @@ describe('§31.14 (emenda de 2026-12-25) — o `BlobManager` por baixo da confer
     const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
     const blobs = new BlobManager({
       manifest,
-      swarm: new Swarm(),
       dataDir: path.join(dir, 'blobs'),
       ...(o.openReader !== undefined ? { openReader: o.openReader } : {}),
       recusaDeAnexo: async () => o.recusa ?? null,
@@ -391,7 +389,7 @@ describe('§31.14 (emenda de 2026-12-25) — o `BlobManager` por baixo da confer
       [0, [0], true],
     ] as const) {
       const m = manager();
-      m.blobs.attachLocalCore('conversa', escritor(meus, pares === undefined ? undefined : [...pares]).port, { escopo: 'dm' });
+      m.blobs.attachLocalCore('conversa', escritor(meus, pares === undefined ? undefined : [...pares]).port);
       assert.equal(m.blobs.alcancaOsPares('conversa'), esperado, JSON.stringify([meus, pares]));
       m.fechar();
     }
@@ -403,7 +401,7 @@ describe('§31.14 (emenda de 2026-12-25) — o `BlobManager` por baixo da confer
   it('pular ocupa os índices que faltam, não guarda nada neles, e não encolhe nem repete', async () => {
     const m = manager();
     const { e, port } = escritor(2);
-    m.blobs.attachLocalCore('conversa', port, { escopo: 'dm' });
+    m.blobs.attachLocalCore('conversa', port);
     // O contato e quem vai anexar conferem ao mesmo tempo.
     await Promise.all([m.blobs.pularAte('conversa', 9_000), m.blobs.pularAte('conversa', 9_000)]);
     assert.deepEqual([e.blocos, e.podado], [9_000, [2, 8_999]]);
@@ -422,7 +420,7 @@ describe('§31.14 (emenda de 2026-12-25) — o `BlobManager` por baixo da confer
     const o: { recusa: string | null } = { recusa: 'E_DM_FORKED' };
     const m = manager(o);
     const { e, port } = escritor(0);
-    m.blobs.attachLocalCore('conversa', port, { escopo: 'dm' });
+    m.blobs.attachLocalCore('conversa', port);
     const arquivo = path.join(m.dir, 'nota.txt');
     fs.writeFileSync(arquivo, 'conteúdo');
     const { ticketId } = m.blobs.createTicketForMain('conversa', arquivo, fs.statSync(arquivo).size);
@@ -456,6 +454,8 @@ describe('§31.14 (emenda de 2026-12-25) — o `BlobManager` por baixo da confer
       },
     });
     const todas = [1, 2, 3].map(() => m.blobs.abrirCopia(chave, 'conversa'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(aberturas, 1);
     const fim = m.blobs.close();
     soltar();
     await Promise.all([...todas, fim]);

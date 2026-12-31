@@ -29,7 +29,14 @@ await laboratorio('comunidade', async (lab) => {
   }, { ate: 15_000 });
 
   lab.passo('— conversar');
-  await g.manda(caio, 'Cheguei');
+  await g.vaiPara(caio, 'geral');
+  const naCaixa = () => caio.avalia('document.activeElement.matches("textarea[data-compositor]")');
+  await caio.ate(naCaixa, 'o canal abrir com o cursor na caixa');
+  await caio.avalia('document.activeElement.blur()');
+  await caio.tecla('C');
+  await caio.digita('heguei');
+  await caio.clica('button', 'Enviar mensagem');
+  lab.confere(await naCaixa(), 'digitar no fundo e enviar pelo botão mantém o cursor na caixa');
   await lab.fato('do celular para as duas casas', () => chega([ana, bia], 'Cheguei'), { ate: 1_000 });
   await g.responde(bia, 'Cheguei', 'Bem-vindo, Caio');
   await lab.fato('a resposta diz a quem', async () => {
@@ -56,7 +63,8 @@ await laboratorio('comunidade', async (lab) => {
 
   lab.passo('— à parte');
   await g.naMensagem(caio, 'Oi, gente', 'Responder em thread');
-  await caio.escreveEm('Responder na thread', 'aqui do lado');
+  await caio.ate(() => caio.avalia('document.activeElement.getAttribute("aria-label") === "Responder na thread"'), 'o cursor ir para a thread');
+  await caio.digita('aqui do lado');
   await caio.tecla('Enter');
   await lab.fato('a thread diz quantas há por ler', () => Promise.all([ana, bia].map((p) => p.acha('button', /^1 resposta 1 não lida/))), { ate: 2_500 });
   await ana.clica('button', /^1 resposta/);

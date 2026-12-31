@@ -11,7 +11,7 @@ import { cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettingsStore } from "../../../store/settingsStore";
 import { useVoiceStore } from "../../../store/voiceStore";
-import { usePushToTalk } from "../shellHooks";
+import { useFocoAoDigitar, usePushToTalk } from "../shellHooks";
 
 const aplicar = vi.fn();
 const inicial = useVoiceStore.getState();
@@ -28,6 +28,34 @@ afterEach(() => {
   vi.useRealTimers();
   useVoiceStore.setState(inicial, true);
   useSettingsStore.setState(useSettingsStore.getInitialState());
+});
+
+it("digitar no fundo retoma a conversa sem interceptar a tecla de falar, atalhos ou outro campo", () => {
+  renderHook(() => useFocoAoDigitar());
+  document.body.innerHTML = '<section><textarea data-compositor></textarea></section><input type="search">';
+  const campo = document.querySelector("textarea")!;
+  vi.spyOn(campo, "getClientRects").mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+  fireEvent.keyDown(document.body, { key: "v", code: "KeyV" });
+  expect(aplicar).toHaveBeenLastCalledWith(true);
+  fireEvent.keyUp(document.body, { key: "v", code: "KeyV" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect(document.activeElement).toBe(document.body);
+  aplicar.mockClear();
+  expect(fireEvent.keyDown(document.body, { key: "v", code: "KeyV", ctrlKey: true })).toBe(true);
+  expect(document.activeElement).toBe(campo);
+  expect(aplicar).not.toHaveBeenCalled();
+  const busca = document.querySelector("input")!;
+  busca.focus();
+  fireEvent.keyDown(busca, { key: "a" });
+  fireEvent.keyDown(busca, { key: "v", code: "KeyV", ctrlKey: true });
+  expect(document.activeElement).toBe(busca);
+  busca.blur();
+  campo.parentElement!.setAttribute("inert", "");
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(document.activeElement).toBe(document.body);
+  campo.parentElement!.removeAttribute("inert");
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(document.activeElement).toBe(campo);
 });
 
 it("solta com Shift apertado: fecha", () => {

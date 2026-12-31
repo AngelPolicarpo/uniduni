@@ -5,7 +5,6 @@ import { Avatar } from "../ui/Avatar";
 import { Tooltip } from "../ui/Tooltip";
 import { PRESENCE_LABEL } from "../../lib/avatar";
 import { ProfilePopover } from "../../features/members/ProfilePopover";
-import { useControlesNaGrade } from "../../features/voice/controlesNaGrade";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useUiStore } from "../../store/uiStore";
@@ -107,15 +106,18 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
   const podeTransmitir = useCommunityStore((state) =>
     voiceChannelId ? selectCanTransmitIn(state, voiceChannelId, titularDaFila) : true,
   );
-  const desmutarBloqueado = voiceChannelId !== null && !podeTransmitir && muted;
+  const naFila = useCommunityStore((state) =>
+    voiceChannelId !== null && state.remote.channels[voiceChannelId]?.speechMode === "queue",
+  );
+  const desmutarBloqueado = !podeTransmitir && (muted || naFila);
 
-  const naGrade = useControlesNaGrade();
-  const mostrarAudio = !naGrade && (!compacta || inVoice || emChamadaDireta);
+  const mostrarAudio = !compacta || inVoice || emChamadaDireta;
   const [profile, setProfile] = useState<DOMRect | null>(null);
 
   if (!identity) return null;
 
-  const dica = compacta ? `${identity.displayName} · Configurações de conta` : identity.displayName;
+  const avatarAbreConta = (compacta && !inVoice) || !activeCommunityId;
+  const dica = compacta && avatarAbreConta ? `${identity.displayName} · Configurações de conta` : identity.displayName;
 
   return (
     <div
@@ -123,8 +125,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
         "flex shrink-0",
         compacta
           ? "w-18 flex-col items-center gap-1 bg-surface-app px-2 pt-2 pb-3"
-          : // A altura da barra da grade. A engrenagem fica no eixo do botão de sair.
-            "h-16 items-center border-t border-border-subtle bg-surface-sidebar pr-2 pl-1 tablet:pr-3.5",
+          : "h-16 items-center border-t border-border-subtle bg-surface-sidebar pr-2 pl-1 tablet:pr-3.5",
         className,
       )}
     >
@@ -137,7 +138,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
         <button
           type="button"
           onClick={(event) => {
-            if (compacta || !activeCommunityId) {
+            if (avatarAbreConta) {
               openAccountSettings();
               return;
             }
@@ -176,11 +177,12 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
       </Tooltip>
 
       {mostrarAudio && (
-        <div className={cn("flex shrink-0 tablet:gap-1.5", compacta ? "flex-col" : "ml-1")}>
+        <div role="group" aria-label="Controles do usuário"
+          className={cn("flex shrink-0 tablet:gap-1.5", compacta ? "flex-col" : "ml-1")}>
           <Control
             label={
               (desmutarBloqueado
-                ? "Você não pode falar agora neste canal"
+                ? naFila ? "Aguardando sua vez na fila" : "Você não pode falar agora neste canal"
                 : muted
                   ? "Ativar microfone"
                   : "Silenciar microfone") +
@@ -210,7 +212,7 @@ export function UserBar({ className, compacta = false }: UserBarProps) {
               )
             }
           />
-          {!compacta && (
+          {(!compacta || inVoice) && (
             <Control
               label="Configurações de conta"
               onClick={() => openAccountSettings()}

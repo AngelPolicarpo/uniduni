@@ -148,6 +148,7 @@ export interface Sobrescrita {
 /* ─── Estrutura da comunidade ────────────────────────────────────── */
 
 export interface Community {
+  room?: { leader: string; activity: number; mutedVoice: string[]; mutedText: string[] };
   id: string;
   name: string;
   /** Emoji do ícone; quando ausente, usa iniciais + `iconColor`. */

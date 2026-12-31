@@ -1,10 +1,5 @@
-// §53 — o estado local do leitor: não-lidas de §6.15, preferências locais de §15.4 e as
-// consultas que faltavam (fila, rail, preferências, hostStatus, selfModeration, deep link).
-//
-// Caminho de produto para tudo que nasce por comando: a comunidade vem de
-// `community.create`, as mensagens entram pela outbox com flush/reconciliação explícitos,
-// e o recálculo de não-lidas acontece no MESMO passo do lote projetado (gancho
-// `notifyProjected`) — quando a espera do projector termina, o LS já foi escrito.
+// §53 — o estado local do leitor, não lidas de §6.15 e preferências locais de §15.4.
+// A projeção local é síncrona. A contagem de não lidas agrupa as mudanças por canal.
 //
 // Uma exceção declarada: para exercitar as cláusulas "autor não é a identidade local" e
 // "não hiddenByBan" sem um segundo nó na rede, o teste REESCREVE autor/flags de linhas já
@@ -12,6 +7,7 @@
 // de definição de §6.15), não quem produziu a linha — o produtor é o projector, coberto
 // pelas suítes dele.
 
+import { ate } from './helpers/pessoas.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,8 +45,6 @@ async function rig(rotulo: string) {
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
-    projectionWaitMs: 20_000,
     now: () => Date.now(),
     schedule: () => 0,
     cancel: () => {},
@@ -99,25 +93,13 @@ async function rig(rotulo: string) {
     return lista;
   }
 
-  /** Espera o projector alcançar o fim do log (§10.5); o recálculo do LS é síncrono nele. */
-  async function espera(communityId?: string): Promise<void> {
-    if (communityId === undefined) return;
-    const c = runtime.get(communityId);
-    if (c === undefined) return;
-    const alvo = c.core.length - 1;
-    const limite = Date.now() + 20_000;
-    while (c.projector.interpretedSeq < alvo && Date.now() < limite) await new Promise((res) => setTimeout(res, 5));
-    assert.ok(c.projector.interpretedSeq >= alvo, `o projector parou em ${c.projector.interpretedSeq}, esperava ${alvo}`);
+  function refDaMensagem(id: string, mensagem: string): string {
+    return Buffer.from(id, 'hex').toString('base64url') + mensagem.slice('msg-'.length);
   }
-
-  /** Enfileira → flush → projeção → reconciliação (os três passos manuais do rig). */
+  /** A escrita só responde depois de aplicar o registro local. */
   async function enviar(communityId: string, cmd: string, arg: Record<string, unknown>): Promise<Record<string, unknown>> {
     const r = await request(cmd, { communityId, ...arg });
     assert.ok(r.ok, `${cmd} recusou: ${JSON.stringify(r)}`);
-    const c = runtime.get(communityId)!;
-    await c.outbox!.flush();
-    await espera(communityId);
-    c.outbox!.reconcile();
     return r.data as Record<string, unknown>;
   }
 
@@ -129,11 +111,10 @@ async function rig(rotulo: string) {
     request,
     assinar,
     enviar,
-    espera,
+    refDaMensagem,
     async comunidadeNova() {
       const r = await request('community.create', { name: 'Raiz', iconColor: 1 });
       assert.ok(r.ok, `community.create recusou: ${JSON.stringify(r)}`);
-      await espera((r.data as { communityId: string }).communityId);
       return r.data as unknown as { communityId: string; defaultChannelId: string };
     },
     async estrutura(communityId: string) {
@@ -217,7 +198,7 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       r.disfarcado(linhas[0]!.id, { authorKey: chaveEstranha(5), mentions: [eu] });
       r.disfarcado(linhas[1]!.id, { authorKey: chaveEstranha(6), mentions: ['everyone'], everyoneEfetivo: true });
       r.disfarcado(linhas[2]!.id, { authorKey: chaveEstranha(7), hidden: true });
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'provoca o lote', mentions: [] });
+      await ate('contagem do canal', () => r.manifest.getReadState(communityId, defaultChannelId).unreadCount === 2);
 
       estado = r.manifest.getReadState(communityId, defaultChannelId);
       assert.deepEqual(
@@ -234,11 +215,9 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       // §15.5 — o evento carrega os campos exatos da tabela de §6.15.
       const dados = eventos.map((f) => f['data'] as Record<string, unknown>).filter((d) => d['channelId'] === defaultChannelId);
       assert.ok(dados.length > 0, 'unread.changed foi emitido');
-      const ultimo = dados[dados.length - 1]!;
-      assert.deepEqual({ ...ultimo, communityId: undefined }, { ...ultimo, communityId: undefined });
-      assert.equal(ultimo['channelId'], defaultChannelId);
-      assert.equal(ultimo['unreadCount'], 2);
-      assert.equal(ultimo['pendingMentions'], 2);
+      assert.deepEqual(dados.at(-1), {
+        communityId, channelId: defaultChannelId, unreadCount: 2, pendingMentions: 2, firstUnreadSeq: linhas[0]!.seq,
+      });
     } finally {
       await r.close();
     }
@@ -251,7 +230,7 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'uma', mentions: [] });
       const primeira = r.ultimaMensagem(communityId, defaultChannelId);
       r.disfarcado(primeira.id, { authorKey: chaveEstranha(9) });
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'duas', mentions: [] });
+      await ate('contagem do canal', () => r.manifest.getReadState(communityId, defaultChannelId).unreadCount === 1);
       assert.equal(r.manifest.getReadState(communityId, defaultChannelId).unreadCount, 1);
 
       const resposta = (await r.request('channel.markRead', { communityId, channelId: defaultChannelId })).data as Record<string, unknown>;
@@ -264,7 +243,7 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       // Nova atividade alheia volta a contar a partir do watermark: entra só o novo.
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'três', mentions: [] });
       r.disfarcado(r.ultimaMensagem(communityId, defaultChannelId).id, { authorKey: chaveEstranha(10), mentions: [] });
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'quatro', mentions: [] });
+      await ate('contagem do canal', () => r.manifest.getReadState(communityId, defaultChannelId).unreadCount === 1);
       assert.equal(r.manifest.getReadState(communityId, defaultChannelId).unreadCount, 1, 'sem contagem dupla: só o novo entrou');
     } finally {
       await r.close();
@@ -278,11 +257,11 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'raiz', mentions: [] });
       const raiz = r.ultimaMensagem(communityId, defaultChannelId).id;
       await r.enviar(communityId, 'thread.create', { rootMessageId: raiz });
-      const threadId = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()][0]!;
+      const threadId = [...r.runtime.comunidades.de(communityId)!.ds.rootOfThread.keys()][0]!;
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'resposta', mentions: [], threadId });
       const resposta = r.ultimaMensagem(communityId, defaultChannelId);
       r.disfarcado(resposta.id, { authorKey: chaveEstranha(11) });
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'outra', mentions: [] });
+      await ate('contagem do fio', () => r.manifest.getThreadReadState(communityId, threadId).unreadCount === 1);
 
       assert.ok(r.manifest.getThreadReadState(communityId, threadId).unreadCount >= 1, 'a resposta alheia conta na thread');
       const feito = (await r.request('thread.markRead', { communityId, threadId })).data as Record<string, unknown>;
@@ -301,21 +280,20 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'raiz um', mentions: [] });
       const raizUm = r.ultimaMensagem(communityId, defaultChannelId).id;
       await r.enviar(communityId, 'thread.create', { rootMessageId: raizUm });
-      const threadUm = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()][0]!;
+      const threadUm = [...r.runtime.comunidades.de(communityId)!.ds.rootOfThread.keys()][0]!;
 
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'raiz dois', mentions: [] });
       const raizDois = r.ultimaMensagem(communityId, defaultChannelId).id;
       await r.enviar(communityId, 'thread.create', { rootMessageId: raizDois });
-      const threadsAteAgora = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()];
+      const threadsAteAgora = [...r.runtime.comunidades.de(communityId)!.ds.rootOfThread.keys()];
       const threadDois = threadsAteAgora.find((t) => t !== threadUm)!;
 
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'resposta alheia', mentions: [], threadId: threadUm });
       const respostaAlheia = r.ultimaMensagem(communityId, defaultChannelId);
       r.disfarcado(respostaAlheia.id, { authorKey: chaveEstranha(31) });
-      await r.espera(communityId);
+      await ate('contagem do fio', () => r.manifest.getThreadReadState(communityId, threadUm).unreadCount === 1);
 
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'resposta minha', mentions: [], threadId: threadDois });
-      await r.espera(communityId);
 
       const lido = (await r.request('query.thread.unread', { communityId, channelId: defaultChannelId })).data as {
         items: Array<{ threadId: string; rootMessageId: string; channelId: string; unreadCount: number }>;
@@ -353,21 +331,21 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       ] as string;
 
       // Uma thread com resposta alheia e uma mensagem alheia solta, os dois no canal efêmero.
-      const raizEnvio = await r.enviar(communityId, 'message.send', { channelId: canal, content: 'raiz', mentions: [] });
+      await r.enviar(communityId, 'message.send', { channelId: canal, content: 'raiz', mentions: [] });
       const raiz = r.ultimaMensagem(communityId, canal);
       await r.enviar(communityId, 'thread.create', { rootMessageId: raiz.id });
-      const thread = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()][0]!;
+      const thread = [...r.runtime.comunidades.de(communityId)!.ds.rootOfThread.keys()][0]!;
       await r.enviar(communityId, 'message.send', { channelId: canal, content: 'resposta alheia', mentions: [], threadId: thread });
       r.disfarcado(r.ultimaMensagem(communityId, canal).id, { authorKey: chaveEstranha(41) });
       await r.enviar(communityId, 'message.send', { channelId: canal, content: 'alheia no canal', mentions: [] });
       r.disfarcado(r.ultimaMensagem(communityId, canal).id, { authorKey: chaveEstranha(42) });
-      // Escrita em outro canal: é o lote projetado que dispara a recontagem (§6.15).
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'gatilho', mentions: [] });
+      await ate('contagem do fio', () => r.manifest.getThreadReadState(communityId, thread).unreadCount === 1);
 
       const threadsGlobais = async () =>
         ((await r.request('query.thread.unread', { communityId })).data as { items: Array<{ threadId: string }> }).items.map((i) => i.threadId);
       const agregado = async () => ((await r.request('query.communities', {})).data as Array<{ unread: { count: number } }>)[0]!.unread.count;
-      const ref = Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(raizEnvio['opId'] as string, 'hex')]).toString('base64url');
+      const ref = r.refDaMensagem(communityId, raiz.id);
+      await ate('contagem global', async () => (await agregado()) === 2);
 
       // O cenário é real antes do delete — sem isto, o "depois" provaria nada.
       assert.deepEqual(await threadsGlobais(), [thread]);
@@ -375,7 +353,7 @@ describe('§53 não-lidas de §6.15 — recálculo no lote projetado, marca e ev
       assert.equal(((await r.request('query.resolveMessageLink', { ref })).data as { status: string }).status, 'ok');
 
       await r.enviar(communityId, 'channel.delete', { channelId: canal });
-
+      await ate('limpeza da contagem', async () => (await agregado()) === 0);
       assert.deepEqual(await threadsGlobais(), [], 'a thread de canal apagado sai do indicador global');
       assert.equal(await agregado(), 0, 'o agregado da comunidade não soma não-lidas que ninguém consegue zerar');
       assert.equal(r.manifest.getThreadReadState(communityId, thread).unreadCount, 0, 'nem o contador da thread fica preso');
@@ -444,101 +422,15 @@ describe('§53 preferências locais — escrita no LS sem host e sem fila (§15.
       assert.equal(prefs.notifications.enabled, false);
       assert.deepEqual(prefs.notifications.byCommunity, [{ communityId, level: 'mentions' }]);
       assert.deepEqual(prefs.channels.map((c) => c.channelId), [defaultChannelId]);
-      assert.deepEqual(prefs.relayConsent, []);
       assert.equal(prefs.participantVolumes[0]!.volume, 30);
     } finally {
       await r.close();
     }
   });
 
-  it('query.outbox redesenha a fila com preview do envelope (F-16) e esvazia depois do flush', async () => {
-    const r = await rig('prefs-fila');
-    try {
-      const { communityId, defaultChannelId } = await r.comunidadeNova();
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'primeira já aceita', mentions: [] });
-
-      // Três ops ENFILEIRADAS sem flush: é o estado que a UI encontra ao reabrir.
-      const envio1 = await r.request('message.send', { communityId, channelId: defaultChannelId, content: 'fila um', mentions: [] });
-      const envio2 = await r.request('message.send', { communityId, channelId: defaultChannelId, content: 'fila dois', mentions: [] });
-      const raiz = r.ultimaMensagem(communityId, defaultChannelId).id;
-      const reacao = await r.request('message.react', { communityId, messageId: raiz, emoji: '🎉', present: true });
-      for (const pedido of [envio1, envio2, reacao]) assert.ok(pedido.ok, `enfileirar recusou: ${JSON.stringify(pedido)}`);
-
-      const fila = (await r.request('query.outbox', { communityId })).data as {
-        items: Array<{ opId: string; state: string; kindLabel?: string; channelName?: string; preview?: Record<string, unknown> }>;
-        counts: { queued: number; sending: number; failed: number };
-      };
-      assert.equal(fila.counts.queued, 3);
-      assert.equal(fila.counts.failed, 0);
-      const conteudos = fila.items.filter((i) => i.preview?.['content'] !== undefined);
-      assert.deepEqual(conteudos.map((i) => i.preview!['content']), ['fila um', 'fila dois'], 'o preview sai do envelope enfileirado');
-      const reacaoItem = fila.items.find((i) => i.preview?.['emoji'] !== undefined)!;
-      assert.equal(reacaoItem.preview!['emoji'], '🎉');
-      assert.equal(reacaoItem.preview!['targetMessageId'], raiz);
-      assert.ok(fila.items.every((i) => i.kindLabel !== undefined), 'todo item nomeia o kind');
-      assert.ok(fila.items.filter((i) => i.kindLabel === 'Mensagem').length === 2 && fila.items.some((i) => i.kindLabel === 'Reação'));
-      assert.ok(fila.items.every((i) => i.channelName !== undefined), 'o nome do canal vem da view.db');
-
-      const c = r.runtime.get(communityId)!;
-      await c.outbox!.flush();
-      await r.espera(communityId);
-      c.outbox!.reconcile();
-      const vazia = (await r.request('query.outbox', { communityId })).data as { items: unknown[]; counts: { queued: number } };
-      assert.deepEqual(vazia.items, []);
-      assert.equal(vazia.counts.queued, 0);
-    } finally {
-      await r.close();
-    }
-  });
-
-  // B18 — §15.2 passo 5 e §15.6 (emenda de 2026-12-01). A resposta destes comandos é ignorada
-  // de propósito: é o renderer que perdeu a resposta num reinício e só tem o `clientRef`. A
-  // fila diz pendente; depois do aceite, `accepted` diz aceita e com que mensagem; o que
-  // nunca entrou não aparece em lugar nenhum.
-  it('B18 — query.outbox responde pelo clientRef: pendente, aceita (com a mensagem) ou nunca entrou', async () => {
-    const r = await rig('fila-aceites');
-    try {
-      const { communityId, defaultChannelId } = await r.comunidadeNova();
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'raiz', mentions: [] });
-      const raiz = r.ultimaMensagem(communityId, defaultChannelId).id;
-      await r.request('message.send', { communityId, channelId: defaultChannelId, content: 'perdi a resposta', mentions: [], clientRef: 'ref-envio' });
-      await r.request('message.react', { communityId, messageId: raiz, emoji: '👍', present: true, clientRef: 'ref-reacao' });
-
-      type Fila = {
-        items: Array<{ clientRef?: string; opId: string }>;
-        accepted: Array<{ clientRef: string; opId: string; communityId: string; messageId?: string; channelId?: string }>;
-      };
-      const antes = (await r.request('query.outbox', { communityId })).data as Fila;
-      assert.deepEqual(antes.items.map((i) => i.clientRef).sort(), ['ref-envio', 'ref-reacao']);
-      assert.deepEqual(antes.accepted.filter((a) => a.clientRef.startsWith('ref-')), []);
-      const opIds = new Map(antes.items.map((i) => [i.clientRef, i.opId]));
-
-      const c = r.runtime.get(communityId)!;
-      await c.outbox!.flush();
-      await r.espera(communityId);
-      c.outbox!.reconcile();
-
-      const depois = (await r.request('query.outbox', { communityId })).data as Fila;
-      assert.deepEqual(depois.items, []);
-      const porRef = new Map(depois.accepted.map((a) => [a.clientRef, a]));
-      const envio = porRef.get('ref-envio')!;
-      assert.equal(envio.opId, opIds.get('ref-envio'));
-      assert.equal(envio.messageId, r.ultimaMensagem(communityId, defaultChannelId).id, 'o aceite traz a mensagem projetada');
-      assert.equal(envio.channelId, defaultChannelId);
-      assert.equal(envio.communityId, communityId);
-      assert.equal(porRef.get('ref-reacao')!.messageId, raiz, 'na reação, a mensagem é o alvo');
-      assert.equal(porRef.has('ref-fantasma'), false, 'o que nunca entrou não está em lugar nenhum');
-
-      // Sem recorte, a mesma lista sai com a comunidade de cada item.
-      const tudo = (await r.request('query.outbox', {})).data as Fila;
-      assert.ok(tudo.accepted.some((a) => a.clientRef === 'ref-envio' && a.communityId === communityId));
-    } finally {
-      await r.close();
-    }
-  });
 });
 
-describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)', { timeout: 120_000 }, () => {
+describe('§53 lista de comunidades, moderação local e o deep link de §3.5 (RT-04)', { timeout: 120_000 }, () => {
   it('query.communities traz a comunidade na ordem de entrada, com agregado de não-lidas', async () => {
     const r = await rig('rail-base');
     try {
@@ -546,41 +438,24 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
       await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'minha', mentions: [] });
       const alheia = r.ultimaMensagem(communityId, defaultChannelId);
       r.disfarcado(alheia.id, { authorKey: chaveEstranha(31) });
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'provoca', mentions: [] });
+      await ate('contagem do canal', () => r.manifest.getReadState(communityId, defaultChannelId).unreadCount === 1);
 
       const itens = (await r.request('query.communities', {})).data as Array<Record<string, unknown>>;
       assert.equal(itens.length, 1);
       const item = itens[0]!;
       assert.equal(item['id'], communityId);
       assert.equal(item['name'], 'Raiz');
-      assert.equal(item['isHostedByMe'], true);
+      assert.equal(item['isHostedByMe'], undefined);
       assert.deepEqual(item['unread'], { count: 1, mentions: 0 }, 'o agregado do rail vem do LS de §6.15');
       assert.equal(item['notificationLevel'], 'all');
-      assert.equal(item['partialInterpretation'], false);
-      assert.ok(typeof (item['replication'] as { state: string }).state === 'string');
-      // §54 — DR-29/DR-33 com produtor: quem HOSPEDA nasce `online` e o último contato é
-      // escrito na hora; os dias de inatividade derivam dele (zero, aqui).
-      assert.equal(item['hostStatus'], 'online', 'comunidade hospedada aqui: host visto agora');
-      assert.equal(item['inactiveDays'], 0);
+      assert.equal(item['partialInterpretation'], undefined);
+      assert.equal(item['isFounder'], true);
+      assert.equal((item['connection'] as { peers: number }).peers, 0);
+      assert.equal(typeof (item['connection'] as { status: string }).status, 'string');
 
       await r.request('settings.setNotifications', { communityId, level: 'none' });
       const depois = (await r.request('query.communities', {})).data as Array<{ notificationLevel: string }>;
       assert.equal(depois[0]!.notificationLevel, 'none');
-    } finally {
-      await r.close();
-    }
-  });
-
-  it('query.hostStatus traz status, último contato e inatividade; membro sem contato fica sem eles', async () => {
-    const r = await rig('rail-host');
-    try {
-      const { communityId } = await r.comunidadeNova();
-      const resposta = (await r.request('query.hostStatus', { communityId })).data as Record<string, unknown>;
-      assert.ok(typeof (resposta['replication'] as { state: string }).state === 'string');
-      // §54 — hospedada aqui: máquina de §15.6 nasce `online`, com o contato no LS.
-      assert.equal(resposta['status'], 'online');
-      assert.equal(typeof resposta['lastSeenAt'], 'number');
-      assert.equal(resposta['inactiveDays'], 0);
     } finally {
       await r.close();
     }
@@ -615,33 +490,6 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
     }
   });
 
-  it('§25.6/U-22 — 3.1 → Rede conta só o ACK desmentido que continua fora do histórico', async () => {
-    const r = await rig('integridade');
-    try {
-      const { communityId, defaultChannelId } = await r.comunidadeNova();
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'chegou', mentions: [] });
-      const integridade = async () =>
-        ((await r.request('query.preferences', {})).data as { network: { integrity: unknown[] } }).network.integrity;
-      assert.deepEqual(await integridade(), [], 'comunidade honesta: nada a mostrar');
-
-      const marcador = r.view.interpretedSeqMarker(communityId)!;
-      const visto = r.view.prepare('SELECT op_id, seq FROM observed_ops WHERE community_id = ? ORDER BY seq DESC LIMIT 1').get(communityId) as {
-        op_id: string;
-        seq: number;
-      };
-      // Desmentida e ausente: conta.
-      r.manifest.recordAckMismatch(communityId, 'op-que-sumiu', marcador, Date.now());
-      // Desmentida uma vez, mas o reenvio a fez aparecer: "não aparecem" deixou de ser verdade.
-      r.manifest.recordAckMismatch(communityId, visto.op_id, visto.seq, Date.now());
-      // A réplica ainda não alcançou o seq afirmado: a ausência não foi conferida.
-      r.manifest.recordAckMismatch(communityId, 'op-adiante', marcador + 1_000, Date.now());
-
-      assert.deepEqual(await integridade(), [{ communityId, ackMismatch: 1, badSignature: 0, badHostSignature: 0 }]);
-    } finally {
-      await r.close();
-    }
-  });
-
   it('query.selfModeration descreve quem não sofreu nada — e os campos derivados ficam ausentes', async () => {
     const r = await rig('rail-selfmod');
     try {
@@ -654,18 +502,16 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
   });
 
   it('§3.5 — toda mensagem projetada traz o próprio MSGREF, e ele resolve de volta nela (B77)', async () => {
-    // A UI não tem o `opId`, e sem ele não monta `uniduni://m/<MSGREF>`: o link que ela
-    // copiava era `https://p2p.app/m/<json>`, inerte no app e vazando ids a um domínio alheio.
     const r = await rig('rail-msgref');
     try {
       const { communityId, defaultChannelId } = await r.comunidadeNova();
-      const enviado = await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'tenho link', mentions: [] });
+      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'tenho link', mentions: [] });
       const pagina = (await r.request('query.messages', { communityId, channelId: defaultChannelId })).data as {
         messages: Array<{ id: string; content: string | null; ref?: string }>;
       };
       const msg = pagina.messages.find((m) => m.content === 'tenho link');
       assert.ok(msg?.ref, 'a mensagem projetada saiu sem MSGREF');
-      const esperado = Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(enviado['opId'] as string, 'hex')]).toString('base64url');
+      const esperado = r.refDaMensagem(communityId, msg.id);
       assert.equal(msg.ref, esperado);
       const volta = (await r.request('query.resolveMessageLink', { ref: msg.ref })).data as { status: string; messageId?: string };
       assert.equal(volta.status, 'ok');
@@ -679,27 +525,26 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
     const r = await rig('rail-link');
     try {
       const { communityId, defaultChannelId } = await r.comunidadeNova();
-      const enviado = await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'alvo do link', mentions: [] });
+      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'alvo do link', mentions: [] });
       const mensagem = r.ultimaMensagem(communityId, defaultChannelId);
 
-      // MSGREF = base64url(communityId ‖ opId) — emenda datada em §3.5.
-      const refOk = Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(enviado['opId'] as string, 'hex')]).toString('base64url');
-      assert.match(refOk, /^[A-Za-z0-9_-]{86}$/);
+      const refOk = r.refDaMensagem(communityId, mensagem.id);
+      assert.match(refOk, /^[A-Za-z0-9_-]{43}[0-9A-HJKMNP-TV-Z]{26}$/);
       const ok = (await r.request('query.resolveMessageLink', { ref: refOk })).data as Record<string, unknown>;
       assert.deepEqual(ok, { status: 'ok', communityId, channelId: defaultChannelId, messageId: mensagem.id, seq: mensagem.seq });
 
       assert.deepEqual((await r.request('query.resolveMessageLink', { ref: 'curto' })).data, { status: 'malformed' });
       const meiaComunidade = Buffer.alloc(32, 1).toString('hex');
-      const refEstranho = Buffer.concat([Buffer.alloc(32, 1), Buffer.from(chaveEstranha(1), 'hex')]).toString('base64url');
+      const refEstranho = r.refDaMensagem(meiaComunidade, mensagem.id);
       assert.deepEqual((await r.request('query.resolveMessageLink', { ref: refEstranho })).data, {
         status: 'not-member',
         communityId: meiaComunidade,
-      }, 'a primeira metade do ref nomeia a comunidade');
-      const opFantasma = Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(chaveEstranha(2), 'hex')]).toString('base64url');
+      }, 'o prefixo do ref nomeia a comunidade');
+      const opFantasma = r.refDaMensagem(communityId, 'msg-' + '0'.repeat(26));
       assert.deepEqual((await r.request('query.resolveMessageLink', { ref: opFantasma })).data, {
         status: 'not-synced',
         communityId,
-      }, 'op ainda não projetada aqui; channelId fica ausente (emenda §15.6)');
+      }, 'mensagem ainda não projetada aqui; channelId fica ausente (emenda §15.6)');
 
       await r.enviar(communityId, 'message.delete', { messageId: mensagem.id });
       assert.deepEqual((await r.request('query.resolveMessageLink', { ref: refOk })).data, { status: 'deleted' });
@@ -717,7 +562,7 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
       // Uma mensagem alheia mencionando um CARGO que eu ainda não tenho.
       const cargo = (await r.request('role.create', { communityId, name: 'Pingue', color: 2, permissions: [], mentionable: true })).data as { roleId: string };
       r.disfarcado(alvo.id, { authorKey: chaveEstranha(41), mentions: [cargo.roleId] });
-      await r.enviar(communityId, 'message.send', { channelId: defaultChannelId, content: 'lote', mentions: [] });
+      await ate('contagem do canal', () => r.manifest.getReadState(communityId, defaultChannelId).unreadCount === 1);
       let estado = r.manifest.getReadState(communityId, defaultChannelId);
       assert.deepEqual({ unreadCount: estado.unreadCount, pendingMentions: estado.pendingMentions }, { unreadCount: 1, pendingMentions: 0 });
 
@@ -727,7 +572,7 @@ describe('§53 rail, hostStatus, selfModeration e o deep link de §3.5 (RT-04)',
       const baseId = gênese.find((x) => x.isDefault)!.id;
       const setRoles = await r.request('member.setRoles', { communityId, targetKey: r.identity.publicKey.toString('hex'), roleIds: [fundadorId, baseId, cargo.roleId] });
       assert.ok(setRoles.ok, `member.setRoles recusou: ${JSON.stringify(setRoles)}`);
-
+      await ate('nova menção por cargo', () => r.manifest.getReadState(communityId, defaultChannelId).pendingMentions === 1);
       estado = r.manifest.getReadState(communityId, defaultChannelId);
       assert.deepEqual(
         { unreadCount: estado.unreadCount, pendingMentions: estado.pendingMentions },
@@ -759,9 +604,9 @@ describe('B15 — a mensagem oculta por ban sai das consultas (§18.2, §8.4)', 
     try {
       const { communityId, defaultChannelId: canal } = await r.comunidadeNova();
       const estranho = chaveEstranha(15);
-      const mandar = async (content: string): Promise<{ id: string; seq: number; opId: string }> => {
-        const enviado = await r.enviar(communityId, 'message.send', { channelId: canal, content, mentions: [] });
-        return { ...r.ultimaMensagem(communityId, canal), opId: enviado['opId'] as string };
+      const mandar = async (content: string) => {
+        await r.enviar(communityId, 'message.send', { channelId: canal, content, mentions: [] });
+        return r.ultimaMensagem(communityId, canal);
       };
       const raiz = await mandar('a raiz');
       const fixada = await mandar('a fixada');
@@ -769,7 +614,7 @@ describe('B15 — a mensagem oculta por ban sai das consultas (§18.2, §8.4)', 
       const viva = await mandar('a que fica');
       await r.enviar(communityId, 'message.pin', { messageId: fixada.id, pinned: true });
       await r.enviar(communityId, 'thread.create', { rootMessageId: raiz.id });
-      const threadId = [...r.runtime.get(communityId)!.projector.ds.rootOfThread.keys()][0]!;
+      const threadId = [...r.runtime.comunidades.de(communityId)!.ds.rootOfThread.keys()][0]!;
       await r.enviar(communityId, 'message.send', { channelId: canal, content: 'resposta', mentions: [], threadId });
       const resposta = r.ultimaMensagem(communityId, canal);
       r.view
@@ -779,7 +624,7 @@ describe('B15 — a mensagem oculta por ban sai das consultas (§18.2, §8.4)', 
         .run(communityId, fixada.id, Buffer.from(estranho, 'hex'), Buffer.alloc(32, 9),
           JSON.stringify({ byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 3 }), 'a.txt', 3, 0, Buffer.alloc(32, 8));
       const ids = async (): Promise<string[]> => (await pagina(r, communityId, canal)).map((m) => m.id);
-      const ref = (opId: string): string => Buffer.concat([Buffer.from(communityId, 'hex'), Buffer.from(opId, 'hex')]).toString('base64url');
+      const ref = r.refDaMensagem(communityId, fixada.id);
 
       // Antes do ban, tudo listado — a base de comparação.
       assert.ok((await ids()).includes(fixada.id));
@@ -796,7 +641,7 @@ describe('B15 — a mensagem oculta por ban sai das consultas (§18.2, §8.4)', 
       assert.deepEqual(((await r.request('query.pinned', { communityId, channelId: canal })).data as { items: unknown[] }).items, []);
       assert.deepEqual(((await r.request('query.links', { communityId, channelId: canal })).data as { items: unknown[] }).items, []);
       assert.deepEqual(((await r.request('query.files', { communityId, channelId: canal })).data as { items: unknown[] }).items, []);
-      assert.deepEqual((await r.request('query.resolveMessageLink', { ref: ref(fixada.opId) })).data, { status: 'deleted' });
+      assert.deepEqual((await r.request('query.resolveMessageLink', { ref })).data, { status: 'deleted' });
 
       // A thread: a raiz fica (ancora a conversa), mas quem a escreveu não é participante.
       const thread = (await r.request('query.thread', { communityId, threadId })).data as {
@@ -817,7 +662,7 @@ describe('B15 — a mensagem oculta por ban sai das consultas (§18.2, §8.4)', 
       // Revogado o ban, tudo volta — a ocultação é reversível (§18.2) e a consulta só lê a marca.
       for (const m of [raiz, fixada, comLink, resposta]) r.disfarcado(m.id, { hidden: false });
       assert.deepEqual(await ids(), [raiz.id, fixada.id, comLink.id, viva.id, resposta.id]);
-      assert.equal(((await r.request('query.resolveMessageLink', { ref: ref(fixada.opId) })).data as { status: string }).status, 'ok');
+      assert.equal(((await r.request('query.resolveMessageLink', { ref })).data as { status: string }).status, 'ok');
     } finally {
       await r.close();
     }
@@ -860,7 +705,6 @@ describe('B15 — `query.community` entrega a ficha de §6.2 (emenda de 2026-12-
       const criada = await r.request('community.create', { name: 'Ficha', iconColor: 2, iconEmoji: '🌱', description: 'do que se trata' });
       assert.ok(criada.ok, JSON.stringify(criada));
       const { communityId } = criada.data as { communityId: string };
-      await r.espera(communityId);
       const ficha = async (): Promise<Record<string, unknown>> => (await r.request('query.community', { communityId })).data as Record<string, unknown>;
       const criadaEm = (r.view.prepare('SELECT created_at AS c FROM communities WHERE community_id = ?').get(communityId) as { c: number }).c;
 
@@ -872,33 +716,7 @@ describe('B15 — `query.community` entrega a ficha de §6.2 (emenda de 2026-12-
 
       const editada = await r.request('community.update', { communityId, description: 'outra coisa' });
       assert.ok(editada.ok, JSON.stringify(editada));
-      await r.espera(communityId);
       assert.equal((await ficha())['description'], 'outra coisa');
-    } finally {
-      await r.close();
-    }
-  });
-});
-
-describe('B15 — §16.3 na composição: o host em outra versão suspende a escrita (emenda de 2026-12-02)', { timeout: 120_000 }, () => {
-  it('a recusa vem do comando, numa comunidade só', async () => {
-    const r = await rig('b15-versao');
-    try {
-      const a = await r.comunidadeNova();
-      const b = await r.comunidadeNova();
-      // O mesmo sinal que o `hello` incompatível e a recusa da fila dão (`boot.ts`).
-      r.runtime.hostStatus!.noteSubmit(a.communityId, [{ ok: false, code: 'E_VERSION_UNSUPPORTED' }]);
-      assert.equal(r.runtime.hostStatus!.statusOf(a.communityId), 'incompatible');
-
-      const envio = await r.request('message.send', { communityId: a.communityId, channelId: a.defaultChannelId, content: 'oi', mentions: [] });
-      assert.equal(envio.code, 'E_VERSION_UNSUPPORTED');
-      const categoria = (await r.estrutura(a.communityId)).categories[0]!.id;
-      const canal = await r.request('channel.create', { communityId: a.communityId, categoryId: categoria, name: 'novo', type: CHANNEL_TYPE.text });
-      assert.equal(canal.code, 'E_VERSION_UNSUPPORTED');
-      const outra = await r.request('message.send', { communityId: b.communityId, channelId: b.defaultChannelId, content: 'oi', mentions: [] });
-      assert.ok(outra.ok, 'a outra comunidade segue escrevendo');
-      // A troca de perfil que pula a comunidade está em `identidade-superficie.test.ts`, que
-      // tem a identidade ligada no boot.
     } finally {
       await r.close();
     }

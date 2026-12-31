@@ -17,7 +17,7 @@ import {
   randomTxId,
   type MediaAddr,
   type MediaSocketPort,
-} from '../../src/l2/communityHost/stunTurn.ts';
+} from '../../src/l2/relay/stunTurn.ts';
 import type { NatType } from '../../src/l2/diagnostics/index.ts';
 import type { RpcTransportPort } from '../../src/l3/rpcServer/index.ts';
 
@@ -104,7 +104,7 @@ export class UdpStunProbe {
     };
     const media = new MediaServer({
       realm: 'integracao',
-      hostTurnSecret: Buffer.alloc(32, 7),
+      turnSecret: Buffer.alloc(32, 7),
       socket: mediaSocket,
       openRelayPort: async () => {
         throw new Error('sem relay neste teste');
@@ -154,4 +154,3 @@ export class UdpStunProbe {
 export function tempDir(label: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `core-integracao-${label}-`));
 }
-

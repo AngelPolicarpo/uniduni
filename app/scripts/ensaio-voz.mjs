@@ -4,7 +4,7 @@
  */
 import { laboratorio, espera } from './lab/index.mjs';
 import * as g from './lab/gestos.mjs';
-import { LINHA, energia, ligacoes, ouve, saidas, todosSeOuvem, ve } from './lab/chamada.mjs';
+import { LINHA, confereMusica, confereVolumeDaTela, energia, ligacoes, ouve, saidas, todosSeOuvem, ve } from './lab/chamada.mjs';
 
 const COMUNIDADE = 'Vale do Código';
 
@@ -22,7 +22,7 @@ await laboratorio('voz', async (lab) => {
   await g.criaCanal(ana, 'Varanda', 'Voz');
 
   lab.passo('— entrar');
-  for (const p of todos) await g.entraNaVoz(p, 'Sala');
+  await Promise.all(todos.map((p) => g.entraNaVoz(p, 'Sala')));
   await lab.fato('os quatro se ouvem', () => todosSeOuvem(todos), { ate: 8_000 });
 
   lab.passo('— calar-se');
@@ -61,6 +61,7 @@ await laboratorio('voz', async (lab) => {
     await ve(p, LINHA.tela, 1);
     await p.ate(async () => (await energia(p, LINHA.somDaTela)) > 0.01, 'o som da tela');
   })), { ate: 9_000 });
+  await lab.fato('Ana ajusta o envio e Bia reforça e silencia só a tela', () => confereVolumeDaTela(ana, bia), { ate: 6_000 });
   await bia.clica('button', 'Ocultar vídeo');
   await lab.fato('escondida, ela não gasta internet', () => ve(bia, LINHA.tela, 0), { ate: 4_000 });
   await bia.clica('button', 'Mostrar vídeo');
@@ -72,14 +73,18 @@ await laboratorio('voz', async (lab) => {
   }, { ate: 5_000 });
 
   lab.passo('— música');
-  const quieto = await energia(duda);
   await ana.clica('button', 'Modo Música (áudio do computador)');
-  await lab.fato('a música da Ana chega com a voz', () => duda.ate(async () => (await energia(duda)) > quieto + 0.02, 'a música chegar'), { ate: 6_000 });
+  await lab.fato('a música da Ana chega estável e responde ao volume', () => confereMusica(ana, duda), { ate: 6_000 });
   await ana.clica('button', 'Desligar Modo Música');
 
-  lab.passo('— mudar de sala');
+  lab.passo('— mudar de sala com a câmera ligada');
+  await bia.clica('button', 'Ligar câmera');
+  await lab.fato('todos na sala veem a Bia', () => Promise.all([ana, caio, duda].map((p) => ve(p, LINHA.camera, 1))), { ate: 6_000 });
   await g.entraNaVoz(bia, 'Varanda');
   await lab.fato('na outra sala ela não ouve nem é ouvida', () => Promise.all([ouve(bia, 0), ouve(ana, 2), ouve(caio, 2)]), { ate: 3_000 });
+  await lab.fato('a troca desliga a câmera e a imagem some da sala anterior', () => Promise.all([
+    bia.acha('button', 'Ligar câmera'), ...[ana, caio, duda].map((p) => ve(p, LINHA.camera, 0)),
+  ]), { ate: 4_000 });
   await lab.fato('e não sobra ligação aberta', () => bia.ate(async () => (await ligacoes(bia)).abertas === 0, 'fechar as ligações'), { ate: 3_000 });
   await g.entraNaVoz(bia, 'Sala');
   await lab.fato('de volta, todos se ouvem', () => todosSeOuvem(todos), { ate: 5_000 });

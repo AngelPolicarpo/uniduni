@@ -25,7 +25,7 @@ const BLOBS = keypairFromSeed('blobs').publicKey;
 function ateSeq(n: number, world = new World(), founder = keypairFromSeed('founder')) {
   const hostTs = T0;
   const passos = [
-    () => world.submit({ kind: 'community.create' as const, author: founder, hostTs, payload: { name: 'Comunidade', iconColor: 0, blobsKey: BLOBS } }),
+    () => world.submit({ kind: 'community.create' as const, author: founder, hostTs, payload: { name: 'Comunidade', iconColor: 0 } }),
     () => world.submit({ kind: 'role.create' as const, author: founder, hostTs, payload: { name: 'Fundador', color: 0, permissions: TODAS, mentionable: true } }),
     () => world.submit({ kind: 'role.create' as const, author: founder, hostTs, payload: { name: 'Membro', color: 6, permissions: BASE, mentionable: false } }),
     () => world.submit({ kind: 'member.join' as const, author: founder, hostTs, payload: { invitePublicKey: ZERO32, joinProof: ZERO64, displayName: 'Fundador', avatarColor: 0, blobsCoreKey: BLOBS } }),
@@ -197,7 +197,7 @@ describe('R-27(c) — verificação por registro, sem retroação', () => {
       kind: 'community.create',
       author: g.founder,
       hostTs: T0,
-      payload: { name: 'Outra', iconColor: 0, blobsKey: BLOBS },
+      payload: { name: 'Outra', iconColor: 0 },
     });
     assert.equal(r.reason, 'E_GENESIS_MISPLACED');
   });
@@ -253,7 +253,7 @@ describe('R-27(a) — o principal de gênese, e o que ele **não** suspende', ()
       kind: 'community.create',
       author: founder,
       hostTs: T0,
-      payload: { name: 'Comunidade', iconColor: 99, blobsKey: BLOBS }, // §6.4.2: fora de 0..7
+      payload: { name: 'Comunidade', iconColor: 99 }, // §6.4.2: fora de 0..7
     });
     assert.equal(r.decision, 'REJECTED');
     assert.equal(r.reason, 'E_VALIDATION');

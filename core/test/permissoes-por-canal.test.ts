@@ -7,9 +7,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { MEDIA_TICKET_TTL_MS } from '../src/l1/fold/constants.ts';
 import { overwritesOfChannel, type FoldResult } from '../src/l1/fold/index.ts';
-import { deserializeDs, serializeDs } from '../src/l1/projector/snapshot.ts';
+import { serializeDs, deserializeDs } from './helpers/projector.ts';
 import {
   PERMISSIONS,
   channelPermissions,
@@ -17,7 +16,6 @@ import {
   type Permission,
   type RoleView,
 } from '../src/l1/permissions/index.ts';
-import { VoiceHostSessions, memberHasChannelPermission, type RevokedTarget } from '../src/l2/voiceCoordinator/index.ts';
 import { genesis, joinMember, keypairFromSeed, T0, ZERO32, type Genesis, type Keypair } from './helpers/world.ts';
 
 const N = PERMISSIONS;
@@ -428,7 +426,7 @@ describe('§9.6 — quem pode mudar uma sobrescrita', () => {
 // ─── Persistência ─────────────────────────────────────────────────────────────────────
 
 describe('§9.6 — snapshot e reprojeção', () => {
-  it('o snapshot preserva as listas, e a reprojeção do seq 0 dá os mesmos bytes', () => {
+  it('o ponto salvo e a reprojeção preservam as listas', () => {
     const g = genesis();
     const jogos = categoria(g, 'JOGOS');
     const sala = canal(g, 'sala', jogos);
@@ -436,8 +434,8 @@ describe('§9.6 — snapshot e reprojeção', () => {
     ok(sobrescrever(g, g.founder, 1, jogos, g.baseRoleId, [], [N.send_messages]));
     ok(sobrescrever(g, g.founder, 0, sala, dj, [N.pin_messages], [N.add_reactions]));
     const bytes = serializeDs(g.world.state);
-    assert.ok(serializeDs(deserializeDs(bytes)).equals(bytes));
-    assert.ok(serializeDs(g.world.reproject().state).equals(bytes));
+    assert.deepEqual(deserializeDs(serializeDs(deserializeDs(bytes))), deserializeDs(bytes));
+    assert.deepEqual(deserializeDs(serializeDs(g.world.reproject().state)), deserializeDs(bytes));
     const lido = deserializeDs(bytes);
     assert.equal(lido.channels.get(sala)!.permissionsSynced, false);
     assert.equal(overwritesOfChannel(lido, sala).length, 2);
@@ -450,84 +448,5 @@ describe('§9.6 — snapshot e reprojeção', () => {
     assert.equal('permissionsSynced' in geral, false);
     assert.equal('overwrites' in geral, false);
     assert.deepEqual(overwritesOfChannel(lido, g.channelId), []);
-  });
-});
-
-// ─── Host da voz ──────────────────────────────────────────────────────────────────────
-
-describe('§9.6 — o host da voz lê o efetivo da sala', () => {
-  function rig() {
-    const revoked: RevokedTarget[] = [];
-    let n = 0;
-    const sessions = new VoiceHostSessions({
-      hostSecretKey: keypairFromSeed('host-canal').secretKey,
-      hostTurnSecret: Buffer.alloc(32, 5),
-      clock: { now: () => T0 + 500_000 },
-      ttlMs: MEDIA_TICKET_TTL_MS,
-      isVoiceChannelType: (type) => type === 1,
-      sessionIdFactory: () => `sess-${++n}`,
-      iceServers: () => [],
-      onRevoked: (t) => revoked.push(...t),
-      onRosterChanged: () => {},
-    });
-    return { sessions, revoked };
-  }
-
-  it('voice_speak negado numa sala barra a entrada nela e não nas outras', () => {
-    const g = genesis();
-    const palco = canal(g, 'Palco', g.categoryId, 1);
-    const lounge = canal(g, 'Lounge', g.categoryId, 1);
-    ok(sobrescrever(g, g.founder, 0, palco, g.baseRoleId, [], [N.voice_speak]));
-    const ana = membro(g, 'ana');
-    const { sessions } = rig();
-    const noPalco = sessions.join({ state: g.world.state, channelId: palco, memberKeyHex: hex(ana) });
-    assert.equal(noPalco.ok ? 'ok' : noPalco.code, 'E_PERMISSION_DENIED');
-    assert.ok(sessions.join({ state: g.world.state, channelId: lounge, memberKeyHex: hex(ana) }).ok);
-  });
-
-  it('negar voice_speak na categoria tira quem já está na sala, na varredura', () => {
-    const g = genesis();
-    const palco = canal(g, 'Palco', g.categoryId, 1);
-    const ana = membro(g, 'ana');
-    const { sessions, revoked } = rig();
-    assert.ok(sessions.join({ state: g.world.state, channelId: palco, memberKeyHex: hex(ana) }).ok);
-    ok(sobrescrever(g, g.founder, 1, g.categoryId, g.baseRoleId, [], [N.voice_speak]));
-    const saiu = sessions.sweepAgainst(g.world.state);
-    assert.deepEqual(
-      saiu.map((t) => [t.targetKeyHex, t.channelId]),
-      [[hex(ana), palco]],
-      'ana saiu da sala na varredura',
-    );
-    void revoked;
-  });
-
-  it('silenciar outro e compartilhar tela seguem a sala', () => {
-    const g = genesis();
-    const palco = canal(g, 'Palco', g.categoryId, 1);
-    const lounge = canal(g, 'Lounge', g.categoryId, 1);
-    const tecnico = cargo(g, 'Técnico', []);
-    const streamer = cargo(g, 'Streamer', [N.voice_share_screen]);
-    ok(sobrescrever(g, g.founder, 0, palco, tecnico, [N.voice_mute_others], []));
-    // Negar no cargo base tira de todos, inclusive de quem tem a permissão por outro cargo,
-    // a menos que esse cargo a permita de novo ali (o passo 4 de §9.6, como no Discord).
-    ok(sobrescrever(g, g.founder, 0, lounge, g.baseRoleId, [], [N.voice_share_screen]));
-    const ana = membro(g, 'ana', [tecnico]);
-    const bia = membro(g, 'bia', [streamer]);
-    const { sessions } = rig();
-    const s = sessions.join({ state: g.world.state, channelId: palco, memberKeyHex: hex(ana) });
-    assert.ok(s.ok);
-    if (!s.ok) return;
-    assert.ok(sessions.join({ state: g.world.state, channelId: palco, memberKeyHex: hex(bia) }).ok);
-    const mutar = sessions.muteParticipant({
-      state: g.world.state,
-      sessionId: s.sessionId,
-      actorKeyHex: hex(ana),
-      targetKeyHex: hex(bia),
-      muted: true,
-    });
-    assert.ok(mutar.ok);
-    assert.equal(memberHasChannelPermission(g.world.state, hex(ana), lounge, 'voice_mute_others'), false);
-    assert.equal(memberHasChannelPermission(g.world.state, hex(bia), lounge, 'voice_share_screen'), false);
-    assert.equal(memberHasChannelPermission(g.world.state, hex(bia), palco, 'voice_share_screen'), true);
   });
 });

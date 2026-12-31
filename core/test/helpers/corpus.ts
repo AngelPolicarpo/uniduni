@@ -25,7 +25,7 @@ import {
 
 export type Corpus = {
   /** Os bytes dos registros, na ordem do log. */
-  readonly log: Uint8Array[];
+  readonly log: Genesis['world']['log'];
   readonly size: number;
   /** `kind`s distintos cobertos, pelo número de §7.4. */
   readonly kindsCovered: ReadonlySet<number>;
@@ -173,17 +173,6 @@ export function buildCorpus(): Corpus {
   b.submit('invite.create', g.founder, { invitePublicKey: convite2.publicKey });
   b.submit('invite.revoke', g.founder, { invitePublicKey: convite2.publicKey });
 
-  // ── Relay ──────────────────────────────────────────────────────────────────────────────
-  const relayKp = keypairFromSeed('relay-corpus');
-  const relayAutor = pick(1);
-  b.submit('relay.volunteer', relayAutor, {
-    relayPublicKey: relayKp.publicKey,
-    expiresAt: T0 + 86_400_000,
-    // R-19/A-05: posse é assinatura dos 32 bytes crus com a identidade do autor.
-    possession: sign(relayKp.publicKey, relayAutor.secretKey),
-  });
-  b.submit('relay.withdraw', relayAutor, {});
-
   // ── Mensagens: o grosso do corpus ──────────────────────────────────────────────────────
   const pickMsg = (i: number): Keypair => members[i % members.length] as Keypair;
 
@@ -270,8 +259,8 @@ export function buildCorpus(): Corpus {
     b.invalid({ kind: 'message.send', author: alien, hostTs: now, payload: { channelId: g.channelId, content: 'não é membro', mentions: [] } });
     // teto absoluto de bytes, antes de qualquer decode (estágio 0)
     b.pushRaw({ kind: 'message.send', author: autor, hostTs: now, padding: 70_000, payload: { channelId: g.channelId, content: 'registro enorme', mentions: [] } });
-    // hostSig falsa (estágio 1)
-    b.pushRaw({ kind: 'message.send', author: autor, hostTs: now, corruptHostSig: true, payload: { channelId: g.channelId, content: 'hostSig falsa', mentions: [] } });
+    // assinatura falsa (estágio 1)
+    b.pushRaw({ kind: 'message.send', author: autor, hostTs: now, corruptSig: true, payload: { channelId: g.channelId, content: 'assinatura falsa', mentions: [] } });
     // kind desconhecido (estágio 2)
     b.pushRaw({ kind: 'message.send', author: autor, hostTs: now, kindNumber: 255, payload: { channelId: g.channelId, content: 'kind desconhecido', mentions: [] } });
     // autorSeq repetido (estágio 6)

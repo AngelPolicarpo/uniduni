@@ -12,13 +12,10 @@ import {
   KINDS,
   OP_VERSION,
   decodeEnvelope,
-  decodeHostRecord,
   decodeOp,
   encodeEnvelope,
-  encodeHostRecord,
   encodeOp,
   encodePayload,
-  hostRecordSigningHash,
   opSigningHash,
   type KindName,
   type PayloadOf,
@@ -30,6 +27,7 @@ import {
   emptyState,
   foldRecord,
   newMetrics,
+  type RawRecord,
   type DecisionState,
   type FoldMetrics,
   type FoldResult,
@@ -63,11 +61,8 @@ export type RecordOptions<K extends KindName> = {
   readonly authorSeq: number;
   readonly ts?: number;
   readonly hostTs?: number;
-  readonly flags?: number;
   /** Estraga a assinatura do autor (estágio 4). */
   readonly corruptSig?: boolean;
-  /** Estraga a assinatura do host (estágio 1). */
-  readonly corruptHostSig?: boolean;
   /** Sobrescreve o `communityId` da `Op` (estágio 3). */
   readonly communityId?: Buffer;
   /** Sobrescreve a versão do protocolo (estágio 2). */
@@ -86,11 +81,11 @@ function defaultSequenceScope<K extends KindName>(kind: K, payload: PayloadOf<K>
   return { kind: 'community' };
 }
 
-/** Monta o `HostRecord` completo, como o Hypercore o devolveria. */
+/** Monta o envelope assinado e a hora atribuída pela ordem. */
 export function makeRecord<K extends KindName>(
   core: Keypair,
   o: RecordOptions<K>,
-): Buffer {
+): RawRecord {
   const hostTs = o.hostTs ?? 1_000_000;
   let payload = encodePayload(o.kind, o.payload);
   if (o.padding !== undefined && o.padding > 0) {
@@ -108,12 +103,7 @@ export function makeRecord<K extends KindName>(
   });
   const sig = o.corruptSig === true ? Buffer.alloc(64, 0xff) : sign(opSigningHash(op), o.author.secretKey);
   const envelope = encodeEnvelope({ op, sig });
-  const flags = o.flags ?? 0;
-  const hostSig =
-    o.corruptHostSig === true
-      ? Buffer.alloc(64, 0xff)
-      : sign(hostRecordSigningHash(envelope, hostTs, flags), core.secretKey);
-  return encodeHostRecord({ envelope, hostTs, flags, hostSig });
+  return { envelope, hostTs };
 }
 
 /** O mundo de um teste: o core, o estado corrente e o `seq` do próximo registro. */
@@ -126,7 +116,7 @@ export class World {
   readonly authorSeq = new Map<string, number>();
   readonly sequenceScopes = new Map<string, SequenceScope>();
   /** O log cru, na ordem. É o que a reprojeção de §10.5 relê do zero. */
-  readonly log: Uint8Array[] = [];
+  readonly log: RawRecord[] = [];
 
   constructor(core = keypairFromSeed('core')) {
     this.core = core;
@@ -142,9 +132,8 @@ export class World {
   }
 
   /** Appenda um registro já montado e avança o `DS`. */
-  push(rec: Uint8Array): FoldResult {
-    const hostRecord = decodeHostRecord(rec);
-    const envelope = hostRecord === null ? null : decodeEnvelope(hostRecord.envelope);
+  push(rec: RawRecord): FoldResult {
+    const envelope = decodeEnvelope(rec.envelope);
     const op = envelope === null ? null : decodeOp(envelope.op);
     if (op !== null) this.sequenceScopes.set(`${op.author.toString('hex')}:${op.authorSeq}`, op.sequenceScope);
     const r = foldRecord(this.state, rec, this.seq, this.metrics);
@@ -221,13 +210,13 @@ const BASE_PERMS = ['send_messages', 'attach_files', 'add_reactions', 'voice_spe
 export const T0 = 1_755_000_000_000;
 
 /** Os seis registros de `seq` 0..5, na ordem exata que R-27 exige. */
-export function genesis(world = new World(), founder = keypairFromSeed('founder')): Genesis {
+export function genesis(world = new World(), founder = keypairFromSeed('founder'), privateRoom = false): Genesis {
   const hostTs = T0;
   world.submit({
     kind: 'community.create',
     author: founder,
     hostTs,
-    payload: { name: 'Comunidade', iconColor: 0 },
+    payload: { name: 'Comunidade', iconColor: 0, ...(privateRoom ? { privateRoom: true } : {}) },
   });
   world.submit({
     kind: 'role.create',

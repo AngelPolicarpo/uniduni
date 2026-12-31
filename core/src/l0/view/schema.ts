@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS communities (
   founder_key BLOB NOT NULL, name TEXT NOT NULL, icon_emoji TEXT,
   icon_color TEXT NOT NULL, description TEXT, created_at INT NOT NULL,
   member_count INT NOT NULL DEFAULT 0, ended_at INT,
-  icon_image_id TEXT, icon_image BLOB,
+  icon_image_id TEXT, icon_image BLOB, private_room INT NOT NULL DEFAULT 0,
   PRIMARY KEY (community_id, id));
 
 CREATE TABLE IF NOT EXISTS members (
@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS messages (
   deleted_at INT, hidden_by_ban INT NOT NULL DEFAULT 0, orphaned INT NOT NULL DEFAULT 0,
   PRIMARY KEY (community_id, id));
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(community_id, channel_id, seq DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_activity ON messages(community_id, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_author ON messages(community_id, author_key);
 CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(community_id, channel_id) WHERE pinned=1;
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(community_id, thread_id, seq);

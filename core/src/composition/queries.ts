@@ -1234,8 +1234,14 @@ export function queryReadPorts(deps: QueryReadDeps) {
           const id = r.community_id;
           const c = deps.comunidades.de(id);
           const guardada = view
-            .prepare('SELECT name, icon_emoji AS iconEmoji, icon_color AS iconColor, icon_image_id AS iconImageId, member_count AS memberCount, ended_at AS endedAt, founder_key AS founder FROM communities WHERE community_id = ?')
-            .get(id) as { name: string; iconEmoji: string | null; iconColor: string | number; iconImageId: string | null; memberCount: number; endedAt: number | null; founder: Uint8Array } | undefined;
+            .prepare('SELECT name, private_room, created_at, icon_emoji AS iconEmoji, icon_color AS iconColor, icon_image_id AS iconImageId, member_count AS memberCount, ended_at AS endedAt, founder_key AS founder FROM communities WHERE community_id = ?')
+            .get(id) as { name: string; private_room: number; created_at: number; iconEmoji: string | null; iconColor: string | number; iconImageId: string | null; memberCount: number; endedAt: number | null; founder: Uint8Array } | undefined;
+          const sala = guardada?.private_room ? {
+            leader: Buffer.from(guardada.founder).toString('hex'),
+            activity: (view.prepare('SELECT host_ts FROM messages WHERE community_id = ? ORDER BY seq DESC LIMIT 1').get(id) as {host_ts: number} | undefined)?.host_ts ?? guardada.created_at,
+            mutedText: [...(c?.ds.members ?? [])].filter(([, m]) => m.roomTextMuted && m.state === 'active').map(([key]) => key),
+            mutedVoice: [...(c?.ds.members ?? [])].filter(([, m]) => m.roomVoiceMuted && m.state === 'active').map(([key]) => key),
+          } : undefined;
           const previa = r.previa === null ? null : (JSON.parse(r.previa) as Previa);
           const lidas = manifest.listReadStates(id);
           const adiantado = c === undefined || Math.abs(c.relogioAdiantado) < RELOGIO_ERRADO_MS ? 0 : c.relogioAdiantado;
@@ -1243,6 +1249,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
           return {
             id,
             name: guardada?.name ?? previa?.name ?? '',
+            ...(sala ? { room: sala } : {}),
             iconColor: Number(guardada?.iconColor ?? previa?.iconColor ?? 0),
             ...(iconEmoji === undefined ? {} : { iconEmoji }),
             ...(guardada?.iconImageId == null ? {} : { iconImageId: guardada.iconImageId }),
@@ -1317,6 +1324,7 @@ export function queryReadPorts(deps: QueryReadDeps) {
       const nome = (keyHex: string): string => queryUserRef(keyHex, c.ds.members.get(keyHex)).displayName;
       return {
         open: fila.open,
+        paused: fila.paused,
         items: fila.items.map((i) => ({ ...i, displayName: nome(i.keyHex) })),
         turn: fila.turn === null ? null : { ...fila.turn, displayName: nome(fila.turn.keyHex) },
       };

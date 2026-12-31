@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, Users, Volume2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, MicVocal, Users, Volume2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ProfilePopover } from "../members/ProfilePopover";
 import { MemberContextMenu } from "../members/MemberContextMenu";
 import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
-import { FilaKaraokê } from "./FilaKaraoke";
-import { MusicaQuickControls } from "./MusicaQuickControls";
+import { AtalhosDaFila, ResumoDaFila } from "./FilaKaraoke";
+import { CabecalhoKaraoke, PainelKaraoke, type AbaPalco } from "./PainelKaraoke";
+import { PalcoKaraoke, type AcoesPalco } from "./PalcoKaraoke";
 import { ScreenShareStage } from "./ScreenShareStage";
 import { ShareSourceModal } from "./ShareSourceModal";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
@@ -16,13 +17,11 @@ import { VoiceTile, VoiceTileSkeleton } from "./VoiceTile";
 import { conexaoDe } from "./conexaoDe";
 import { comporPalco } from "./palcoDaChamada";
 import { useReservaInferior } from "../../lib/reservaInferior";
-import { useIsMobile } from "../../lib/useMediaQuery";
+import { useIsMobile, useMediaQuery } from "../../lib/useMediaQuery";
 import {
-  selectCanTransmitIn,
   selectChannel,
   selectCommunity,
   useCommunityStore,
-  useFindMember,
   useHasChannelPermission,
   useRotuloDeMembro,
 } from "../../store/communityStore";
@@ -37,11 +36,11 @@ import { minhaTelaEmCurso, useVoiceStore } from "../../store/voiceStore";
  * barra persistente (2.3.1) sem encerrar a chamada.
  *
  * Esta tela monta a grade e o palco; os estados da chamada estão em
- * `VoiceCallBanners`, os botões em `VoiceControlBar`, a fila em `FilaKaraokê`
+ * `VoiceCallBanners`, os botões em `VoiceControlBar`, a fila em `FilaKaraoke`
  * e os controles rápidos de música em `MusicaQuickControls`.
  */
 export function VoiceOverlay() {
-  const findMember = useFindMember();
+  const [aba, selecionar] = useState<AbaPalco | null>(null);
   const rotuloDe = useRotuloDeMembro();
   const channelId = useVoiceStore((state) => state.channelId);
   const communityId = useVoiceStore((state) => state.communityId);
@@ -56,12 +55,8 @@ export function VoiceOverlay() {
   const sharing = useVoiceStore(minhaTelaEmCurso);
   // §16.4 (emenda de 2026-08-28) — a fila de karaokê e suas ações.
   const fila = useVoiceStore((state) => state.fila);
-  const motivoDaFila = useVoiceStore((state) => state.motivoDaFila);
-  const avisoDaFila = useVoiceStore((state) => state.avisoDaFila);
+  const musicaErro = useVoiceStore((state) => state.musicaErro);
   const musicaAtiva = useVoiceStore((state) => state.musicaAtiva);
-  const entrarNaFila = useVoiceStore((state) => state.entrarNaFila);
-  const sairDaFila = useVoiceStore((state) => state.sairDaFila);
-  const moderarFila = useVoiceStore((state) => state.moderarFila);
 
   const channel = useCommunityStore((state) =>
     channelId ? selectChannel(state, channelId) : undefined,
@@ -84,11 +79,6 @@ export function VoiceOverlay() {
     channelId,
     "voice_mute_others",
   );
-  // §17.4 — o modo de fala do canal, do que esta tela sabe. É conselho: quem decide é a regra
-  // da comunidade, que cada computador da sala aplica. No modo fila fala quem tem a vez (§16.4).
-  const podeTransmitir = useCommunityStore((state) =>
-    channelId ? selectCanTransmitIn(state, channelId, fila?.turn?.keyHex ?? null) : true,
-  );
 
   // O alvo fica depois de o menu fechar: o modal de moderação que ele abre (timeout,
   // expulsar, banir) mora dentro do `MemberContextMenu` e precisa sobreviver ao menu.
@@ -105,6 +95,7 @@ export function VoiceOverlay() {
   const [choosingSource, setChoosingSource] = useState(false);
   const guard = useLeaveVoiceGuard();
   const isMobile = useIsMobile();
+  const painelSobreposto = useMediaQuery("(max-width: 1279.98px)");
 
   // Foco entra na grade ao abrir e volta ao gatilho ao recolher. Sem dependências:
   // vale uma vez por abertura, que é a vida deste componente.
@@ -124,6 +115,15 @@ export function VoiceOverlay() {
 
   const local = participants.find((p) => p.identityId === localId);
   const connecting = stage === "connecting";
+  const karaoke = haChamada && channel.speechMode === "queue";
+  const painel = karaoke ? aba : null;
+  const alternar = (proxima: AbaPalco) => selecionar(atual => atual === proxima ? null : proxima);
+  const Icone = karaoke ? MicVocal : Volume2;
+  const duracao = channel.queueTurnSeconds || 300;
+  const gestos: AcoesPalco = {
+    onOpenProfile: (identityId, anchor) => setProfile({ identityId, anchor }),
+    onOpenMenu: (identityId, ponto, anchor) => setMenu({ identityId, ponto, anchor, aberto: true }),
+  };
 
   // §9, 2.3 — quem não conecta comigo mas conecta com os outros: a chamada segue, e a
   // interface diz de quem se trata em vez de deixar a pessoa parecer calada (§11, B7). Quem
@@ -148,7 +148,8 @@ export function VoiceOverlay() {
   const fixado = participants.find((p) => p.identityId === palco.fixadoId);
   const naGrade = participants.filter((p) => p.identityId !== palco.fixadoId);
 
-  const tiles = connecting
+  const mostraCantor = karaoke && !palco.temPalco && stage === "connected";
+  const tiles = mostraCantor ? null : connecting
     ? naGrade.map((participant) => (
         <VoiceTileSkeleton key={participant.identityId} compact={isMobile} />
       ))
@@ -160,12 +161,7 @@ export function VoiceOverlay() {
           isLocal={participant.identityId === localId}
           compact={isMobile || palco.temPalco}
           widescreen={algumaCamera}
-          onOpenProfile={(identityId, anchor) =>
-            setProfile({ identityId, anchor })
-          }
-          onOpenMenu={(identityId, ponto, anchor) =>
-            setMenu({ identityId, ponto, anchor, aberto: true })
-          }
+          {...gestos}
         />
       ));
 
@@ -185,13 +181,20 @@ export function VoiceOverlay() {
       ref={raiz}
       tabIndex={-1}
       role="region"
-      aria-label={`Chamada em ${channel.name}`}
-      className="absolute inset-0 z-30 flex flex-col bg-surface-primary outline-none"
+      onKeyDown={e => {
+        if (!painel || e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+        if (document.querySelector('[role="dialog"], dialog[open], [role="menu"], [role="listbox"]')) return;
+        e.preventDefault();
+        selecionar(null);
+      }}
+      aria-label={`Chamada em ${community.room ? community.name : channel.name}`}
+      className="absolute inset-0 z-30 flex bg-surface-primary outline-none"
     >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={!!painel && painelSobreposto}>
       {/* `px-4`: a grade abre POR CIMA da área de conteúdo, e o cabeçalho dela
           substitui visualmente o do canal. Com `px-3` o conteúdo do cabeçalho
           escorregava 4px ao expandir e voltava ao recolher. */}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+      <header className={cn("@container shell-header gap-2 px-4", karaoke && "max-[499px]:gap-1 max-[499px]:px-3")}>
         {haChamada && <button
           type="button"
           onClick={() => setExpanded(false)}
@@ -209,23 +212,31 @@ export function VoiceOverlay() {
           <span className="sr-only">Recolher chamada</span>
         </button>}
 
-        <Volume2
+        <Icone
           size={20}
           strokeWidth={2}
           aria-hidden="true"
-          className="shrink-0 text-accent-readable"
+          className={cn("shrink-0 text-accent-readable", karaoke && "hidden @min-[370px]:block")}
         />
-        <h2 className="min-w-0 truncate text-heading-3 text-text-primary">
-          {channel.name}
-        </h2>
+        <div className="min-w-0">
+          <h2 className="truncate text-heading-3 text-text-primary" title={community.room ? community.name : channel.name}>
+            {community.room ? community.name : channel.name}
+          </h2>
+          {karaoke && <ResumoDaFila {...{ communityId, localId, fila, duracao }}
+            semVoz={Boolean(local?.muted) && !musicaAtiva} resumir={palco.temPalco} />}
+        </div>
         {/* Só quando a chamada é de outra comunidade — na própria seria
             informação redundante (mesma regra de 2.3.1). */}
-        {communityId !== activeCommunityId && (
+        {!community.room && communityId !== activeCommunityId && (
           <span className="min-w-0 truncate text-meta text-text-tertiary">
             · {community.name}
           </span>
         )}
-        {stage === "connected" && (
+        {karaoke ? <>
+          <CabecalhoKaraoke communityId={communityId} painel={painel} alternar={alternar} />
+          <span className="hidden h-5 w-px shrink-0 bg-border-default @min-[460px]:block" aria-hidden="true" />
+          <AtalhosDaFila fila={fila} localId={localId} aberta={painel === "fila"} alternar={() => alternar("fila")} />
+        </> : stage === "connected" && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta text-text-secondary">
             <Users size={16} aria-hidden="true" />
             {participants.length} {participants.length === 1 ? "participante" : "participantes"}
@@ -233,8 +244,7 @@ export function VoiceOverlay() {
         )}
       </header>
 
-      {/* A altura mínima é a de uma fileira da grade: a fila do karaokê encolhe antes dela. */}
-      <div className="flex min-h-42 flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         <VoiceCallBanners semConexao={pessoasCom("failed")} instaveis={pessoasCom("degraded")} />
 
         {/*
@@ -289,7 +299,8 @@ export function VoiceOverlay() {
           </div>
         )}
 
-        {stage !== "failed" && <ul
+        {mostraCantor && <PalcoKaraoke {...{ communityId, localId, fila, duracao }} {...gestos} />}
+        {!mostraCantor && stage !== "failed" && <ul
           className={cn(
             palco.temPalco
               ? // Tira de miniaturas ao lado do compartilhamento (§9, 2.4).
@@ -310,38 +321,29 @@ export function VoiceOverlay() {
         </ul>}
       </div>
 
-      <div ref={base} className="flex min-h-0 flex-col">
-      {/* §16.4 (emenda de 2026-08-28) — a fila de karaokê, só em canal do modo fila. */}
-      {haChamada && channel.speechMode === "queue" && (
-        <FilaKaraokê
-          fila={fila}
-          motivo={motivoDaFila}
-          aviso={avisoDaFila}
-          communityId={communityId}
-          localId={localId}
-          semVoz={Boolean(local?.muted) && !musicaAtiva}
-          podeModerar={podeModerarFila}
-          entrarNaFila={() => void entrarNaFila()}
-          sairDaFila={() => void sairDaFila()}
-          moderar={moderarFila}
-          findMember={findMember}
-        />
+      <div ref={base} className="flex shrink-0 flex-col">
+      {musicaErro !== null && (
+        <p role="alert" className="border-t border-border-subtle px-4 py-3 text-center text-meta text-feedback-danger">
+          {musicaErro}
+        </p>
       )}
 
-      <MusicaQuickControls />
-
       {/* Recusada ou encerrada, não há o que controlar nem recolher: só o que ler (§11 B7). Vem por
-          último: a fila e a música entram acima, e os botões não saem do lugar. */}
+          último: o erro de música entra acima, e os botões não saem do lugar. */}
       {haChamada && <VoiceControlBar
         channel={channel}
         local={local}
-        podeTransmitir={podeTransmitir}
         canShareScreen={canShareScreen}
         sharing={sharing}
         onChooseSource={() => setChoosingSource(true)}
         onLeave={guard.requestLeave}
       />}
       </div>
+
+      </div>
+      {painel && <PainelKaraoke key={painel} aba={painel} fechar={() => selecionar(null)}
+        communityId={communityId} localId={localId} canal={channel.id} duracao={duracao} podeModerar={podeModerarFila}
+        {...gestos} />}
 
       {/* U-33 (emenda de 2026-12-10) — o menu de membro no tile, como na linha de
           participante da lista de canais: dentro da chamada, com "silenciar nesta chamada". */}

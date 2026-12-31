@@ -187,6 +187,7 @@ export function cargo(r: RoleDto, posicao: number): Role {
 
 export function comunidade(c: CommunityListItem, detalhe?: CommunityDetail, estrutura?: StructureDto): Community {
   return {
+    ...(c.room ? { room: c.room } : {}),
     id: c.id,
     name: c.name,
     ...(c.iconEmoji !== undefined ? { iconEmoji: c.iconEmoji } : {}),

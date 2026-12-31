@@ -1,7 +1,9 @@
 import { create } from "zustand";
+import type { Agenda } from "../features/dm/agenda";
 import { persist } from "zustand/middleware";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { normalizarHex } from "../lib/cor";
+import { limitarVolume } from "../live/ganho";
 import type { AjudaNasChamadas } from "../ipc/dto";
 
 /**
@@ -172,6 +174,8 @@ interface SettingsState {
   outputVolume: number;
   /** §8, 1.4 — o volume que cada pessoa tem aqui, por comunidade. Quem não está na lista está em 100. */
   volumePorPessoa: Record<string, Record<string, number>>;
+  /** Só nesta conta e neste computador. Cada tela tem um nível separado da voz. */
+  volumePorTela: Record<string, number>;
   /**
    * Ajustes de áudio (Fatia do karaokê, Épico 4) — são preferência LOCAL de captura e
    * nunca atravessam o fio: aplicam-se nas constraints do `getUserMedia` e no loop de VAD.
@@ -202,6 +206,7 @@ interface SettingsState {
    * identidade (§31.2): uma identidade nova nesta máquina não herda os nomes da anterior.
    */
   dmNomeDoContato: Record<string, string>;
+  dmAgenda: Agenda;
   /**
    * A cor de destaque da conta (aba Aparência, emenda de 2026-12-08), `#rrggbb`; `null` é o
    * accent de `tokens.css`. Local: não viaja e não replica. É da conta, não da máquina — cada
@@ -246,6 +251,7 @@ interface SettingsState {
   setDevice: (kind: "microphone" | "camera" | "output", id: string) => void;
   setVolume: (kind: "input" | "output", value: number) => void;
   setVolumeDaPessoa: (communityId: string, identityId: string, volume: number) => void;
+  setVolumeDaTela: (chave: string, volume: number) => void;
   setProcessamentoVoz: (v: boolean) => void;
   setSensibilidadeVoz: (v: number) => void;
   setPttAtivo: (v: boolean) => void;
@@ -317,10 +323,12 @@ export const useSettingsStore = create<SettingsState>()(
       inputVolume: 80,
       outputVolume: 100,
       volumePorPessoa: {},
+      volumePorTela: {},
       notificationsEnabled: true,
       notificationByCommunity: {},
       dmMutedByConversation: {},
       dmNomeDoContato: {},
+      dmAgenda: { categorias: [], itens: {} },
       corDeDestaque: null,
       ultimoBackup: null,
 
@@ -391,6 +399,9 @@ export const useSettingsStore = create<SettingsState>()(
           portaDeEscrita?.setParticipantVolume(communityId, quem, volume) ?? Promise.reject(new Error("sem núcleo")),
         );
       },
+
+      setVolumeDaTela: (chave, volume) =>
+        set((s) => ({ volumePorTela: { ...s.volumePorTela, [chave]: limitarVolume(volume) } })),
 
       setProcessamentoVoz: (v) => set({ processamentoVoz: v }),
       setSensibilidadeVoz: (v) => set({ sensibilidadeVoz: Math.max(0, Math.min(100, v)) }),

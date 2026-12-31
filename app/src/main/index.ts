@@ -13,7 +13,7 @@
  */
 
 import { app, BrowserWindow, Menu, MessageChannelMain, desktopCapturer, dialog, nativeTheme, session, shell, utilityProcess, ipcMain, powerSaveBlocker, type UtilityProcess } from 'electron';
-import { atenderPedidoDeCaptura, executarComPrazo, seletorDoSistema, suporteDeCaptura } from './captura';
+import { atenderPedidoDeCaptura, executarComPrazo, responderCaptura, seletorDoSistema, suporteDeCaptura } from './captura';
 import { resolverBackendDeSenha, responderCofre } from './cofre';
 import type { DeclaracaoDeCaptura, DesfechoDaCaptura } from './captura';
 import path from 'node:path';
@@ -950,10 +950,7 @@ function createWindow(): void {
            * declara de novo — é o que `tela.ts` faz.
            */
           sessaoDeCapturaDeclarada = null;
-          // Recusar é `null`, e não `{}`: com `{}` o Electron também nega, mas LANÇA aqui dentro
-          // ("Video was requested, but no video stream was provided"). O tipo declarado não
-          // prevê o `null`, daí o `as`.
-          callback(concessao.video === undefined ? (null as unknown as Electron.Streams) : concessao);
+          responderCaptura(callback, concessao);
         },
       );
     },

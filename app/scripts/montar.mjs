@@ -2,7 +2,7 @@
 //   dist/renderer/**  ← frontend/dist   (o main procura ../renderer/index.html)
 //   dist/core/**      ← core/dist/src   (o utility procura ../core)
 // Rodar depois dos builds do frontend e do core; quem chama é o script `dist`.
-import { cpSync, existsSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { podarPrebuilds } from "./podar-prebuilds.mjs";
@@ -19,8 +19,10 @@ function copiar(de, para, rotulo) {
   rmSync(destino, { recursive: true, force: true });
   // O mapa das fontes só serve a quem tem as fontes.
   cpSync(origem, destino, { recursive: true, filter: (arquivo) => !arquivo.endsWith(".map") });
-  const mb = (statSync(destino).size / 1024 / 1024).toFixed(1);
-  console.log(`[montar] ${rotulo}: ${para} (${mb} MB)`);
+  const bytes = readdirSync(destino, { recursive: true, withFileTypes: true })
+    .filter((entrada) => entrada.isFile())
+    .reduce((n, entrada) => n + statSync(path.join(entrada.parentPath, entrada.name)).size, 0);
+  console.log(`[montar] ${rotulo}: ${para} (${(bytes / 1024 ** 2).toFixed(1)} MiB)`);
 }
 
 copiar("../frontend/dist", "dist/renderer", "renderer");

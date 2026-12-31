@@ -60,8 +60,9 @@ import { Diario } from './diario.ts';
  * `pontos`). Saem `observed_ops`, `ds_snapshot` e `communities.host_key`.
  * `13` — a conversa direta volta atrás do mesmo jeito: `dm_pontos` no lugar de `dm_ds_snapshot` e dos marcadores de
  * `meta`, e `desfazer.escopo` no lugar de `community_id`.
+ * `14` — `communities.private_room` distingue as salas por convite, inclusive no histórico local.
  */
-export const VIEW_SCHEMA_VERSION = '13';
+export const VIEW_SCHEMA_VERSION = '14';
 
 /** O PRAGMA `synchronous` é por conexão, não por tabela — é a razão de dois bancos (§10.4). */
 const PRAGMAS = [

@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { ManifestDb } from '../../l0/manifest/index.ts';
-import { ATTACHMENT_MAX_BYTES, isValidAttachmentName, kindFromFilename, type BlobKindNumber } from './tipos.ts';
+import { ATTACHMENT_MAX_BYTES, BLOB_KIND, isValidAttachmentName, kindFromFilename, type BlobKindNumber } from './tipos.ts';
 
 export const STAGING_TICKET_TTL_MS_DEFAULT = 15 * 60 * 1000;
 export const STAGING_ORPHAN_MS_DEFAULT = 24 * 60 * 60 * 1000;
@@ -180,25 +180,62 @@ export type MudancaDoCache = Partial<Pick<CacheRow, 'bytesDownloaded' | 'path' |
 
 const chave = (k: Buffer | string): Buffer => (typeof k === 'string' ? Buffer.from(k, 'hex') : k);
 
+export const pastaDoEscopo = (escopo: string | null): string => escopo === null ? 'avulsos' : escopo.slice(0, 16);
+export const pastaDoArquivo = (keyHex: string, blobIdHex: string): string => keyHex.slice(0, 8) + blobIdHex.slice(0, 12);
+
 export class DownloadCache {
   readonly #manifest: ManifestDb;
   readonly #clock: () => number;
+  readonly #raiz: string;
 
-  constructor(manifest: ManifestDb, opts: { clock?: () => number } = {}) {
+  constructor(manifest: ManifestDb, opts: { dataDir: string; clock?: () => number }) {
     this.#manifest = manifest;
     this.#clock = opts.clock ?? Date.now;
+    this.#raiz = path.resolve(opts.dataDir);
+  }
+
+  // A pasta da conta pode mudar de disco. Os registros antigos têm o endereço absoluto,
+  // inclusive o da conta original quando a pasta é copiada. Só a parte dentro do cache vale.
+  #caminho(gravado: string | null, escopo: string | null, keyHex: string, blobIdHex: string): string | null {
+    if (!gravado) return null;
+    const partes = gravado.split(/[/\\]/);
+    const relativo = path.isAbsolute(gravado) || path.win32.isAbsolute(gravado) ? partes.slice(-3) : partes;
+    if (relativo.length !== 3 || !relativo.every(isValidAttachmentName)) return null;
+    if (relativo[0] !== pastaDoEscopo(escopo) || relativo[1] !== pastaDoArquivo(keyHex, blobIdHex)) return null;
+    return path.join(this.#raiz, ...relativo);
   }
 
   #linhas(onde: string, ...v: unknown[]): CacheRow[] {
-    return (this.#manifest.raw.prepare(`SELECT * FROM local_blob_cache ${onde}`).all(...v) as Record<string, unknown>[]).map((r) => ({
-      blobsCoreKeyHex: (r['blobs_core_key'] as Buffer).toString('hex'), blobIdHex: r['blob_id_hex'] as string, bytesDownloaded: r['bytes_downloaded'] as number,
-      state: r['state'] as BlobCacheState, path: r['path'] as string | null, verifiedAt: r['verified_at'] as number | null,
-      declaredSize: r['declared_size'] as number | null, escopo: r['escopo'] as string | null,
-      faixa: r['block_offset'] === null || r['block_length'] === null ? null : { blockOffset: r['block_offset'] as number, blockLength: r['block_length'] as number },
-    }));
+    const linhas = this.#manifest.raw.prepare(`SELECT * FROM local_blob_cache ${onde}`).all(...v) as Record<string, unknown>[];
+    return linhas.map((r) => {
+      const blobsCoreKeyHex = (r['blobs_core_key'] as Buffer).toString('hex');
+      const blobIdHex = r['blob_id_hex'] as string;
+      const escopo = r['escopo'] as string | null;
+      return {
+        blobsCoreKeyHex, blobIdHex, escopo, bytesDownloaded: r['bytes_downloaded'] as number,
+        state: r['state'] as BlobCacheState, path: this.#caminho(r['path'] as string | null, escopo, blobsCoreKeyHex, blobIdHex),
+        verifiedAt: r['verified_at'] as number | null, declaredSize: r['declared_size'] as number | null,
+        faixa: r['block_offset'] === null || r['block_length'] === null ? null : { blockOffset: r['block_offset'] as number, blockLength: r['block_length'] as number },
+      };
+    });
   }
   get(blobsCoreKey: Buffer | string, blobIdHex: string): CacheRow | null { return this.#linhas('WHERE blobs_core_key = ? AND blob_id_hex = ?', chave(blobsCoreKey), blobIdHex)[0] ?? null; }
   list(): CacheRow[] { return this.#linhas(''); }
+  preferencias(): Record<string, boolean> {
+    const dados = this.#manifest.raw.prepare('SELECT resource, keep FROM local_blob_keep').all() as { resource: string; keep: number }[];
+    return Object.fromEntries(dados.map((d) => [d.resource, d.keep === 1]));
+  }
+  preservar(id: string, valor: boolean | null): void {
+    if (!/^(image|video|file|[0-9a-f]{64}\.[0-9a-f]{32})$/.test(id)) throw erro('E_VALIDATION', 'Recurso inválido');
+    if (valor === null) this.#manifest.raw.prepare('DELETE FROM local_blob_keep WHERE resource = ?').run(id);
+    else this.#manifest.raw.prepare('INSERT OR REPLACE INTO local_blob_keep(resource, keep) VALUES (?, ?)').run(id, Number(valor));
+  }
+  recurso(row: CacheRow) {
+    const name = row.path ? path.basename(row.path) : '';
+    const kind = kindFromFilename(name);
+    return { id: row.blobsCoreKeyHex + '.' + row.blobIdHex, name, sizeBytes: row.declaredSize ?? row.bytesDownloaded,
+      type: kind === BLOB_KIND.image ? 'image' : kind === BLOB_KIND.video ? 'video' : 'file' };
+  }
   /** O que foi pedido neste lugar e ainda não chegou. */
   pendentes(escopo: string): CacheRow[] { return this.#linhas("WHERE escopo = ? AND state IN ('queued', 'downloading', 'verifying', 'unavailable')", escopo); }
   doEscopo(escopo: string): CacheRow[] { return this.#linhas('WHERE escopo = ?', escopo); }
@@ -210,10 +247,11 @@ export class DownloadCache {
   upsert(row: { blobsCoreKey: Buffer; blobIdHex: string; state: BlobCacheState } & MudancaDoCache): void {
     const antes = this.get(row.blobsCoreKey, row.blobIdHex);
     const faixa = row.faixa ?? antes?.faixa ?? null;
+    const arquivo = row.path === undefined ? antes?.path : row.path;
     this.#manifest.raw
       .prepare('INSERT OR REPLACE INTO local_blob_cache(blobs_core_key, blob_id_hex, bytes_downloaded, state, path, verified_at, declared_size, escopo, block_offset, block_length) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(
-        row.blobsCoreKey, row.blobIdHex, row.bytesDownloaded ?? antes?.bytesDownloaded ?? 0, row.state, row.path ?? antes?.path ?? null,
+        row.blobsCoreKey, row.blobIdHex, row.bytesDownloaded ?? antes?.bytesDownloaded ?? 0, row.state, arquivo ? path.relative(this.#raiz, arquivo) : null,
         row.state === 'downloaded' ? this.#clock() : (antes?.verifiedAt ?? null), row.declaredSize ?? antes?.declaredSize ?? null,
         row.escopo ?? antes?.escopo ?? null, faixa?.blockOffset ?? null, faixa?.blockLength ?? null,
       );
@@ -224,5 +262,6 @@ export class DownloadCache {
   }
   remove(blobsCoreKey: Buffer | string, blobIdHex: string): void {
     this.#manifest.raw.prepare('DELETE FROM local_blob_cache WHERE blobs_core_key = ? AND blob_id_hex = ?').run(chave(blobsCoreKey), blobIdHex);
+    this.preservar(chave(blobsCoreKey).toString('hex') + '.' + blobIdHex, null);
   }
 }

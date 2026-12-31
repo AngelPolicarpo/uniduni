@@ -2,7 +2,7 @@
 // ele leva. Aqui não se decide nada: quem faz é a composição, e o compilador cobra que nenhum comando fique sem quem o
 // faça. Os da conversa direta estão em `dmCommands.ts`.
 import type { Amostra } from '../../l2/sala/index.ts';
-import { aoMenosUm, chave, inteiro, le, lista, natural, numero, objeto, osQueServem, ouNada, recusa, sim, talvez, texto, textoLivre, um, type Forma, type Lido } from './argumento.ts';
+import { aoMenosUm, binario, chave, inteiro, le, lista, natural, numero, objeto, osQueServem, ouNada, recusa, sim, talvez, texto, textoLivre, um, type Forma, type Lido } from './argumento.ts';
 import type { AuthClass, IpcServer } from './index.ts';
 
 // ── Formas que se repetem ───────────────────────────────────────────────────────────────
@@ -56,8 +56,9 @@ const COMANDOS = {
   'channel.typing': ['standard', CANAL],
 
   // A comunidade e quem entra nela.
-  'community.create': ['standard', { name: textoLivre, iconEmoji: talvez(textoLivre), iconColor: talvez(numero), description: talvez(textoLivre), iconImage: talvez(textoLivre) }],
-  'community.update': ['standard', { ...COMUNIDADE, name: talvez(texto), iconEmoji: talvez(texto), iconColor: talvez(inteiro), description: talvez(textoLivre), iconImage: talvez(ouNada(textoLivre)) }],
+  'community.create': ['standard', { name: textoLivre, iconEmoji: talvez(textoLivre), iconColor: talvez(numero), description: talvez(textoLivre), iconImage: talvez(textoLivre), privateRoom: talvez(sim) }],
+  'community.update': ['standard', { ...COMUNIDADE, name: talvez(texto), iconEmoji: talvez(texto), iconColor: talvez(inteiro), description: talvez(textoLivre), iconImage: talvez(ouNada(textoLivre)),
+    roomAction: talvez(um('transfer', 'muteText', 'unmuteText', 'muteVoice', 'unmuteVoice')), roomTarget: talvez(chave) }],
   'community.leave': ['standard', COMUNIDADE],
   'community.end': ['main-confirmed', { ...COMUNIDADE, reason: talvez(texto) }],
   'community.forget': ['main-confirmed', COMUNIDADE],
@@ -140,8 +141,12 @@ const COMANDOS = {
 
   // Arquivos (§13). O caminho no disco nunca chega aqui: a tela tem um bilhete para o que a pessoa escolheu.
   'file.pickForAttachment': ['standard', COMUNIDADE],
+  'file.stageImage': ['standard', { ...COMUNIDADE, bytes: binario }],
   'blob.stage': ['standard', { ticketId: texto }],
   'blob.download': ['standard', { ...COMUNIDADE, ...ARQUIVO }],
+  'blob.preview': ['standard', { ...COMUNIDADE, ...ARQUIVO, offset: natural }],
+  'storage.resources': ['standard', {}],
+  'storage.preserve': ['standard', { id: texto, keep: ouNada(sim) }],
   'blob.cancel': ['standard', ARQUIVO],
   'blob.reveal': ['standard', { ...ARQUIVO, mode: um('open', 'folder') }],
 
@@ -150,11 +155,13 @@ const COMANDOS = {
   'voice.leave': ['standard', { sessionId: talvez(texto) }],
   'voice.setSelf': ['standard', { muted: talvez(sim), deafened: talvez(sim), cameraOn: talvez(sim), speaking: talvez(sim) }],
   'voice.muteParticipant': ['standard', { identityKey: chave, muted: sim }],
+  'voice.moderate': ['standard', { ...CANAL, identityKey: chave, action: um('mute', 'move', 'disconnect'), destination: talvez(texto) }],
   'voice.iceFor': ['standard', { peerKey: chave, semCaminho: talvez(sim) }],
   'voice.signal': ['standard', { peerKey: chave, sdp: talvez(textoLivre), ice: talvez(textoLivre) }],
   'voice.queueJoin': ['standard', CANAL],
   'voice.queueLeave': ['standard', CANAL],
-  'voice.queueModerate': ['standard', { ...CANAL, action: um('promote', 'skip', 'remove', 'addTime', 'open', 'close'), targetKey: talvez(chave), seconds: talvez(numero) }],
+  'voice.queueChoice': ['standard', { ...CANAL, action: um('repeat', 'once', 'pass') }],
+  'voice.queueModerate': ['standard', { ...CANAL, action: um('promote', 'skip', 'remove', 'addTime', 'open', 'close', 'move', 'pause', 'resume'), targetKey: talvez(chave), seconds: talvez(numero), position: talvez(natural) }],
   'music.start': ['standard', {}],
   'share.start': ['standard', { channelId: texto, quality: talvez(QUALIDADE) }],
   'share.stop': ['standard', SESSAO],
@@ -208,6 +215,10 @@ export type StagedAttachment = BlobRefWire & { readonly name: string; readonly s
  * o anexo é o núcleo, com o que ele mesmo gravou (§13.7 regra 1).
  */
 export interface AttachmentSurfaceDeps {
+  stageImage(communityId: string, bytes: ArrayBuffer): Promise<{ ticketId: string; attachment: StagedAttachment }>;
+  preview(a: BlobRefWire & { communityId: string; offset: number }): Promise<{ mime: string; base64: string }>;
+  resources(): { preferences: Record<string, boolean>; items: { id: string; name: string; sizeBytes: number; type: string }[] };
+  preserve(id: string, keep: boolean | null): void;
   pick(communityId: string): Promise<{ readonly ticketId: string; readonly name: string; readonly sizeBytes: number; readonly kind: number }>;
   stage(ticketId: string): Promise<StagedAttachment>;
   /** O que este núcleo gravou para o bilhete, ou `null`. */

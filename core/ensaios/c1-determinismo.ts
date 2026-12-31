@@ -199,7 +199,16 @@ async function rodada(semente: number): Promise<string | null> {
     for (const g of gravados) if (!saiu.has(g.quem) && !final.has(g.quem.writer + g.valor)) problema ??= `registro de ${g.quem.nome} se perdeu (tipo ${g.valor.slice(0, 2)}, ${g.valor.length / 2} bytes; na ordem ${v.length}/${v.signedLength})`;
     // O estado é função só da ordem: reinterpretar do zero tem de dar o mesmo.
     // Em todos, e não só em quem criou: cada um chegou até aqui por um caminho.
-    for (const n of nos) if (resumo((await n.base.reinterpreta())!) !== resumo(await n.estadoFirme())) problema ??= `reinterpretar do zero dá outro estado em ${n.nome}`;
+    for (const n of nos) {
+      // estadoFirme() chama update(). Entre as duas leituras podia entrar um
+      // corte novo, sobretudo em quem já saiu. Compare a mesma altura.
+      await n.base.update();
+      const igual = await n.base.exclusivo(async () => {
+        const refeito = await n.base.reinterpreta();
+        return refeito !== null && resumo(refeito) === resumo(n.base.firme);
+      });
+      if (!igual) problema ??= `reinterpretar do zero dá outro estado em ${n.nome}`;
+    }
     soma('registros na ordem', v.length);
     const e = await ana.estado();
     soma('banidos', [...e.ds.members.values()].filter((m) => m.state === 'banned').length);

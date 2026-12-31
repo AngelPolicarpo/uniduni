@@ -1,13 +1,16 @@
-import { Ban, Bell, BellOff, Pencil, Trash2, Undo2, UserRound } from "lucide-react";
+import { Ban, Bell, BellOff, Pencil, Trash2, Undo2, UserRound, Star, Pin, PinOff, Paintbrush, FolderInput } from "lucide-react";
+import { preferencia, type Preferencias } from "./agenda";
 
 import { acoesDaConversa, podeEscreverNaConversa, podeRenomearContato } from "./dmRegras";
 import type { MenuItem } from "../../components/ui/Menu";
 import type { DmConvState } from "../../ipc/dto";
 
 /** Os diálogos que um item do menu abre — quem os monta é `DmDialogosDaConversa`. */
-export type DialogoDaConversa = "bloquear" | "esquecer" | "recusar" | "editar-perfil" | "renomear";
+export type DialogoDaConversa = "bloquear" | "esquecer" | "recusar" | "editar-perfil" | "renomear" | "destaque" | "categoria";
 
 export interface ContextoDoMenuDaConversa {
+  id?: string;
+  ajustes?: Preferencias | undefined;
   state: DmConvState;
   muda: boolean;
   alternarMudo: (muda: boolean) => void;
@@ -30,7 +33,18 @@ const ICONE = 16;
  */
 export function itensDoMenuDaConversa(c: ContextoDoMenuDaConversa): MenuItem[] {
   const acoes = acoesDaConversa(c.state);
+  const id = c.id;
+  const favorito = c.ajustes?.favorito === true;
+  const fixado = c.ajustes?.fixado === true;
   return [
+    ...(id && c.state !== "blocked" ? [
+      { id: "favorito", label: favorito ? "Remover dos favoritos" : "Favoritar contato",
+        icon: <Star size={16} fill={favorito ? "currentColor" : "none"} />, onSelect: () => preferencia(id, { favorito: !favorito }) },
+      { id: "fixar", label: fixado ? "Desafixar contato" : "Fixar contato",
+        icon: fixado ? <PinOff size={16} /> : <Pin size={16} />, onSelect: () => preferencia(id, { fixado: !fixado }) },
+      { id: "categoria", label: "Mover para categoria", icon: <FolderInput size={16} />, onSelect: () => c.abrir("categoria") },
+      { id: "destaque", label: "Destaque", icon: <Paintbrush size={16} />, onSelect: () => c.abrir("destaque") },
+    ] : []),
     // B63(b) — como o mudo de canal: tira a conversa da conta do selo sem avisar ninguém.
     // Vale em qualquer estado visível (inclusive bloqueada).
     c.muda

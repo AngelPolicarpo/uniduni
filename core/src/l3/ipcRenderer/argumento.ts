@@ -22,6 +22,7 @@ export type Lido<F extends Forma> =
 const se = <T>(ok: (v: unknown) => v is T): Leitor<T> => (v) => (ok(v) ? v : NAO);
 
 export const texto = se((v): v is string => typeof v === 'string' && v.length > 0);
+export const binario = se((v): v is ArrayBuffer => v instanceof ArrayBuffer && v.byteLength > 0);
 /** O vazio também vale: apagar uma descrição é uma edição. */
 export const textoLivre = se((v): v is string => typeof v === 'string');
 export const numero = se((v): v is number => typeof v === 'number' && Number.isFinite(v));
@@ -34,8 +35,14 @@ export const chave: Leitor<string> = (v) => (typeof v === 'string' && /^[0-9a-f]
 export const um = <const T extends string>(...opcoes: readonly T[]): Leitor<T> => (v) => (opcoes.includes(v as T) ? (v as T) : NAO);
 export const lista = <T>(de: Leitor<T>): Leitor<readonly T[]> => (v) => {
   if (!Array.isArray(v)) return NAO;
-  const lidos = v.map((x) => de(x));
-  return lidos.includes(NAO) ? NAO : (lidos as T[]);
+  const lidos: T[] = [];
+  for (let i = 0; i < v.length; i++) {
+    if (!Object.hasOwn(v, i)) return NAO;
+    const x = de(v[i]);
+    if (x === NAO) return NAO;
+    lidos.push(x);
+  }
+  return lidos;
 };
 /** Uma lista de que se aproveita o que presta: o resto é deixado de lado, sem recusar o pedido. */
 export const osQueServem = <T>(de: Leitor<T>): Leitor<readonly T[]> => (v) => (Array.isArray(v) ? v.map((x) => de(x)).filter((x): x is Awaited<T> & T => x !== NAO) : NAO);
@@ -52,7 +59,7 @@ function campos<F extends Forma>(bruto: object, forma: F): Lido<F> | string {
   const veio = bruto as Readonly<Record<string, unknown>>;
   const lido: Record<string, unknown> = {};
   for (const [campo, de] of Object.entries(forma)) {
-    const v = veio[campo];
+    const v = Object.hasOwn(veio, campo) ? veio[campo] : undefined;
     if (v === undefined && 'talvez' in de) continue;
     const x = de(v);
     if (x === NAO) return campo;
@@ -63,6 +70,6 @@ function campos<F extends Forma>(bruto: object, forma: F): Lido<F> | string {
 
 /** O argumento de um comando. Fora da forma, é recusa com o nome do campo. */
 export function le<F extends Forma>(bruto: unknown, forma: F): Lido<F> {
-  const r = campos(typeof bruto === 'object' && bruto !== null ? bruto : {}, forma);
+  const r = campos(typeof bruto === 'object' && bruto !== null && !Array.isArray(bruto) ? bruto : {}, forma);
   return typeof r === 'string' ? recusa('E_VALIDATION', { field: r }) : r;
 }

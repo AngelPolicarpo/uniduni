@@ -123,6 +123,7 @@ export interface UnreadDto {
 }
 
 export interface CommunityListItem {
+  room?: { leader: string; activity: number; mutedVoice: string[]; mutedText: string[] };
   id: string;
   name: string;
   iconEmoji?: string;
@@ -382,6 +383,7 @@ export type InvitePreview =
   | {
       status: "ok";
       community: {
+        privateRoom?: true;
         id: string;
         name: string;
         iconEmoji?: string;
@@ -393,7 +395,7 @@ export type InvitePreview =
   | { status: "banned"; communityName: string }
   | {
       status: "already-member";
-      community: { id: string; name: string; iconEmoji?: string; iconColor: number };
+      community: { id: string; name: string; iconEmoji?: string; iconColor: number; privateRoom?: true };
     }
   | { status: "invalid" }
   /** Já entrei por este convite uma vez, e saí: para voltar é preciso outro. */
@@ -819,6 +821,7 @@ export interface DmMessageDto {
 }
 
 export interface DmConversationItem {
+  activity?: number;
   conversationId: string;
   peer: DmPeerRef;
   state: DmConvState;

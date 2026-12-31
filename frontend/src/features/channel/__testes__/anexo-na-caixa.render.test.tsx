@@ -9,7 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../testes/dialogoJsdom";
 
 type Comando = (arg: unknown) => Promise<unknown>;
-const nucleo = vi.hoisted(() => ({ filePickForAttachment: vi.fn<Comando>(), blobStage: vi.fn<Comando>(), dmSend: vi.fn<Comando>() }));
+const nucleo = vi.hoisted(() => ({
+  filePickForAttachment: vi.fn<Comando>(), blobStage: vi.fn<Comando>(), dmSend: vi.fn<Comando>(),
+  fileStageImage: vi.fn<(escopo: string, bytes: ArrayBuffer) => Promise<unknown>>(),
+}));
 vi.mock("../../../ipc/api", () => ({
   api: new Proxy(nucleo as Record<string, unknown>, {
     get: (alvo, comando: string) => alvo[comando] ?? (async () => Promise.reject(new Error(`fora deste teste: ${comando}`))),
@@ -66,8 +69,15 @@ const escrever = (value: string) => fireEvent.change(campo(), { target: { value 
 const enter = () => act(async () => void fireEvent.keyDown(campo(), { key: "Enter" }));
 const naTela = (texto: string | RegExp) => screen.queryByText(texto) !== null;
 const avisos = () => useToastStore.getState().toasts.map((t) => t.message);
+const bytes = new ArrayBuffer(8);
+const png = Object.assign(new File([bytes], "captura.png", { type: "image/png" }), { arrayBuffer: async () => bytes });
+const colar = (types: string[], files: File[] = [], texto = "") =>
+  fireEvent.paste(campo(), { clipboardData: { types, files, getData: () => texto } });
+const imagemPronta = { ticketId: "t-png", attachment: { ...guardado("imagem-colada.png"), kind: 0 } };
 
 beforeEach(() => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:miniatura");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   for (const f of [...Object.values(nucleo), send]) f.mockReset();
   nucleo.dmSend.mockResolvedValue({ messageId: "m1", ordSum: 1 });
   send.mockResolvedValue(undefined);
@@ -76,7 +86,10 @@ beforeEach(() => {
   useCommunityStore.setState({ remote: { ...ESPELHO_VAZIO, channels: Object.fromEntries(canais.map((c) => [c.id, c])) } });
   useToastStore.setState({ toasts: [] });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 // `backend-v2.md` §31.14 (emenda de 2026-12-25): só acontece na conversa direta, depois do backup.
 it("na conversa direta, o anexo que ainda não é seguro diz do que depende, e o texto segue", async () => {
@@ -121,20 +134,64 @@ describe.each([
     expect(naTela("cartaz-final.pdf")).toBe(false);
   });
 
-  // §8.6 e §31.7.5 — o texto é obrigatório. Na conversa direta o núcleo escrevia o registro mesmo
-  // assim, os dois lados o recusavam, e o arquivo sumia sem ninguém dizer nada.
-  it("sozinho ele não sai, e a faixa diz o que falta", async () => {
+  it("envia um PDF sem legenda, mantendo o texto exigido pelos dois registros", async () => {
     nucleo.blobStage.mockResolvedValueOnce(guardado("cartaz-final.pdf"));
     vaiEscolher("cartaz-final.pdf");
     render(tela);
     await clicar("Anexar arquivo");
-    expect(naTela(/escreva algo para enviar/)).toBe(true);
-    await enter();
+    expect(naTela(/pronto para enviar/)).toBe(true);
+    expect(botao("Enviar mensagem").disabled).toBe(false);
     escrever("  ");
     await enter();
+    expect(saiu()).toEqual([["Documento", expect.any(Object)]]);
+    expect(naTela("cartaz-final.pdf")).toBe(false);
+    expect(botao("Enviar mensagem").disabled).toBe(true);
+  });
+
+  it("mantém a colagem só no rascunho até Enter e envia a imagem sem legenda", async () => {
+    nucleo.fileStageImage.mockResolvedValueOnce(imagemPronta);
+    render(tela);
+    expect(colar(["Files"], [png])).toBe(false);
+    expect(naTela("Imagem colada")).toBe(true);
+    expect(URL.createObjectURL).toHaveBeenCalledWith(png);
+    expect(nucleo.fileStageImage).not.toHaveBeenCalled();
     expect(saiu()).toEqual([]);
-    escrever("o cartaz");
-    expect(naTela(/pronto para enviar/)).toBe(true);
+    await enter();
+    expect(nucleo.fileStageImage).toHaveBeenCalledWith(escopo, bytes);
+    expect(saiu()).toEqual([["Imagem", saiu === doCanal
+      ? expect.objectContaining({ ticketId: "t-png", nome: "imagem-colada.png" })
+      : imagemPronta.attachment]]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:miniatura");
+    expect(naTela("Imagem colada")).toBe(false);
+  });
+
+  it("remover uma colagem preserva o texto, que vira a legenda da próxima", async () => {
+    render(tela);
+    escrever("uma legenda");
+    colar(["Files"], [png]);
+    await clicar("Remover anexo");
+    expect(nucleo.fileStageImage).not.toHaveBeenCalled();
+    expect(campo().value).toBe("uma legenda");
+    nucleo.fileStageImage.mockResolvedValueOnce(imagemPronta);
+    colar(["Files"], [png]);
+    await clicar("Enviar mensagem");
+    expect(saiu()).toEqual([["uma legenda", expect.any(Object)]]);
+  });
+
+  it("cancelar a colagem em preparo impede o envio da imagem e da legenda", async () => {
+    let terminar!: (v: unknown) => void;
+    nucleo.fileStageImage.mockReturnValueOnce(new Promise((resolve) => { terminar = resolve; }));
+    render(tela);
+    escrever("rever");
+    colar(["Files"], [png]);
+    await enter();
+    await enter();
+    expect(nucleo.fileStageImage).toHaveBeenCalledTimes(1);
+    await clicar("Cancelar anexo");
+    await act(async () => terminar(imagemPronta));
+    expect(saiu()).toEqual([]);
+    expect(campo().value).toBe("rever");
+    expect(naTela("imagem-colada.png")).toBe(false);
   });
 
   it("dá para desistir no meio: a mensagem sai sem ele, e o que o núcleo termina depois não volta", async () => {
@@ -229,25 +286,64 @@ it("a conversa esquecida no meio do preparo não ganha o arquivo de volta (L-25)
   expect(rascunhos.getState()).toEqual({});
 });
 
-/** ADR A15 e B93: o caminho do arquivo só vem da caixa do sistema. O que falta é a tela dizer isso. */
-describe("colar e soltar não anexam, e apontam o clipe", () => {
+describe("colar imagem, colar texto e soltar arquivos", () => {
   const APONTA = "Para anexar, use o clipe";
-  const png = new File(["x"], "captura.png", { type: "image/png" });
-  const colar = (types: string[], files: File[] = []) => fireEvent.paste(campo(), { clipboardData: { types, files } });
   const soltar = (alvo: Element, types: string[], files: File[] = []) =>
     [fireEvent.dragOver(alvo, { dataTransfer: { types, files } }), fireEvent.drop(alvo, { dataTransfer: { types, files } })];
 
   it("o arquivo copiado não escreve o próprio caminho no campo", () => {
     render(<Composer channel={canal()} />);
     expect(colar(["text/plain", "text/uri-list", "Files"], [png])).toBe(false);
-    expect(avisos()).toEqual([APONTA]);
+    expect(naTela("Imagem colada")).toBe(true);
+    expect(avisos()).toEqual([]);
     expect(nucleo.filePickForAttachment).not.toHaveBeenCalled();
+  });
+
+  it("aceita a imagem em items quando o navegador inclui o endereço dela em texto", () => {
+    render(<Composer channel={canal()} />);
+    const clipboardData = {
+      types: ["Files", "text/html", "text/plain"],
+      items: [{ kind: "file", getAsFile: () => png }],
+      getData: (tipo: string) => tipo === "text/plain" ? "https://example.org/a.png" : '<img src="https://example.org/a.png">',
+    };
+    expect(fireEvent.paste(campo(), { clipboardData })).toBe(false);
+    expect(naTela("Imagem colada")).toBe(true);
+    expect(campo().value).toBe("");
+    expect(nucleo.fileStageImage).not.toHaveBeenCalled();
+  });
+
+  it.each([[0, "Imagem"], [1, "Vídeo"], [2, "Áudio"], [4, "Arquivo"], [5, "Arquivo"]] as const)(
+    "envia o tipo %i pelo botão sem legenda e sem transformar o nome em menção", async (kind, rotulo) => {
+      const nome = "@todos.bin";
+      nucleo.blobStage.mockResolvedValueOnce({ ...guardado(nome), kind });
+      vaiEscolher(nome);
+      render(<Composer channel={canal()} />);
+      await clicar("Anexar arquivo");
+      await clicar("Enviar mensagem");
+      expect(doCanal()).toEqual([[rotulo, expect.objectContaining({ kind, nome })]]);
+    },
+  );
+
+  it("recusa imagens grandes, múltiplas ou inválidas, sem publicar a legenda sozinha", async () => {
+    render(<Composer channel={canal()} />);
+    escrever("meu texto");
+    colar(["Files"], [png, png]);
+    expect(avisos()).toEqual(["Cole uma imagem por vez."]);
+    colar(["Files"], [Object.defineProperty(new File([], "grande.png", { type: "image/png" }), "size", { value: 32 * 1024 * 1024 + 1 })]);
+    expect(naTela(/acima de 32 MB/)).toBe(true);
+    expect(nucleo.fileStageImage).not.toHaveBeenCalled();
+    nucleo.fileStageImage.mockRejectedValueOnce(recusa("E_IMAGE_INVALID"));
+    colar(["Files"], [png]);
+    await enter();
+    expect(naTela(/Não foi possível ler a imagem colada/)).toBe(true);
+    expect(doCanal()).toEqual([]);
+    expect(campo().value).toBe("meu texto");
   });
 
   it("texto continua colando, mesmo o de planilha, que traz uma imagem junto", () => {
     render(<Composer channel={canal()} />);
     expect(colar(["text/plain"])).toBe(true);
-    expect(colar(["text/plain", "text/html", "Files"], [png])).toBe(true);
+    expect(colar(["text/plain", "text/html", "Files"], [png], "célula")).toBe(true);
     expect(avisos()).toEqual([]);
   });
 

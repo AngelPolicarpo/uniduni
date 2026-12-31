@@ -98,7 +98,18 @@ export function CriarConviteModal({ community, onClose }: { community: Community
         <>
           <div className="flex flex-col gap-4">
             <Select label="Expiração" value={expiry} options={EXPIRY_OPTIONS} onChange={setExpiry} disabled={criando} />
-            <Select label="Limite de usos" value={uses} options={USES_OPTIONS} onChange={setUses} disabled={criando} />
+            <Select
+              label="Limite de usos"
+              value={uses}
+              options={USES_OPTIONS}
+              onChange={setUses}
+              disabled={criando}
+              hint={
+                uses === "1"
+                  ? "Envie o link em particular. A primeira pessoa a entrar usa o convite."
+                  : "Contas falsas podem atrasar a confirmação das mensagens em grupos pequenos. Para convidar uma pessoa, escolha “1 uso” e envie o link em particular."
+              }
+            />
           </div>
           <AcoesComMotivo
             className="mt-6"

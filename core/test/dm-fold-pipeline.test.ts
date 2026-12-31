@@ -18,7 +18,6 @@ import {
   DM_MAX_ENVELOPE_BYTES,
   DM_MAX_ENVELOPE_BYTES_ATTACHMENT,
   dmFoldRecord,
-  newDmMetrics,
   type DmFoldResult,
   type DmState,
 } from '../src/l1/dmFold/index.ts';
@@ -348,7 +347,7 @@ describe('§31.7.3 estágio 12 — efeitos e avanço do DmState', () => {
     const upsert = r.effects.find((e) => e.t === 'upsert' && e.table === 'dm_messages');
     assert.ok(upsert !== undefined);
     assert.ok(r.effects.some((e) => e.t === 'notify' && e.topic === 'dm.appended'));
-    assert.equal(r.next.messages.size, 1);
+    assert.ok(r.next.messages.has(r.messageId));
   });
 
   it('o DmState não tem members, roles, channels, invites nem cota', () => {
@@ -406,7 +405,6 @@ describe('§31.7.3 — não existe estágio de autorização', () => {
   it('os dois lados escrevem sem permissão, cargo, membresia ou cota', () => {
     const w = dmWorld();
     let s = aberta(w);
-    const metrics = newDmMetrics();
     const resultados: DmFoldResult[] = [];
     for (let i = 1; i <= 40; i++) {
       const lado = i % 2 === 0 ? w.lo : w.hi;
@@ -422,12 +420,11 @@ describe('§31.7.3 — não existe estágio de autorização', () => {
         lado.origin,
         idx,
         w.ctx,
-        metrics,
       );
       resultados.push(r);
       s = r.next;
     }
-    assert.equal(metrics.applied, 40, 'nenhuma recusa por cota: R-15 não tem análogo (§31.18)');
+    assert.equal(resultados.length, 40, 'nenhuma recusa por cota: R-15 não tem análogo (§31.18)');
     assert.equal(resultados.filter((r) => r.decision !== 'APPLIED').length, 0);
   });
 });

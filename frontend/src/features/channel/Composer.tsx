@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react";
 import { destinoCanal, useCampoRascunho } from "../../store/rascunhos";
-import { idDaOpcao, MentionAutocomplete } from "./MentionAutocomplete";
+import { MentionAutocomplete } from "./MentionAutocomplete";
+import { idDaOpcao } from "./mentions";
 import { useComposerMentions } from "./composerMentions";
 import { useAttachmentStaging } from "./composerAttachment";
 import { CaixaDeMensagem } from "./CaixaDeMensagem";
 import { TypingIndicator } from "./TypingIndicator";
-import { conteudoDaMensagem } from "./edicaoDoCampo";
+import { conteudoParaEnvio } from "./edicaoDoCampo";
 import { TEXTO_MENSAGEM_APAGADA, TEXTO_MENSAGEM_OCULTA } from "./citacao";
 import {
   selectHighestRole,
@@ -84,6 +85,13 @@ function ComposerDoDestino({
   const [value, setValue] = useCampoRascunho(destino, "texto");
   const campo = useRef<HTMLTextAreaElement>(null);
 
+  // Uma thread pode ganhar a caixa depois de o painel abrir. Se a pessoa já
+  // começou a navegar pelas respostas, preserve a posição dela.
+  useEffect(() => {
+    const el = campo.current;
+    if (threadId && el && el.closest("aside") === document.activeElement) el.focus({ preventScroll: true });
+  }, [threadId]);
+
   const mention = useComposerMentions({
     destino,
     communityId: channel.communityId,
@@ -91,7 +99,7 @@ function ComposerDoDestino({
     value,
     campo,
   });
-  const { anexo, anexar, limpar: limparAnexo } = useAttachmentStaging(channel.communityId, destino);
+  const { anexo, anexar, colar, prepararImagem, limpar: limparAnexo } = useAttachmentStaging(channel.communityId, destino);
   const doCanal = useChannelMessages(channel.id);
   const euId = useLocalMemberId(channel.communityId).toLowerCase();
   // §9 2.1 (emenda de 2026-12-11) — sem `attach_files` no canal, anexar some (§15).
@@ -107,9 +115,11 @@ function ComposerDoDestino({
     if (replyTo && !useUiStore.getState().highlightedMessageId) campo.current?.focus();
   }, [replyTo]);
 
-  const content = conteudoDaMensagem(value);
+  const content = conteudoParaEnvio(value, anexo);
 
-  function handleSend() {
+  async function handleSend() {
+    const pronto = anexo?.fase === "colado" ? await prepararImagem(anexo) : anexo;
+    if (anexo?.fase === "colado" && !pronto) return;
     // A bolha otimista e o transporte são da store; quem decide entre envio
     // imediato e fila é a outbox do núcleo (§11.1), nunca a tela.
     void send({
@@ -119,20 +129,20 @@ function ComposerDoDestino({
       mentions: mention.mentionIdsIn(content),
       replyToId: replyTo?.id,
       threadId,
-      ...(anexo?.fase === "pronto"
+      ...(pronto?.fase === "pronto"
         ? {
             attachment: {
-              ticketId: anexo.ticketId,
-              nome: anexo.nome,
-              tamanho: anexo.tamanho,
-              kind: anexo.guardado.kind,
-              hash: anexo.guardado.hash,
+              ticketId: pronto.ticketId,
+              nome: pronto.nome,
+              tamanho: pronto.tamanho,
+              kind: pronto.guardado.kind,
+              hash: pronto.guardado.hash,
             },
           }
         : {}),
     });
 
-    setValue("");
+    setValue((atual) => atual === value ? "" : atual);
     mention.reset();
     limparAnexo();
     onCancelReply?.();
@@ -177,7 +187,7 @@ function ComposerDoDestino({
       minhaUltima={minhaUltima}
       realces={mention.segments}
       onEnviar={handleSend}
-      podeEnviar={content !== ""}
+      podeEnviar={content !== "" && (podeAnexar || !anexo || anexo.fase === "recusado")}
       resposta={
         replyTo && {
           nome: <NomeDaRespondida communityId={channel.communityId} respondida={replyTo} />,
@@ -186,9 +196,7 @@ function ComposerDoDestino({
       }
       onCancelarResposta={onCancelReply}
       anexo={anexo}
-      // §8.6 — o texto é obrigatório (1–4000), com ou sem anexo. Sem esta frase o botão ficava
-      // apagado sem motivo.
-      faltaNoAnexo={content === "" ? "escreva algo para enviar" : undefined}
+      onColarImagem={podeAnexar ? colar : undefined}
       onAnexar={podeAnexar ? () => void anexar() : undefined}
       onRemoverAnexo={limparAnexo}
       sugestoes={

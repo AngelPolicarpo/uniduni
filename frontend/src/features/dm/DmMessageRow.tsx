@@ -6,6 +6,7 @@ import { Tooltip } from "../../components/ui/Tooltip";
 import { useGestoDeContexto } from "../../components/ui/useGestoDeContexto";
 import { copiarTexto } from "../../lib/copiar";
 import { useDmStore } from "../../store/dmStore";
+import { mostrarMensagem, useStorageStore } from "../../store/storageStore";
 import { useToastStore } from "../../store/toastStore";
 import { AttachmentCard } from "../channel/AttachmentCard";
 import { MessageEditor } from "../channel/MessageEditor";
@@ -19,6 +20,7 @@ import { BarraDeReacoes, ChipDeReacao } from "../mensagens/Reacoes";
 import { quemReagiu } from "../mensagens/quemReagiu";
 import { useEdicaoNoLugar } from "../mensagens/useEdicaoNoLugar";
 import { anexo } from "../../live/adaptadores";
+import { apenasRotuloDeMidia } from "../channel/edicaoDoCampo";
 import { apagarMensagem, editarMensagem, reagir } from "../../live/dm";
 import { textoSemMarcacao } from "../../live/markdown";
 import { aparenciaDoPar, corDoPar, marcasDaMensagem, rotuloDeEntrega } from "./dmRegras";
@@ -75,12 +77,14 @@ export function DmMessageRow({
   onResponder,
   onAbrirAutor,
 }: DmMessageRowProps) {
+  const aceita = useDmStore((s) => !!mensagem.attachment && s.conversas.some((c) => c.conversationId === mensagem.conversationId && c.state === "accepted"));
   const [menu, setMenu] = useState<{ ponto: PontoDeMenu | null } | null>(null);
   const [confirmandoApagar, setConfirmandoApagar] = useState(false);
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const artigo = useRef<HTMLElement>(null);
   const showToast = useToastStore((st) => st.showToast);
   const apagada = mensagem.deleted || mensagem.content === null;
+  const arquivo = mensagem.attachment && anexo(mensagem.attachment, mensagem.conversationId);
   const linhaId = `msg-${mensagem.id}`;
   const { editando, editar, terminar: terminarEdicao } = useEdicaoNoLugar(linhaId, !apagada, artigo);
 
@@ -92,6 +96,8 @@ export function DmMessageRow({
       : st.porConversa[mensagem.conversationId]?.mensagens.find((m) => m.id === resposta.messageId),
   );
   const trecho = citada !== undefined ? citada.content : resposta?.deleted === true ? null : (resposta?.excerpt ?? null);
+  const exibeCitada = useStorageStore((s) => !resposta ||
+    mostrarMensagem(s, mensagem.conversationId, resposta.messageId, citada?.ts ?? 0));
 
   const gesto = useGestoDeContexto((ponto) => setMenu({ ponto }), !apagada && !editando);
 
@@ -151,7 +157,7 @@ export function DmMessageRow({
       ref={artigo}
       gesto={gesto}
       acima={
-        resposta && (
+        resposta && exibeCitada && (
           <LinhaDeResposta
             autor={nomeDe(resposta.author)}
             texto={trecho === null ? TEXTO_MENSAGEM_APAGADA : textoSemMarcacao(trecho).slice(0, 200)}
@@ -193,13 +199,13 @@ export function DmMessageRow({
             });
           }}
         />
-      ) : (
+      ) : mensagem.editedAt === undefined && apenasRotuloDeMidia(mensagem.content, arquivo?.kind) ? null : (
         <CorpoDaMensagem texto={mensagem.content ?? ""} editada={mensagem.editedAt !== undefined} />
       )}
 
       {/* §31.14 — o cartão do canal. O escopo do arquivo, numa conversa direta, é a conversa. */}
-      {mensagem.attachment !== undefined && (
-        <AttachmentCard attachment={anexo(mensagem.attachment, mensagem.conversationId)} own={propria} />
+      {arquivo && (
+        <AttachmentCard attachment={arquivo} own={propria} manual={!aceita} />
       )}
 
       {reacoes.length > 0 && (

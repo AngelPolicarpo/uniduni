@@ -1,11 +1,9 @@
 import { useState } from "react";
 import {
-  AudioLines,
   ChevronUp,
   CircleAlert,
   Monitor,
   MonitorUp,
-  Music,
   Phone,
   RefreshCw,
   Video,
@@ -16,6 +14,7 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { MusicaQuickControls } from "./MusicaQuickControls";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
 import { ShareSourceModal } from "./ShareSourceModal";
 import { useLeaveVoiceGuard } from "./leaveGuard";
@@ -159,7 +158,6 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const musicaErro = useVoiceStore((state) => state.musicaErro);
   const fila = useVoiceStore((state) => state.fila);
   const avisoDaFila = useVoiceStore((state) => state.avisoDaFila);
-  const toggleMusica = useVoiceStore((state) => state.toggleMusica);
 
   const channel = useCommunityStore((state) =>
     channelId ? selectChannel(state, channelId) : undefined,
@@ -187,8 +185,9 @@ export function VoicePanel({ className }: VoicePanelProps) {
   // A comunidade ganha uma linha só quando é outra. Dividindo a linha,
   // o nome de uma comunidade longa cortava até um canal de quatro letras.
   const otherCommunity =
-    communityId !== activeCommunityId ? community.name : null;
-  const expandir = `Expandir chamada em ${channel.name}${otherCommunity ? `, ${otherCommunity}` : ""}`;
+    !community.room && communityId !== activeCommunityId ? community.name : null;
+  const nomeDaChamada = community.room ? community.name : channel.name;
+  const expandir = `Expandir chamada em ${nomeDaChamada}${otherCommunity ? `, ${otherCommunity}` : ""}`;
 
   // Com a grade recolhida, este painel é a única coisa que diz em que pé a chamada está: o alto-
   // falante verde ficava aceso numa chamada que já tinha caído.
@@ -202,8 +201,9 @@ export function VoicePanel({ className }: VoicePanelProps) {
   // O vermelho é do que quebrou, como na grade: a recusa e o fim da chamada não são defeito.
   const tom = haChamada || semChamada.por === "falha" ? "text-conn-failed" : "text-text-secondary";
   const IconeDaChamada = falhou ? CircleAlert : situacao ? RefreshCw : Volume2;
-  // §16.4 — a vez abre o microfone sozinha, e com a grade recolhida só este painel pode dizer.
+  // §16.4 — com a grade recolhida o painel informa a vez e preserva a escolha de microfone.
   const noKaraoke = haChamada && channel.speechMode === "queue";
+  const musica = (canShareScreen || musicaAtiva || musicaPendente) && <MusicaQuickControls compacta karaoke={noKaraoke} />;
   const minha = noKaraoke ? minhaVez(fila, localId, Boolean(local?.muted) && !musicaAtiva) : null;
 
   return (
@@ -248,7 +248,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
                 />
                 <span className="flex min-w-0 flex-col">
                   <span className="flex items-center gap-1.5">
-                    <span className="truncate text-body-emphasis text-text-primary">{channel.name}</span>
+                    <span className="truncate text-body-emphasis text-text-primary">{nomeDaChamada}</span>
                     <ChevronUp size={14} aria-hidden="true" className="shrink-0 text-text-tertiary" />
                   </span>
                   {otherCommunity && (
@@ -303,16 +303,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
               aria-label="Controles de mídia"
               className="flex items-center gap-1.5 rounded-md bg-surface-primary p-0.5"
             >
-              {(canShareScreen || musicaAtiva || musicaPendente) && (
-                <WideButton
-                  label="Música"
-                  dica={musicaAtiva ? "Desligar Modo Música" : "Modo Música (áudio do computador)"}
-                  pendente={musicaPendente ? "Ligando Modo Música…" : undefined}
-                  ligado={musicaAtiva}
-                  onClick={() => void toggleMusica()}
-                  icon={musicaAtiva ? AudioLines : Music}
-                />
-              )}
+              {noKaraoke && musica}
               <WideButton
                 label="Câmera"
                 dica={local?.cameraOn ? "Desligar câmera" : "Ligar câmera"}
@@ -331,6 +322,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
                   icon={sharing ? Monitor : MonitorUp}
                 />
               )}
+              {!noKaraoke && musica}
             </div>
           )}
 

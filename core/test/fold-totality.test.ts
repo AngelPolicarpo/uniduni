@@ -15,10 +15,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  clearPanic,
   emptyState,
   foldRecord,
-  lastPanic,
   newMetrics,
   type DecisionState,
 } from '../src/l1/fold/index.ts';
@@ -40,11 +38,11 @@ function prng(seed: number): () => number {
 const DESFECHOS = new Set(['APPLIED', 'REJECTED', 'IGNORED']);
 
 /** Um corpus de registros válidos, para servir de base às mutações. */
-function corpus(): { rec: Buffer; state: DecisionState }[] {
+function corpus(): { rec: import('../src/l1/fold/index.ts').RawRecord; state: DecisionState }[] {
   const g = genesis();
   const ana = joinMember(g, 'ana');
   const base = g.world.state;
-  const out: { rec: Buffer; state: DecisionState }[] = [];
+  const out: { rec: import('../src/l1/fold/index.ts').RawRecord; state: DecisionState }[] = [];
   const mk = <K extends Parameters<typeof makeRecord>[1]['kind']>(o: {
     kind: K;
     author: typeof ana;
@@ -76,7 +74,6 @@ function corpus(): { rec: Buffer; state: DecisionState }[] {
 
 describe('§8.5 — totalidade sobre entrada hostil', () => {
   it(`${N} registros de bytes aleatórios: nenhum lança, todos caem nos três desfechos`, () => {
-    clearPanic();
     const rnd = prng(0xc0ffee);
     const state = emptyState(keypairFromSeed('core').publicKey);
     const metrics = newMetrics();
@@ -84,22 +81,21 @@ describe('§8.5 — totalidade sobre entrada hostil', () => {
       const len = Math.floor(rnd() * 400);
       const buf = Buffer.allocUnsafe(len);
       for (let j = 0; j < len; j++) buf[j] = Math.floor(rnd() * 256);
-      const r = foldRecord(state, buf, i, metrics);
+      const r = foldRecord(state, { envelope: buf, hostTs: 0 }, i, metrics);
       assert.ok(DESFECHOS.has(r.decision), `entrada ${i}: ${r.decision}`);
       assert.notEqual(r.next, undefined);
     }
-    assert.equal(metrics.panic, 0, `fold.panic ${metrics.panic}: ${lastPanic?.err ?? ''}`);
+    assert.equal(metrics.panic, 0);
   });
 
   it(`${N} mutações de registros válidos: nenhuma lança`, () => {
-    clearPanic();
     const rnd = prng(0xbadc0de);
     const base = corpus();
     const metrics = newMetrics();
     for (let i = 0; i < N; i++) {
       const alvo = base[Math.floor(rnd() * base.length)];
       assert.ok(alvo);
-      const buf = Buffer.from(alvo.rec);
+      const buf = Buffer.from(alvo.rec.envelope);
       // Uma a quatro mutações de byte por entrada: vira assinatura falsa, prefixo de tamanho
       // hostil, `kind` inexistente, payload truncado — sem saber qual, que é o ponto.
       const quantas = 1 + Math.floor(rnd() * 4);
@@ -108,30 +104,28 @@ describe('§8.5 — totalidade sobre entrada hostil', () => {
         buf[pos] = Math.floor(rnd() * 256);
       }
       const corte = rnd() < 0.2 ? Math.floor(rnd() * buf.length) : buf.length;
-      const r = foldRecord(alvo.state, buf.subarray(0, corte), 100 + i, metrics);
+      const r = foldRecord(alvo.state, { ...alvo.rec, envelope: buf.subarray(0, corte) }, 100 + i, metrics);
       assert.ok(DESFECHOS.has(r.decision), `mutação ${i}: ${r.decision}`);
     }
-    assert.equal(metrics.panic, 0, `fold.panic ${metrics.panic}: ${lastPanic?.err ?? ''}`);
+    assert.equal(metrics.panic, 0);
   });
 
   it('prefixo de tamanho hostil não aloca — o custo continua O(entrada)', () => {
-    clearPanic();
     const state = emptyState(keypairFromSeed('core').publicKey);
     // `uint` = 2³²−1 anunciando bytes que não existem. Foi o `ACHADO-01` do fuzzer de G1:
     // devolver `Buffer.alloc(n)` com o `n` **pedido** alocava 4 GiB antes de concluir que a
     // entrada é malformada. Não viola a totalidade, mas é negação de serviço trivial.
     const hostil = Buffer.concat([Buffer.from([0xfe, 0xff, 0xff, 0xff, 0xff]), Buffer.alloc(16)]);
     const antes = process.memoryUsage().heapUsed;
-    for (let i = 0; i < 200; i++) foldRecord(state, hostil, i);
+    for (let i = 0; i < 200; i++) foldRecord(state, { envelope: hostil, hostTs: 0 }, i);
     const depois = process.memoryUsage().heapUsed;
     assert.ok(depois - antes < 50 * 1024 * 1024, `heap cresceu ${depois - antes} B`);
   });
 
-  it('payload de um `kind` carimbado com o número de **outro** é total nos 38', () => {
+  it('payload de um `kind` carimbado com o número de **outro** é total nos 36', () => {
     // §28.1 pede exatamente este caso. Os bytes decodificam perfeitamente para o `kind` que os
     // gerou e são lixo estruturado para o `kind` anunciado — que é o formato de um host
     // adversário montando um registro à mão.
-    clearPanic();
     const g = genesis();
     const ana = joinMember(g, 'ana');
     const metrics = newMetrics();
@@ -156,13 +150,13 @@ describe('§8.5 — totalidade sobre entrada hostil', () => {
         assert.ok(DESFECHOS.has(r.decision), `${doador.kind} → ${alvo}: ${r.decision}`);
       }
     }
-    assert.equal(metrics.panic, 0, lastPanic?.err ?? '');
+    assert.equal(metrics.panic, 0);
   });
 
-  it('§8.5 item 1: não existe `projector.failed` — o estado de saúde é só `partialInterpretation`', () => {
+  it('§8.5 item 1: não existe `projector.failed` — o diagnóstico não contamina o estado da comunidade', () => {
     const g = genesis();
     const chaves = Object.keys(g.world.state);
-    assert.ok(chaves.includes('partialInterpretation'));
+    assert.ok(!chaves.includes('partialInterpretation'));
     assert.ok(!chaves.some((k) => k.toLowerCase().includes('degraded')));
     assert.ok(!chaves.some((k) => k.toLowerCase().includes('failed')));
   });
@@ -279,7 +273,7 @@ describe('§8.0 — a assinatura, e o que `next` promete', () => {
   it('`next` está sempre presente, em todos os desfechos', () => {
     const state = emptyState(keypairFromSeed('core').publicKey);
     for (const entrada of [Buffer.alloc(0), Buffer.from([1]), Buffer.alloc(70_000)]) {
-      const r = foldRecord(state, entrada, 0);
+      const r = foldRecord(state, { envelope: entrada, hostTs: 0 }, 0);
       assert.notEqual(r.next, undefined);
       assert.equal(r.next.interpretedSeq, 0);
     }
@@ -287,7 +281,7 @@ describe('§8.0 — a assinatura, e o que `next` promete', () => {
 
   it('`effects` é vazio quando não `APPLIED`', () => {
     const g = genesis();
-    const r = g.world.push(Buffer.from([1, 2, 3]));
+    const r = g.world.push({ envelope: Buffer.from([1, 2, 3]), hostTs: 0 });
     assert.notEqual(r.decision, 'APPLIED');
     assert.equal(r.effects.length, 0);
   });
@@ -298,7 +292,7 @@ describe('§8.0 — a assinatura, e o que `next` promete', () => {
       assert.equal(r.decision, 'APPLIED');
       assert.equal(r.reason, undefined);
     }
-    const ruim = g.world.push(Buffer.from([1, 2, 3]));
+    const ruim = g.world.push({ envelope: Buffer.from([1, 2, 3]), hostTs: 0 });
     assert.notEqual(ruim.reason, undefined);
   });
 });

@@ -65,6 +65,7 @@ export interface Redor {
   precisouDosDeFora(): void;
   aoMudar(estado: RTCPeerConnectionState): void;
   aoChegarAudio(stream: MediaStream): void;
+  aoPlateia?(texto: string): void;
   aoChegarVideo(stream: MediaStream, trilha: MediaStreamTrack, origem: OrigemDaTrilha): void;
   aoSumirVideo(origem: OrigemDaTrilha): void;
 }
@@ -134,6 +135,7 @@ interface PedidoDeLista {
 
 interface Conexao {
   readonly pc: RTCPeerConnection;
+  plateia?: RTCDataChannel;
   readonly nome: string;
   readonly nasceu: number;
   /** Passava pelo núcleo que havia antes deste. Nasce de novo assim que houver a quem dizer. */
@@ -266,6 +268,7 @@ export class Par {
   readonly #inicia: boolean;
   readonly #r: Redor;
   #c: Conexao | null = null;
+  #noPalco = false;
   #saiu = false;
   /** Endereços dela que chegaram antes da descrição que os explica. */
   #esperam: { readonly de: string; readonly c: RTCIceCandidateInit }[] = [];
@@ -341,21 +344,21 @@ export class Par {
     this.#tela[qual] = trilha;
     if (qual === "imagem") this.#tetoDaTela = null;
     void this.acerta();
-    const par = this;
+    const estaVivo = () => !this.#saiu;
     let antes = { perdidos: 0, enviados: 0 };
     return {
       get vivo() {
-        return !par.#saiu;
+        return estaVivo();
       },
       definirBitrateKbps: async (kbps) => {
-        if (par.#tela[qual] !== trilha || qual !== "imagem") return;
-        par.#tetoDaTela = { maxBitrate: Math.round(kbps * 1000) };
-        await par.acerta();
-        await par.#c?.acertaTetos;
+        if (this.#tela[qual] !== trilha || qual !== "imagem") return;
+        this.#tetoDaTela = { maxBitrate: Math.round(kbps * 1000) };
+        await this.acerta();
+        await this.#c?.acertaTetos;
       },
       estatisticas: async () => {
-        const linhas = par.#c?.linhas ?? null;
-        if (linhas === null || par.#tela[qual] !== trilha || !par.ligado) return null;
+        const linhas = this.#c?.linhas ?? null;
+        if (linhas === null || this.#tela[qual] !== trilha || !this.ligado) return null;
         const r = await (qual === "som" ? linhas.somDaTela : linhas.tela).sender.getStats().catch(() => null);
         const lida = r === null ? null : leituraDeSaida(r);
         if (lida === null) return null;
@@ -371,9 +374,9 @@ export class Par {
       },
       encerrar: async () => {
         // Outra tela pode já ter tomado o lugar desta.
-        if (par.#tela[qual] !== trilha) return;
-        par.#tela[qual] = null;
-        await par.acerta();
+        if (this.#tela[qual] !== trilha) return;
+        this.#tela[qual] = null;
+        await this.acerta();
       },
     };
   }
@@ -445,6 +448,44 @@ export class Par {
     });
   }
 
+  /** O mesmo caminho da chamada. Só quem faz as ofertas cria o canal de dados. */
+  plateia(ativa: boolean): void {
+    if (this.#noPalco === ativa) return;
+    this.#noPalco = ativa;
+    const c = this.#c;
+    if (ativa && c && !c.plateia && this.#abrePlateia(c)) this.#combina(c);
+  }
+
+  #abrePlateia(c: Conexao): boolean {
+    if (!this.#inicia || !this.#noPalco || !this.#r.aoPlateia) return false;
+    try {
+      this.#recebePlateia(c, c.pc.createDataChannel("plateia/1", { maxPacketLifeTime: 3000 }));
+      return true;
+    } catch {
+      // A voz continua mesmo sem suporte ao canal de dados.
+      return false;
+    }
+  }
+
+  #recebePlateia(c: Conexao, canal: RTCDataChannel): void {
+    if (this.#c !== c || c.plateia || !this.#r.aoPlateia || canal.label !== "plateia/1") {
+      canal.close();
+      return;
+    }
+    c.plateia = canal;
+    canal.onmessage = ({ data }) => {
+      if (this.#c !== c || !this.#noPalco || typeof data !== "string" || data.length > 1024) return;
+      this.#r.aoPlateia?.(data);
+    };
+    canal.onclose = () => { if (c.plateia === canal) delete c.plateia; };
+  }
+
+  enviarPlateia(texto: string): boolean {
+    const canal = this.#c?.plateia;
+    if (!this.#noPalco || canal?.readyState !== "open" || canal.bufferedAmount > 4096) return false;
+    try { canal.send(texto); return true; } catch { return false; }
+  }
+
   // ── A conexão ───────────────────────────────────────────────────────────────────────────
 
   /** Uma conexão nova com ela, no lugar da que havia. `porOferta`: a oferta dela já está aqui. */
@@ -511,6 +552,7 @@ export class Par {
         tela: c.pc.addTransceiver("video", { direction: video }),
         somDaTela: c.pc.addTransceiver("audio", { direction: "sendrecv" }),
       };
+      this.#abrePlateia(c);
       this.#tentaEm = Math.max(this.#emSeguida(), agora + PRAZO_MS);
       this.#combina(c);
     } else if (!porOferta) {
@@ -544,6 +586,10 @@ export class Par {
   #escuta(c: Conexao): void {
     const { pc } = c;
     const vale = (): boolean => this.#c === c;
+    pc.ondatachannel = ({ channel }) => {
+      if (this.#inicia || !this.#noPalco) channel.close();
+      else this.#recebePlateia(c, channel);
+    };
     pc.onicecandidate = ({ candidate }) => {
       if (!vale() || candidate === null || candidate.candidate === "") return;
       if (candidate.type !== null) c.achou.add(candidate.type);

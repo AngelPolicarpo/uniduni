@@ -14,7 +14,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { SearchService } from '../src/l2/search/service.ts';
-import { loadSnapshot, makeProjectorFold, saveSnapshot } from './helpers/conformidade.ts';
 import { RANK_BOTTOM, RANK_TOP, permissionNumber } from '../src/l1/permissions/index.ts';
 import { rankBetween } from '../src/l1/fold/index.ts';
 import {
@@ -28,7 +27,7 @@ import {
   type Genesis,
   type Keypair,
 } from './helpers/world.ts';
-import { BUILD_A, makeProjector, setup } from './helpers/projector.ts';
+import { BUILD_A, projeta, setup } from './helpers/projector.ts';
 
 const ultimoSeqDe = (g: Genesis, autor: Keypair): number =>
   g.world.authorSeq.get(autor.publicKey.toString('hex')) as number;
@@ -180,7 +179,7 @@ describe('R-27(c) — qualquer recusa na gênese marca a comunidade `invalid`', 
       author: founder,
       hostTs: T0,
       authorSeq: 1,
-      payload: { name: 'Comunidade', iconColor: 0, blobsKey: keypairFromSeed('blobs').publicKey },
+      payload: { name: 'Comunidade', iconColor: 0 },
     });
     // `authorSeq` 1 de novo: o estágio 6 recusa com `E_DUPLICATE` **antes** da forma de R-27.
     const r1 = w.submit({
@@ -225,7 +224,7 @@ describe('R-27(c) — qualquer recusa na gênese marca a comunidade `invalid`', 
       author: founder,
       hostTs: T0,
       authorSeq: 1,
-      payload: { name: 'Comunidade', iconColor: 0, blobsKey: keypairFromSeed('blobs').publicKey },
+      payload: { name: 'Comunidade', iconColor: 0 },
     });
     // `seq` 1 com `kind` fora da ordem de R-27: recusa de forma, marca.
     const fora = w.submit({
@@ -239,7 +238,7 @@ describe('R-27(c) — qualquer recusa na gênese marca a comunidade `invalid`', 
     assert.equal(w.state.communityInvalid, true);
   });
 
-  it('`IGNORED` não marca: versão desconhecida é `partialInterpretation`, não desvio (§7.2)', () => {
+  it('`IGNORED` não marca: versão desconhecida não invalida a comunidade (§7.2)', () => {
     const w = new World();
     const founder = keypairFromSeed('founder');
     const r = w.submit({
@@ -248,12 +247,11 @@ describe('R-27(c) — qualquer recusa na gênese marca a comunidade `invalid`', 
       hostTs: T0,
       authorSeq: 1,
       v: 99,
-      payload: { name: 'Comunidade', iconColor: 0, blobsKey: keypairFromSeed('blobs').publicKey },
+      payload: { name: 'Comunidade', iconColor: 0 },
     });
     assert.equal(r.decision, 'IGNORED');
     assert.equal(r.reason, 'E_VERSION_UNSUPPORTED');
     assert.equal(w.state.communityInvalid, false);
-    assert.equal(w.state.partialInterpretation, true);
   });
 });
 
@@ -400,7 +398,7 @@ describe('§10.3 — `ftsRemove` subtrai os termos do índice', () => {
 
     const h = await setup([...g.world.log]);
     try {
-      await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+      projeta(h);
       const n = h.view
         .prepare("SELECT COUNT(*) AS n FROM messages_fts WHERE messages_fts MATCH 'abacaxi'")
         .get() as { n: number };
@@ -426,7 +424,7 @@ describe('§10.3 — `ftsRemove` subtrai os termos do índice', () => {
 
     const h = await setup([...g.world.log]);
     try {
-      await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+      projeta(h);
       const svc = new SearchService({ view: h.view, clock: { now: () => T0 + 10_000 } });
       assert.equal(svc.search({ communityId: h.communityId, query: 'cereja' }).messages.length, 1);
       for (const antigo of ['abacaxi', 'banana']) {
@@ -456,10 +454,10 @@ describe('§10.3 — `ftsRemove` subtrai os termos do índice', () => {
     const soBan = [...g.world.log];
     g.world.submit({ kind: 'mod.revokeBan', author: g.founder, hostTs: ts++, payload: { targetKey: ana.publicKey } });
 
-    const conta = async (log: readonly Uint8Array[]): Promise<number> => {
+    const conta = async (log: readonly import('../src/l1/fold/index.ts').RawRecord[]): Promise<number> => {
       const h = await setup([...log]);
       try {
-        await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+        projeta(h);
         return (
           h.view.prepare("SELECT COUNT(*) AS n FROM messages_fts WHERE messages_fts MATCH 'jabuticaba'").get() as {
             n: number;
@@ -477,108 +475,6 @@ describe('§10.3 — `ftsRemove` subtrai os termos do índice', () => {
 
 // ─── §10.6 — o snapshot volta a acelerar o boot ─────────────────────────────────────────
 
-describe('§10.6 — o snapshot gravado é herdado pelo boot seguinte', () => {
-  it('`loadSnapshot` devolve o `DS`, e o segundo boot não refolda o log inteiro', async () => {
-    const g = genesis();
-    const ana = joinMember(g, 'ana');
-    let ts = T0 + 300;
-    for (let i = 0; i < 20; i++) {
-      g.world.submit({
-        kind: 'message.send',
-        author: ana,
-        hostTs: ts++,
-        payload: { channelId: g.channelId, content: `m${i}`, mentions: [] },
-      });
-    }
-    const h = await setup([...g.world.log]);
-    try {
-      const p1 = makeProjector(h, { foldBuildId: BUILD_A });
-      await p1.boot();
-      saveSnapshot(h.view, h.communityId, p1.ds, BUILD_A, T0);
-
-      const s = loadSnapshot(h.view, h.communityId, BUILD_A);
-      assert.notEqual(s, null, 'snapshot válido não pode ser descartado');
-      assert.equal(s?.interpretedSeq, p1.ds.interpretedSeq);
-      assert.equal(s?.members.size, p1.ds.members.size);
-
-      const { fold, contagem } = makeProjectorFold();
-      await makeProjector(h, { foldBuildId: BUILD_A, fold }).boot();
-      assert.equal(contagem.n, 0, 'com o snapshot na cabeça do log não há registro a refoldar');
-    } finally {
-      await h.close();
-    }
-  });
-
-  it('o `DS` reidratado é o mesmo que o `fold` contínuo produziu (§28.4 teste 3)', async () => {
-    const g = genesis();
-    let ts = T0 + 300;
-    const ana = joinMember(g, 'ana');
-    const bob = joinMember(g, 'bob', T0 + 200);
-    g.world.submit({
-      kind: 'message.send',
-      author: ana,
-      hostTs: ts++,
-      payload: { channelId: g.channelId, content: 'oi', mentions: [] },
-    });
-    const id = g.world.id('message', ana, ultimoSeqDe(g, ana), { kind: 'channel', channelId: g.channelId });
-    // Uma reação posta e tirada, e outra que fica: o par que divergia entre as duas origens.
-    g.world.submit({ kind: 'reaction.set', author: ana, hostTs: ts++, payload: { messageId: id, emoji: '👍', present: true } });
-    g.world.submit({ kind: 'reaction.set', author: ana, hostTs: ts++, payload: { messageId: id, emoji: '👍', present: false } });
-    g.world.submit({ kind: 'reaction.set', author: bob, hostTs: ts++, payload: { messageId: id, emoji: '🎉', present: true } });
-    // E uma colisão de nome de L-5, que só o blob do snapshot pode carregar.
-    g.world.submit({ kind: 'identity.update', author: bob, hostTs: ts++, payload: { displayName: 'ana' } });
-
-    const h = await setup([...g.world.log]);
-    try {
-      const p = makeProjector(h, { foldBuildId: BUILD_A });
-      await p.boot();
-      saveSnapshot(h.view, h.communityId, p.ds, BUILD_A, T0);
-      const s = loadSnapshot(h.view, h.communityId, BUILD_A);
-      assert.notEqual(s, null);
-
-      const vivo = p.ds.messages.get(id);
-      const reidratado = s?.messages.get(id);
-      assert.deepEqual(
-        [...(reidratado?.reactions.keys() ?? [])].sort(),
-        [...(vivo?.reactions.keys() ?? [])].sort(),
-        'R-23 tem de decidir igual nas duas origens do `DS`',
-      );
-      assert.deepEqual([...(reidratado?.reactions.get('🎉') ?? [])], [bob.publicKey.toString('hex')]);
-      // Comparado por identidade: o blob ordena os membros por chave e o `DS` vivo guarda a
-      // ordem de entrada, e a marca é do membro, não da posição.
-      const marcas = (d: NonNullable<typeof s>): Record<string, boolean> =>
-        Object.fromEntries([...d.members].map(([k, m]) => [k, m.displayNameCollision === true]));
-      assert.deepEqual(marcas(s as NonNullable<typeof s>), marcas(p.ds), 'L-5 precisa sobreviver ao snapshot');
-      assert.equal(marcas(p.ds)[bob.publicKey.toString('hex')], true, 'o cenário precisa mesmo colidir');
-    } finally {
-      await h.close();
-    }
-  });
-
-  it('`loadSnapshot` descarta snapshot com `communityKey` corrompida (evita permanent wedge)', async () => {
-    const g = genesis();
-    const h = await setup([...g.world.log]);
-    try {
-      const p = makeProjector(h, { foldBuildId: BUILD_A });
-      await p.boot();
-      saveSnapshot(h.view, h.communityId, p.ds, BUILD_A, T0);
-
-      // Corrompe 1 caractere de communityKey no JSON do blob
-      const row = h.view.prepare('SELECT blob FROM ds_snapshot WHERE community_id = ?').get(h.communityId) as { blob: Buffer };
-      const parsed = JSON.parse(row.blob.toString('utf8'));
-      parsed.communityKey = 'f'.repeat(64); // chave divergente de communityId
-      h.view.prepare('UPDATE ds_snapshot SET blob = ? WHERE community_id = ?').run(Buffer.from(JSON.stringify(parsed)), h.communityId);
-
-      const s = loadSnapshot(h.view, h.communityId, BUILD_A);
-      assert.equal(s, null, 'snapshot corrompido precisa ser descartado para recomeçar do seq 0');
-    } finally {
-      await h.close();
-    }
-  });
-});
-
-// ─── §18.1 e §8.4 — moderação e os contadores derivados da população ativa ──────────────
-
 describe('§18.1 — `mod.revokeBan` devolve o alvo a `left`, também em `view.db`', () => {
   it('a linha fica `left_at` preenchido, e o alvo some do roster ativo', async () => {
     const g = genesis();
@@ -590,7 +486,7 @@ describe('§18.1 — `mod.revokeBan` devolve o alvo a `left`, também em `view.d
 
     const h = await setup([...g.world.log]);
     try {
-      await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+      projeta(h);
       const linha = h.view
         .prepare('SELECT left_at, banned FROM members WHERE community_id=? AND identity_key=?')
         .get(h.communityId, ana.publicKey) as { left_at: number | null; banned: number };
@@ -627,10 +523,10 @@ describe('§18.1 — `mod.revokeBan` devolve o alvo a `left`, também em `view.d
     g.world.submit({ kind: 'mod.ban', author: g.founder, hostTs: ts++, payload: { targetKey: ana.publicKey } });
     g.world.submit({ kind: 'mod.kick', author: g.founder, hostTs: ts++, payload: { targetKey: bob.publicKey } });
 
-    const conta = async (log: readonly Uint8Array[]): Promise<number> => {
+    const conta = async (log: readonly import('../src/l1/fold/index.ts').RawRecord[]): Promise<number> => {
       const h = await setup([...log]);
       try {
-        await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+        projeta(h);
         return (
           h.view.prepare('SELECT member_count AS n FROM roles WHERE community_id=? AND id=?').get(h.communityId, mod) as {
             n: number;
@@ -648,10 +544,10 @@ describe('§18.1 — `mod.revokeBan` devolve o alvo a `left`, também em `view.d
 // ─── §6.8 e §8.4 — a thread reage à deleção e ao canal apagado ──────────────────────────
 
 describe('§6.8 — a thread acompanha a deleção da raiz e das respostas', () => {
-  async function projetar(log: readonly Uint8Array[]): Promise<{ reply_count: number; root_deleted: number }> {
+  async function projetar(log: readonly import('../src/l1/fold/index.ts').RawRecord[]): Promise<{ reply_count: number; root_deleted: number }> {
     const h = await setup([...log]);
     try {
-      await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+      projeta(h);
       return h.view.prepare('SELECT reply_count, root_deleted FROM threads WHERE community_id=?').get(h.communityId) as {
         reply_count: number;
         root_deleted: number;
@@ -732,10 +628,10 @@ describe('§6.1 L-5 — `display_name_collision` é projetada e acompanha o conj
     const colidindo = [...g.world.log];
     g.world.submit({ kind: 'mod.kick', author: g.founder, hostTs: T0 + 500, payload: { targetKey: bob.publicKey } });
 
-    const marcas = async (log: readonly Uint8Array[]): Promise<Record<string, number>> => {
+    const marcas = async (log: readonly import('../src/l1/fold/index.ts').RawRecord[]): Promise<Record<string, number>> => {
       const h = await setup([...log]);
       try {
-        await makeProjector(h, { foldBuildId: BUILD_A }).boot();
+        projeta(h);
         const linhas = h.view
           .prepare('SELECT identity_key, display_name_collision AS c FROM members WHERE community_id=?')
           .all(h.communityId) as Array<{ identity_key: Buffer; c: number }>;

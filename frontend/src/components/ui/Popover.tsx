@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "../../lib/cn";
+import { useReservaInferior } from "../../lib/reservaInferior";
 import { BARRA_DE_TITULO } from "./menuDeContexto";
 
 /** Distância entre o gatilho e o popover, e margem mínima da viewport. */
@@ -9,7 +10,7 @@ const EDGE = 12;
 
 export interface PopoverProps {
   /** Retângulo do elemento que abriu o popover, em coordenadas de viewport. */
-  anchor: DOMRect;
+  anchor: DOMRect | HTMLElement;
   onClose: () => void;
   label: string;
   children: ReactNode;
@@ -17,8 +18,9 @@ export interface PopoverProps {
   /**
    * `side` (padrão) abre ao lado do gatilho — perfil de membro (§8, 1.4).
    * `below` abre logo abaixo dele — badge de topologia (§9, 2.4.2).
+   * `above-end` alinha pela direita e sobe a partir de uma barra inferior.
    */
-  placement?: "side" | "below";
+  placement?: "side" | "below" | "above-end";
 }
 
 /**
@@ -40,6 +42,9 @@ export function Popover({
   const [position, setPosition] = useState<{ left: number; top: number } | null>(
     null,
   );
+  // A pilha de avisos já desvia da barra da chamada. Com os ajustes abertos
+  // precisa desviar também do painel ancorado nela.
+  useReservaInferior(placement === "above-end" && position ? ref : null);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -87,12 +92,13 @@ export function Popover({
     if (!el) return;
     function posicionar() {
       if (!el) return;
-      const direita = anchor.right + GAP;
+      const alvo = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
+      const direita = alvo.right + GAP;
       const lateral = direita + width + EDGE > window.innerWidth
-        ? anchor.left - GAP - width
+        ? alvo.left - GAP - width
         : direita;
-      const x = placement === "below" ? anchor.left : lateral;
-      const y = placement === "below" ? anchor.bottom + GAP : anchor.top;
+      const x = placement === "above-end" ? alvo.right - el.offsetWidth : placement === "below" ? alvo.left : lateral;
+      const y = placement === "above-end" ? alvo.top - GAP - el.offsetHeight : placement === "below" ? alvo.bottom + GAP : alvo.top;
       const left = Math.max(EDGE, Math.min(x, window.innerWidth - el.offsetWidth - EDGE));
       const top = Math.max(BARRA_DE_TITULO + EDGE, Math.min(y, window.innerHeight - el.offsetHeight - EDGE));
       setPosition((atual) => atual?.left === left && atual.top === top ? atual : { left, top });
@@ -102,6 +108,7 @@ export function Popover({
     // O conteúdo cresce ao atribuir cargos ou exibir uma recusa.
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(posicionar);
     observer?.observe(el);
+    if (anchor instanceof HTMLElement) observer?.observe(anchor);
     window.addEventListener("resize", posicionar);
     return () => {
       observer?.disconnect();

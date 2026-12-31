@@ -34,19 +34,21 @@ const MODULO = path.resolve(AQUI, '../dist/main/deeplink.js');
 const { acharDeepLink, parseDeepLink } = await import(pathToFileURL(MODULO).href);
 
 const CHAVE64 = 'A'.repeat(64);
+const COMUNIDADE = 'a_-'.repeat(14) + 'A';
+const REF = COMUNIDADE + '0123456789ABCDEFGHJKMNPQRS';
 const casos = [
   // Aceita: as três rotas de §3.5 + B64.
   ['uniduni://join/0123456789ABCDEF', { route: 'join', code: '0123456789ABCDEF' }],
   // A caixa do código de convite é tolerada (Crockford case-insensitive, §15.4), e o código segue em maiúsculas.
   ['uniduni://join/0123456789abcdef', { route: 'join', code: '0123456789ABCDEF' }],
-  [`uniduni://m/${'A'.repeat(86)}`, { route: 'message', ref: 'A'.repeat(86) }],
+  [`uniduni://m/${REF}`, { route: 'message', ref: REF }],
   [`uniduni://u/${CHAVE64}`, { route: 'user', key: CHAVE64.toLowerCase() }],
   // A caixa da URL é tolerada na rota de pessoa, e a chave segue em minúsculas.
   [`  uniduni://u/${CHAVE64.toLowerCase()}  `, { route: 'user', key: CHAVE64.toLowerCase() }],
 
   // O esquema de até a 1.7.0 continua abrindo as três rotas.
   ['comunidadep2p://join/0123456789ABCDEF', { route: 'join', code: '0123456789ABCDEF' }],
-  [`comunidadep2p://m/${'A'.repeat(86)}`, { route: 'message', ref: 'A'.repeat(86) }],
+  [`comunidadep2p://m/${REF}`, { route: 'message', ref: REF }],
   [`comunidadep2p://u/${CHAVE64}`, { route: 'user', key: CHAVE64.toLowerCase() }],
 
   // Recusa: gramática fechada quer dizer que tudo o mais é `null`.
@@ -55,7 +57,10 @@ const casos = [
   ['uniduni://join/0123456789ABCDEI', null], // `I` não existe em Crockford
   [`uniduni://u/${'A'.repeat(63)}`, null],
   [`uniduni://u/${'Z'.repeat(64)}`, null], // fora do alfabeto hexadecimal
-  [`uniduni://m/${'A'.repeat(85)}`, null],
+  [`uniduni://m/${REF.slice(1)}`, null],
+  [`uniduni://m/${REF}0`, null],
+  [`uniduni://m/${REF.slice(0, -1)}I`, null],
+  [`uniduni://m/${'A'.repeat(86)}`, null], // referência do protocolo anterior
   ['https://comunidadep2p.org/join/0123456789ABCDEF', null],
   ['uniduni://outra/coisa', null],
   ['javascript:alert(1)', null],

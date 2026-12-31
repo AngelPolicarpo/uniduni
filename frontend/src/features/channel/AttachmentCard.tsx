@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { PreviaDeMidia } from "./PreviaDeMidia";
+import { useVisivel } from "./carregarMidia";
+import { chaveAnexo, MAX_PREVIA_MB, MB, opcao, tipoAnexo, useStorageStore } from "../../store/storageStore";
 import {
   Download,
   File,
@@ -16,6 +19,7 @@ import { Tooltip } from "../../components/ui/Tooltip";
 import { cn } from "../../lib/cn";
 import { formatFileSize, partirNomeDeArquivo } from "../../lib/format";
 import { useDownloadStore, useLiveAttachment } from "../../store/downloadStore";
+import { useUiStore } from "../../store/uiStore";
 import { api } from "../../ipc/api";
 import { quemTem } from "./quemTem";
 import type { Attachment, AttachmentKind } from "../../domain/types";
@@ -36,6 +40,7 @@ export interface AttachmentCardProps {
   uploading?: boolean;
   /** Arquivo de quem está olhando: ele nunca foi baixado, só está disponível para os outros. */
   own?: boolean;
+  manual?: boolean;
 }
 
 /**
@@ -45,7 +50,18 @@ export interface AttachmentCardProps {
  * Sem ninguém com o arquivo online o download espera: o card diz isso em vez de deixar o
  * progresso travado em 0% (§11, B8), e ele começa sozinho quando alguém aparecer.
  */
-export function AttachmentCard({ attachment: daMensagem, uploading = false, own = false }: AttachmentCardProps) {
+export function AttachmentCard({ attachment: daMensagem, uploading = false, own = false, manual = false }: AttachmentCardProps) {
+  const tipo = tipoAnexo(daMensagem);
+  const id = chaveAnexo(daMensagem);
+  const exibir = useStorageStore((s) => opcao(s.exibir, tipo, id, true));
+  const [ver, mostrar] = useState(false);
+  if (!uploading && !exibir && !ver) return <div className={MOLDURA}>
+    <Button variant="ghost" size="sm" onClick={() => mostrar(true)}>Mostrar anexo oculto</Button>
+  </div>;
+  return <AnexoVisivel key={id} attachment={daMensagem} own={own} uploading={uploading} manual={manual || !exibir} />;
+}
+
+function AnexoVisivel({ attachment: daMensagem, uploading, own, manual }: AttachmentCardProps) {
   const attachment = useLiveAttachment(daMensagem);
   const iniciar = useDownloadStore((state) => state.iniciar);
   const cancelar = useDownloadStore((state) => state.cancelar);
@@ -63,9 +79,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
   // O 100% chega antes da conferência do arquivo (§13.4 passo 6): com o pedido em voo ele
   // ainda não está pronto, e "Abrir" seria recusado.
   const complete = !uploading && !emCurso && !corrompido && (progresso >= 100 || baixado);
-  // §11, B8 passo 2: baixar é decisão de quem recebe. Receber a mensagem NÃO
-  // pede blob.download — só o clique pede, e o card só mostra progresso do que
-  // esta sessão pediu.
+  // Só a preferência explícita autoriza baixar mídia ao entrar na janela visível.
   const baixando = !uploading && emCurso;
   const parado = !uploading && !complete && !emCurso;
   const falhou = falha !== undefined;
@@ -142,9 +156,52 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
           : null;
 
   const [inicioDoNome, fimDoNome] = partirNomeDeArquivo(attachment.name);
+  const { ref, visivel } = useVisivel();
+  const tipo = tipoAnexo(attachment);
+  const regra = useStorageStore((s) => tipo === "file" ? null : s.midia[tipo]);
+  const bloqueado = !own && regra !== null && attachment.sizeBytes > regra.limite * MB;
+  const formato = tipo === "image" ? /\.(png|jpe?g|webp|gif|avif)$/i.test(attachment.name)
+    : tipo === "video" && /\.(webm|mp4|mov|m4v)$/i.test(attachment.name);
+  const previa = regra && attachment.origem && formato && attachment.sizeBytes > 0 && attachment.sizeBytes <= MAX_PREVIA_MB * MB;
+  const [aberto, abrir] = useState(false);
+  const [previaFalhou, falhouPrevia] = useState(false);
+  const automatico = !!regra?.automatico && !bloqueado && !manual && formato && attachment.sizeBytes > 0 &&
+    daMensagem.origem?.blobId.byteLength === attachment.sizeBytes;
+  const mostrar = previa && complete && !bloqueado && !previaFalhou && (own || automatico || aberto);
+  const rotulo = tipo === "image" ? "Ver imagem" : "Ver vídeo";
+  useEffect(() => {
+    if (automatico && visivel && parado && !cancelado && !corrompido && !falhou && !semFonte && !own && daMensagem.origem)
+      iniciar(daMensagem);
+  }, [automatico, visivel, parado, cancelado, corrompido, falhou, semFonte, own, iniciar, daMensagem]);
+
+  // A mesma div continua observada depois do download. Não duplicar o arquivo
+  // na conversa com uma segunda linha de metadados sob a imagem ou o vídeo.
+  if (mostrar) return (
+    <div ref={ref} className="mt-1.5 mb-1 w-fit max-w-full">
+      <PreviaDeMidia
+        anexo={attachment}
+        visivel={visivel}
+        situacao={situacao}
+        revelar={revelar}
+        onFalha={falhouPrevia}
+      />
+      {erro && <p role="alert" className="mt-1 text-meta text-feedback-danger">{erro}</p>}
+    </div>
+  );
 
   return (
-    <div className={MOLDURA}>
+    <div className={MOLDURA} ref={ref}>
+      {previaFalhou && complete && (
+        <p role="status" className="mb-2 text-meta text-text-secondary">Prévia indisponível. Confira o formato ou abra pela pasta.</p>
+      )}
+      {bloqueado && <p className="mb-2 text-meta text-text-secondary">
+        Acima do limite de {regra.limite} MB.{" "}
+        <button className="text-accent-readable hover:underline" onClick={() => useUiStore.getState().openAccountSettings("storage")}>
+          Ajustar limite em Armazenamento
+        </button>
+      </p>}
+      {regra && !bloqueado && attachment.sizeBytes > MAX_PREVIA_MB * MB &&
+        <p className="mb-2 text-meta text-text-secondary">Prévia disponível até {MAX_PREVIA_MB} MB. Abra pela pasta depois de baixar.</p>}
       {/* Sem largura para os dois, a ação desce inteira em vez de espremer o nome. */}
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <Icon
@@ -174,7 +231,9 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
           </Button>
         )}
 
-        {parado && !semFonte && attachment.origem !== undefined && (
+        {previa && complete && !previaFalhou && !bloqueado &&
+          <Button variant="secondary" size="sm" onClick={() => abrir(true)}>{rotulo}</Button>}
+        {parado && !bloqueado && !semFonte && attachment.origem !== undefined && (
           <Button
             variant="secondary"
             size="sm"
@@ -185,7 +244,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
                 <Download size={16} strokeWidth={2} aria-hidden="true" />
               )
             }
-            onClick={() => iniciar(daMensagem)}
+            onClick={() => { abrir(true); iniciar(daMensagem); }}
           >
             {corrompido || falhou
               ? "Tentar de novo"
@@ -193,7 +252,7 @@ export function AttachmentCard({ attachment: daMensagem, uploading = false, own 
                 ? "Baixar de novo"
                 : parcial
                   ? "Retomar download"
-                  : "Baixar"}
+                  : previa ? rotulo : "Baixar"}
           </Button>
         )}
 

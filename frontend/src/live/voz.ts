@@ -19,6 +19,7 @@ export { motivoDoErroDeMicrofone } from "./som";
 /** Alguém na lista da chamada. */
 export interface NaChamada {
   readonly keyHex: string;
+  readonly plateia?: { chat: boolean; reacoes: boolean };
   /** Fora do ar há pouco: ainda pode voltar, e continua na lista até o núcleo desistir dela. */
   readonly semSinal?: boolean;
   /** Com o microfone fechado, ou fora da vez. Ausentes, não se sabe. */
@@ -53,6 +54,7 @@ export interface FabricaDeMidia {
 }
 
 export interface EventosDaMalha {
+  aoPlateia?: (peerHex: string, texto: string) => void;
   /** Passou do prazo e ninguém ligou. Uma vez por chamada, e a malha segue tentando. */
   aoFalhar: (motivo: MotivoDaFalha) => void;
   /** `new`, `connected`, `disconnected` (caiu, e está voltando), `failed` (passou do prazo) ou `closed`. */
@@ -219,6 +221,7 @@ export class MalhaDeVoz {
     }
     for (const [id, p] of agora) {
       const par = this.#pares.get(id) ?? this.#chegou(id);
+      par.plateia(!!p.plateia);
       par.esperaImagem(p.cameraOn !== false || p.sharing !== false);
       par.esperaVoz(p.muted === false && p.semVez !== true && p.semSinal !== true);
       if (p.semSinal === true) this.#semSinal.add(id);
@@ -245,11 +248,16 @@ export class MalhaDeVoz {
       },
       aoMudar: (estado) => e.aoMudarPar(id, estado),
       aoChegarAudio: (stream) => e.aoChegarAudio(id, stream),
+      ...(e.aoPlateia && { aoPlateia: (texto: string) => e.aoPlateia?.(id, texto) }),
       aoChegarVideo: (stream, trilha, origem) => e.aoChegarVideo?.(id, stream, trilha, origem),
       aoSumirVideo: (origem) => e.aoSumirVideo?.(id, origem),
     });
     this.#pares.set(id, par);
     return par;
+  }
+
+  enviarPlateia(id: string, texto: string): boolean {
+    return !this.#semSinal.has(id) && this.#pares.get(id)?.enviarPlateia(texto) === true;
   }
 
   /** Um recado de alguém da chamada. O núcleo já conferiu de quem é. */
@@ -328,6 +336,9 @@ export class MalhaDeVoz {
   /** De 0 a 1. */
   definirVolumeMusica(v: number): void {
     this.#som.volumeDaMusica(v);
+  }
+  definirReverb(ajuste: import("./reverb").Reverb): void {
+    this.#som.reverb(ajuste);
   }
   nivelDeVoz(): number | null {
     return this.#som.nivel();

@@ -14,7 +14,7 @@ export const O_QUE_PERMITE: Partial<Record<Permission, string>> = {
   mention_everyone: "Notifica todos os membros do canal.",
   manage_messages: "Apagar mensagens de outras pessoas.",
   voice_speak: "Inclui entrar nos canais de voz.",
-  voice_mute_others: "Inclui comandar a fila de fala.",
+  voice_mute_others: "Permite conduzir a fila, silenciar, mover entre canais autorizados e desconectar da voz quem tem cargo inferior.",
   voice_share_screen: "Inclui o Modo Música.",
   create_invite: "Criar convites e revogar os próprios.",
   kick_members: "A pessoa pode voltar com outro convite.",

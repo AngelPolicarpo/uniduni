@@ -59,6 +59,8 @@ export interface MenuProps {
   ponto?: PontoDeMenu | null;
   /** Nome acessível do menu ("Ações da mensagem"). */
   label?: string;
+  /** Informações sobre o alvo, sem acrescentar uma opção à navegação por setas. */
+  cabecalho?: ReactNode;
   className?: string;
 }
 
@@ -85,6 +87,7 @@ export function Menu({
   side = "right",
   ponto = null,
   label,
+  cabecalho,
   className,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -270,6 +273,11 @@ export function Menu({
         className,
       )}
     >
+      {cabecalho && (
+        <div role="presentation" className="mb-1 border-b border-border-subtle px-3 pt-1.5 pb-2.5">
+          {cabecalho}
+        </div>
+      )}
       {motivo !== undefined && (
         // Fora da árvore de acessibilidade, onde um menu só tem itens: cada desligado aponta para cá.
         <p id={idDoMotivo} aria-hidden="true" className="px-3 pt-1.5 pb-2 text-meta text-text-secondary">

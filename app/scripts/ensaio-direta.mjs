@@ -7,10 +7,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { laboratorio, espera } from './lab/index.mjs';
 import * as g from './lab/gestos.mjs';
-import { LINHA, energia, ligacoes, ouve, saidas, todosSeOuvem, ve } from './lab/chamada.mjs';
+import { LINHA, confereVolumeDaTela, energia, ligacoes, ouve, saidas, todosSeOuvem, ve } from './lab/chamada.mjs';
 
 const COMUNIDADE = 'Vale do Código';
 const resumo = (arquivo) => crypto.createHash('sha256').update(fs.readFileSync(arquivo)).digest('hex');
+
+// Cada Enter deve produzir um registro distinto. A DM conserva o texto no campo
+// até a gravação local terminar, inclusive quando a outra pessoa está offline.
+async function mandarEmSerie(p, texto) {
+  await g.manda(p, texto);
+  await p.ate(() => p.avalia(`document.querySelector('textarea[data-compositor]')?.value === ''`),
+    'campo liberado depois de enviar ' + texto);
+}
 
 await laboratorio('direta', async (lab) => {
   lab.rede.casa('praia');
@@ -32,6 +40,10 @@ await laboratorio('direta', async (lab) => {
   await lab.fato('aceito, a conversa abre com o que ela escreveu', () => g.mensagem(bia, 'Oi, Bia'), { ate: 2_000 });
   await lab.fato('e quem pediu fica sabendo', () => ana.acha('button', 'Ligar'), { ate: 2_000 });
   await g.pedeConversa(caio, 'Ana');
+  // Espere que a prévia chegue antes da recusa. Se o pedido some antes do
+  // primeiro bloco, o cabeçalho ocupa uma vaga entre os 32 registros seguintes.
+  await g.manda(caio, 'Primeiro pedido');
+  await ana.acha('button', /^Caio @.*1 mensagem esperando/);
   await ana.clica('button', 'Recusar');
   await ana.clica('button', 'Recusar pedido');
   await lab.fato('um pedido recusado some', () => ana.some('region', /^PEDIDOS/i), { ate: 2_000 });
@@ -54,11 +66,17 @@ await laboratorio('direta', async (lab) => {
   await lab.fato('o arquivo chega inteiro', async () => {
     if (resumo(await g.baixa(bia, 'o orçamento', { ms: 20_000 })) !== resumo(arquivo)) throw new Error('não é o mesmo arquivo');
   }, { ate: 8_000 });
+  await g.colaImagem(ana);
+  await ana.digita('uma captura');
+  await ana.tecla('Enter');
+  await bia.clica('button', 'Ver imagem', { dentro: await g.mensagem(bia, 'uma captura') });
+  await bia.ate(() => bia.avalia('document.querySelector(\'img[alt="imagem-colada.png"]\')?.naturalWidth === 16'), 'a imagem colada na conversa direta');
   await g.vaiParaComunidade(bia, COMUNIDADE);
   await g.manda(ana, 'Me liga depois');
   await lab.fato('com ela noutro lugar, a conversa diz que há o que ler', () => bia.acha('button', /^Conversas diretas, 1 mensagem não lida/), { ate: 2_000 });
   await g.vaiParaConversa(bia, 'Ana');
   await lab.fato('e, lida, para de dizer', () => bia.acha('button', /^Conversas diretas$/), { ate: 2_000 });
+  lab.confere(await bia.avalia('document.activeElement.matches("textarea[data-compositor]")'), 'a conversa abre pronta para escrever');
 
   lab.passo('— ligar');
   await ana.clica('button', 'Ligar');
@@ -86,6 +104,7 @@ await laboratorio('direta', async (lab) => {
     await ve(bia, LINHA.tela, 1);
     await bia.ate(async () => (await energia(bia, LINHA.somDaTela)) > 0.0001, 'ouvir o som da tela');
   }, { ate: 6_000 });
+  await lab.fato('o volume da tela é independente da voz', () => confereVolumeDaTela(ana, bia), { ate: 6_000 });
   await ana.clica('button', /^Parar/);
   await lab.fato('parada, some', () => ve(bia, LINHA.tela, 0), { ate: 4_000 });
   await lab.fato('e a voz seguiu o tempo todo', () => todosSeOuvem([ana, bia]), { ate: 1_500 });
@@ -137,7 +156,12 @@ await laboratorio('direta', async (lab) => {
   lab.passo('— no celular');
   await g.manda(caio, 'Sou eu, o Caio');
   await lab.fato('quem foi recusado e escreve de novo volta como pedido', () => ana.acha('button', 'Conversas diretas, 1 pedido'), { ate: 4_000 });
+  // Ana já recusou o pedido inicial. A prévia seguinte começa depois dessa marca,
+  // então os 32 registros permitidos são todos mensagens novas.
+  for (let i = 2; i <= 40; i++) await mandarEmSerie(caio, `recado antes do aceite ${i}`);
+  await lab.fato('o pedido mostra só a parte recebida', () => ana.acha('button', /^Caio @.*32 mensagens esperando/), { ate: 5_000 });
   await ana.clica('button', 'Aceitar');
+  await lab.fato('o fim do pedido comprido chega depois do aceite', () => g.mensagem(ana, 'recado antes do aceite 40'), { ate: 5_000 });
   await lab.fato('aceito, ele fica sabendo', () => caio.acha('button', 'Ligar'), { ate: 3_000 });
   await g.liga(caio, ana);
   await lab.fato('do celular para casa, os dois se ouvem', () => todosSeOuvem([ana, caio], 25_000), { ate: 8_000 });
@@ -170,4 +194,28 @@ await laboratorio('direta', async (lab) => {
     await g.mensagem(bia, 'Sumiu?');
     await bia.naoLe('Vou bem');
   }, { ate: 3_000 });
+
+  lab.passo('— uma mensagem entra antes de outras que a Ana já leu');
+  const recado = 'A Bia escreveu sem internet';
+  lab.rede.cai('serra');
+  try {
+    await g.manda(bia, recado);
+    await g.mensagem(bia, recado);
+    // A mensagem da Bia deve ficar acima da parte visível da conversa.
+    for (let i = 1; i <= 40; i++) await mandarEmSerie(ana, `nota da Ana ${i}`);
+    await g.mensagem(ana, 'nota da Ana 40');
+    lab.confere(!(await ana.texto()).includes(recado), 'a Ana ainda não recebeu a mensagem');
+  } finally {
+    lab.rede.volta('serra');
+  }
+  await lab.fato('o aviso de mensagem antiga leva à mensagem que ficou fora da tela', async () => {
+    const aviso = /^Chegou 1 mensagem mais antiga/;
+    await ana.clica('button', aviso, { ms: 25_000 });
+    await ana.some('button', aviso);
+    await g.mensagem(ana, recado);
+    await ana.ate(() => ana.avalia(`[...document.querySelectorAll('article')].some((el) => {
+      const r = el.getBoundingClientRect();
+      return el.innerText.includes(${JSON.stringify(recado)}) && r.bottom > 0 && r.top < innerHeight;
+    })`), 'o recado aparecer na parte visível da conversa');
+  }, { ate: 10_000 });
 });

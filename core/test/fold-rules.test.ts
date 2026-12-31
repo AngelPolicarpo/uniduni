@@ -16,9 +16,7 @@ import {
   MAX_ROLES,
   MAX_ROLES_PER_MEMBER,
   MAX_ACTIVE_INVITES,
-  RELAY_TTL_MS,
 } from '../src/l1/fold/index.ts';
-import { relayPossessionSigningHash } from '../src/l1/opCodec/index.ts';
 import { permissionNumber } from '../src/l1/permissions/index.ts';
 import {
   genesis,
@@ -387,6 +385,36 @@ describe('R-8 — `replyToId` e `threadId`', () => {
 });
 
 describe('R-9 — adesão por convite', () => {
+  it('sala privada admite dez contando a liderança, mesmo com convites diferentes', () => {
+    const g = genesis(undefined, undefined, true);
+    const primeiro = joinMember(g, 'pessoa1');
+    for (let i = 2; i <= 9; i++) joinMember(g, 'pessoa' + i);
+    const convite = keypairFromSeed('ainda-valido');
+    const outra = keypairFromSeed('pessoa11');
+    assert.equal(g.world.submit({ kind: 'invite.create', author: g.founder, hostTs: TS,
+      payload: { invitePublicKey: convite.publicKey, maxUses: 1 } }).decision, 'APPLIED');
+    const entrar = () => g.world.submit({ kind: 'member.join', author: outra, hostTs: TS,
+      payload: { invitePublicKey: convite.publicKey, joinProof: joinProof(g.world.core.publicKey, convite, outra.publicKey),
+        displayName: 'pessoa11', avatarColor: 1, blobsCoreKey: BLOBS } });
+    assert.equal(entrar().reason, 'E_LIMIT_EXCEEDED');
+    assert.equal(g.world.state.members.size, 10);
+    assert.equal(g.world.submit({ kind: 'member.leave', author: primeiro, hostTs: TS, payload: {} }).decision, 'APPLIED');
+    assert.equal(entrar().decision, 'APPLIED');
+  });
+
+  it('o núcleo recusa escrita de um membro silenciado mesmo se a interface a enviar', () => {
+    const g = genesis(undefined, undefined, true);
+    const membro = joinMember(g, 'convidado');
+    const enviar = () => g.world.submit({ kind: 'message.send', author: membro, hostTs: TS,
+      payload: { channelId: g.channelId, content: 'mensagem', mentions: [] } });
+    const moderar = (roomAction: string) => g.world.submit({ kind: 'community.update', author: g.founder, hostTs: TS,
+      payload: { roomAction, roomTarget: membro.publicKey } });
+    assert.equal(moderar('muteText').decision, 'APPLIED');
+    assert.equal(enviar().reason, 'E_PERMISSION_DENIED');
+    assert.equal(moderar('unmuteText').decision, 'APPLIED');
+    assert.equal(enviar().decision, 'APPLIED');
+  });
+
   it('prova válida, convite vivo: entra com o cargo base e `uses` incrementa no mesmo passo', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
@@ -595,7 +623,7 @@ describe('R-13 — `everyone` sem `mention_everyone`', () => {
   });
 });
 
-describe('R-16 e R-17 — imunidades e host', () => {
+describe('R-16 e R-17 — imunidades e fundador', () => {
   it('R-16: `mod.*` sobre si mesmo é `E_SELF_TARGET`', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
@@ -615,61 +643,13 @@ describe('R-16 e R-17 — imunidades e host', () => {
     assert.equal(r.reason, 'E_SELF_TARGET');
   });
 
-  it('R-17: só o host corrente faz `community.end`', () => {
+  it('R-17: só o fundador faz `community.end`', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
     const r = g.world.submit({ kind: 'community.end', author: ana, hostTs: TS, payload: {} });
-    assert.equal(r.reason, 'E_NOT_HOST');
+    assert.equal(r.reason, 'E_NOT_FOUNDER');
   });
 
-  it('R-19: `possession` inválida ou TTL acima de `RELAY_TTL_MS` recusa', () => {
-    const g = genesis();
-    const ana = joinMember(g, 'ana');
-    const relay = keypairFromSeed('relay-ana');
-    const longe = g.world.submit({
-      kind: 'relay.volunteer',
-      author: ana,
-      hostTs: TS,
-      payload: { relayPublicKey: relay.publicKey, expiresAt: TS + RELAY_TTL_MS + 1, possession: ZERO64 },
-    });
-    assert.equal(longe.field, 'expiresAt');
-
-    const semProva = g.world.submit({
-      kind: 'relay.volunteer',
-      author: ana,
-      hostTs: TS,
-      payload: { relayPublicKey: relay.publicKey, expiresAt: TS + 1000, possession: ZERO64 },
-    });
-    assert.equal(semProva.field, 'possession');
-
-    // §5.2 — a prova é sobre `BLAKE2b('relay-possession/1' ‖ relayPublicKey)`, não sobre os
-    // 32 bytes crus. Assinar a chave direto era a leitura literal de R-19 antes de o prefixo
-    // existir, e continua sendo o ataque que o prefixo fecha: sem separação de domínio, uma
-    // assinatura colhida de outro contexto sobre os mesmos bytes valeria aqui.
-    const semDominio = g.world.submit({
-      kind: 'relay.volunteer',
-      author: ana,
-      hostTs: TS,
-      payload: {
-        relayPublicKey: relay.publicKey,
-        expiresAt: TS + 1000,
-        possession: sign(relay.publicKey, ana.secretKey),
-      },
-    });
-    assert.equal(semDominio.field, 'possession');
-
-    const ok = g.world.submit({
-      kind: 'relay.volunteer',
-      author: ana,
-      hostTs: TS,
-      payload: {
-        relayPublicKey: relay.publicKey,
-        expiresAt: TS + 1000,
-        possession: sign(relayPossessionSigningHash(relay.publicKey), ana.secretKey),
-      },
-    });
-    assert.equal(ok.decision, 'APPLIED');
-  });
 });
 
 describe('R-20 — `rank` recalculado pelo `fold`, nunca aceito do cliente', () => {
@@ -1113,10 +1093,11 @@ describe('§18.1 e §18.2 — o que a moderação faz', () => {
     assert.equal(r.reason, 'E_NOT_BANNED');
   });
 
-  it('o host não pode `member.leave`', () => {
+  it('o fundador pode `member.leave`', () => {
     const g = genesis();
     const r = g.world.submit({ kind: 'member.leave', author: g.founder, hostTs: TS, payload: {} });
-    assert.equal(r.reason, 'E_HOST_CANNOT_LEAVE');
+    assert.equal(r.decision, 'APPLIED');
+    assert.equal(r.next.members.get(g.founder.publicKey.toString('hex'))?.state, 'left');
   });
 
   it('§6.7: editar mensagem de outro é sempre `E_CANNOT_EDIT_OTHERS`', () => {

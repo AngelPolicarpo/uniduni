@@ -1,18 +1,21 @@
 import { Search, X } from "lucide-react";
 import { useRef } from "react";
+import { cn } from "../../lib/cn";
 
 interface FilterFieldProps {
   label: string;
   role?: "searchbox" | "textbox";
   value: string;
+  compacto?: boolean;
   onChange: (value: string) => void;
 }
 
-export function FilterField({ label, value, onChange, role = "searchbox" }: FilterFieldProps) {
+export function FilterField({ label, value, onChange, role = "searchbox", compacto = false }: FilterFieldProps) {
   const input = useRef<HTMLInputElement>(null);
   return (
     // `label`, para a lupa e a margem também focarem o campo.
-    <label className="flex h-9 shrink-0 cursor-text items-center gap-2 rounded-lg border border-border-default bg-surface-app pl-3 pr-1 text-text-tertiary focus-within:border-accent-readable focus-within:ring-1 focus-within:ring-accent-readable">
+    <label className={cn("flex shrink-0 cursor-text items-center gap-2 border border-border-default bg-surface-app pr-1 text-text-tertiary focus-within:border-accent-readable focus-within:ring-1 focus-within:ring-accent-readable",
+      compacto ? "h-[34px] rounded-md pl-2.5" : "h-9 rounded-lg pl-3")}>
       <Search size={15} aria-hidden="true" />
       <input
         ref={input}
@@ -22,7 +25,8 @@ export function FilterField({ label, value, onChange, role = "searchbox" }: Filt
         value={value}
         onChange={(event) => onChange(event.target.value)}
         // Da altura do campo inteiro: o alvo era só a linha do texto, com 20px.
-        className="min-w-0 flex-1 self-stretch bg-transparent text-body text-text-primary placeholder:text-text-tertiary focus-visible:outline-none"
+        className={cn("min-w-0 flex-1 self-stretch bg-transparent text-text-primary placeholder:text-text-tertiary focus-visible:outline-none",
+          compacto ? "text-meta" : "text-body")}
       />
       {value && (
         <button

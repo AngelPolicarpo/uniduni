@@ -1,237 +1,254 @@
-import { useEffect, useState } from "react";
-import {
-  Crown,
-  SkipForward,
-  Timer,
-  UserMinus,
-} from "lucide-react";
-import { cn } from "../../lib/cn";
+import { ArrowDown, ArrowUp, GripVertical, ListMinus, ListMusic, ListPlus, Lock, MicVocal, MoreHorizontal, Pause, Play, SkipForward, Unlock, UserMinus } from "lucide-react";
+import { useState } from "react";
+import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
-import { rotuloOuChave } from "../../store/communityStore";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { Menu, type MenuItem } from "../../components/ui/Menu";
+import { NomeDeMembro } from "../members/NomeDeMembro";
+import { Toggle } from "../../components/ui/Toggle";
+import { rotuloOuChave, useFindMember } from "../../store/communityStore";
+import { cn } from "../../lib/cn";
+import { useVoiceStore, type FilaDaSala } from "../../store/voiceStore";
 import { minhaVez } from "./minhaVez";
+import { formatarTempo, useTempoDoPalco } from "./tempoDoPalco";
+import { Tempo } from "./PalcoKaraoke";
 
-/* ─── §16.4 (emenda de 2026-08-28) — a fila de karaokê ──────────────────────────────── */
-
-interface FilaEstadoUI {
-  channelId: string;
-  open: boolean;
-  items: Array<{ keyHex: string; queuedAt: number }>;
-  turn: { keyHex: string; endsAt: number } | null;
-}
-
-interface FilaKaraokêProps {
-  fila: FilaEstadoUI | null;
-  motivo: string | null;
-  /** §16.4 (emenda de 2026-12-01, B48) — o lugar que se perdeu com a queda da chamada. */
-  aviso?: string | null;
+interface Dados {
+  fila: FilaDaSala | null;
   communityId: string;
   localId: string;
-  /** Microfone fechado e sem música: com a vez, a frase pede o microfone. */
+  duracao: number;
+}
+
+interface Props extends Dados {
   semVoz: boolean;
-  podeModerar: boolean;
-  entrarNaFila: () => void;
-  sairDaFila: () => void;
-  moderar: (a: { action: "promote" | "skip" | "remove" | "addTime" | "open" | "close"; targetKey?: string; seconds?: number }) => Promise<void>;
-  findMember: (communityId: string, identityId: string) => { displayName: string; nickname?: string } | undefined;
+  resumir: boolean;
 }
 
-/** Relógio de 1 s para a contagem do turno — a UI não decide nada, só desenha. */
-function useAgora(): number {
-  const [agora, setAgora] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setAgora(Date.now()), 1_000);
-    return () => clearInterval(t);
-  }, []);
-  return agora;
+function Pessoa({ communityId, id, eu }: { communityId: string; id: string; eu: string }) {
+  const m = useFindMember()(communityId, id);
+  const nome = rotuloOuChave(m, id);
+  return <>
+    <Avatar name={nome} size="md" color={m?.avatarColor ?? "role-neutral"} rgb={m?.avatarRgb} imageId={m?.avatarImageId} />
+    {eu === id ? <span className="truncate text-accent-readable">Você</span>
+      : <NomeDeMembro communityId={communityId} identityId={id} className="text-text-primary" />}
+  </>;
 }
 
-/**
- * Ação de lista da fila — o mesmo corpo do botão de sair do painel da chamada (2.3.1):
- * 44px de alvo de toque no Mobile, 32px onde há ponteiro, e sempre Tooltip, porque o
- * ícone sozinho não nomeia nada (§5.4). Os tons seguem os de §6: aviso para pular a vez
- * de alguém, perigo para tirar da fila.
- */
-function AcaoDeFila({
-  label,
-  onClick,
-  tone = "default",
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  tone?: "default" | "warning" | "danger";
-  children: React.ReactNode;
-}) {
-  return (
-    <Tooltip label={label} side="top">
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label={label}
-        className={cn(
-          "grid size-11 shrink-0 place-items-center rounded-md tablet:size-8",
-          "transition-colors duration-(--duration-fast) ease-out",
-          tone === "danger"
-            ? "text-feedback-danger hover:bg-feedback-danger/15"
-            : tone === "warning"
-              ? "text-feedback-warning hover:bg-surface-primary hover:text-text-primary"
-              : "text-text-secondary hover:bg-surface-primary hover:text-text-primary",
-        )}
-      >
-        {children}
-      </button>
-    </Tooltip>
+type MinhaFila = Pick<Dados, "fila" | "localId">;
+
+function AcaoDaFila({ fila, localId, cabecalho = false }: MinhaFila & { cabecalho?: boolean }) {
+  const entrar = useVoiceStore(s => s.entrarNaFila);
+  const sair = useVoiceStore(s => s.sairDaFila);
+  const escolher = useVoiceStore(s => s.escolherNaFila);
+  const minha = minhaVez(fila, localId, false);
+  if (!minha && !fila?.open) return null;
+  const rotulo = minha?.vez ? "Passar a vez" : minha ? "Sair da fila" : "Entrar na fila";
+  const Icone = minha?.vez ? SkipForward : minha ? ListMinus : ListPlus;
+  const clicar = () => {
+    if (minha?.vez && fila?.turn?.repetir) void escolher("pass");
+    else if (minha) void sair();
+    else void entrar();
+  };
+  const botao = (
+    <Button variant={minha ? "secondary" : "primary"} size="sm" onClick={clicar} aria-label={rotulo}
+      className={cabecalho ? "w-8 @min-[460px]:w-auto @min-[460px]:px-3" : undefined}>
+      {cabecalho && <Icone size={17} aria-hidden="true" className="@min-[460px]:hidden" />}
+      <span className={cabecalho ? "hidden @min-[460px]:inline" : undefined}>{rotulo}</span>
+    </Button>
   );
+  return cabecalho ? <Tooltip side="bottom" label={rotulo}>{botao}</Tooltip> : botao;
 }
 
-export function FilaKaraokê({
-  fila,
-  motivo,
-  aviso = null,
-  communityId,
-  localId,
-  semVoz,
-  podeModerar,
-  entrarNaFila,
-  sairDaFila,
-  moderar,
-  findMember,
-}: FilaKaraokêProps) {
-  const agora = useAgora();
-  const nomeDe = (keyHex: string): string =>
-    rotuloOuChave(findMember(communityId, keyHex), keyHex);
-
-  const minha = minhaVez(fila, localId, semVoz);
-  const segundosRestantes =
-    fila?.turn === null || fila?.turn === undefined
-      ? null
-      : Math.max(0, Math.ceil((fila.turn.endsAt - agora) / 1000));
-
+/** As ações ficam no mesmo cabeçalho dos outros painéis da chamada. */
+export function AtalhosDaFila({ fila, localId, aberta, alternar }: MinhaFila & { aberta: boolean; alternar: () => void }) {
+  const quantidade = fila?.items.length ?? 0;
   return (
-    <div className="flex min-h-0 flex-col border-t border-border-subtle p-3">
-      {/* Cabeçalho: o rótulo segue o padrão de campo (caption caixa-alta) e o estado de
-          fila fechada é pill no tom de aviso, lavado a 15% como o StatusBanner de §5.4. */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <span className="text-caption text-text-secondary uppercase">Fila (karaokê)</span>
-        {/* Sem fila conhecida ainda não se sabe: dizer “fechada” enquanto ela chega era mentira. */}
-        {fila !== null && !fila.open && (
-          <span className="rounded-full bg-feedback-warning/15 px-1.5 py-px text-caption uppercase text-feedback-warning">
-            fila fechada
-          </span>
-        )}
-        <span className="flex-1" />
-        {minha !== null ? (
-          <span className={cn("text-meta", minha.vez ? "text-feedback-warning" : "text-text-secondary")}>
-            {minha.texto}
-          </span>
-        ) : (
-          // §15 — fila fechada não é permissão, é estado: o botão some e a pill acima
-          // diz o porquê. Botão visível e morto seria decorativa.
-          fila?.open && (
-            <Button variant="secondary" size="sm" onClick={entrarNaFila}>
-              Entrar na fila
-            </Button>
-          )
-        )}
-        {minha !== null && (
-          <Button variant="ghost" size="sm" onClick={sairDaFila}>
-            Sair da fila
-          </Button>
-        )}
-      </div>
-
-      {motivo !== null && (
-        <p role="alert" className="mt-1 text-meta text-feedback-danger">
-          {motivo}
-        </p>
-      )}
-
-      {/* Não é erro de ninguém aqui — é o que a queda levou. Tom de aviso, não de perigo. */}
-      {aviso !== null && motivo === null && (
-        <p role="status" className="mt-1 text-meta text-feedback-warning">
-          {aviso}
-        </p>
-      )}
-
-      {/* O palco: quem tem a vez, com contagem regressiva em tabular-nums (números que
-          não dançam a cada segundo) e os controles do moderador. */}
-      {fila?.turn != null && (
-        <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-border-default bg-surface-elevated p-2">
-          <span className="min-w-0 truncate text-body-emphasis text-text-primary">
-            {nomeDe(fila.turn.keyHex)}
-          </span>
-          <span className="text-meta text-text-tertiary">
-            {fila.turn.keyHex === localId ? "cantando agora" : "no palco"}
-          </span>
-          {segundosRestantes !== null && (
-            <span className="text-meta tabular-nums text-text-secondary">
-              {Math.floor(segundosRestantes / 60)}:{String(segundosRestantes % 60).padStart(2, "0")}
-            </span>
-          )}
-          <span className="flex-1" />
-          {podeModerar && (
-            <>
-              <AcaoDeFila
-                label="Somar 1 minuto ao turno"
-                onClick={() => void moderar({ action: "addTime", seconds: 60 })}
-              >
-                <Timer size={16} strokeWidth={2} aria-hidden="true" />
-              </AcaoDeFila>
-              <AcaoDeFila
-                label="Pular a vez"
-                tone="warning"
-                onClick={() => void moderar({ action: "skip" })}
-              >
-                <SkipForward size={16} strokeWidth={2} aria-hidden="true" />
-              </AcaoDeFila>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* A fila de espera, na ordem — a lista segue o padrão de participantes da sidebar
-          (§8, 1.1): um por linha, truncado, o meu destacado. */}
-      {fila !== null && fila.items.length > 0 && (
-        <ol className="mt-2 min-h-0 overflow-y-auto">
-          {fila.items.map((item, i) => (
-            <li
-              key={item.keyHex}
-              className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-surface-primary"
-            >
-              <span className="w-5 text-right text-meta tabular-nums text-text-tertiary">
-                {i + 1}.
-              </span>
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-meta",
-                  item.keyHex === localId ? "text-text-primary" : "text-text-secondary",
-                )}
-              >
-                {nomeDe(item.keyHex)}
-              </span>
-              {podeModerar && (
-                <>
-                  <AcaoDeFila
-                    label={`Dar a vez a ${nomeDe(item.keyHex)}`}
-                    onClick={() => void moderar({ action: "promote", targetKey: item.keyHex })}
-                  >
-                    <Crown size={16} strokeWidth={2} aria-hidden="true" />
-                  </AcaoDeFila>
-                  <AcaoDeFila
-                    label={`Tirar ${nomeDe(item.keyHex)} da fila`}
-                    tone="danger"
-                    onClick={() => void moderar({ action: "remove", targetKey: item.keyHex })}
-                  >
-                    <UserMinus size={16} strokeWidth={2} aria-hidden="true" />
-                  </AcaoDeFila>
-                </>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
+    <div className="flex shrink-0 items-center gap-1 @min-[460px]:gap-2">
+      <Tooltip label="Fila do karaokê" side="bottom">
+        <button type="button" aria-label="Fila do karaokê" aria-expanded={aberta} onClick={alternar}
+          className={cn("flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md text-body-emphasis transition-colors hover:bg-surface-elevated @min-[460px]:px-2",
+            aberta ? "bg-accent-muted-bg text-accent-readable" : "text-text-secondary hover:text-text-primary")}>
+          <ListMusic aria-hidden="true" size={18} />
+          <span className="hidden @min-[550px]:inline">Fila</span>
+          {quantidade > 0 && <span className="hidden text-meta tabular-nums @min-[460px]:inline">{quantidade}</span>}
+        </button>
+      </Tooltip>
+      <AcaoDaFila fila={fila} localId={localId} cabecalho />
     </div>
   );
+}
+
+/** A segunda linha do título resume a vez sem tirar altura do palco. */
+export function ResumoDaFila({ fila, communityId, localId, semVoz, duracao, resumir }: Props) {
+  const motivo = useVoiceStore(s => s.motivoDaFila);
+  const aviso = useVoiceStore(s => s.avisoDaFila);
+  const minha = minhaVez(fila, localId, semVoz);
+  const itens = fila?.items ?? [];
+  const lugar = itens.findIndex(i => i.keyHex === localId);
+  const { segundos } = useTempoDoPalco(fila?.turn ?? null, duracao);
+  const encontrar = useFindMember();
+  const nome = (id: string) => rotuloOuChave(encontrar(communityId, id), id);
+  if (motivo || aviso) return <p role={motivo ? "alert" : "status"} title={motivo ?? aviso ?? undefined}
+    className={cn("truncate text-meta", motivo ? "text-feedback-danger" : "text-feedback-warning")}>{motivo ?? aviso}</p>;
+  if (!fila) return null;
+  if (semVoz && minha?.vez && !fila.paused) return (
+    <p role="status" title={minha.texto} className="truncate text-meta text-feedback-warning">{minha.texto}</p>
+  );
+  if (resumir && fila.turn) return (
+    <div className="flex items-center gap-2 text-meta text-text-secondary">
+      <span className="truncate">{nome(fila.turn.keyHex)}</span>
+      <Tempo segundos={segundos} pausado={fila.paused} />
+    </div>
+  );
+  if (lugar >= 0) return (
+    <div className="flex min-w-0 items-center gap-2 text-meta text-text-tertiary tabular-nums">
+      <span className="sr-only">{minha?.texto}</span>
+      <span className="truncate" aria-hidden="true">{lugar + 1}º na fila</span>
+      {fila.paused ? <span className="truncate border-l border-border-default pl-2 text-feedback-warning">Em pausa</span>
+        : <span className="hidden border-l border-border-default pl-2 @min-[440px]:inline" title="Espera estimada">≈ {formatarTempo(segundos + lugar * duracao)}</span>}
+    </div>
+  );
+  if (fila.paused) return <p className="truncate text-meta text-feedback-warning">Fila pausada</p>;
+  if (!fila.open) return <p className="truncate text-meta text-text-tertiary">Inscrições fechadas</p>;
+  const proxima = itens[0]?.keyHex;
+  return proxima ? <p className="truncate text-meta text-text-tertiary">A seguir · {nome(proxima)}</p> : null;
+}
+
+function IconeFila({ nome, clicar, children, ativo = false }: { nome: string; clicar: () => void; children: React.ReactNode; ativo?: boolean }) {
+  return <Tooltip label={nome} side="bottom">
+    <Button variant="icon" size="sm" aria-label={nome} onClick={clicar}
+      className={ativo ? "bg-accent-muted-bg! text-accent-readable!" : undefined}>{children}</Button>
+  </Tooltip>;
+}
+
+export function ComandosDaFila({ fila }: { fila: FilaDaSala }) {
+  const moderar = useVoiceStore(s => s.moderarFila);
+  return <div className="flex items-center">
+    <IconeFila nome={fila.paused ? "Retomar fila" : "Pausar fila"} ativo={!!fila.paused}
+      clicar={() => void moderar(fila.paused ? { action: "resume" } : { action: "pause", ...(fila.turn && { targetKey: fila.turn.keyHex }) })}>
+      {fila.paused ? <Play size={17} /> : <Pause size={17} />}
+    </IconeFila>
+    <IconeFila nome={fila.open ? "Fechar inscrições" : "Abrir inscrições"} ativo={!fila.open}
+      clicar={() => void moderar({ action: fila.open ? "close" : "open" })}>
+      {fila.open ? <Unlock size={17} /> : <Lock size={17} />}
+    </IconeFila>
+  </div>;
+}
+
+function AcoesDoLugar({ id, nome, indice, total, pausada }: {
+  id: string; nome: string; indice: number; total: number; pausada: boolean;
+}) {
+  const [aberto, abrir] = useState(false);
+  const moderar = useVoiceStore(s => s.moderarFila);
+  const itens: MenuItem[] = [];
+  if (!pausada) itens.push({ id: "promote", label: "Dar a vez", icon: <MicVocal size={16} />,
+    onSelect: () => void moderar({ action: "promote", targetKey: id }) });
+  if (indice > 0) itens.push({ id: "up", label: "Subir na fila", icon: <ArrowUp size={16} />,
+    onSelect: () => void moderar({ action: "move", targetKey: id, position: indice - 1 }) });
+  if (indice + 1 < total) itens.push({ id: "down", label: "Descer na fila", icon: <ArrowDown size={16} />,
+    onSelect: () => void moderar({ action: "move", targetKey: id, position: indice + 1 }) });
+  itens.push({ id: "remove", label: "Tirar da fila", icon: <UserMinus size={16} />, danger: true,
+    onSelect: () => void moderar({ action: "remove", targetKey: id }) });
+  const rotulo = `Opções de ${nome} na fila`;
+  return (
+    <div className="relative shrink-0">
+      <Button variant="icon" size="sm" aria-expanded={aberto} aria-label={rotulo} aria-haspopup="menu"
+        onClick={() => abrir(!aberto)}><MoreHorizontal size={17} /></Button>
+      <Menu open={aberto} onClose={() => abrir(false)} items={itens} side="bottom-end" label={rotulo} />
+    </div>
+  );
+}
+
+export function ListaDaFila({ fila, communityId, localId, duracao, podeModerar }: Dados & { podeModerar: boolean }) {
+  const encontrar = useFindMember();
+  const nome = (id: string) => rotuloOuChave(encontrar(communityId, id), id);
+  const moderar = useVoiceStore(s => s.moderarFila);
+  const escolher = useVoiceStore(s => s.escolherNaFila);
+  const sair = useVoiceStore(s => s.sairDaFila);
+  const [origem, arrastar] = useState("");
+  const [alvo, apontar] = useState("");
+  const { segundos } = useTempoDoPalco(fila?.turn ?? null, duracao);
+  if (!fila) return <p role="status" className="p-4 text-body text-text-secondary">Carregando a fila…</p>;
+  const { turn, items } = fila;
+  const eu = turn?.keyHex === localId ? turn : items.find(i => i.keyHex === localId);
+  const mover = (id: string, position: number) => void moderar({ action: "move", targetKey: id, position });
+  const soltar = () => { arrastar(""); apontar(""); };
+  const titulo = "flex min-h-6 items-center justify-between px-2 text-caption tracking-[0.08em] text-text-tertiary uppercase";
+  return <>
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-4">
+      {turn && (
+        <section className="mb-4">
+          <div className={titulo}>
+            <h3>{fila.paused ? "Em pausa" : "No palco"}</h3>
+            <span className="text-meta tracking-normal"><Tempo segundos={segundos} pausado={!!fila.paused} /></span>
+          </div>
+          <div className="mt-1 flex min-h-12 items-center gap-2.5 rounded-md px-2 text-body-emphasis">
+            <Pessoa communityId={communityId} id={turn.keyHex} eu={localId} />
+            {podeModerar && <span className="-mr-1 ml-auto flex shrink-0">
+              <Tooltip label="Somar 1 minuto ao turno" side="bottom">
+                <Button variant="ghost" size="sm" className="text-meta" aria-label="Somar 1 minuto ao turno"
+                  onClick={() => void moderar({ action: "addTime", targetKey: turn.keyHex, seconds: 60 })}>+1 min</Button>
+              </Tooltip>
+              <IconeFila nome="Pular a vez" clicar={() => void moderar({ action: "skip", targetKey: turn.keyHex })}>
+                <SkipForward size={17} />
+              </IconeFila>
+            </span>}
+          </div>
+        </section>
+      )}
+      {!turn && fila.paused && <p className="mb-3 flex items-center gap-2 px-2 text-body text-feedback-warning"><Pause size={15}/> Fila pausada</p>}
+      {items.length > 0 && <h3 className={titulo}>A seguir — {items.length}</h3>}
+      {!fila.open && <p className="flex items-center gap-1.5 px-2 py-1 text-meta text-text-tertiary"><Lock size={13} /> Inscrições fechadas</p>}
+      {!items.length && <div className="mx-auto flex max-w-52 flex-col items-center gap-2 py-10 text-center">
+        <ListMusic size={28} className="mb-1 text-text-tertiary" aria-hidden="true" />
+        <p className="text-body-emphasis">{turn ? "Ninguém esperando" : "Fila vazia"}</p>
+        {fila.open && <p className="text-body text-text-tertiary">Quem entrar na fila aparece aqui.</p>}
+      </div>}
+      <ol aria-label="Ordem da fila" className="mt-1 space-y-0.5">
+        {items.map(({ keyHex: id }, i) => (
+          <li key={id} draggable={podeModerar} data-lugar={i + 1}
+            className={cn("group flex min-h-12 items-center gap-2 rounded-md px-2 text-body transition-colors hover:bg-surface-primary",
+              podeModerar && "cursor-grab active:cursor-grabbing", origem === id && "opacity-50",
+              alvo === id && "bg-accent-muted-bg ring-1 ring-accent-default")}
+            onDragStart={e => {
+              if (!podeModerar) return;
+              e.dataTransfer.setData("application/x-uniduni-fila", id);
+              e.dataTransfer.effectAllowed = "move";
+              arrastar(id);
+            }}
+            onDragOver={e => {
+              if (!origem || !podeModerar) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              apontar(id);
+            }}
+            onDrop={e => {
+              e.preventDefault();
+              if (podeModerar && origem && origem !== id && e.dataTransfer.getData("application/x-uniduni-fila") === origem) mover(origem, i);
+              soltar();
+            }}
+            onDragEnd={soltar}>
+            <span className="relative grid w-3 shrink-0 place-items-center text-meta text-text-tertiary tabular-nums">
+              <span className={podeModerar ? "group-hover:opacity-0" : undefined}>{i + 1}</span>
+              {podeModerar && <GripVertical size={15} className="absolute opacity-0 group-hover:opacity-100" aria-hidden="true" />}
+            </span>
+            <Pessoa communityId={communityId} id={id} eu={localId} />
+            <span className="ml-auto shrink-0 text-meta text-text-tertiary tabular-nums">
+              {!fila.paused && <span title="Espera estimada">≈ {formatarTempo(segundos + i * duracao)}</span>}
+            </span>
+            {podeModerar && <AcoesDoLugar id={id} nome={nome(id)} indice={i} total={items.length} pausada={!!fila.paused} />}
+          </li>
+        ))}
+      </ol>
+    </div>
+    {!!(eu || fila.open) && <div className={cn("min-h-16 shrink-0 flex-col justify-center gap-3 border-t border-border-subtle px-4 py-3",
+      eu ? "flex" : "flex desktop:hidden")}>
+      {eu && <Toggle label="Voltar ao fim da fila" checked={!!eu.repetir}
+        onChange={marcado => void escolher(marcado ? "repeat" : "once")} />}
+      <div className="grid desktop:hidden"><AcaoDaFila fila={fila} localId={localId} /></div>
+      {turn?.keyHex === localId && turn.repetir && <Button variant="ghost" size="sm" onClick={() => void sair()}>Sair da fila</Button>}
+    </div>}
+  </>;
 }
 

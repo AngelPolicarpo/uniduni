@@ -24,6 +24,7 @@ export interface ConversaCarregada {
 }
 
 interface DmState {
+  filtro: "todas" | "favoritas" | "bloqueadas";
   /** `query.dmConversations`. A ordem de exibição é de `selecionarConversas`. */
   conversas: DmConversationItem[];
   /**
@@ -35,6 +36,7 @@ interface DmState {
   detalhe: DmConversationDetail | null;
   /** A conversa aberta. `null` = a lista, sem conversa nenhuma. */
   ativa: string | null;
+  notasAbertas: boolean;
   /**
    * A última que esteve aberta: voltar às conversas volta a ela. É outro campo, e não `ativa`
    * mantida, porque `ativa` quer dizer "na tela", e é ela que marca mensagem como lida.
@@ -91,10 +93,12 @@ const avanca = (mapa: Readonly<Record<string, number>>, chave: string, ate: numb
   ate > (mapa[chave] ?? -1) ? { ...mapa, [chave]: ate } : mapa;
 
 export const useDmStore = create<DmState>()((set) => ({
+  filtro: "todas",
   conversas: [],
   lista: "carregando",
   detalhe: null,
   ativa: null,
+  notasAbertas: false,
   ultima: null,
   porConversa: {},
   falhouAoCarregar: {},
@@ -114,7 +118,7 @@ export const useDmStore = create<DmState>()((set) => ({
       // Trocar de conversa larga o detalhe da anterior: ele é de UMA conversa, e mantê-lo
       // faria a faixa de sincronização da antiga aparecer sobre a nova por um quadro.
       if (s.ativa === conversationId) return s;
-      return { ativa: conversationId, ultima: conversationId ?? s.ativa, detalhe: null };
+      return { ativa: conversationId, ultima: conversationId ?? s.ativa, detalhe: null, notasAbertas: false };
     }),
 
   setContactPolicy: (contactPolicy) => set({ contactPolicy }),
@@ -190,7 +194,7 @@ export const useAtrasadasDaConversa = (conversationId: string): readonly string[
  * o `ts`, o mesmo que a linha mostra. Conversa sem mensagem nenhuma vai para o fim.
  */
 function maisRecentePrimeiro(a: DmConversationItem, b: DmConversationItem): number {
-  return (b.lastMessage?.ts ?? 0) - (a.lastMessage?.ts ?? 0);
+  return (b.activity ?? b.lastMessage?.ts ?? 0) - (a.activity ?? a.lastMessage?.ts ?? 0);
 }
 
 /** A seção de pedidos do topo da lista (§31.9): `pending-in` **não** é conversa ainda. */

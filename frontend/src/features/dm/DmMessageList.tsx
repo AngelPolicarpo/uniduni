@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { mostrarMensagem, useStorageStore } from "../../store/storageStore";
 
 import { Avatar } from "../../components/ui/Avatar";
 import { MESSAGE_GROUP_WINDOW_MS, isSameDay } from "../../lib/format";
@@ -40,7 +41,10 @@ export function DmMessageList({
 }: DmMessageListProps) {
   const carregada = useDmStore((s) => s.porConversa[conversationId]);
   const par = useDmStore((s) => s.conversas.find((c) => c.conversationId === conversationId)?.peer);
-  const mensagens = carregada?.mensagens ?? [];
+  const { exibir, ocultoAte } = useStorageStore();
+  const mensagens = useMemo(() => (carregada?.mensagens ?? []).filter((m) =>
+    mostrarMensagem({ exibir, ocultoAte }, conversationId, m.id, m.ts)),
+    [carregada, conversationId, exibir, ocultoAte]);
   const euHex = useIdentityStore((s) => s.identity?.publicKey ?? null);
   const minha = (m: DmMessageDto) => euHex !== null && m.author.key.toLowerCase() === euHex.toLowerCase();
 
@@ -106,6 +110,7 @@ export function DmMessageList({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {mensagens.length < (carregada?.mensagens.length ?? 0) && <p className="py-2 text-center text-meta text-text-secondary">Há mensagens ocultas em Armazenamento.</p>}
       <div
         ref={rolagem.lista}
         onScroll={aoRolar}

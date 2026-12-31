@@ -81,15 +81,14 @@ function permsCitadas(texto: string): string[] {
 }
 
 describe('§7.4 — a leitura da spec bate com o catálogo do código', () => {
-  // Emenda de 2026-12-25: 38, sem os três `kind`s da sucessão (43–45).
-  it('a tabela tem exatamente os 38 `kind`s', () => {
-    assert.equal(CATALOGO.size, 38);
-    assert.equal(Object.keys(KINDS).length, 38);
+  it('a tabela tem exatamente os 36 `kind`s', () => {
+    assert.equal(CATALOGO.size, 36);
+    assert.equal(Object.keys(KINDS).length, 36);
     assert.deepEqual([...CATALOGO.keys()].sort(), Object.keys(KINDS).sort());
   });
 
   it('§7.4 declara o total, e o número é normativo', () => {
-    assert.match(SPEC, /o total\s+volta a \*\*38\*\*/);
+    assert.match(SPEC, /O total\s+passa a \*\*36\*\*/);
   });
 });
 
@@ -103,8 +102,8 @@ describe('§9.4 — coluna `Perm.`', () => {
         assert.equal(p.r, 'none', `§7.4 diz "—" para ${nome}`);
         return;
       }
-      if (linha.perm === 'host') {
-        assert.equal(p.r, 'host');
+      if (linha.perm === 'fundador') {
+        assert.equal(p.r, 'founder');
         return;
       }
       if (linha.perm === 'própria') {

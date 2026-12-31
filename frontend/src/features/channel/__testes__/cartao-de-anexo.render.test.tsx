@@ -9,17 +9,20 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../../testes/dialogoJsdom";
 
 import { AttachmentCard } from "../AttachmentCard";
 import { quemTem } from "../quemTem";
 import { IpcCommandError } from "../../../ipc/frames";
 import { useDownloadStore } from "../../../store/downloadStore";
+import { useStorageStore } from "../../../store/storageStore";
 import type { Attachment } from "../../../domain/types";
 
 const api = vi.hoisted(() => ({
   blobDownload: vi.fn<() => Promise<unknown>>(),
   blobCancel: vi.fn<() => Promise<unknown>>(),
   blobReveal: vi.fn<() => Promise<unknown>>(),
+  blobPreview: vi.fn<() => Promise<{ mime: string; base64: string }>>(),
 }));
 
 vi.mock("../../../ipc/api", () => ({ api }));
@@ -44,14 +47,102 @@ function anexo(extra: Partial<Attachment> = {}): Attachment {
 const texto = () => document.body.textContent ?? "";
 const recusa = (code: string) => new IpcCommandError({ code, message: code });
 
+function imagem() {
+  const a = anexo({ kind: "image", name: "a.png", sizeBytes: 2048 });
+  a.origem!.blobId.byteLength = a.sizeBytes;
+  return a;
+}
+
+it("a imagem só baixa com o clique por padrão", () => {
+  render(<AttachmentCard attachment={imagem()} />);
+  expect(api.blobDownload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Ver imagem" }));
+  expect(api.blobDownload).toHaveBeenCalledTimes(1);
+});
+
+it("o automático respeita a ocultação, o formato e os pedidos de conversa", () => {
+  useStorageStore.getState().configurar("image", { automatico: true });
+  useStorageStore.getState().definir("exibir", "image", false);
+  const a = imagem();
+  const tela = render(<AttachmentCard attachment={a} />);
+  expect(screen.getByRole("button", { name: "Mostrar anexo oculto" })).toBeTruthy();
+  tela.rerender(<AttachmentCard attachment={a} manual />);
+  act(() => useStorageStore.getState().definir("exibir", "image", true));
+  tela.rerender(<AttachmentCard attachment={{ ...a, name: "a.exe" }} />);
+  expect(api.blobDownload).not.toHaveBeenCalled();
+  tela.rerender(<AttachmentCard attachment={a} />);
+  expect(api.blobDownload).toHaveBeenCalledTimes(1);
+});
+
+it("um vídeo acima do limite não baixa nem oferece baixar até alterar a preferência", () => {
+  useStorageStore.getState().configurar("video", { automatico: true, limite: 5 });
+  render(<AttachmentCard attachment={anexo()} />);
+  expect(screen.getByRole("button", { name: /Ajustar limite/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Baixar" })).toBeNull();
+  expect(api.blobDownload).not.toHaveBeenCalled();
+  act(() => useStorageStore.getState().configurar("video", { limite: 2048 }));
+  expect(api.blobDownload).toHaveBeenCalledTimes(1);
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   api.blobDownload.mockResolvedValue({});
   api.blobCancel.mockResolvedValue({});
   api.blobReveal.mockResolvedValue({});
   useDownloadStore.getState().reset();
+  useStorageStore.getState().configurar("video", { limite: 2048 });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  useStorageStore.setState(useStorageStore.getInitialState(), true);
+});
+
+describe("mídia na conversa", () => {
+  beforeEach(() => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:imagem");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    api.blobPreview.mockResolvedValue({ mime: "image/png", base64: btoa("x".repeat(2048)) });
+  });
+
+  it("deixa o arquivo pronto sem rodapé e reserva os detalhes e ações para o menu", async () => {
+    const foto = { ...imagem(), downloadProgress: 100 };
+    const { unmount } = render(<AttachmentCard attachment={foto} own />);
+    const ampliar = await screen.findByRole("button", { name: "Ampliar a.png" });
+    expect(texto()).toBe("");
+    fireEvent.click(ampliar);
+    expect(screen.getByRole("dialog", { name: "a.png" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    const menu = screen.getByRole("button", { name: "Opções da imagem" });
+    fireEvent.click(menu);
+    expect(texto()).toContain("Disponibilizando para outros");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mostrar na pasta" }));
+    expect(api.blobReveal).toHaveBeenCalledWith(expect.objectContaining({ mode: "folder" }));
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Abrir no sistema" }));
+    expect(api.blobReveal).toHaveBeenCalledWith(expect.objectContaining({ mode: "open" }));
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:imagem");
+  });
+
+  it("respeita o clique manual mesmo com mídia local e preserva as restrições de abertura", async () => {
+    render(<AttachmentCard attachment={{ ...imagem(), downloadProgress: 100, revealMode: "folder" }} manual />);
+    expect(api.blobPreview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Ver imagem" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Opções da imagem" }));
+    expect(screen.queryByRole("menuitem", { name: "Abrir no sistema" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Mostrar na pasta" })).toBeTruthy();
+    expect(texto()).toContain("confia em quem enviou");
+  });
+
+  it("se a prévia falha, devolve o cartão acessível sem repetir a leitura", async () => {
+    render(<AttachmentCard attachment={{ ...imagem(), downloadProgress: 100 }} own />);
+    fireEvent.error(await screen.findByAltText("a.png"));
+    expect(texto()).toContain("Prévia indisponível");
+    expect(screen.getByRole("button", { name: "Mostrar na pasta" })).toBeTruthy();
+    expect(api.blobPreview).toHaveBeenCalledTimes(1);
+  });
+});
 
 it("quem tem o arquivo: conta pessoas, e não afirma nada sem saber de ninguém", () => {
   expect([undefined, 0, 1, 2].map(quemTem)).toEqual([null, null, "1 pessoa conectada", "2 pessoas conectadas"]);

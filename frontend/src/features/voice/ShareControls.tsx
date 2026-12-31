@@ -5,6 +5,8 @@ import { Button } from "../../components/ui/Button";
 import { Popover } from "../../components/ui/Popover";
 import { useVoiceStore, type ActiveShare } from "../../store/voiceStore";
 import { TransmissionSettings } from "./TransmissionSettings";
+import { VolumeDaTransmissao, VolumeDoEnvio } from "./VolumeDaTransmissao";
+import type { ControleDeVolume } from "./screenShareHooks";
 
 export interface ShareControlsProps {
   share: ActiveShare;
@@ -18,6 +20,7 @@ export interface ShareControlsProps {
   camada: string;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
+  som: ControleDeVolume;
 }
 
 /**
@@ -26,8 +29,8 @@ export interface ShareControlsProps {
  * **Os controles da transmissão são de quem transmite.** Resolução, taxa de
  * quadros e perfil de qualidade decidem o que sai da máquina do apresentador e
  * quanto do upload dele é consumido; quem assiste não tem como pagar essa conta
- * nem como ver o que está sendo capturado. O controle de quem ASSISTE é um só:
- * parar de exibir — local, reversível e sem efeito sobre transmissão nenhuma.
+ * nem como ver o que está sendo capturado. Quem assiste escolhe o volume local
+ * e pode parar de exibir a tela.
  */
 export function ShareControls({
   share,
@@ -40,6 +43,7 @@ export function ShareControls({
   camada,
   onPointerEnter,
   onPointerLeave,
+  som,
 }: ShareControlsProps) {
   const stopShare = useVoiceStore((state) => state.stopShare);
   const alternarVideoRecebido = useVoiceStore(
@@ -64,17 +68,22 @@ export function ShareControls({
           camada,
         )}
       >
+        {isPresenter && aoVivo && share.comAudio && <VolumeDoEnvio aoAbrir={onAjustesChange} />}
         {isPresenter && aoVivo && (
           <Button
             variant="secondary"
             size="sm"
-            onClick={(e) => abrirAjustes(e.currentTarget.getBoundingClientRect())}
+            onClick={(e) => abrirAjustes(ajustes ? null : e.currentTarget.getBoundingClientRect())}
             aria-haspopup="dialog"
             aria-expanded={ajustes !== null}
             leadingIcon={<Settings2 size={16} strokeWidth={2} aria-hidden="true" />}
           >
             Transmissão
           </Button>
+        )}
+
+        {!isPresenter && aoVivo && !oculto && (
+          <VolumeDaTransmissao {...som} aoAbrir={onAjustesChange} />
         )}
 
         {!isPresenter && aoVivo && (

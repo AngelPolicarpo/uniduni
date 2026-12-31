@@ -23,6 +23,8 @@ export interface VoiceTileProps {
   isLocal: boolean;
   /** Mobile e tira de miniaturas: linha compacta em vez de card (§9, 2.3). */
   compact?: boolean;
+  /** Mesma interação da miniatura, apresentada como linha do painel de membros. */
+  emLista?: boolean;
   /**
    * §9, 2.3.2 — este é o tile fixado como principal: ocupa a área grande em vez de
    * uma célula da grade, e por isso é a altura disponível que o dimensiona, não a
@@ -73,7 +75,8 @@ export function VoiceTile({
   communityId,
   participant,
   isLocal,
-  compact = false,
+  emLista = false,
+  compact = emLista,
   destaque = false,
   widescreen = false,
   onOpenProfile,
@@ -162,7 +165,7 @@ export function VoiceTile({
   if (participant.sharingScreen)
     estados.push({ Icone: MonitorUp, rotulo: "Compartilhando a tela", cor: "text-accent-default" });
 
-  const seloClass = "grid size-6 place-items-center rounded-full bg-surface-app/80";
+  const seloClass = emLista ? "grid size-5 place-items-center text-text-tertiary" : "grid size-6 place-items-center rounded-full bg-surface-app/80";
   const stateIcons = (
     <>
       {estados.map(({ Icone, rotulo, cor = "text-text-secondary" }) => (
@@ -241,7 +244,8 @@ export function VoiceTile({
           backgroundImage: `radial-gradient(ellipse at 50% 35%, color-mix(in srgb, ${cor} 19%, transparent), transparent 82%)`,
         }}
         className={cn(
-          "group relative flex w-full items-center overflow-hidden rounded-lg border",
+          "group relative flex w-full items-center overflow-hidden",
+          emLista ? "min-h-11 gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-primary" : [
           // Só sob o mouse a borda muda aos poucos. A cada fala começada ou acabada, isso redesenhava o quadro inteiro por
           // vários quadros: era mais processador do que a chamada toda.
           "hover:transition-colors duration-(--duration-fast) ease-out",
@@ -259,6 +263,7 @@ export function VoiceTile({
               : widescreen
                 ? "aspect-video flex-col justify-center gap-2 p-3"
                 : "h-full min-h-36 flex-col justify-center gap-3 p-3",
+          ],
         )}
       >
         {/*
@@ -344,7 +349,7 @@ export function VoiceTile({
         >
           <span
             className={cn(
-              "max-w-full truncate text-body-emphasis",
+              "max-w-full truncate", emLista ? "text-body" : "text-body-emphasis",
               role ? corDoCargoComoTexto(role).className : "text-text-primary",
             )}
             style={role ? corDoCargoComoTexto(role).style : undefined}

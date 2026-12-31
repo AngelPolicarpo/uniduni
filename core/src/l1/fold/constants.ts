@@ -82,6 +82,7 @@ export const MAX_LINKS_PER_MESSAGE = 8;
  * assinado — o número **é** contrato. `u8` fora de `{0,1}` é `E_VALIDATION.type`.
  */
 export const CHANNEL_TYPE = { text: 0, voice: 1 } as const;
+export const PRIVATE_ROOM_MAX = 10;
 
 export function isValidChannelType(t: number): boolean {
   return t === CHANNEL_TYPE.text || t === CHANNEL_TYPE.voice;

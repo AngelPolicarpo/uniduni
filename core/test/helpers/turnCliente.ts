@@ -17,7 +17,7 @@ import {
   type DecodedStun,
   type MediaAddr,
   type TurnCredential,
-} from '../../src/l2/communityHost/stunTurn.ts';
+} from '../../src/l2/relay/stunTurn.ts';
 
 /** Quem fecha os sockets abertos aqui: o `after` de cada arquivo. */
 export const socketsAbertos: Array<() => void> = [];

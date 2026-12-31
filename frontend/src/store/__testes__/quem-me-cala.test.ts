@@ -73,7 +73,6 @@ function comSala() {
 beforeEach(() => {
   aviso.mockClear();
   useToastStore.setState({ showToast: aviso });
-  useVoiceStore.setState({ musicaMutarMic: true });
 });
 afterEach(() => {
   voz().leave();
@@ -86,11 +85,11 @@ describe("a música obedece a quem cala (§17.5 item 5)", () => {
   it("a vez passa, e a música de quem cantava para de sair", async () => {
     const { sai, darVez } = comSala();
     await voz().toggleMusica();
-    expect(sai()).toEqual({ voz: false, musica: true });
+    expect(sai()).toEqual({ voz: true, musica: true });
     darVez(false);
     expect(sai()).toEqual({ voz: false, musica: false });
     darVez(true);
-    expect(sai()).toEqual({ voz: false, musica: true });
+    expect(sai()).toEqual({ voz: true, musica: true });
   });
 
   it("quem modera cala quem toca, mesmo com o microfone já fechado; e quem foi calado pode voltar", async () => {

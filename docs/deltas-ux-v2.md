@@ -97,6 +97,7 @@ que faz o arquivo, onde a frase secreta é escolhida.
 | **Muda para** | Código de **16 caracteres** em 4 grupos (`X7K2-QM9F-RT4B-N8ZP`), alfabeto Crockford Base32. O formulário valida inline `maxUses` 1..10000 e expiração entre 1 minuto e 365 dias. O texto declara que **não há aprovação manual**: a mitigação de link vazado é revogar. |
 | **Por quê** | 6 caracteres (~30 bits) é força bruta viável contra um tópico anunciado em DHT. `RT-12` para os limites. |
 | **Emenda de 2026-12-22** | A frase é “Não há aprovação manual: quem tem o link entra direto. Se um link vazar, revogue o convite.” **Redação de 2026-12-24:** “Quem tem o link entra direto, sem aprovação. Se ele vazar, revogue o convite.” Fica só no diálogo de criar, por onde todo convite passa, inclusive o de “Convidar pessoas” no rail; na seção ela se repetia. |
+| **Comunidades sem host único (28/12/2026)** | A dica do limite de usos explica o risco de admitir várias contas falsas em um grupo pequeno. Para convidar uma única pessoa, orienta escolher “1 uso” e enviar em particular. Com essa opção selecionada, informa que a primeira pessoa a entrar consome o convite. |
 
 ---
 

@@ -666,7 +666,7 @@ describe('RD-11 — anexo é do autor', () => {
       r.effects.some((e) => e.t === 'delete' && e.table === 'dm_attachments'),
       'o anexo não foi apagado junto com o tombstone',
     );
-    assert.equal(r.next.messages.get(id)?.hasAttachment, false);
+    assert.ok(r.next.messages.get(id)?.deletedAt !== undefined);
   });
 
   it('um anexo posterior apontando para outro core é E_VALIDATION.attachment', () => {

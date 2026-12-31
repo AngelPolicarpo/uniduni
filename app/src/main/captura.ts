@@ -273,7 +273,7 @@ export interface PortasDaCaptura {
   sessaoDeclarada(): string | null;
   declaracao(): DeclaracaoDeCaptura;
   perguntarAoNucleo(sessionId: string, kind: 'screen' | 'music', audio: boolean): Promise<DecisaoDoNucleo>;
-  getSources(opts: { types: string[] }): Promise<Electron.DesktopCapturerSource[]>;
+  getSources(opts: { types: string[]; thumbnailSize?: Electron.Size }): Promise<Electron.DesktopCapturerSource[]>;
   seletorDoSistema(): boolean;
   /**
    * A plataforma, injetável pelo mesmo motivo que em `seletorDoSistema` e `audioDaCaptura`:
@@ -284,6 +284,18 @@ export interface PortasDaCaptura {
 }
 
 type Concessao = { video?: Electron.DesktopCapturerSource; audio?: 'loopback' };
+
+/** Ao receber um objeto vazio o Electron recusa a captura e lança uma exceção.
+ * A recusa sem exceção usa null, que ainda falta no tipo Streams. */
+export function responderCaptura(callback: (resposta: Electron.Streams) => void, concessao: Concessao): void {
+  callback(concessao.video === undefined ? (null as unknown as Electron.Streams) : concessao);
+}
+
+// O portal já mostrou a prévia e devolve só a fonte escolhida. Pedir outra
+// miniatura pode prender getSources até a tela escolhida mudar de conteúdo.
+function fonteDaCaptura(deps: PortasDaCaptura, tipo: 'screen' | 'window', doSistema: boolean) {
+  return deps.getSources({ types: [tipo], ...(doSistema ? { thumbnailSize: { width: 0, height: 0 } } : {}) });
+}
 
 /**
  * Como o pedido terminou. Vai ao renderer por `captureOutcome` (§17.5, emenda de 2026-12-22)
@@ -377,7 +389,7 @@ export function atenderPedidoDeCaptura(
           responder('musica-sem-loopback', {});
           return;
         }
-        const fontesMusica = await deps.getSources({ types: ['screen'] });
+        const fontesMusica = await fonteDaCaptura(deps, 'screen', deps.seletorDoSistema());
         const telaPrimaria = resolverFonte(fontesMusica, null);
         if (telaPrimaria === undefined) {
           console.warn('[main] Modo Música sem tela para ancorar o loopback — captura NEGADA');
@@ -443,7 +455,7 @@ export function atenderPedidoDeCaptura(
       }
       let fontes: Electron.DesktopCapturerSource[];
       try {
-        fontes = await deps.getSources({ types: [tipo] });
+        fontes = await fonteDaCaptura(deps, tipo, doSistema);
       } catch (e) {
         if (!doSistema) throw e;
         // Fechar a caixa do portal não devolve lista vazia: o Electron REJEITA, com "Failed to

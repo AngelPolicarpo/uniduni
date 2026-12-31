@@ -431,6 +431,7 @@ export function dmQueryPorts(deps: DmQueryDeps) {
             : undefined;
         return {
           conversationId: id,
+          activity: ultima?.ts ?? row.accepted_at ?? row.created_at,
           peer: ref(par, porChave.get(par)),
           state: row.state,
           sync: dm.sync(id),

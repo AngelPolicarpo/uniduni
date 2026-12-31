@@ -1,14 +1,8 @@
 // §51 — a metade de escrita da estrutura: canais, categorias e `community.update` (§15.4).
 //
-// Tudo pelo caminho de produto: a comunidade nasce por `community.create`, cada comando ⏱
-// vai ao host local pela ponte de submissão, e a leitura que confere é a de §50
-// (`query.structure`), não uma consulta de teste. O que cada asserção fixa:
-//
-//   §15.4 — a resposta de cada comando (`channelId`/`rank`/`droppedQueued`/contagens);
-//   §7.3  — o id da entidade criada é derivável de `authorSeq`, sem esperar projeção;
+// Cria a comunidade pelo app e lê a estrutura depois de cada comando.
 //   R-20  — "depois de X" cai ENTRE X e o seguinte, não no fim do escopo;
 //   R-6/R-7 — nome duplicado e último canal de texto são recusados pelo `fold`;
-//   §11.7 — apagar canal derruba a fila dele com motivo nomeado (`channel-deleted`).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,8 +12,7 @@ import { describe, it } from 'node:test';
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
-import { CHANNEL_SCOPED_KINDS, CHANNEL_TYPE } from '../src/l1/fold/index.ts';
-import { CHANNEL_SCOPED, resolveScope } from '../src/l2/communityClient/index.ts';
+import { CHANNEL_TYPE } from '../src/l1/fold/index.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
 import { tempDir } from './helpers/composition.ts';
@@ -56,10 +49,6 @@ async function rig(rotulo: string) {
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
-    // A suíte roda os arquivos em paralelo: o prazo de produto (2 s) é apertado sob carga,
-    // e sem `rank` a asserção do teste falharia por relógio, não por regra.
-    projectionWaitMs: 20_000,
     now: () => Date.now(),
     schedule: () => 0,
     cancel: () => {},
@@ -80,22 +69,9 @@ async function rig(rotulo: string) {
     return await resposta;
   }
 
-  /**
-   * Comando aceito + projeção alcançada. As ops ⏱ respondem `{seq}` assim que o host
-   * appenda; quem materializa a `view.db` é o `projector`, num tick posterior (§10.5). Sem
-   * esta espera o teste leria o estado anterior — e estaria testando a corrida, não a regra.
-   */
   async function ok(cmd: string, arg: unknown): Promise<Record<string, unknown>> {
     const r = await request(cmd, arg);
     assert.ok(r.ok, `${cmd} recusou: ${JSON.stringify(r)}`);
-    const communityId = (arg as { communityId?: string }).communityId ?? (r.data as { communityId?: string })?.communityId;
-    const c = communityId === undefined ? undefined : runtime.get(communityId);
-    if (c !== undefined) {
-      const alvo = c.core.length - 1;
-      const limite = Date.now() + 20_000;
-      while (c.projector.interpretedSeq < alvo && Date.now() < limite) await new Promise((res) => setTimeout(res, 5));
-      assert.ok(c.projector.interpretedSeq >= alvo, `o projector parou em ${c.projector.interpretedSeq}, esperava ${alvo}`);
-    }
     return r.data as Record<string, unknown>;
   }
 
@@ -124,23 +100,6 @@ async function rig(rotulo: string) {
   };
 }
 
-describe('§51 escopo de `authorSeq` (§7.5) — a ponte escolhe o mesmo que o `fold` exige', () => {
-  it('as duas listas de kinds escopados por canal são a mesma', () => {
-    // §4 não dá `fold` a `communityClient`, então a lista existe duas vezes. Divergir faria
-    // toda op de estrutura sobre canal (que também carrega `channelId`) ser assinada com
-    // escopo de canal e recusada pelo `fold` com `E_VALIDATION{sequenceScope}` — no host,
-    // depois de assinada. Este teste é o que impede as duas de andarem separadas.
-    assert.deepEqual([...CHANNEL_SCOPED].sort(), [...CHANNEL_SCOPED_KINDS].sort());
-  });
-
-  it('`channel.delete` e irmãos são escopados por comunidade, apesar do `channelId`', () => {
-    assert.deepEqual(resolveScope('channel.delete', { channelId: 'ch-x' }, null), { kind: 'community' });
-    assert.deepEqual(resolveScope('channel.update', { channelId: 'ch-x' }, null), { kind: 'community' });
-    assert.deepEqual(resolveScope('channel.move', { channelId: 'ch-x', categoryId: 'cat-y' }, null), { kind: 'community' });
-    assert.deepEqual(resolveScope('message.send', { channelId: 'ch-x' }, null), { kind: 'channel', channelId: 'ch-x' });
-  });
-});
-
 describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)', { timeout: 120_000 }, () => {
   it('cria canal e categoria, e a posição pedida é a que o `fold` atribui (R-20)', async () => {
     const r = await rig('estrutura-cria');
@@ -154,11 +113,10 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
       const primeiro = (await r.ok('channel.create', { communityId, categoryId: geral.id, type: CHANNEL_TYPE.text, name: 'avisos', topic: 'só o essencial' })) as {
         channelId: string;
         seq: number;
-        rank?: string;
       };
       assert.match(primeiro.channelId, /^ch-/, 'o id da entidade vem de §7.3, sem esperar projeção');
       assert.equal(typeof primeiro.seq, 'number');
-      assert.equal(typeof primeiro.rank, 'string', 'o `rank` é o que o `fold` calculou');
+      assert.equal(typeof r.runtime.comunidades.de(communityId)!.ds.channels.get(primeiro.channelId)?.rank, 'string');
 
       // "Depois de #geral" tem de cair ENTRE #geral e #avisos — não no fim (R-20).
       const meio = (await r.ok('channel.create', {
@@ -167,7 +125,7 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
         type: CHANNEL_TYPE.text,
         name: 'no-meio',
         afterChannelId: defaultChannelId,
-      })) as { channelId: string; rank?: string };
+      })) as { channelId: string };
       const depois = await r.estrutura(communityId);
       // A ordem de §23.2 é `rank` crescente. Quem nasce **sem dica** cai no fim do escopo de
       // R-20, que é o piso da escala — e piso, em ordem crescente, é a primeira posição:
@@ -178,11 +136,11 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
         ['avisos', 'geral', 'no-meio'],
         'a dica `afterChannelId` tem de posicionar logo depois do canal pedido',
       );
-      assert.equal(typeof meio.rank, 'string');
+      assert.equal(typeof r.runtime.comunidades.de(communityId)!.ds.channels.get(meio.channelId)?.rank, 'string');
       const ranks = depois.categories[0]!.channels;
       assert.ok(ranks[1]!.name === 'geral' && ranks[2]!.name === 'no-meio', 'o canal com dica ficou depois do vizinho pedido');
 
-      const categoria = (await r.ok('category.create', { communityId, name: 'ARQUIVO' })) as { categoryId: string; rank?: string };
+      const categoria = (await r.ok('category.create', { communityId, name: 'ARQUIVO' })) as { categoryId: string };
       assert.match(categoria.categoryId, /^cat-/, 'o id da categoria também vem de §7.3');
       const comCategoria = await r.estrutura(communityId);
       // Mesma convenção do canal sem dica: fim do escopo de R-20 é o piso da escala, e em
@@ -213,8 +171,7 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
 
       await r.ok('channel.update', { communityId, channelId: defaultChannelId, name: 'principal', topic: 'o canal de tudo' });
       const outra = (await r.ok('category.create', { communityId, name: 'OUTRA' })) as { categoryId: string };
-      const movido = (await r.ok('channel.move', { communityId, channelId: defaultChannelId, categoryId: outra.categoryId })) as { seq: number; rank?: string };
-      assert.equal(typeof movido.rank, 'string');
+      await r.ok('channel.move', { communityId, channelId: defaultChannelId, categoryId: outra.categoryId });
 
       const depois = await r.estrutura(communityId);
       const naOutra = depois.categories.find((c) => c.id === outra.categoryId)!;
@@ -288,7 +245,7 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
       const { communityId } = (await r.ok('community.create', { name: 'Raiz', iconColor: 6, iconImage: imagem.toString('base64') })) as unknown as {
         communityId: string;
       };
-      assert.equal(r.runtime.get(communityId)!.core.length, 7);
+      assert.equal(r.runtime.comunidades.de(communityId)!.seq, 7);
       const [item] = (await r.ok('query.communities', {})) as unknown as Array<{ iconColor: number; iconImageId?: string }>;
       assert.equal(item?.iconColor, 6);
       assert.deepEqual(await r.ok('query.avatarImage', { imageId: item?.iconImageId }), { base64: imagem.toString('base64') });
@@ -312,12 +269,7 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
       const nomes = async () => (await r.estrutura(communityId)).categories.map((x) => x.name);
       assert.deepEqual(await nomes(), ['GERAL', 'B', 'C']);
 
-      // "Depois de GERAL": cai entre GERAL e B, e a resposta traz o `rank` que o fold decidiu.
-      const movida = (await r.ok('category.move', { communityId, categoryId: c.categoryId, afterCategoryId: geral.id })) as {
-        seq: number;
-        rank?: string;
-      };
-      assert.equal(typeof movida.rank, 'string');
+      await r.ok('category.move', { communityId, categoryId: c.categoryId, afterCategoryId: geral.id });
       assert.deepEqual(await nomes(), ['GERAL', 'C', 'B']);
 
       // Sem vizinho: o topo (§6.4.1). O canal da gênese segue dentro da GERAL.
@@ -398,12 +350,13 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
       assert.equal(ultimo.code, 'E_LAST_CHANNEL');
 
       const extra = (await r.ok('channel.create', { communityId, categoryId: geral.id, type: CHANNEL_TYPE.text, name: 'temporario' })) as { channelId: string };
-      // Duas mensagens ficam na fila SEM flush: é o estado que o descarte de §11.7 alcança.
       await r.ok('message.send', { communityId, channelId: extra.channelId, content: 'uma', mentions: [] });
       await r.ok('message.send', { communityId, channelId: extra.channelId, content: 'outra', mentions: [] });
 
-      const apagado = (await r.ok('channel.delete', { communityId, channelId: extra.channelId })) as { seq: number; droppedQueued: number };
-      assert.equal(apagado.droppedQueued, 2, 'as duas mensagens enfileiradas para o canal saíram com motivo nomeado');
+      const antes = await r.ok('query.messages', { communityId, channelId: extra.channelId });
+      assert.equal((antes['messages'] as unknown[]).length, 2);
+      await r.ok('channel.delete', { communityId, channelId: extra.channelId });
+      assert.equal((await r.request('message.send', { communityId, channelId: extra.channelId, content: 'tarde', mentions: [] })).code, 'E_CHANNEL_NOT_FOUND');
       const restou = await r.estrutura(communityId);
       assert.deepEqual(restou.categories[0]!.channels.map((c) => c.name), ['geral']);
 
@@ -466,23 +419,15 @@ describe('§51 estrutura — comandos de canal, categoria e comunidade (§15.4)'
       const incoerente = await r.request('category.delete', { communityId, categoryId: alvo.categoryId, moveChannelsTo: geral.id, deleteChannels: true });
       assert.equal(incoerente.code, 'E_VALIDATION', 'mover E apagar ao mesmo tempo não é uma das duas formas de §15.4');
 
-      const movidos = (await r.ok('category.delete', { communityId, categoryId: alvo.categoryId, moveChannelsTo: geral.id })) as {
-        movedChannels: number;
-        deletedChannels: number;
-      };
-      assert.deepEqual(movidos, { ...movidos, movedChannels: 2, deletedChannels: 0 });
+      await r.ok('category.delete', { communityId, categoryId: alvo.categoryId, moveChannelsTo: geral.id });
       const depois = await r.estrutura(communityId);
       assert.equal(depois.categories.length, 1);
       assert.deepEqual(depois.categories[0]!.channels.map((c) => c.name).sort(), ['geral', 'vai-mudar', 'voz']);
 
       const outra = (await r.ok('category.create', { communityId, name: 'DESCARTAVEL' })) as { categoryId: string };
       await r.ok('channel.create', { communityId, categoryId: outra.categoryId, type: CHANNEL_TYPE.voice, name: 'some-junto' });
-      const apagados = (await r.ok('category.delete', { communityId, categoryId: outra.categoryId, deleteChannels: true })) as {
-        movedChannels: number;
-        deletedChannels: number;
-      };
-      assert.equal(apagados.deletedChannels, 1);
-      assert.equal(apagados.movedChannels, 0);
+      await r.ok('category.delete', { communityId, categoryId: outra.categoryId, deleteChannels: true });
+      assert.deepEqual(await r.estrutura(communityId), depois);
     } finally {
       await r.close();
     }

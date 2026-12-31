@@ -45,7 +45,8 @@ const nomesEm = (texto: string): Set<string> => new Set([...semRiscado(texto).ma
 
 const secao27 = linhas.slice(inicio27, fim27).join('\n');
 const foraDe27 = [...linhas.slice(0, inicio27), ...linhas.slice(fim27)].join('\n');
-const casas = nomesEm(secao27);
+// As seções históricas ainda mencionam configurações retiradas. A tabela as identifica com o nome riscado.
+const casas = new Set([...nomesEm(secao27), ...linhasDa272().filter((l) => l.riscada).map((l) => l.nome)]);
 
 /** As linhas da tabela principal de §27.2 — a primeira tabela depois do título. */
 function linhasDa272(): Array<{ nome: string; riscada: boolean; texto: string }> {
@@ -83,18 +84,6 @@ describe('§27.3 — a spec e o registro de configuração se conferem nos dois 
     for (const l of tabela.filter((x) => x.riscada)) assert.ok(!registro.has(l.nome), `${l.nome} está riscada e no registro`);
   });
 
-  it('a exceção "sem efeito até o B46" é só das três que a tabela marca assim', () => {
-    const noRegistro = Object.entries(VARIAVEIS)
-      .filter(([, v]) => v.semEfeitoAte === 'B46')
-      .map(([n]) => n)
-      .sort();
-    const naTabela = linhasDa272()
-      .filter((l) => !l.riscada && /sem efeito até o B46/.test(l.texto))
-      .map((l) => l.nome)
-      .sort();
-    assert.deepEqual(noRegistro, ['P2P_BG_ROTATION_MS', 'P2P_HOST_MAX_PEERS', 'P2P_SWARM_MAX_CONNECTIONS']);
-    assert.deepEqual(naTabela, noRegistro);
-  });
 
   it('as chaves só de ambiente do registro são as de §25.5 mais o canal de build', () => {
     const soAmbiente = Object.entries(VARIAVEIS)

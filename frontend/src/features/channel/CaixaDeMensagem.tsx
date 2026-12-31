@@ -16,6 +16,17 @@ import { LinhaDeLimite } from "./LinhaDeLimite";
 import type { AnexoDoRascunho } from "./composerAttachment";
 import { aplicarMarca, conteudoDaMensagem, restamPertoDoLimite, trocarTrecho } from "./edicaoDoCampo";
 
+function MiniaturaColada({ arquivo }: { arquivo: File }) {
+  const img = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (!img.current || !URL.createObjectURL) return;
+    const url = URL.createObjectURL(arquivo);
+    img.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [arquivo]);
+  return <img ref={img} alt="" className="my-1 size-9 rounded bg-surface-app object-contain" />;
+}
+
 /** Uma linha de contexto dentro da caixa, alinhada ao clipe e ao texto. */
 function Faixa({
   icone,
@@ -69,8 +80,7 @@ export interface CaixaDeMensagemProps
   resposta?: { nome: ReactNode; trecho: ReactNode } | null | undefined;
   onCancelarResposta?: (() => void) | undefined;
   anexo?: AnexoDoRascunho | null | undefined;
-  /** O que falta para o anexo pronto sair. Sem ela, nada. */
-  faltaNoAnexo?: string | undefined;
+  onColarImagem?: ((imagem: File) => void) | undefined;
   /** Sem ela o clipe some: é a regra de quem não pode anexar (§15). */
   onAnexar?: (() => void) | undefined;
   onRemoverAnexo?: (() => void) | undefined;
@@ -105,7 +115,7 @@ export function CaixaDeMensagem({
   resposta,
   onCancelarResposta,
   anexo,
-  faltaNoAnexo,
+  onColarImagem,
   onAnexar,
   onRemoverAnexo,
   sugestoes,
@@ -119,12 +129,16 @@ export function CaixaDeMensagem({
   const passou = restam !== null && restam < 0;
   const escolhendo = anexo?.fase === "escolhendo";
   // Enviar antes de ele ficar pronto mandava a mensagem sem ele, e o arquivo ia na seguinte.
-  const esperandoAnexo = escolhendo || anexo?.fase === "preparando";
+  const enviandoImagem = anexo?.fase === "colado" && anexo.enviando;
+  const esperandoAnexo = escolhendo || anexo?.fase === "preparando" || enviandoImagem;
   const enviavel = podeEnviar && !desabilitado && !esperandoAnexo && !passou;
   const temArquivo = Boolean(anexo) && anexo?.fase !== "recusado";
 
   function enviar() {
-    if (enviavel) onEnviar();
+    if (!enviavel) return;
+    // Pelo botão, devolva o cursor já no clique. O envio pode terminar em outra conversa.
+    campo.current?.focus({ preventScroll: true });
+    onEnviar();
   }
 
   // Fechada a caixa do sistema, o que vem a seguir é escrever e enviar.
@@ -140,7 +154,7 @@ export function CaixaDeMensagem({
     campo.current?.focus();
   };
 
-  /** Colar ou soltar não anexa: o caminho do arquivo só vem da caixa do sistema (A15, B93). */
+  /** Arquivos fora dos formatos de imagem continuam passando pela caixa do sistema. */
   function apontarOClipe() {
     useToastStore.getState().showToast(
       onAnexar === undefined
@@ -153,11 +167,28 @@ export function CaixaDeMensagem({
   }
 
   function aoColar(event: ClipboardEvent<HTMLDivElement>) {
-    const { files, types } = event.clipboardData;
-    // Planilha e editor de texto põem junto uma imagem do que se copiou: ali o que se cola é o texto.
-    if (files.length === 0 || (types.includes("text/plain") && types.includes("text/html"))) return;
+    const dados = event.clipboardData;
+    const arquivos = dados.files?.length ? Array.from(dados.files) : Array.from(dados.items ?? [])
+      .filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter((f): f is File => f !== null);
+    if (!arquivos.length) return;
+    // Planilhas incluem uma imagem das células junto do texto. Uma imagem copiada
+    // do navegador pode trazer como texto apenas o endereço da própria imagem.
+    if (dados.types.includes("text/plain") && dados.types.includes("text/html") &&
+        !dados.types.includes("text/uri-list")) {
+      const texto = dados.getData("text/plain").trim();
+      const soEndereco = /^(https?:\/\/|data:image\/|file:\/\/|blob:)\S+$/i.test(texto);
+      if (texto && !(soEndereco && /<img\b/i.test(dados.getData("text/html")))) return;
+    }
     event.preventDefault();
-    apontarOClipe();
+    if (desabilitado) return;
+    const imagem = arquivos[0]!;
+    if (!onColarImagem || temArquivo || !imagem.type.startsWith("image/")) return apontarOClipe();
+    if (arquivos.length > 1) {
+      useToastStore.getState().showToast("Cole uma imagem por vez.", "info");
+      return;
+    }
+    onColarImagem(imagem);
+    campo.current?.focus({ preventScroll: true });
   }
 
   const aoArrastarArquivo = useEffectEvent((event: DragEvent) => {
@@ -242,16 +273,19 @@ export function CaixaDeMensagem({
                   quem os poda depois, como órfão de staging. Nada na tela promete o contrário.
                 */
                 <Faixa
-                  icone={anexo.fase === "preparando" ? <Spinner /> : <Paperclip size={16} strokeWidth={2} />}
-                  fechar={anexo.fase === "preparando" ? "Cancelar anexo" : "Remover anexo"}
+                  icone={esperandoAnexo ? <Spinner /> : anexo.fase === "colado"
+                    ? <MiniaturaColada arquivo={anexo.imagem} /> : <Paperclip size={16} strokeWidth={2} />}
+                  fechar={esperandoAnexo ? "Cancelar anexo" : "Remover anexo"}
                   onFechar={fecharFaixa(onRemoverAnexo)}
                 >
                   {/* Quem encolhe é o nome. Na coluna estreita ele fica com a linha de cima inteira. */}
                   <span className="flex min-w-0 gap-1.5 @max-[400px]:flex-col @max-[400px]:gap-0 @max-[400px]:py-1.5">
-                    <NomeDeArquivo nome={anexo.nome} />
+                    {anexo.fase === "colado"
+                      ? <span className="truncate text-text-primary">{anexo.nome}</span>
+                      : <NomeDeArquivo nome={anexo.nome} />}
                     <span className="shrink-0 text-text-tertiary tabular-nums">
                       {formatFileSize(anexo.tamanho)} ·{" "}
-                      {anexo.fase === "preparando" ? "preparando…" : (faltaNoAnexo ?? "pronto para enviar")}
+                      {esperandoAnexo ? "preparando…" : "pronto para enviar"}
                     </span>
                   </span>
                 </Faixa>
@@ -274,7 +308,7 @@ export function CaixaDeMensagem({
             {onAnexar && (
               <BotaoDaCaixa
                 rotulo="Anexar arquivo"
-                dica={temArquivo ? "Cada mensagem leva um arquivo só" : "Anexar arquivo"}
+                dica={temArquivo ? "Cada mensagem leva um arquivo só" : "Anexar imagem, vídeo ou arquivo"}
                 onClick={onAnexar}
                 disabled={desabilitado || temArquivo}
               >
@@ -284,6 +318,7 @@ export function CaixaDeMensagem({
 
             <CampoDeMensagem
               campo={campo}
+              soLeitura={enviandoImagem}
               rotulo={rotulo}
               dica={rotulo}
               valor={valor}

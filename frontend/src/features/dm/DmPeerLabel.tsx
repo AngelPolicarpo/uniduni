@@ -32,7 +32,7 @@ export interface DmPeerLabelProps {
    * Lado a lado na coluna os dois se cortavam: "Bia C…" com "@byxk-8…", e um handle pela metade
    * não identifica ninguém.
    */
-  layout?: "inline" | "stacked";
+  layout?: "inline" | "stacked" | "lista";
   /** O que divide a linha com o nome — a hora, na lista. */
   aoLado?: ReactNode;
   /** Uma linha a mais, embaixo: "Em comum: …" no cabeçalho, a prévia na lista. */
@@ -55,16 +55,17 @@ export function DmPeerLabel({
   const nomeLocal = useNomeLocalDoContato(conversationId);
   const emComum = useEmComum(peer.key);
   const nome = nomeDoContato(peer, nomeLocal, emComum);
-  const empilhado = layout === "stacked";
+  const empilhado = layout !== "inline";
+  const naLista = layout === "lista";
   const handle = <span className="shrink-0 text-meta text-text-tertiary">{peer.handle}</span>;
   return (
-    <span className={cn("flex min-w-0 gap-2", empilhado ? "items-start" : "items-center", className)}>
+    <span className={cn("flex min-w-0", naLista ? "items-center gap-3" : empilhado ? "items-start gap-2" : "items-center gap-2", className)}>
       <Avatar
         name={nome}
         color={corDoPar(peer.avatarColor)}
         {...aparenciaDoPar(peer)}
         size={size}
-        className={cn(empilhado && "mt-0.5", apagado && "opacity-50 grayscale")}
+        className={cn(empilhado && !naLista && "mt-0.5", apagado && "opacity-50 grayscale")}
       />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">

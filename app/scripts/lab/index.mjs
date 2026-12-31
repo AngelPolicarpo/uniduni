@@ -86,6 +86,7 @@ class Laboratorio {
   async fecha() {
     for (const p of this.pessoas) await p.mata();
     await this.rede.fecha();
+    for (const p of this.pessoas) p.desmontaDisco();
   }
 }
 

@@ -27,7 +27,6 @@ import {
   RPC_FRAME_MAX_BYTES,
   RPC_FRAME_MAX_BYTES_DM_ACCEPTED,
   RPC_METHODS,
-  RPC_NOTIFICATIONS,
   RPC_NOTIFICATIONS_DM,
   RPC_PROTOCOL_ID,
   RpcServer,
@@ -96,7 +95,7 @@ async function helloCru(
   corpo: Record<string, unknown>,
   cliente = clienteCru(alvo, comoQuem),
 ): Promise<RespostaCrua> {
-  const r = await cliente.call('dmHello', Buffer.from(JSON.stringify(corpo), 'utf8'), {
+  const r = await cliente.call('dmHello', Buffer.from(JSON.stringify({ escritos: 1, ...corpo }), 'utf8'), {
     timeoutMs: 1_500,
   });
   if (r.ok !== true) return { ok: false, code: r.code };
@@ -108,7 +107,7 @@ async function helloCru(
 describe('§16.1/§31.8 — `p2p-dm/1` entra como terceiro protocolo', () => {
   it('id, métodos e tetos são os de §31.8/§31.18', () => {
     assert.equal(RPC_PROTOCOL_ID.dm, 'p2p-dm/1');
-    assert.deepEqual([...RPC_METHODS.dm], ['dmHello']);
+    assert.deepEqual([...RPC_METHODS.dm], ['dmHello', 'dmHave']);
     // §31.18 — o default é a coluna do **par desconhecido**; a do par aceito é escolhida por
     // conexão. Um par que nunca falou comigo não paga o teto do par aceito.
     assert.equal(RPC_FRAME_MAX_BYTES.dm, 4 * 1024);
@@ -128,7 +127,6 @@ describe('§16.1/§31.8 — `p2p-dm/1` entra como terceiro protocolo', () => {
     // chamada de dois viaja pelo PRÓPRIO cabo, e a presença na chamada substitui o roster.
     // A tabela continua fechada (§16.3 regra 2) — o que muda é o que está dentro dela.
     assert.deepEqual([...RPC_NOTIFICATIONS_DM], ['dm.typing', 'dm.signal', 'dm.call']);
-    for (const t of RPC_NOTIFICATIONS) assert.ok(!RPC_NOTIFICATIONS_DM.has(t), t);
   });
 });
 
@@ -783,17 +781,21 @@ describe('§31.18 — controle de admissão do transporte', () => {
     a.transporte?.refresh();
     assert.equal(a.transporte?.channelCount(), 1);
 
+    for (const par of [a, b]) par.transporte!.ouveAChamada({
+      conexao() {},
+      chegou(conversationId, topic, corpo) { par.eventos.push({ topic, data: { conversationId, ...corpo } }); },
+    });
     const sdp = 'v=0\r\n' + 'a=x\r\n'.repeat(1200);
     assert.ok(sdp.length > 4 * 1024);
     for (const [de, para] of [[a, b], [b, a]] as const) {
-      assert.deepEqual(de.transporte?.sinalizar(id, { sdp }), { ok: true });
+      assert.deepEqual(de.transporte?.diz(id, 'dm.signal', { sdp }), true);
       await ate(
         () => para.eventos.some((e) => e.topic === 'dm.signal' && e.data['sdp'] === sdp),
         `o SDP de ${de.rotulo} não chegou a ${para.rotulo}`,
       );
     }
     // O bucket também é o do par aceito: 40 / 10 s, e não 10 / 60 s.
-    for (let i = 0; i < 20; i++) a.transporte?.sinalizar(id, { ice: `c${i}` });
+    for (let i = 0; i < 20; i++) a.transporte?.diz(id, 'dm.signal', { ice: `c${i}` });
     await ate(
       () => b.eventos.filter((e) => e.topic === 'dm.signal' && e.data['ice'] !== undefined).length === 20,
       'o bucket do desconhecido continuou valendo depois do aceite',

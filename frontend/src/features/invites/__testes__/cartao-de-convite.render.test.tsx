@@ -12,6 +12,7 @@ import type { Message } from "../../../domain/types";
 import { api } from "../../../ipc/api";
 import type { DmMessageDto } from "../../../ipc/dto";
 import { useSessao } from "../../../live/sessao";
+import { useCommunityStore } from "../../../store/communityStore";
 import { usePendingInviteStore } from "../../../store/inviteStore";
 import { useUiStore } from "../../../store/uiStore";
 import { MessageContent } from "../../channel/MessageContent";
@@ -27,8 +28,9 @@ vi.mock("../../../live/dm", async (original) => ({
 const CODIGO = "BZD81HDNNATRJGQ5";
 const LINK = `uniduni://join/${CODIGO}`;
 
-const inicial = { ui: useUiStore.getState(), convite: usePendingInviteStore.getState() };
+const inicial = { ui: useUiStore.getState(), convite: usePendingInviteStore.getState(), remote: useCommunityStore.getState().remote };
 beforeEach(() => {
+  useCommunityStore.setState({ remote: inicial.remote });
   useUiStore.setState(inicial.ui, true);
   usePendingInviteStore.setState(inicial.convite, true);
   vi.restoreAllMocks();
@@ -39,6 +41,30 @@ const texto = () => document.body.textContent ?? "";
 const verConvite = () => screen.getByRole("button", { name: "Ver convite" });
 
 describe("o cartão", () => {
+  it("identifica o destino só quando o código foi criado aqui", () => {
+    const resolver = vi.spyOn(api, "inviteResolve");
+    useCommunityStore.setState({ remote: {
+      ...inicial.remote,
+      communities: {
+        sala: {
+          id: "sala", name: "Clube do livro", isFounder: true, iconColor: "accent", memberCount: 1,
+          categoryIds: [], roleIds: [], connection: { status: "alone", peers: 0 },
+          room: { leader: "ana", activity: 1, mutedVoice: [], mutedText: [] },
+        },
+      },
+      invites: [{
+        code: CODIGO, communityId: "sala", createdById: "ana", createdAt: "2026-12-01",
+        invitePublicKey: "aa".repeat(32), uses: 0, revoked: false,
+      }],
+    } });
+    const { rerender } = render(<CorpoDaMensagem texto={LINK} editada={false} />);
+    expect(screen.getByRole("group", { name: "Convite para sala privada" }).textContent).toContain("Clube do livro");
+    rerender(<CorpoDaMensagem texto="uniduni://join/1111111111111111" editada={false} />);
+    expect(screen.getByRole("group", { name: "Convite do Uniduni" })).toBeTruthy();
+    expect(texto()).not.toContain("Clube do livro");
+    expect(resolver).not.toHaveBeenCalled();
+  });
+
   it("aparece no canal e na conversa direta", () => {
     const { unmount } = render(
       <MessageContent message={{ content: LINK, mentions: [], edited: false } as unknown as Message} communityId="c1" />,

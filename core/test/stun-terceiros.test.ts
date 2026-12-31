@@ -144,7 +144,7 @@ describe('§25.5 (U-21, B81) — o que acende o indicador de rede fora do defaul
 });
 
 /**
- * Um swarm com socket de mídia de mentira: é o que faz `garantirMediaHost` e a sonda de
+ * Um swarm com socket de mídia de mentira: é o que faz `midia.garantir` e a sonda de
  * `diag.run` existirem sem DHT. Cada datagrama enviado fica registrado com o destino — é
  * assim que se vê QUEM foi contatado.
  */
@@ -180,7 +180,6 @@ async function runtimeComSocket(rotulo: string, redeDoShell?: readonly string[])
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     schedule: () => 0,
     cancel: () => {},
     ...(redeDoShell !== undefined ? { redeForaDoPadrao: redeDoShell } : {}),
@@ -214,22 +213,22 @@ describe('§17.2/§15.4 (emenda de 2026-12-01) — a chave da aba Rede no runtim
     delete process.env['P2P_STUN_SERVERS'];
     const r = await runtimeComSocket('stun-chave');
     try {
-      const media = r.runtime.garantirMediaHost();
+      const media = r.runtime.midia.garantir();
       assert.ok(media !== null);
-      const terceiros = () => media.iceServers().filter((s) => s.terceiro === true).map((s) => s.urls);
-      assert.deepEqual(terceiros(), resolveConfig().stunServers, 'default: o terceiro entra');
+      const terceiros = async () => (await r.runtime.midia.paraQuemConversa('ab'.repeat(32), { username: 'eu', password: 'senha' }, null))
+        .filter((s) => s.terceiro === true).map((s) => s.urls);
+      assert.deepEqual(await terceiros(), resolveConfig().stunServers, 'default: o terceiro entra');
 
       const off = await r.request('settings.setThirdPartyStun', { enabled: false });
       assert.equal(off.ok, true);
-      assert.deepEqual(terceiros(), [], 'desligado: a próxima chamada não recebe o terceiro');
-      assert.equal(media.usaStunDeTerceiros, false);
-      assert.ok(media.iceServers().some((s) => s.urls.startsWith('stun:203.0.113.9')), 'o do host continua');
+      assert.deepEqual(await terceiros(), [], 'desligado: a próxima chamada não recebe o terceiro');
+      assert.equal(r.runtime.midia.garantir(), media);
 
       const prefs = (await r.request('query.preferences', {})).data as { network: Rede };
       assert.deepEqual(prefs.network.thirdPartyStun, { enabled: false, servers: resolveConfig().stunServers, source: 'user' });
 
       await r.request('settings.setThirdPartyStun', { enabled: true });
-      assert.deepEqual(terceiros(), resolveConfig().stunServers);
+      assert.deepEqual(await terceiros(), resolveConfig().stunServers);
       assert.equal((await r.request('settings.setThirdPartyStun', { enabled: 'sim' })).code, 'E_VALIDATION');
     } finally {
       await r.fechar();
@@ -271,9 +270,8 @@ describe('§17.2/§15.4 (emenda de 2026-12-01) — a chave da aba Rede no runtim
       const prefs = (await r.request('query.preferences', {})).data as { network: Rede };
       assert.deepEqual(prefs.network.thirdPartyStun, { enabled: true, servers: ['stun:meu.example:3478'], source: 'env' });
       assert.deepEqual(prefs.network.nonDefault, ['P2P_STUN_SERVERS', 'P2P_DATA_DIR']);
-      const media = r.runtime.garantirMediaHost()!;
       assert.deepEqual(
-        media.iceServers().filter((s) => s.terceiro === true).map((s) => s.urls),
+        (await r.runtime.midia.paraQuemConversa('ab'.repeat(32), { username: 'eu', password: 'senha' }, null)).filter((s) => s.terceiro === true).map((s) => s.urls),
         ['stun:meu.example:3478'],
         'a chave gravou, mas o ambiente vence enquanto existir',
       );

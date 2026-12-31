@@ -7,6 +7,7 @@ import { useFocoDaLinhaQueSai } from "../../lib/focoDaLinhaQueSai";
 import { mencoesPendentes } from "../../lib/format";
 import { Badge } from "../ui/Badge";
 import { ChannelListItem } from "./ChannelListItem";
+import { AcoesAoSoltar } from "../../features/voice/gestaoDaVoz";
 import { useArrastarParaOrdenar } from "../ui/useArrastarParaOrdenar";
 import {
   destinoNoPonto,
@@ -531,7 +532,7 @@ export function ChannelList({
         o nome segue indo para os membros e as configurações ganham botão
         próprio — o mesmo destino que o menu de contexto do ícone no rail.
       */}
-      <header className="flex h-14 shrink-0 items-center border-b border-border-subtle pr-1">
+      <header className="shell-header pr-1">
         {/* O nome inteiro vai no tooltip: aqui ele trunca (§18), e é a única outra pista. */}
         <Tooltip label={`Ver membros de ${community.name}`} side="bottom" className="h-full min-w-0 flex-1">
           <button
@@ -653,6 +654,7 @@ export function ChannelList({
           </button>
         )}
       </nav>
+      <AcoesAoSoltar />
     </div>
   );
 }

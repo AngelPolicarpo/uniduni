@@ -605,7 +605,10 @@ describe("§31.15 — a tela numa conversa direta", () => {
     await naChamada();
     await iniciarTela({ kind: "screen", audio: true });
     expect(captura.getDisplayMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ audio: { restrictOwnAudio: true }, systemAudio: "include" }),
+      expect.objectContaining({
+        audio: expect.objectContaining({ restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }),
+        systemAudio: "include",
+      }),
     );
     expect(malha.enviarTrilha.mock.calls.map(([par, t]) => [par, (t as MediaStreamTrack).kind])).toEqual([
       [PAR, "video"], [PAR, "audio"],

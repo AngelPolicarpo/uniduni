@@ -61,13 +61,24 @@
     const relogio = setInterval(pinta, 33);
     const s = tela.captureStream(30);
     if (pedido?.audio) {
-      const ctx = new AudioContext();
+      const ctx = new AudioContext({ sampleRate: 48000 });
       const tom = ctx.createOscillator();
       const saida = ctx.createMediaStreamDestination();
+      // Deixe espaço para medir o dobro do nível sem saturar a entrada.
+      const nivel = ctx.createGain();
+      nivel.gain.value = 0.36;
       tom.frequency.value = 660;
-      tom.connect(saida);
+      tom.connect(nivel).connect(saida);
       tom.start();
-      s.addTrack(saida.stream.getAudioTracks()[0]);
+      const [som] = saida.stream.getAudioTracks();
+      lab.estadoDoSomCapturado = () => som.readyState;
+      s.addTrack(som);
+      const encerrar = som.stop.bind(som);
+      som.stop = () => {
+        encerrar();
+        tom.stop();
+        void ctx.close();
+      };
     }
     const [video] = s.getVideoTracks();
     // O nome que o sistema dá quando não tem nenhum melhor.
@@ -83,6 +94,55 @@
       video.dispatchEvent(new Event('ended'));
     };
     return s;
+  };
+
+  // Mede o som que alimenta o vídeo, depois do WebRTC e de qualquer reforço
+  // local. O medidor não toca a trilha de novo nem depende de um alto-falante.
+  lab.nivelDaTela = async () => {
+    const v = document.querySelector('video[aria-label^="Tela de "]');
+    if (!v?.srcObject?.getAudioTracks().length || v.paused || v.muted) return 0;
+    const ctx = new AudioContext({ sampleRate: 48000 });
+    try {
+      const medidor = ctx.createAnalyser();
+      medidor.fftSize = 8192;
+      ctx.createMediaStreamSource(v.srcObject).connect(medidor);
+      await ctx.resume();
+      await new Promise((r) => setTimeout(r, 480));
+      const a = new Float32Array(medidor.fftSize);
+      medidor.getFloatTimeDomainData(a);
+      return v.volume * Math.sqrt(a.reduce((soma, x) => soma + x * x, 0) / a.length);
+    } finally {
+      await ctx.close();
+    }
+  };
+
+  // Busque o sinal conhecido de 660 Hz, sem somar o microfone de outras
+  // pessoas. Uma voz forte ou a troca de turno não podem aprovar o ensaio.
+  lab.nivelDaMusica = async () => {
+    const ctx = new AudioContext({ sampleRate: 48000 });
+    try {
+      const medidores = lab.sons.filter((a) => a.srcObject && !a.muted && !a.paused).map((a) => {
+        const m = ctx.createAnalyser();
+        m.fftSize = 8192;
+        m.smoothingTimeConstant = 0;
+        ctx.createMediaStreamSource(a.srcObject).connect(m);
+        return m;
+      });
+      await ctx.resume();
+      await new Promise((r) => setTimeout(r, 460));
+      const faixa = new Float32Array(4096);
+      const niveis = medidores.map((m) => {
+        m.getFloatFrequencyData(faixa);
+        const bin = Math.round(660 * m.fftSize / ctx.sampleRate);
+        if (faixa.indexOf(Math.max(...faixa)) !== bin) return 0;
+        const a = new Float32Array(m.fftSize);
+        m.getFloatTimeDomainData(a);
+        return Math.sqrt(a.reduce((soma, x) => soma + x * x, 0) / a.length);
+      });
+      return Math.max(0, ...niveis);
+    } finally {
+      await ctx.close();
+    }
   };
 
   /** O que passa por cada ligação aberta. */

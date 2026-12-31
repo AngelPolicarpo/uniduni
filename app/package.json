@@ -1,7 +1,8 @@
 {
   "name": "@comunidade/app",
   "productName": "Uniduni",
-  "version": "1.8.0",
+  "desktopName": "uniduni.desktop",
+  "version": "1.9.0",
   "private": true,
   "description": "Shell Electron do produto — main + utilityProcess + renderer (§3.1)",
   "type": "commonjs",
@@ -13,7 +14,7 @@
     "podar": "node scripts/podar-prebuilds.mjs",
     "montar": "node scripts/montar.mjs",
     "ensaio": "node scripts/ensaios.mjs",
-    "smoke:fechamento": "node scripts/smoke-fechamento.mjs",
+    "smoke:pacote-linux": "node scripts/smoke-pacote-linux.mjs",
     "smoke:captura": "node scripts/smoke-captura.mjs",
     "smoke:clipboard": "node scripts/smoke-clipboard.mjs",
     "smoke:token": "node scripts/smoke-token.mjs",

@@ -45,6 +45,11 @@ export type MentionCandidate =
       roleColorRgb?: string;
     };
 
+/** O `id` da opção na tela, que o campo aponta com `aria-activedescendant`. */
+export function idDaOpcao(listaId: string, candidate: MentionCandidate): string {
+  return `${listaId}-${candidate.id}`;
+}
+
 /** O texto que entra no composer ao confirmar — e que vira pill depois. */
 export function mentionToken(candidate: MentionCandidate): string {
   return `@${candidate.label}`;

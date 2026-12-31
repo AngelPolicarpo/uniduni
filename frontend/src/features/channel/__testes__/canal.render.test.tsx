@@ -286,12 +286,12 @@ describe("menu da mensagem (§6, fatia de menus)", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     cleanup();
 
-    useVoiceStore.setState({ communityId: C, localId: EU, participants: [participante(EU), participante(BIA)] });
+    useVoiceStore.setState({ communityId: C, channelId: "voz", localId: EU, participants: [participante(EU), participante(BIA)] });
     // Quem modera a voz vê "Silenciar nesta chamada" também no menu do autor.
     useCommunityStore.setState((s) => ({
       remote: {
         ...s.remote,
-        roles: { mod: { id: "mod", communityId: C, name: "Mod", position: 1, permissions: ["voice_mute_others"] } as never },
+        roles: { mod: { id: "mod", communityId: C, name: "Mod", position: 1, permissions: ["voice_mute_others", "voice_speak"] } as never },
         membersByCommunity: {
           [C]: s.remote.membersByCommunity[C]!.map((m) => (m.identityId === EU ? { ...m, roleIds: ["mod"] } : m)),
         },

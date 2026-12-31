@@ -25,9 +25,7 @@ import type { CoreRuntime } from '../src/composition/boot.ts';
 import { bootCore } from '../src/composition/boot.ts';
 import { executeWipe, resumePendingWipe, WIPE_SENTINEL } from '../src/composition/wipe.ts';
 import { NdjsonLogger, silentLogger } from '../src/composition/logger.ts';
-import { RpcServer } from '../src/l3/rpcServer/index.ts';
-import { PresenceManager } from '../src/l2/presence/index.ts';
-import { wireHostPresenceRpc, wireHostRpc, tempDir, rpcPair } from './helpers/composition.ts';
+import { tempDir } from './helpers/composition.ts';
 import { T0, World, genesis, joinMember, keypairFromSeed } from './helpers/world.ts';
 
 const DATA_KEY = Buffer.alloc(32, 88);
@@ -104,7 +102,6 @@ async function rig(rotulo: string, opts: { readonly semIdentidade?: boolean } = 
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     now: () => T0 + 1000,
     schedule: () => 0,
     cancel: () => {},
@@ -144,7 +141,7 @@ async function rig(rotulo: string, opts: { readonly semIdentidade?: boolean } = 
 }
 
 describe('§56.4 backup e restauração — export → import ponta a ponta (§5.5)', () => {
-  it('export carrega comunidades hospedadas com semente; import recria manifesto e reabre cores', async () => {
+  it('export leva as comunidades, import recupera a conta e a participação', async () => {
     const a = await rig('backup-a');
     let b: Awaited<ReturnType<typeof rig>> | null = null;
     try {
@@ -165,14 +162,13 @@ describe('§56.4 backup e restauração — export → import ponta a ponta (§5
       assert.ok(imp.ok, JSON.stringify(imp));
       const dados = imp.data as { publicKey: string; handle: string; communities: number };
       assert.equal(dados.publicKey, a.manager.publicKeyHex);
-      assert.ok(dados.communities >= 1, 'a comunidade hospedada tinha de vir no backup');
+      assert.ok(dados.communities >= 1, 'a comunidade criada tinha de vir no backup');
       assert.equal(b.runtime.phase, 'ready');
 
       // A linha voltou ao manifest e a comunidade reabriu pelo caminho do boot.
       const linha = b.manifest.getCommunity(cid) as Record<string, unknown> | null;
       assert.notEqual(linha, null, 'linha da comunidade não restaurada');
-      assert.equal(linha!['is_host'], 1, 'comunidade hospedada deve permanecer hospedada');
-      assert.ok(linha!['community_seed_enc'] !== null, 'semente da comunidade deve ser restaurada');
+      assert.equal(linha!['community_id'], cid);
     } finally {
       await a.fechar();
       if (b !== null) await b.fechar();
@@ -418,4 +414,3 @@ describe('§56.5 máquina de wipe — executar, falhar e retomar (§18.6)', () =
     }
   });
 });
-

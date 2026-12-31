@@ -73,6 +73,24 @@ export async function manda(p, texto) {
   await p.tecla('Enter');
 }
 
+/** Usa a área de transferência do Chromium headless do ensaio. Ainda não envia. */
+export async function colaImagem(p, { semFoco = false } = {}) {
+  await p.clica('textbox', /^(Conversar em|Mensagem para) /);
+  await p.avalia(`(async () => {
+    const tela = document.createElement('canvas');
+    tela.width = tela.height = 16;
+    const ctx = tela.getContext('2d');
+    ctx.fillStyle = '#168c92';
+    ctx.fillRect(0, 0, 16, 16);
+    const png = await new Promise(resolve => tela.toBlob(resolve));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  })()`);
+  if (semFoco) await p.avalia('document.activeElement.blur()');
+  await p.tecla('v', { ctrl: true });
+  await p.le('Imagem colada');
+  await p.ate(() => p.avalia('!!document.querySelector(\'[role="status"] img\')?.naturalWidth'), 'a miniatura da colagem');
+}
+
 /** A linha da mensagem que tem este texto. Quem só a cita, em resposta, não conta: a citação é um botão. */
 export async function mensagem(p, texto, { ms } = {}) {
   let linha;
@@ -133,9 +151,17 @@ export async function anexa(p, arquivo, texto) {
 export async function baixa(p, texto, { ms } = {}) {
   const linha = await mensagem(p, texto);
   await p.clica('button', 'Baixar', { dentro: linha, ms });
+  return mostraNaPasta(p, texto, { ms });
+}
+
+/** Um arquivo já recebido deve estar disponível sem a rede. */
+export async function mostraNaPasta(p, texto, { ms } = {}) {
+  const linha = await mensagem(p, texto);
+  const antes = p.caixasVistas().length;
   await p.clica('button', 'Mostrar na pasta', { dentro: linha, ms });
-  await p.ate(() => p.caixasVistas().at(-1)?.tipo === 'mostrou', 'a pasta abrir');
-  return p.caixasVistas().at(-1).p;
+  const mostrou = () => p.caixasVistas().slice(antes).find((c) => c.tipo === 'mostrou');
+  await p.ate(() => mostrou() !== undefined, 'a pasta abrir', ms);
+  return mostrou().p;
 }
 
 /** Fecha a lateral que estiver aberta: membros, fixados, thread. */

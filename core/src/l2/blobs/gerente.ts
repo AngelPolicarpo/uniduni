@@ -6,19 +6,21 @@
 //   · uma cópia é do lugar em que foi baixada. O mesmo registro citado noutra comunidade é outra cópia, noutra pasta: o
 //     que veio de uma não sai para quem só é da outra.
 import fs from 'node:fs';
+import { Previas, extensaoDaImagem } from './previa.ts';
 import path from 'node:path';
 import crypto from 'hypercore-crypto';
 import type { ManifestDb } from '../../l0/manifest/index.ts';
 import {
-  BLOB_CACHE_MAX_BYTES_DEFAULT, DownloadCache, StagingManager, TicketStore, erro, isValidTicketId,
+  BLOB_CACHE_MAX_BYTES_DEFAULT, DownloadCache, StagingManager, TicketStore, erro, isValidTicketId, pastaDoEscopo, pastaDoArquivo,
   type BlobCacheState, type CacheRow, type Faixa, type StagingRow, type StagingTicket,
 } from './guarda.ts';
 import { ATTACHMENT_MAX_BYTES, BLOB_KIND, ResumoDoArquivo, extOf, isExecutableExtension, isRevealAllowed, isValidAttachmentName, kindFromExtension, type BlobKindNumber } from './tipos.ts';
 
 /** O tamanho de cada bloco gravado, e portanto a unidade de `blockLength` (§13.2). */
 export const BLOB_CHUNK_BYTES = 64 * 1024;
-/** Quantos blocos se gravam de uma vez: 4 MiB é o que o envio ocupa na memória, seja qual for o arquivo. */
+/** O lote de gravação ocupa no máximo 4 MiB. A imagem colada já está em memória. */
 const STAGE_BATCH_BLOCKS = 64;
+const LIMITE_COLAGEM = 32 * 1024 * 1024;
 /** O que ocupa o lugar de um bloco perdido, e quantos por vez (§31.14). */
 const BLOCO_PULADO = Buffer.alloc(1);
 const PULO_POR_LOTE = 4_096;
@@ -166,6 +168,7 @@ const codigoDe = (e: unknown): string => {
 };
 
 export class BlobManager {
+  readonly previas = new Previas();
   readonly tickets: TicketStore;
   readonly staging: StagingManager;
   readonly cache: DownloadCache;
@@ -197,7 +200,7 @@ export class BlobManager {
     const clock = (this.#clock = opts.clock ?? Date.now);
     this.tickets = new TicketStore({ clock, ...(opts.ttlMs === undefined ? {} : { ttlMs: opts.ttlMs }) });
     this.staging = new StagingManager(opts.manifest, { clock, ...(opts.orphanMs === undefined ? {} : { orphanMs: opts.orphanMs }) });
-    this.cache = new DownloadCache(opts.manifest, { clock });
+    this.cache = new DownloadCache(opts.manifest, { clock, dataDir: opts.dataDir });
   }
 
   // ── Os registros abertos ──────────────────────────────────────────────────────────────
@@ -372,10 +375,28 @@ export class BlobManager {
     return t;
   }
 
+  /** A colagem entrega apenas bytes no envio. A tela não escolhe caminho, extensão ou chave. */
+  async stageImage(communityId: string, bytes: ArrayBuffer): Promise<{ ticketId: string; attachment: StageResult }> {
+    if (bytes.byteLength > LIMITE_COLAGEM) throw erro('E_IMAGE_TOO_LARGE', 'Imagem acima de 32 MB');
+    const imagem = Buffer.from(bytes);
+    const ext = extensaoDaImagem(imagem);
+    if (!ext) throw erro('E_IMAGE_INVALID', 'Formato de imagem inválido');
+    const name = 'imagem-colada.' + ext;
+    await this.exigirAnexoPossivel(communityId);
+    const ticketId = crypto.randomBytes(16).toString('hex');
+    const t: StagingTicket = { ticketId, path: '', communityId, createdAt: this.#clock(), name, kind: BLOB_KIND.image, sizeBytes: imagem.length };
+    this.#enviando.add(ticketId);
+    try {
+      this.staging.createFromTicket(t);
+      const attachment = await this.#umPorVez(communityId, () => this.#grava(t, imagem));
+      return { ticketId, attachment };
+    } finally { this.#enviando.delete(ticketId); }
+  }
+
   /** Grava o arquivo do bilhete no meu registro e devolve o que a mensagem vai levar. */
   async stage(ticketId: string): Promise<StageResult> {
     const linha = isValidTicketId(ticketId) ? this.staging.get(ticketId) : null;
-    if (linha === null || linha.state === 'done' || this.#enviando.has(ticketId)) throw erro('E_TICKET_INVALID', 'Ticket inválido ou já usado');
+    if (linha === null || !linha.path || linha.state === 'done' || this.#enviando.has(ticketId)) throw erro('E_TICKET_INVALID', 'Ticket inválido ou já usado');
     this.#enviando.add(ticketId);
     try {
       if (linha.communityId !== null) await this.exigirAnexoPossivel(linha.communityId);
@@ -399,26 +420,28 @@ export class BlobManager {
     try { return await minha; } finally { if (this.#escritas.get(escopo) === elo) this.#escritas.delete(escopo); }
   }
 
-  async #grava(t: StagingTicket): Promise<StageResult> {
+  async #grava(t: StagingTicket, imagem?: Buffer): Promise<StageResult> {
     const { ticketId, communityId, name, kind } = t;
     try {
-      const stat = await fs.promises.stat(t.path).catch(() => null);
+      const stat = imagem ? null : await fs.promises.stat(t.path).catch(() => null);
+      const size = imagem?.length ?? (stat?.isFile() ? stat.size : 0);
       // Vazio não tem bloco nenhum: quem baixasse esperaria para sempre.
-      if (stat === null || !stat.isFile() || stat.size < 1) throw erro('E_FILE_UNREADABLE', 'Arquivo não legível');
+      if (size < 1) throw erro('E_FILE_UNREADABLE', 'Arquivo não legível');
       const local = this.#locais.get(communityId);
       if (local === undefined) throw erro('E_NOT_READY', 'Ainda sem onde gravar os anexos daqui');
       // O arquivo é gravado duas vezes: em blocos, para os outros, e inteiro, para abrir aqui.
-      if ((await this.#o.cabeNoDisco?.(stat.size * 2)) === false) throw erro('E_STORAGE_FULL', 'O anexo não cabe no disco');
-      const { hash, faixa } = await this.#poeEmBlocos(ticketId, t.path, stat.size, local.port as BlobsWriterPort);
+      if ((await this.#o.cabeNoDisco?.(size * 2)) === false) throw erro('E_STORAGE_FULL', 'O anexo não cabe no disco');
+      const { hash, faixa } = await this.#poeEmBlocos(ticketId, imagem ?? t.path, size, local.port as BlobsWriterPort);
       const blobIdHex = hash.toString('hex', 0, 16);
       const destino = this.#ondeFica(communityId, local.keyHex, blobIdHex, name);
       await fs.promises.mkdir(path.dirname(destino), { recursive: true });
       // Onde o sistema de arquivos permite, a cópia não ocupa espaço nenhum.
-      await fs.promises.copyFile(t.path, destino, fs.constants.COPYFILE_FICLONE);
-      this.staging.markDone(ticketId, hash, stat.size, faixa);
-      this.cache.upsert({ blobsCoreKey: local.port.key, blobIdHex, state: 'downloaded', bytesDownloaded: stat.size, declaredSize: stat.size, path: destino, escopo: communityId, faixa });
+      if (imagem) await fs.promises.writeFile(destino, imagem, { mode: 0o600 });
+      else await fs.promises.copyFile(t.path, destino, fs.constants.COPYFILE_FICLONE);
+      this.staging.markDone(ticketId, hash, size, faixa);
+      this.cache.upsert({ blobsCoreKey: local.port.key, blobIdHex, state: 'downloaded', bytesDownloaded: size, declaredSize: size, path: destino, escopo: communityId, faixa });
       this.#guardados = null;
-      const r: StageResult = { blobsCoreKey: local.port.key, blobId: { byteOffset: 0, ...faixa, byteLength: stat.size }, blobIdHex, name, sizeBytes: stat.size, kind, hash };
+      const r: StageResult = { blobsCoreKey: local.port.key, blobId: { byteOffset: 0, ...faixa, byteLength: size }, blobIdHex, name, sizeBytes: size, kind, hash };
       this.#staged.set(ticketId, r);
       return r;
     } catch (e) {
@@ -427,7 +450,7 @@ export class BlobManager {
       throw codigoDe(e) === 'E_STORAGE_FULL' ? erro('E_STORAGE_FULL', 'Disco cheio ao guardar o anexo') : e;
     }
   }
-  async #poeEmBlocos(ticketId: string, arquivo: string, tamanho: number, w: BlobsWriterPort): Promise<{ hash: Buffer; faixa: Faixa }> {
+  async #poeEmBlocos(ticketId: string, arquivo: string | Buffer, tamanho: number, w: BlobsWriterPort): Promise<{ hash: Buffer; faixa: Faixa }> {
     this.staging.updateProgress(ticketId, 0);
     const resumo = new ResumoDoArquivo();
     let faixa: Faixa | null = null;
@@ -441,31 +464,36 @@ export class BlobManager {
       this.staging.updateProgress(ticketId, lidos);
       this.staging.registrarFaixa(ticketId, faixa);
     };
-    const fd = await fs.promises.open(arquivo, 'r');
+    const origem = typeof arquivo === 'string' ? await fs.promises.open(arquivo, 'r') : arquivo;
     try {
       while (lidos < tamanho) {
-        const bloco = Buffer.allocUnsafeSlow(Math.min(BLOB_CHUNK_BYTES, tamanho - lidos));
-        let n = 0;
-        // Uma leitura pode vir menor do que o pedido; todo bloco, menos o último, tem de ser inteiro.
-        while (n < bloco.length) {
-          const { bytesRead } = await fd.read(bloco, n, bloco.length - n, lidos + n);
-          if (bytesRead === 0) throw erro('E_FILE_UNREADABLE', 'O arquivo mudou enquanto era lido');
-          n += bytesRead;
+        const tamanhoDoBloco = Math.min(BLOB_CHUNK_BYTES, tamanho - lidos);
+        let bloco: Buffer;
+        if (Buffer.isBuffer(origem)) {
+          bloco = origem.subarray(lidos, lidos + tamanhoDoBloco);
+        } else {
+          bloco = Buffer.allocUnsafeSlow(tamanhoDoBloco);
+          // Uma leitura pode vir menor do que o pedido. Só o último bloco pode ser menor.
+          let n = 0;
+          while (n < bloco.length) {
+            const { bytesRead } = await origem.read(bloco, n, bloco.length - n, lidos + n);
+            if (bytesRead === 0) throw erro('E_FILE_UNREADABLE', 'O arquivo mudou enquanto era lido');
+            n += bytesRead;
+          }
         }
         resumo.poe(bloco);
         lote.push(bloco);
-        lidos += n;
+        lidos += bloco.length;
         if (lote.length >= STAGE_BATCH_BLOCKS) await descarrega();
       }
       await descarrega();
-    } finally { await fd.close(); }
+    } finally { if (!Buffer.isBuffer(origem)) await origem.close(); }
     return { hash: resumo.fim(), faixa: faixa! };
   }
   /** O nome é o de quem mandou, numa pasta só dele: é o que a pessoa vê ao abrir. */
   #ondeFica(escopo: string | null, keyHex: string, blobIdHex: string, name: string): string {
-    return path.join(this.#o.dataDir, this.#pastaDo(escopo), `${keyHex.slice(0, 8)}${blobIdHex.slice(0, 12)}`, name);
+    return path.join(this.#o.dataDir, pastaDoEscopo(escopo), pastaDoArquivo(keyHex, blobIdHex), name);
   }
-  #pastaDo(escopo: string | null): string { return escopo === null ? 'avulsos' : escopo.slice(0, 16); }
 
   /** O que este bilhete gravou, ou `null`. */
   stagedResult(ticketId: string): StageResult | null { return this.staging.get(ticketId)?.state === 'done' ? (this.#staged.get(ticketId) ?? null) : null; }
@@ -724,10 +752,15 @@ export class BlobManager {
     const peso = (r: CacheRow): number => 2 * (r.declaredSize ?? r.bytesDownloaded);
     const saem: CacheRow[] = [];
     const podem: CacheRow[] = [];
+    const preferencias = this.cache.preferencias();
     for (const row of this.cache.list()) {
       if (row.state !== 'downloaded') continue;
       const d = destino(row);
-      if (d === 'apaga') saem.push(row); else if (d === 'pode') podem.push(row);
+      if (d === 'apaga') saem.push(row);
+      else if (d === 'pode') {
+        const { id, type } = this.cache.recurso(row);
+        if (!(preferencias[id] ?? preferencias[type])) podem.push(row);
+      }
     }
     let total = podem.reduce((n, r) => n + peso(r), 0);
     for (const row of podem.sort((a, b) => (a.verifiedAt ?? 0) - (b.verifiedAt ?? 0))) {
@@ -749,7 +782,7 @@ export class BlobManager {
       if (aberto === undefined && x !== null && x.usos === 0) await this.#fecha(x);
     }
     // Só se apaga o que o app guardou na pasta dele.
-    const raiz = path.dirname(path.resolve(this.#o.dataDir)) + path.sep;
+    const raiz = path.resolve(this.#o.dataDir) + path.sep;
     if (row.path !== null && path.resolve(row.path).startsWith(raiz)) {
       await fs.promises.rm(row.path, { force: true }).catch(() => {});
       await fs.promises.rmdir(path.dirname(row.path)).catch(() => {});
@@ -766,7 +799,7 @@ export class BlobManager {
     await Promise.all([...this.#abertos.values()].filter((x) => x.escopo === escopo).map((x) => this.#fecha(x)));
     for (const r of linhas) this.cache.remove(r.blobsCoreKeyHex, r.blobIdHex);
     this.#guardados = null;
-    await fs.promises.rm(path.join(this.#o.dataDir, this.#pastaDo(escopo)), { recursive: true, force: true }).catch(() => {});
+    await fs.promises.rm(path.join(this.#o.dataDir, pastaDoEscopo(escopo)), { recursive: true, force: true }).catch(() => {});
   }
 
   /** Volta com tudo solto: quem apaga as pastas em seguida não encontra nada aberto. */

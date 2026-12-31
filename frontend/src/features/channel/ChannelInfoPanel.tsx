@@ -108,7 +108,7 @@ function Fixados({ channel, indoPara, aoIr }: AbaProps) {
     return [...porId.values()]
       .filter((m) => m.pinned && m.deleted !== true && m.hiddenByBan !== true)
       .sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
-  }, [acervo.itens, doCanal, overrides]);
+  }, [acervo.itens, communityId, doCanal, overrides]);
 
   return (
     <Lista

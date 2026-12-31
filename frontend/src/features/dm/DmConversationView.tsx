@@ -49,6 +49,7 @@ import { chamar } from "../../live/dmVoz";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useDmStore } from "../../store/dmStore";
 import { useSettingsStore } from "../../store/settingsStore";
+import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { DmConversationItem } from "../../ipc/dto";
 
@@ -88,6 +89,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   // U-33 (emenda de 2026-09-13) — o nome que EU dei a este contato, deste aparelho. Toda
   // frase desta tela que nomeia o par passa por ele; as minhas mensagens, não.
   const nomeLocal = useNomeLocalDoContato(conversa.conversationId);
+  const ajustes = useSettingsStore(s => s.dmAgenda.itens[conversa.conversationId]);
   // §31.16.3 `query.sharedCommunities` (emenda de 2026-12-10) — sem nome escolhido na
   // conversa, o par é nomeado pela primeira comunidade em comum, não pela chave.
   const emComum = useEmComum(conversa.peer.key);
@@ -120,12 +122,15 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const area = useRef<HTMLElement>(null);
   const abriu = useRef(false);
   const podeEscrever = composer.visivel && composer.habilitado;
+  const escrever = useUiStore((s) => s.dmParaEscrever === conversa.conversationId);
   useEffect(() => {
-    if (abriu.current && document.activeElement !== document.body) return;
+    if (escrever) useUiStore.setState({ dmParaEscrever: null });
+    if (!escrever && abriu.current && document.activeElement !== document.body) return;
     abriu.current = true;
-    const composerAberto = area.current?.querySelector<HTMLElement>("textarea:enabled");
-    (emCurso ? area.current : (composerAberto ?? area.current))?.focus();
-  }, [podeEscrever, emCurso]);
+    if (document.querySelector("dialog[open]") || useUiStore.getState().overlay) return;
+    const composerAberto = area.current?.querySelector<HTMLElement>("textarea[data-compositor]:enabled");
+    (emCurso && !escrever ? area.current : (composerAberto ?? area.current))?.focus({ preventScroll: true });
+  }, [podeEscrever, emCurso, escrever]);
 
   return (
     <section
@@ -136,7 +141,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
     >
       {/* `px-4`: é o cabeçalho equivalente ao do canal (`ChannelHeader`), e a
           conversa ocupa a mesma área de conteúdo que ele. */}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+      <header className="shell-header gap-2 px-4">
         {/* §16, Mobile: a conversa é a tela em foco, e voltar é a saída. */}
         <Button
           variant="icon"
@@ -222,6 +227,7 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
               side="bottom-end"
               label="Ações da conversa"
               items={itensDoMenuDaConversa({
+                id: conversa.conversationId, ajustes,
                 state: conversa.state,
                 muda: conversaMuda,
                 alternarMudo: (muda) => alternarMudoConversa(conversa.conversationId, muda),

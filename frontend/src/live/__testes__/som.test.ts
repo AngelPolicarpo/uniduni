@@ -24,7 +24,8 @@ class No {
     para.entram.add(this);
     return para;
   }
-  disconnect(): void {
+  disconnect(para?: No): void {
+    if (para) { para.entram.delete(this); return; }
     for (const c of contextos) for (const n of c.nos) n.entram.delete(this);
   }
   getByteTimeDomainData(a: Uint8Array): void {
@@ -61,6 +62,9 @@ class Contexto {
     return n;
   }
   createGain = (): No => this.#no(new No());
+  readonly sampleRate = 8000;
+  createBuffer = (_canais: number, n: number) => ({ getChannelData: () => new Float32Array(n) });
+  createConvolver = () => this.#no(new No());
   createAnalyser = (): No => this.#no(new No());
   createMediaStreamSource = (s: Fluxo): No => {
     const [t] = s.getTracks().filter((x) => x.kind === "audio");
@@ -116,6 +120,25 @@ afterEach(() => {
 });
 
 describe("a saída", () => {
+  it("soma só o reverb escolhido e corta as reflexões assim que o microfone fecha", async () => {
+    const { som, sai } = await aberto();
+    som.reverb({ ligado: true, alvo: "voz", intensidade: 25 });
+    expect(sai()).toEqual([["microfone", 1]]);
+    som.toca(fluxo(mic("música")));
+    expect(sai()).toEqual([["microfone", 1], ["música", 1], ["microfone", 0.25]]);
+    som.reverb({ ligado: true, alvo: "musica", intensidade: 50 });
+    expect(sai()).toEqual([["microfone", 1], ["música", 1], ["música", 0.5]]);
+    som.reverb({ ligado: true, alvo: "ambas", intensidade: 50 });
+    expect(sai()).toEqual([["microfone", 1], ["música", 1], ["microfone", 0.5], ["música", 0.5]]);
+    som.mudo(true);
+    expect(sai()).toEqual([["música", 1], ["música", 0.5]]);
+    som.imposto(true);
+    expect(sai()).toEqual([]);
+    som.semMusica();
+    som.imposto(false);
+    som.mudo(false);
+    expect(sai()).toEqual([["microfone", 1]]);
+  });
   it("é uma trilha só do começo ao fim: trocar de microfone e pôr música não mexem nas ligações", async () => {
     const { som, capturar, trocas, sai } = await aberto();
     const saida = som.trilha;
@@ -153,7 +176,21 @@ describe("a saída", () => {
     expect([trocas, sai()]).toEqual([["saída", null, "saída", null, "saída"], [["microfone", 1]]]);
   });
 
-  it("os volumes são de cada um, ficam entre nada e tudo, e valem para a próxima chamada também", async () => {
+  it("só a música é reforçada, sem trocar a trilha nem deixar a voz marcada como música", async () => {
+    const { som, sai } = await aberto();
+    const trilha = som.trilha!;
+    som.toca(fluxo(mic("música")));
+    expect(trilha.contentHint).toBe("music");
+    som.volumeDaMusica(2.4);
+    expect(sai()).toEqual([["microfone", 1], ["música", 2.4]]);
+    som.volumeDaMusica(5);
+    expect(sai()).toEqual([["microfone", 1], ["música", 3]]);
+    som.semMusica();
+    expect(som.trilha).toBe(trilha);
+    expect(trilha.contentHint).toBe("");
+  });
+
+  it("os volumes são de cada um e valem para a próxima chamada também", async () => {
     const { som, capturar, sai } = await aberto();
     som.toca(fluxo(mic("música")));
     som.volume(0.6);

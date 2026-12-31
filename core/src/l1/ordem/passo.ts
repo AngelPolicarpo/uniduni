@@ -18,7 +18,7 @@ import { leProva } from './prova.ts';
  * aqui, em `ordenacao.ts`, `corte.ts`, `guardioes.ts` ou no `fold`. Quem tem versões diferentes não troca
  * nada, e o app pede para atualizar. `test/l1/ordem/versao.test.ts` cobra a mudança do número.
  */
-export const VERSAO_DAS_REGRAS = 1;
+export const VERSAO_DAS_REGRAS = 2;
 
 export const TAG = { op: 1, entrada: 2, presenca: 3, prova: 4, troca: 5, recomeco: 6 } as const;
 /** O lugar de uma assinatura, para ler um pedido que ainda não tem nenhuma. */

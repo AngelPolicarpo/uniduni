@@ -96,6 +96,9 @@ describe('a pasta copiada', () => {
     volta = await rede.instalacao('Ana de volta', { ...opcoes('Ana de volta'), dir: path.join(daqui, 'pasta') });
     assert.equal(volta.key, ana.key);
     assert.ok(volta.linhas.some((l) => l.texto === 'a pasta é uma cópia'));
+    const a = (await le(volta, casa, antigoNaCasa)).attachment as Anexo;
+    assert.ok(a.localPath?.startsWith(volta.dir + path.sep));
+    assert.equal(resumo(a.localPath!), resumo(antigo));
     await tem(volta, ['oi, Bia', 'oi, Ana', 'só para você']);
     assert.equal(await situacao(volta), 'desynced');
     await assert.rejects(diz(volta, 'cedo demais'), { code: 'E_DM_FORKED' });

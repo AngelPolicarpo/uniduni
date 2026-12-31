@@ -10,15 +10,14 @@ import { describe, expect, it } from "vitest";
 import { alvoDoLinkDoCanal, linkDeMensagem } from "../messageLink";
 import type { Message } from "../../domain/types";
 
-// A gramática fechada do main (`app/src/main/deeplink.ts`, §3.5): 64 bytes em base64url.
-const RE_MSG = /^uniduni:\/\/m\/([A-Za-z0-9_-]{86})$/;
-// 64 bytes de 0x07 em base64url (86 caracteres): o formato, não o conteúdo, é o que importa.
-const REF = "BwcH".repeat(21) + "Bw";
+// A comunidade em base64url e o id da mensagem em Crockford, como em app/src/main/deeplink.ts.
+const RE_MSG = /^uniduni:\/\/m\/([A-Za-z0-9_-]{43}[0-9A-HJKMNP-TV-Z]{26})$/;
+const REF = "BwcH".repeat(10) + "Bwc" + "0123456789ABCDEFGHJKMNPQRS";
 
 function msg(seq: number | undefined, sobre: Partial<Message> = {}): Message {
   return {
     id: `m-${seq ?? "bolha"}`,
-    ...(seq !== undefined ? { seq, ref: `${REF.slice(0, 80)}${String(seq).padStart(6, "0")}` } : {}),
+    ...(seq !== undefined ? { seq, ref: `${REF.slice(0, -6)}${String(seq).padStart(6, "0")}` } : {}),
     channelId: "c",
     authorId: "a",
     content: "x",
@@ -37,6 +36,7 @@ describe("o link copiado é o deep link de §3.5", () => {
   it("casa a gramática que o main aceita, e não sai do app", () => {
     const link = linkDeMensagem(REF);
     expect(link).toMatch(RE_MSG);
+    expect(link.match(RE_MSG)?.[1]).toBe(REF);
     expect(link).not.toContain("p2p.app");
     expect(link.startsWith("https://")).toBe(false);
   });

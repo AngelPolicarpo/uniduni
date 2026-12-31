@@ -8,7 +8,7 @@
  * IPC-M) e o `utilityProcess` real reembrulhando — ou recusando reembrulhar — a Data Key no
  * `manifest.db` de uma instalação que sobrevive a vários boots.
  *
- *   xvfb-run -a npm run smoke:cofre     (ou com DISPLAY já apontado)
+ *   npm run smoke:cofre
  *
  * Exige `npm run build` em `app/` e o build do `core/`, `dbus-daemon` e
  * `gnome-keyring-daemon` (no Ubuntu: `sudo apt install gnome-keyring dbus-bin`). Sem eles,
@@ -62,10 +62,6 @@ for (const f of exigidos) {
     console.error(`${f} não encontrado — rode \`npm run build\` em app/ (e o build do core) antes.`);
     process.exit(2);
   }
-}
-if (process.env.DISPLAY === undefined) {
-  console.error('sem DISPLAY: rode por `xvfb-run -a` ou aponte um display.');
-  process.exit(2);
 }
 function achar(nome) {
   for (const dir of (process.env.PATH ?? '').split(':')) {
@@ -226,6 +222,9 @@ async function boot(ud, { acao = 'abrir', store = null, mutacao = '', desktop = 
   const resultado = path.join(RT, `boot-${++nBoot}.txt`);
   fs.writeFileSync(resultado, '');
   const args = [ELECTRON, NUCLEO, '--no-sandbox', `--user-data-dir=${ud}`, `--resultado=${resultado}`, `--acao=${acao}`];
+  // Este ensaio só precisa do processo principal e do núcleo. O chaveiro é o
+  // daemon real em um barramento privado mesmo quando não há sessão gráfica.
+  if (!process.env.DISPLAY) args.push('--ozone-platform=headless');
   if (mutacao) args.push(`--mutacao=${mutacao}`);
   if (store) args.push(`--password-store=${store}`);
   const env = desktop ? { ...envBase, XDG_CURRENT_DESKTOP: 'GNOME' } : envBase;

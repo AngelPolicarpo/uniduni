@@ -2146,10 +2146,16 @@ export class Ordem extends EventEmitter {
     for (const r of [...this.regs.values()]) this.#busca(r);
     for (const b of this.#talvez.splice(0)) this.recebeProva(b);
     if (this.ensaio.mudo === true) return;
-    await this.#insiste();
-    await this.proprio.cuida();
-    await this.recomeco?.cuida();
-    await this.#avisaQueEstou();
+    try {
+      await this.#insiste();
+      await this.proprio.cuida();
+      await this.recomeco?.cuida();
+      await this.#avisaQueEstou();
+    } catch (e) {
+      // Uma saída ou remoção pode ser incorporada entre a consulta a writable
+      // e a vez de gravar. A próxima ronda revê o que ainda cabe a esta conta.
+      if (!(e instanceof NaoEscreve)) throw e;
+    }
     // Algo pode estar esperando só o tempo passar.
     if (this.fila.length > 0 || this.votacao.ofertas.size > 0 || this.#semRelogios > 0) this.toca();
   }
@@ -2215,9 +2221,9 @@ export class Ordem extends EventEmitter {
       const desde = this.#esperando.get(w);
       if (desde === undefined) { this.#esperando.set(w, performance.now() + Math.random() * 10 * this.aviso); continue; }
       if (performance.now() - desde < 10 * this.aviso + 4 * this.ack || !this.writable) continue;
+      await this.append(Buffer.concat([Buffer.from([TAG.prova]), bytes]));
       this.#esperando.set(w, performance.now() + 600_000);
       this.conta('gravou a prova na ordem');
-      await this.append(Buffer.concat([Buffer.from([TAG.prova]), bytes]));
     }
   }
   /** Um recomeço que este computador ajudou a assinar: entra como o próximo corte. */

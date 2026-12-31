@@ -2,7 +2,7 @@
  * §28.1 — registry de payload de §7.4.
  *
  * O teste central relê as **cinco tabelas** de §7.4 do normativo e compara nome, número e
- * layout campo a campo. §7.4 diz "Total: 38 `kind`s. O número é normativo e fechado para
+ * layout campo a campo. §7.4 diz "Total: 36 `kind`s. O número é normativo e fechado para
  * `opVersion = 3`" — e §7.2.1 fecha `DR-10`: nenhum `kind` pode ser implementado sem sua
  * linha de payload. Se a tabela mudar e o código não, isto quebra.
  */
@@ -61,10 +61,9 @@ function specCatalog(): Array<{ nome: string; n: number; layout: string }> {
 describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
   const spec = specCatalog();
 
-  // Emenda de 2026-12-25: 38, sem os três `kind`s da sucessão (43–45).
-  it('são os 38 que §7.4 declara', () => {
-    assert.equal(spec.length, 38, 'a tabela de §7.4 deixou de ter 38 linhas');
-    assert.equal(KIND_NAMES.length, 38);
+  it('são os 36 que §7.4 declara', () => {
+    assert.equal(spec.length, 36, 'a tabela de §7.4 deixou de ter 36 linhas');
+    assert.equal(KIND_NAMES.length, 36);
   });
 
   it('nome e número batem linha a linha — o número é normativo', () => {
@@ -79,7 +78,7 @@ describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
 
   it('nenhum número repetido', () => {
     const ns = KIND_NAMES.map((k) => KINDS[k]);
-    assert.equal(new Set(ns).size, 38);
+    assert.equal(new Set(ns).size, 36);
   });
 
   it('o layout de payload bate campo a campo com §7.4', () => {
@@ -98,9 +97,9 @@ describe('catálogo de `kind` (§7.4) — paridade com o normativo', () => {
     }
   });
 
-  it('member.leave e relay.withdraw são os únicos sem campo', () => {
+  it('member.leave é o único sem campo', () => {
     const vazios = KIND_NAMES.filter((k) => PAYLOAD_FIELDS[k].length === 0);
-    assert.deepEqual(vazios.sort(), ['member.leave', 'relay.withdraw']);
+    assert.deepEqual(vazios.sort(), ['member.leave']);
   });
 });
 
@@ -156,7 +155,7 @@ function payloadCheio(k: KindName): Record<string, unknown> {
   return Object.fromEntries(PAYLOAD_FIELDS[k].map((f) => [f.name, valorDe(f.type)]));
 }
 
-describe('round-trip dos 38 kinds', () => {
+describe('round-trip dos 36 kinds', () => {
   it('com todo campo presente, ida e volta preserva tudo', () => {
     for (const k of KIND_NAMES) {
       const v = payloadCheio(k);
@@ -198,7 +197,7 @@ describe('round-trip dos 38 kinds', () => {
   });
 
   it('kinds vazios produzem payload de zero bytes', () => {
-    for (const k of ['member.leave', 'relay.withdraw'] as const) {
+    for (const k of ['member.leave'] as const) {
       assert.equal(encodePayload(k, {} as PayloadOf<typeof k>).length, 0);
       assert.deepEqual(decodePayload(k, Buffer.alloc(0)), {});
     }

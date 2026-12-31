@@ -1,5 +1,8 @@
 # Plano: comunidade sem host único
 
+> Esta página registra a proposta e as decisões originais. Para a implementação atual, veja o
+> [guia de validação](validacao-sem-host.md).
+
 **Proposta de 2026-12-25, com as decisões da seção 8. Estão feitas a fase 0 e, da 0b, a parte dos ataques
 (seção 7). O teste pela internet passa a ser com o próprio app: as etapas estão em
 [`construcao-da-versao-sem-host.md`](construcao-da-versao-sem-host.md). Não é normativa.** Até a especificação da fase 1, vale `backend-v2.md`, com a limitação L-31. Se for, ela vira ADR nova, substitui A01 e revê A06, A12,

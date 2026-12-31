@@ -4,6 +4,7 @@
  */
 import { laboratorio, espera } from './lab/index.mjs';
 import * as g from './lab/gestos.mjs';
+import { microfone } from './lab/fala.mjs';
 import { LINHA, caminhos, falhas, ligacoes, ouve, todosSeOuvem, ve } from './lab/chamada.mjs';
 
 const COMUNIDADE = 'Vale do Código';
@@ -14,7 +15,8 @@ await laboratorio('rede', async (lab) => {
   lab.rede.casa('ilha', 'celular');
   lab.rede.casa('farol', 'celular');
   lab.rede.casa('torre', 'sem');
-  const todos = await Promise.all([['Ana', 'praia'], ['Bia', 'serra'], ['Caio', 'ilha'], ['Duda', 'farol'], ['Eva', 'torre']].map(([nome, casa]) => lab.pessoa(nome, { casa })));
+  const argumentos = [`--use-file-for-fake-audio-capture=${microfone(lab.dir)}`];
+  const todos = await Promise.all([['Ana', 'praia'], ['Bia', 'serra'], ['Caio', 'ilha'], ['Duda', 'farol'], ['Eva', 'torre']].map(([nome, casa]) => lab.pessoa(nome, { casa, argumentos })));
   const [ana, bia, caio, duda, eva] = todos;
   const onde = new Map([[ana, 'casa'], [bia, 'casa'], [caio, 'celular'], [duda, 'celular'], [eva, 'sem roteador']]);
   await Promise.all(todos.map((p) => g.criaIdentidade(p)));
@@ -26,8 +28,9 @@ await laboratorio('rede', async (lab) => {
   await g.criaCargo(ana, COMUNIDADE, 'Quem mostra', ['Compartilhar tela']);
   await g.daCargo(ana, 'Bia', 'Quem mostra');
   const entram = (quem, sala = 'Sala') => Promise.all(quem.map((p) => g.entraNaVoz(p, sala)));
-  const saem = async (quem) => {
+  const saem = async (quem, compartilhando) => {
     await Promise.all(quem.map((p) => p.clica('button', 'Sair da chamada')));
+    if (compartilhando) await compartilhando.clica('button', 'Sair e encerrar');
     await Promise.all(quem.map((p) => p.ate(async () => (await ligacoes(p)).abertas === 0, 'fechar as ligações')));
   };
   const pelo = async (p) => (await caminhos(p)).map((c) => c.tipo).sort().join(', ');
@@ -106,8 +109,9 @@ await laboratorio('rede', async (lab) => {
   for (const [nome, como, teto] of ruins) {
     lab.rede.qualidade('serra', como);
     await espera(4_000);
-    const f = Math.max(await falhas(ana, 6_000), await falhas(bia, 1_000));
-    lab.confere(f < teto, `${nome}: a voz continua (${f.toFixed(1)}% refeita, o limite é ${teto}%)`);
+    // A mesma janela nas duas pontas. Em 1 s há só cerca de 50 pacotes.
+    const perda = await Promise.all([ana, bia].map((p) => falhas(p, 15_000)));
+    lab.confere(Math.max(...perda) < teto, `${nome}: a voz continua (${perda.map((n) => n.toFixed(1)).join('% e ')}% refeita, o limite é ${teto}%)`);
     const texto = `com ${nome}`;
     await g.manda(bia, texto);
     await lab.fato('e o que se escreve chega', () => g.mensagem(ana, texto), { ate: 3_500 });
@@ -129,7 +133,7 @@ await laboratorio('rede', async (lab) => {
   const f = await falhas(ana, 6_000);
   lab.confere(f < 6, `e a voz passa na frente delas (${f.toFixed(1)}% refeita)`);
   lab.rede.qualidade('serra');
-  await saem([ana, bia]);
+  await saem([ana, bia], bia);
 
   lab.passo('— todos ao mesmo tempo');
   for (let i = 0; i < 3; i++) {

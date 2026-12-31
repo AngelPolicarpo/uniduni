@@ -493,11 +493,11 @@ describe('§31.13 — `self_high_water`, `desynced` e a ordem de `ACHADO-G14-02`
     assert.equal(b2.manifest.getDmConversation(id)?.state, 'pending-out');
 
     // Bob aceitou: o core dele existe, e o `dmHello` dele é a prova (§31.9 regra 1).
-    await b.dm.receberHello({ peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
+    await b.dm.receberHello({ escritos: 1, peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
     await b.dm.aceitar(id);
     const coreDeBob = b.cores.get(id) as CoreEscrevivel;
     b2.duranteRecompor = async () => {
-      const r = await b2.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: coreDeBob.key });
+      const r = await b2.dm.receberHello({ escritos: 1, peerKey: b.identity.publicKey, conversationId: id, coreKey: coreDeBob.key });
       assert.equal(r.ok, true);
     };
     b2.recomposicao = { resultado: 'inexistente' };
@@ -521,13 +521,13 @@ describe('§31.13 — `self_high_water`, `desynced` e a ordem de `ACHADO-G14-02`
 
     const b2 = montar(a.identity, a.seed, { manifest: a.manifest, cores: a.cores });
     await b2.dm.boot();
-    await b.dm.receberHello({ peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
+    await b.dm.receberHello({ escritos: 1, peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
     await b.dm.aceitar(id);
     const coreDeBob = b.cores.get(id) as CoreEscrevivel;
     b2.duranteRecompor = async () => {
       // A próxima abertura do core próprio devolve outro cabo, e o vínculo remonta a conversa.
       b2.cores.set(id, new CoreEscrevivel(core.key, b2.diario));
-      await b2.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: coreDeBob.key });
+      await b2.dm.receberHello({ escritos: 1, peerKey: b.identity.publicKey, conversationId: id, coreKey: coreDeBob.key });
     };
     b2.recomposicao = { resultado: 'inexistente' };
     assert.equal(codigo(await b2.dm.recuperarDesynced(id)), 'E_NOT_FOUND');
@@ -700,11 +700,11 @@ describe('§31.13 (emenda de 2026-12-25) — quem restaurou o backup espera o pa
     const b = criarNo('bob');
     const id = await abrir(a, b.identity.publicKey);
     const core = a.cores.get(id) as CoreEscrevivel;
-    await b.dm.receberHello({ peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
+    await b.dm.receberHello({ escritos: 1, peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
     await b.dm.aceitar(id);
     const gravar = core.append.bind(core);
     core.append = async (blocos) => {
-      await a.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
+      await a.dm.receberHello({ escritos: 1, peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
       await gravar(blocos);
     };
     a.recomposicao = { resultado: 'restaurado' };
@@ -720,7 +720,7 @@ describe('§31.13 (emenda de 2026-12-25) — quem restaurou o backup espera o pa
     const b = criarNo('bob');
     const id = await abrir(a, b.identity.publicKey);
     const core = a.cores.get(id) as CoreEscrevivel;
-    await b.dm.receberHello({ peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
+    await b.dm.receberHello({ escritos: 1, peerKey: a.identity.publicKey, conversationId: id, coreKey: core.key });
     await b.dm.aceitar(id);
     let abriu!: () => void;
     const portao = new Promise<void>((r) => (abriu = r));
@@ -730,7 +730,7 @@ describe('§31.13 (emenda de 2026-12-25) — quem restaurou o backup espera o pa
       core.append = gravar;
       a.aoAbrirProprio = () => portao;
       // A remontagem leu a linha ainda com a marca, e só confere a barreira depois de o core abrir.
-      remontagem = a.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
+      remontagem = a.dm.receberHello({ escritos: 1, peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
       await gravar(blocos);
     };
     a.recomposicao = { resultado: 'restaurado' };
@@ -746,7 +746,7 @@ describe('§31.13 (emenda de 2026-12-25) — quem restaurou o backup espera o pa
     const a = restaurado('alice');
     const b = criarNo('bob');
     const id = await abrir(b, a.identity.publicKey);
-    await a.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
+    await a.dm.receberHello({ escritos: 1, peerKey: b.identity.publicKey, conversationId: id, coreKey: (b.cores.get(id) as CoreEscrevivel).key });
     assert.equal(a.manifest.getDmConversation(id)?.state, 'pending-in');
     assert.equal((await a.dm.aceitar(id)).ok, true);
     const core = a.cores.get(id) as CoreEscrevivel;
@@ -769,7 +769,7 @@ describe('§31.13 (emenda de 2026-12-25) — quem restaurou o backup espera o pa
     const outro = await abrir(b, a.identity.publicKey);
     a.manifest.raw.prepare('DELETE FROM dm_conversations').run();
     const c = montar(a.identity, a.seed, { manifest: a.manifest });
-    await c.dm.receberHello({ peerKey: b.identity.publicKey, conversationId: outro, coreKey: (b.cores.get(outro) as CoreEscrevivel).key });
+    await c.dm.receberHello({ escritos: 1, peerKey: b.identity.publicKey, conversationId: outro, coreKey: (b.cores.get(outro) as CoreEscrevivel).key });
     c.dm.bloquear(outro);
     assert.deepEqual(await c.dm.desbloquear(outro), { ok: true, state: 'pending-in' });
   });
@@ -834,6 +834,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     const coreA = a.cores.get(ida.conversationId) as CoreEscrevivel;
 
     const r = await b.dm.receberHello({
+      escritos: 1,
       peerKey: a.identity.publicKey,
       conversationId: ida.conversationId,
       coreKey: coreA.key,
@@ -863,6 +864,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     const coreA = a.cores.get(ida.conversationId) as CoreEscrevivel;
 
     await b.dm.receberHello({
+      escritos: 1,
       peerKey: a.identity.publicKey,
       conversationId: ida.conversationId,
       coreKey: coreA.key,
@@ -872,6 +874,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     // O bloqueado recebe o mesmo código que a política de contato dá — nunca `E_DM_BLOCKED`,
     // que seria o aviso que a regra 2 recusa dar (**L-28**).
     const r = await b.dm.receberHello({
+      escritos: 1,
       peerKey: a.identity.publicKey,
       conversationId: ida.conversationId,
       coreKey: coreA.key,
@@ -898,6 +901,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     for (const p of pedidos.slice(0, 2)) {
       const cid = dmConversationKey(p.publicKey, b.identity.publicKey) as Buffer;
       const r = await b.dm.receberHello({
+      escritos: 1,
         peerKey: p.publicKey,
         conversationId: cid.toString('hex'),
         coreKey: dmKeypair(`core-${cid.toString('hex').slice(0, 4)}`).publicKey,
@@ -909,6 +913,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     const terceiro = pedidos[2] as Keypair;
     const cid3 = dmConversationKey(terceiro.publicKey, b.identity.publicKey) as Buffer;
     const r3 = await b.dm.receberHello({
+      escritos: 1,
       peerKey: terceiro.publicKey,
       conversationId: cid3.toString('hex'),
       coreKey: dmKeypair('core-3').publicKey,
@@ -936,6 +941,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     assert.equal(
       codigo(
         await b.dm.receberHello({
+      escritos: 1,
           peerKey: estranho.publicKey,
           conversationId: cid.toString('hex'),
           coreKey: dmKeypair('core-estranho').publicKey,
@@ -948,6 +954,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     assert.equal(
       (
         await b.dm.receberHello({
+      escritos: 1,
           peerKey: estranho.publicKey,
           conversationId: cid.toString('hex'),
           coreKey: dmKeypair('core-estranho').publicKey,
@@ -964,11 +971,13 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     const primeira = (a.cores.get(ida.conversationId) as CoreEscrevivel).key;
 
     await b.dm.receberHello({
+      escritos: 1,
       peerKey: a.identity.publicKey,
       conversationId: ida.conversationId,
       coreKey: primeira,
     });
     const r = await b.dm.receberHello({
+      escritos: 1,
       peerKey: a.identity.publicKey,
       conversationId: ida.conversationId,
       coreKey: dmKeypair('core-forjado').publicKey,
@@ -986,6 +995,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     const par = dmKeypair('alice');
     const outro = dmConversationKey(dmKeypair('carol').publicKey, b.identity.publicKey) as Buffer;
     const r = await b.dm.receberHello({
+      escritos: 1,
       peerKey: par.publicKey,
       conversationId: outro.toString('hex'),
       coreKey: dmKeypair('core-x').publicKey,
@@ -1032,6 +1042,7 @@ describe('§31.9 — aceite, bloqueio silencioso, teto de pendentes e política 
     const b = criarNo('bob');
     const ida = (await a.dm.abrir(b.identity.publicKey)) as { conversationId: string };
     await b.dm.receberHello({
+      escritos: 1,
       peerKey: a.identity.publicKey,
       conversationId: ida.conversationId,
       coreKey: (a.cores.get(ida.conversationId) as CoreEscrevivel).key,
@@ -1053,6 +1064,7 @@ describe('§31.19 — `dm.forget` e a linha que fica para sempre (L-25)', () => 
       .conversationId;
     await a.dm.append(id, [Buffer.from('um'), Buffer.from('dois')]);
     await a.dm.receberHello({
+      escritos: 1,
       peerKey: b.identity.publicKey,
       conversationId: id,
       coreKey: dmKeypair('core-bob').publicKey,

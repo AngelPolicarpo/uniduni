@@ -1,5 +1,8 @@
 # Registro de Decisões Arquiteturais — v2
 
+> Para o branch de comunidades sem host único, veja [A33](#decisao-a33) e a
+> [emenda da especificação](backend-v2.md#comunidades-sem-host-unico).
+
 > **Status:** este registro **substitui integralmente** a tabela ADR-01..ADR-20 de
 > `docs/historico/backend.md` §1 (v1). Nenhuma ADR de v1 permanece em vigor com a redação original.
 >
@@ -53,6 +56,9 @@ Achados que fecha.**
 ---
 
 ### A01 — O host dá ordem total; ele não é a fonte da verdade
+
+> Decisão histórica para a implementação com host único. A versão em desenvolvimento usa
+> [A33](#decisao-a33).
 
 **Contexto.** Um Hypercore por comunidade, appendado só pela máquina do host. A ADR-01 de
 v1 concluía disso que "não existe conflito de escrita". A auditoria distribuída
@@ -1109,6 +1115,46 @@ hierarquia e a anti-escalada de §9.3. Texto normativo: `backend-v2.md` §9.6 e 
 
 ---
 
+<a id="decisao-a33"></a>
+
+### A33 — Escrita por participante e ordem confirmada por guardiões
+
+**Contexto.** O grupo precisa conversar, receber participantes e usar chamadas quando a
+pessoa que criou a comunidade fecha o app. Na arquitetura de A01, essa pessoa precisava
+estar disponível para ordenar as ações. Repassar a função a um sucessor mantinha a
+dependência de um computador específico.
+
+**Decisão implementada no branch.** Cada participante mantém seu registro. Os membros
+trocam registros e calculam uma ordem comum. O estado interpretado determina quem pode
+escrever e quem confirma os cortes do histórico. Um corte exige a maioria dos guardiões.
+O trecho posterior é provisório e pode mudar quando chegam registros de outras pessoas.
+O [contrato da versão](backend-v2.md#comunidades-sem-host-unico) detalha as regras e
+os eventos observáveis.
+
+**Consequências para as decisões anteriores.**
+
+| Decisão | Mudança no branch |
+|---|---|
+| A01, A04 a A07 e A25 | A gravação local, a cópia em outro computador e a confirmação da ordem são fatos diferentes. O cliente pode ter de reapresentar uma ação que perdeu efeito. |
+| A08 e A12 | Pessoas já admitidas podem receber convites em nome da comunidade. A entrada depende da interpretação comum do pedido. Cada comunidade autoriza a replicação dos próprios dados. |
+| A17, A19, A21, A22 e A27 | Presença e salas funcionam entre participantes. A mídia pode usar a ligação direta, a conexão existente ou a ajuda de outra pessoa. As permissões da sala continuam sendo verificadas. |
+| A28 | A marca de leitura acompanha a mensagem. A chegada de uma mensagem antes dessa marca pode aumentar a contagem de não lidas. |
+
+**Limites.** Na ausência de maioria, a confirmação pode parar mesmo com participantes
+ativos. Uma gravação que existe apenas em um computador depende dele até ser copiada.
+Também é preciso alcançar uma cópia para recuperar um anexo. Um grupo separado por muito
+tempo pode passar por um recomeço e precisar reconciliar os históricos depois.
+
+**Alternativas avaliadas.** A [comparação com Autobase](plano-comunidade-sem-host-unico.md#71-autobase-ou-peça-própria)
+registra as medições do protótipo e os motivos para usar a ordenação própria. Hypercore e
+Hyperswarm continuam em uso.
+
+**Situação em 28/12/2026.** Implementada no branch `comunidade-sem-host-unico`.
+A [validação local](validacao-sem-host.md) cobre processos e redes simuladas. Continuam
+pendentes a revisão independente da ordenação e o uso em redes físicas diferentes.
+
+---
+
 ## 3. Decisões que **não** viraram ADR, e por quê
 
 | Assunto | Onde está | Por que não é ADR |
@@ -1125,7 +1171,9 @@ hierarquia e a anti-escalada de §9.3. Texto normativo: `backend-v2.md` §9.6 e 
 
 | Status | ADRs |
 |---|---|
-| **Aceita, sem dependência experimental** | A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30**, **A31** |
+| **Substituída no branch sem host único** | A01 |
+| **Implementada no branch, em validação** | [A33](#decisao-a33), com as mudanças nas decisões anteriores descritas acima |
+| **Aceita, sem dependência experimental** | A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A15, A24, A25, A26, A28, **A30**, **A31**, A32 |
 | **Aceita, gate aprovado** | A13 (G10), A14 (G6, em Node), A16 (G0) |
 | **Aceita, implementada com gate `parcial`** | A17 (G7/G8), A19 (G8), A22 (G7), **A29 (G14)** |
 | **Aceita, `BENCHMARK REQUIRED`** | A27 (G9) |

@@ -1,30 +1,15 @@
-/**
- * Evento do **lote projetado** (§15.5) e fan-out até o renderer (§15.1), com a ordem de
- * `DS-31` (`messages.appended` antes de `message.accepted`, §11.6 regra 2) exercitada com
- * projector real, `view.db` real, `manifest.db` real e a outbox real — nada de mock nas
- * peças que produzem a ordem.
- */
-
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { ManifestDb } from '../src/l0/manifest/index.ts';
-import { decodeHostRecord } from '../src/l1/opCodec/index.ts';
-import { opId as opIdOf } from '../src/l1/idgen/index.ts';
 import { coalesceBatch, type ProjectedEvent } from '../src/l1/projector/index.ts';
-import { Outbox } from '../src/l2/outbox/index.ts';
 import { EventFanout } from '../src/l3/ipcRenderer/fanout.ts';
 import { IpcServer, type IpcPort } from '../src/l3/ipcRenderer/index.ts';
-import { envelopeTargetResolver } from './helpers/composition.ts';
-import { BUILD_A, makeProjector, setup } from './helpers/projector.ts';
+import { BUILD_A, projeta, setup } from './helpers/projector.ts';
 import { genesis, joinMember, T0, type Genesis } from './helpers/world.ts';
 
 type Cenario = {
   readonly g: Genesis;
-  readonly log: readonly Uint8Array[];
+  readonly log: Genesis['world']['log'];
   /** `seq` do primeiro e do último `message.send` de cada canal. */
   readonly geral: { from: number; to: number };
   readonly avisos: { from: number; to: number; channelId: string };
@@ -87,10 +72,7 @@ describe('projector — evento do lote projetado (§15.5)', () => {
     const h = await setup(c.log);
     try {
       const lotes: ProjectedEvent[][] = [];
-      const p = makeProjector(h, { foldBuildId: BUILD_A, onEvent: (evs) => lotes.push([...evs]) });
-      await p.boot();
-
-      // O log inteiro cabe em um lote (`PROJECTOR_BATCH` = 256): uma emissão só.
+      projeta(h, { foldBuildId: BUILD_A, aoMudar: (m) => lotes.push([...m.eventos]) });
       assert.equal(lotes.length, 1);
       const eventos = appended(lotes[0] as ProjectedEvent[]);
       assert.equal(eventos.length, 2, 'um evento por canal, não um por registro');
@@ -187,7 +169,7 @@ describe('fan-out IPC-R — rota, filtro e payload (§15.1, §15.5)', () => {
       topic: 'message.accepted',
       data: { opId: 'op1', clientRef: 'ref1', messageId: 'msg1', seq: 12, channelId: 'ch1' },
     };
-    fanout.fromOutbox('com-a')(desfecho);
+    fanout.emit(desfecho, { communityId: 'com-a' });
 
     assert.deepEqual(eventosDe(t.wire, daComunidade), [desfecho]);
     assert.deepEqual(eventosDe(t.wire, deOutra), []);
@@ -202,11 +184,11 @@ describe('fan-out IPC-R — rota, filtro e payload (§15.1, §15.5)', () => {
     const doCanal = t.sub('messages.appended', { communityId: 'com-a', channelId: 'ch1' });
     const daComunidade = t.sub('messages.appended', { communityId: 'com-a' });
 
-    fanout.fromProjector([
+    for (const evento of [
       { topic: 'messages.appended', data: { communityId: 'com-a', channelId: 'ch1', fromSeq: 1, toSeq: 3, hasMention: false } },
       { topic: 'messages.appended', data: { communityId: 'com-a', channelId: 'ch2', fromSeq: 4, toSeq: 4, hasMention: true } },
       { topic: 'messages.appended', data: { communityId: 'com-b', channelId: 'ch1', fromSeq: 7, toSeq: 7, hasMention: false } },
-    ]);
+    ]) fanout.emit(evento);
 
     assert.deepEqual(eventosDe(t.wire, doCanal).map((e) => (e.data as { fromSeq: number }).fromSeq), [1]);
     assert.deepEqual(eventosDe(t.wire, daComunidade).map((e) => (e.data as { fromSeq: number }).fromSeq), [1, 4]);
@@ -222,82 +204,3 @@ describe('fan-out IPC-R — rota, filtro e payload (§15.1, §15.5)', () => {
 });
 
 // ─── DS-31 ponta a ponta ──────────────────────────────────────────────────────────────
-
-describe('DS-31 — `messages.appended` antes de `message.accepted` (§11.6 regra 2)', () => {
-  it('a reconciliação só enxerga a op depois do lote que a projetou', async () => {
-    const c = cenario();
-    const h = await setup(c.log);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fanout-'));
-    const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
-    try {
-      // A op que a fila espera: a primeira mensagem do canal `geral`, já no log.
-      const registro = decodeHostRecord(Buffer.from(c.log[c.geral.from] as Uint8Array));
-      assert.notEqual(registro, null);
-      const envelope = Buffer.from((registro as { envelope: Uint8Array }).envelope);
-      const idDaOp = opIdOf(envelope);
-
-      const t = serverDeTeste();
-      const fanout = new EventFanout(t.server);
-      const assinatura = t.sub('messages.appended', { communityId: h.communityId });
-      const desfechos = t.sub('message.accepted', { communityId: h.communityId });
-
-      const p = makeProjector(h, { foldBuildId: BUILD_A, onEvent: fanout.fromProjector });
-      const resolver = envelopeTargetResolver();
-      const outbox = new Outbox({
-        manifest,
-        communityId: h.communityId,
-        // A fila nunca chega a submeter neste teste: o que se mede é a reconciliação.
-        submit: async () => null,
-        observation: {
-          observedOp: (id) => p.observedOp(id),
-          watermark: (item) => p.authorWatermark(Buffer.from(item.community_id, 'hex'), item.sequence_scope),
-          interpretedSeq: () => p.interpretedSeq,
-          resolveTarget: (item) => resolver(item as { envelope: Buffer }),
-        },
-        onOutcome: fanout.fromOutbox(h.communityId),
-        now: () => T0,
-      });
-      const enfileirado = outbox.enqueue(envelope, {
-        opId: idDaOp,
-        channelId: c.g.channelId,
-        sequenceScope: `channel:${c.g.channelId}`,
-        kind: 1,
-        authorSeq: 1,
-        clientRef: 'ref-1',
-      });
-      assert.equal(enfileirado.enqueued, true);
-
-      // Antes de projetar: a réplica não tem a op, e nada é aceito (§11.6, ramo indeterminado).
-      assert.equal(outbox.reconcile(T0).removed, 0);
-      assert.deepEqual(eventosDe(t.wire, desfechos), []);
-
-      await p.boot();
-      // Depois do commit do lote, o evento do lote já está no fio.
-      assert.equal(eventosDe(t.wire, assinatura).length, 2, 'um evento por canal do lote');
-      assert.deepEqual(eventosDe(t.wire, desfechos), []);
-
-      assert.equal(outbox.reconcile(T0).removed, 1);
-      const aceitos = eventosDe(t.wire, desfechos);
-      assert.equal(aceitos.length, 1);
-      assert.deepEqual(aceitos[0]?.data, {
-        opId: idDaOp,
-        clientRef: 'ref-1',
-        messageId: (aceitos[0]?.data as { messageId: string }).messageId,
-        // §11.6 regra 2: o `seq` exibido é o observado na réplica.
-        seq: c.geral.from,
-        channelId: c.g.channelId,
-      });
-
-      // A ordem no fio, que é o que `DS-31` cobra.
-      const ordem = t.wire
-        .filter((f) => (f as unknown as { t: string }).t === 'ev')
-        .map((f) => f.topic)
-        .filter((topic) => topic === 'messages.appended' || topic === 'message.accepted');
-      assert.deepEqual(ordem, ['messages.appended', 'messages.appended', 'message.accepted']);
-    } finally {
-      manifest.close();
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-      await h.close();
-    }
-  });
-});

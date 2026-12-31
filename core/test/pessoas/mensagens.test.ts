@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { Rede, ate, dorme, type Pessoa } from '../helpers/pessoas.ts';
-import { formaCasa, le, manda, todosLeem, type Casa } from '../helpers/comunidade.ts';
+import { formaCasa, iguais, le, manda, todosLeem, type Casa } from '../helpers/comunidade.ts';
 
 let rede: Rede;
 let ana: Pessoa, bia: Pessoa, caio: Pessoa;
@@ -160,12 +160,51 @@ describe('mensagens', () => {
       await ate('a reação valer', async () => (await le(caio, casa, m)).reactions.some((x) => x.emoji === '👀') === (vez % 2 === 0));
     }
     for (const nome of nomes) await todosLeem(todos(), casa, nome, 30_000);
-    const lidas = (await caio.textos(casa.communityId, casa.canal)).filter((t) => nomes.includes(t));
+    const lidas = (await caio.textos(casa.communityId, casa.canal)).filter((t) => t !== null && nomes.includes(t));
     assert.deepEqual(lidas, nomes, 'cada uma uma vez, na ordem');
   });
   it('quem digita aparece para os outros, e some sozinho', async () => {
     await bia.pede('channel.typing', { ...id(), channelId: casa.canal });
     await ana.aviso('typing.changed', (d) => (d['identityKeys'] as string[]).includes(bia.key));
     await ate('parar', () => ana.avisos.filter((a) => a.topic === 'typing.changed').at(-1)!.data['identityKeys'] instanceof Array && (ana.avisos.filter((a) => a.topic === 'typing.changed').at(-1)!.data['identityKeys'] as string[]).length === 0);
+  });
+  it('ao juntar duas conversas offline, o que entrou antes da marca também fica por ler', async () => {
+    const { communityId, canal: channelId } = casa;
+    const canal = { communityId, channelId };
+    const antes = new Map([ana, bia].map((p) => [p, p.avisos.length]));
+    const recebida = new Map<Pessoa, string>();
+    bia.corta();
+    try {
+      for (const [p, outra] of [[ana, bia], [bia, ana]] as const) {
+        recebida.set(outra, await manda(p, casa, `offline da ${p.nome}`, { mentions: [outra.key] }));
+        await p.pede('channel.markRead', canal);
+        assert.equal(p.manifest.getReadState(communityId, channelId).unreadCount, 0);
+        assert.ok(!(await p.textos(communityId, channelId)).includes(`offline da ${outra.nome}`));
+      }
+    } finally {
+      bia.religa();
+    }
+    for (const p of [ana, bia]) await todosLeem(todos(), casa, `offline da ${p.nome}`, 30_000);
+    await iguais(todos(), casa);
+    // A ordem entre as duas autoras depende das chaves. A última já tinha
+    // lido até a própria mensagem antes de receber a que entrou no meio.
+    const mensagens = (await ana.textos(communityId, channelId)).filter((t) => t?.startsWith('offline da '));
+    assert.equal(mensagens.length, 2);
+    for (const p of [ana, bia]) {
+      const estado = () => p.manifest.getReadState(communityId, channelId);
+      await ate(`${p.nome} ter uma não lida e uma menção`, () => estado().unreadCount === 1 && estado().pendingMentions === 1);
+      const visivel = estado();
+      const atrasada = mensagens.at(-1) === `offline da ${p.nome}`;
+      assert.notEqual(visivel.firstUnreadSeq, null);
+      assert.equal(visivel.firstUnreadSeq! < visivel.lastReadSeq, atrasada);
+      const tarde = p.avisos.slice(antes.get(p)).filter((a) => a.topic === 'messages.late' && a.data['channelId'] === channelId)
+        .flatMap((a) => a.data['messageIds'] as string[]);
+      assert.deepEqual(tarde, atrasada ? [recebida.get(p)] : []);
+      assert.deepEqual(p.manifest.atrasadas(communityId).map((m) => m.messageId), tarde);
+      await p.pede('channel.markRead', canal);
+      assert.equal(estado().unreadCount, 0);
+      assert.equal(estado().pendingMentions, 0);
+      assert.deepEqual(p.manifest.atrasadas(communityId), []);
+    }
   });
 });

@@ -38,6 +38,16 @@ function Caixa({ inicial = "", ...props }: { inicial?: string } & Partial<CaixaD
 const campo = () => screen.getByRole("textbox", { name: "Escrever" }) as HTMLTextAreaElement;
 const botao = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
+it("devolve o cursor à caixa no clique em Enviar", () => {
+  const enviou = vi.fn();
+  render(<Caixa inicial="olá" onEnviar={enviou} />);
+  const enviar = botao("Enviar mensagem");
+  enviar.focus();
+  fireEvent.click(enviar);
+  expect(enviou).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(campo());
+});
+
 it("volta ao rascunho com o cursor no fim do texto", () => {
   render(<Caixa inicial="rascunho" />);
   expect(campo().selectionStart).toBe(8);

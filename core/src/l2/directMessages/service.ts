@@ -302,6 +302,11 @@ export class DirectMessages {
    * Uma conversa que não abre não leva as outras junto.
    */
   async boot(): Promise<void> {
+    // Versões anteriores conservavam blocked_at ao esquecer, mas mudavam o estado para
+    // left. Um novo pedido podia até ser aceito sem voltar a autorizar a entrega.
+    for (const row of this.#manifest.listDmConversations()) {
+      if (row.blocked_at !== null && row.state !== 'blocked') this.#gravar(row, { state: 'blocked' });
+    }
     // §31.19 — a linha da conversa esquecida sobrevive; os cores, não.
     const fila = this.#manifest.listDmConversations().filter((row) => row.state !== 'left');
     await Promise.all(Array.from({ length: ABREM_JUNTAS }, async () => {
@@ -822,7 +827,7 @@ export class DirectMessages {
         : row.self_high_water > 0 || row.peer_core_key === null
           ? 'pending-out'
           : 'pending-in';
-    this.#gravar(row, { state, blockedAt: null });
+    this.#gravar(row, { state, blockedAt: null, removedAt: null, retainUntil: null });
     const atual = this.#manifest.getDmConversation(conversationId);
     /* c8 ignore next */
     if (atual === null) return falha('E_NOT_FOUND');
@@ -835,7 +840,7 @@ export class DirectMessages {
    * `dm.forget` — §31.19, e a regra que parece bug e não é (**L-25**): limpa os blocos dos dois
    * cores e a projeção, mas **a linha de `dm_conversations` sobrevive para sempre**, reduzida a
    * `conversation_id`, `peer_key`, `self_core_key`, `self_high_water`, os dois
-   * `forgotten_*_length` e `state = 'left'`.
+   * `forgotten_*_length` e `state = 'left'` (ou `blocked` até a pessoa desbloquear).
    *
    * O motivo é o de sempre nesta seção: `core.length` precisa sobreviver. Sem ele, escrever de
    * novo produziria fork contra a cópia que o par tem — e o `conversationId` é derivado, então
@@ -853,8 +858,14 @@ export class DirectMessages {
     const rt = this.#rt.get(conversationId);
     rt?.projetor?.stop();
 
-    const selfLength = rt?.core?.length ?? row.forgotten_self_length ?? row.self_high_water;
-    const peerLength = rt?.peerCore?.length ?? row.forgotten_peer_length ?? 0;
+    // Depois de reiniciar, um contato bloqueado não tem os registros montados. Abra
+    // apenas as cópias locais para cortar e limpar sem reativar o transporte.
+    const local = rt?.core ?? (row.state === 'blocked' && row.self_high_water > 0
+      ? await this.#cores.abrirProprio({ conversationId, keyPair: this.#coreKeyPair(Buffer.from(conversationId, 'hex')) }) : null);
+    const par = rt?.peerCore ?? (row.state === 'blocked' && row.peer_core_key !== null
+      ? await this.#cores.abrirDoPar({ conversationId, coreKey: row.peer_core_key }) : null);
+    const selfLength = local?.length ?? row.forgotten_self_length ?? row.self_high_water;
+    const peerLength = par?.length ?? row.forgotten_peer_length ?? 0;
     // §31.19 regra 2 (B78) — o ponto de corte, **antes** de a projeção e os blocos saírem:
     // é dele que uma retomada parte, porque os blocos abaixo das marcas não voltam.
     const meu = Buffer.compare(this.#identity.publicKey, row.peer_key) < 0;
@@ -868,14 +879,15 @@ export class DirectMessages {
         anterior: row.forget_cut,
       }) ?? row.forget_cut;
     if (this.#cores.limpar !== undefined) {
-      if (rt?.core != null) await this.#cores.limpar({ conversationId, core: rt.core });
-      if (rt?.peerCore != null) await this.#cores.limpar({ conversationId, core: rt.peerCore });
+      if (local) await this.#cores.limpar({ conversationId, core: local });
+      if (par) await this.#cores.limpar({ conversationId, core: par });
     }
     this.#projetor?.limpar?.(conversationId);
 
     const agora = this.#now();
-    this.#gravar(row, {
-      state: 'left',
+    const atual = this.#manifest.getDmConversation(conversationId) ?? row;
+    this.#gravar(atual, {
+      state: atual.blocked_at !== null || atual.state === 'blocked' ? 'blocked' : 'left',
       // Registros com índice **menor** que estes nunca voltam a ser projetados: é isso que
       // impede a conversa de "voltar" ao primeiro recontato (§31.19 regra 1).
       forgottenSelfLength: selfLength,
@@ -886,7 +898,7 @@ export class DirectMessages {
       retainUntil: agora + this.#retencaoMs,
       peerCoreKey: row.peer_core_key,
       acceptedAt: row.accepted_at,
-      blockedAt: row.blocked_at,
+      blockedAt: atual.blocked_at,
       forgetCut: corte,
     });
     for (const off of rt?.desligar ?? []) off();

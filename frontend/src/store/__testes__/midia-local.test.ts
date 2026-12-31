@@ -299,7 +299,6 @@ describe("Modo Música: um pedido por vez (§17.5, emenda de 2026-12-22)", () =>
     definir.mockImplementation((ligada: boolean) =>
       ligada ? new Promise<Desfecho>((resolve) => respostas.push(resolve)) : Promise.resolve({ erro: null }),
     );
-    useVoiceStore.setState({ musicaMutarMic: false });
     useVoiceStore.getState().join(CANAL as never, EU);
     const pedidos = () => definir.mock.calls.filter(([ligada]) => ligada === true).length;
     return { definir, respostas, pedidos };

@@ -17,7 +17,7 @@ describe("useUpdateStore — ciclo de atualizações (§25.7, T-42)", () => {
 
     const mockElectron = {
       getEpoch: vi.fn(() => 1),
-      confirmExit: vi.fn(async () => {}),
+      windowClose: vi.fn(async () => {}),
       requestAuthToken: vi.fn(async () => ({ ok: true })),
       getAppVersion: vi.fn(async () => "1.0.0"),
       getUpdateStatus: vi.fn(async () => ({ status: "idle" } as UpdateStatus)),

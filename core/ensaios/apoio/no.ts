@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import v8 from 'node:v8';
 import Database from 'better-sqlite3';
 import Corestore from 'corestore';
+import { bancoDe } from '../../src/l0/corestore/loja.ts';
 import Hypercore from 'hypercore';
 import sodium from 'sodium-native';
 import { dumpText, openViewDb, type ViewDb } from '../../src/l0/view/index.ts';
@@ -154,7 +155,7 @@ export class No {
     const vezes = Number(process.env['COTA_VEZES'] ?? 0);
     const { nome: _n, agora: _a, mudo, ...resto } = o;
     mkdirSync(dir, { recursive: true });
-    this.loja = new Corestore(join(dir, 'registros'), { allowBackup: true });
+    this.loja = new Corestore(bancoDe(join(dir, 'registros'), 'mensagens'));
     this.view = new Memoria(process.env['BANCO'] === undefined ? null : join(dir, 'view.db'));
     this.base = new Ordem(this.loja, {
       // Nos ensaios, cada mensagem é confirmada já: o que se mede é a ordem, e não a espera.

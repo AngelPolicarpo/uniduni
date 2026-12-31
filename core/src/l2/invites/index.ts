@@ -251,7 +251,7 @@ export function lePedido(pedido: Buffer): { readonly op: Op; readonly invitePubl
 
 export type InvitePreviewOk = {
   readonly status: 'ok';
-  readonly community: { id: string; name: string; iconEmoji?: string; iconColor: number; memberCount: number };
+  readonly community: { id: string; name: string; iconEmoji?: string; iconColor: number; memberCount: number; privateRoom?: true };
   readonly invitedBy: { key: string; displayName: string; handle: string };
   /** O último número que esta pessoa já usou aqui, se é alguém que volta. O pedido dela usa um maior. */
   readonly lastSeq?: number;
@@ -259,7 +259,7 @@ export type InvitePreviewOk = {
 export type InvitePreview =
   | InvitePreviewOk
   | { readonly status: 'banned'; readonly communityName: string }
-  | { readonly status: 'already-member'; readonly community: { id: string; name: string; iconEmoji?: string; iconColor: number } }
+  | { readonly status: 'already-member'; readonly community: { id: string; name: string; iconEmoji?: string; iconColor: number; privateRoom?: true } }
   | { readonly status: 'invalid' }
   /** Já entrou por este convite uma vez, e saiu: para voltar é preciso outro (R-9). */
   | { readonly status: 'used'; readonly communityName: string }
@@ -272,7 +272,7 @@ export type InvitePreview =
  * Devolve `InvitePreview` sem vazar contagem/ícone/convidante quando não deve (§12.5).
  */
 export function evaluateInvitePreview(args: {
-  readonly community: { id: string; name: string; iconEmoji?: string; iconColor: number; memberCount: number; endedAt?: number };
+  readonly community: { id: string; name: string; iconEmoji?: string; iconColor: number; memberCount: number; endedAt?: number; privateRoom?: true };
   readonly invite: Invite | undefined;
   readonly createdByMember?: { publicKeyHex: string; displayName: string };
   readonly candidateIsBanned: boolean;
@@ -286,7 +286,12 @@ export function evaluateInvitePreview(args: {
   // 2. candidato banido? (sem contagem, sem convidador — §12.5)
   if (candidateIsBanned) return { status: 'banned', communityName: community.name };
   // 3. já é membro?
-  if (candidateIsMember) return { status: 'already-member', community: { id: community.id, name: community.name, ...(community.iconEmoji !== undefined ? { iconEmoji: community.iconEmoji } : {}), iconColor: community.iconColor } };
+  const resumo = {
+    id: community.id, name: community.name, iconColor: community.iconColor,
+    ...(community.iconEmoji !== undefined ? { iconEmoji: community.iconEmoji } : {}),
+    ...(community.privateRoom ? { privateRoom: true as const } : {}),
+  };
+  if (candidateIsMember) return { status: 'already-member', community: resumo };
   // 4. convite revogado/expirado/esgotado → invalid
   if (invite === undefined || !isInviteLive(invite, now)) return { status: 'invalid' };
   if (candidateUsedIt) return { status: 'used', communityName: community.name };
@@ -305,7 +310,7 @@ export function evaluateInvitePreview(args: {
         };
   return {
     status: 'ok',
-    community: { id: community.id, name: community.name, ...(community.iconEmoji !== undefined ? { iconEmoji: community.iconEmoji } : {}), iconColor: community.iconColor, memberCount: community.memberCount },
+    community: { ...resumo, memberCount: community.memberCount },
     invitedBy,
   };
 }
@@ -489,6 +494,7 @@ export class InviteManager {
       community: {
         id: ds.communityId, name: community.name || 'Comunidade', iconColor: community.iconColor,
         memberCount: [...ds.members.values()].filter((m) => m.state === 'active').length,
+        ...(community.privateRoom ? { privateRoom: true } : {}),
         ...(community.iconEmoji === undefined ? {} : { iconEmoji: community.iconEmoji }),
         ...(community.endedAt === undefined ? {} : { endedAt: community.endedAt }),
       },

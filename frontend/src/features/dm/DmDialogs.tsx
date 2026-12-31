@@ -12,6 +12,7 @@ import {
   TEXTO_BLOQUEAR_CONVERSA,
   TEXTO_ENTREGA_QUANDO_ONLINE,
   TEXTO_ESQUECER_CONVERSA,
+  TEXTO_ESQUECER_BLOQUEADA,
   TEXTO_NOVA_CONVERSA,
   TEXTO_POLITICA_RESTRITA,
   TEXTO_RECUSAR_PEDIDO,
@@ -80,12 +81,12 @@ function Confirmacao({
   );
 }
 
-export function DmEsquecerModal({ nomeDoPar, ...resto }: DmConfirmProps) {
+export function DmEsquecerModal({ nomeDoPar, bloqueada, ...resto }: DmConfirmProps & { bloqueada?: boolean }) {
   return (
     <Confirmacao
       {...resto}
       title={`Esquecer a conversa com ${nomeDoPar}?`}
-      texto={TEXTO_ESQUECER_CONVERSA}
+      texto={bloqueada ? TEXTO_ESQUECER_BLOQUEADA : TEXTO_ESQUECER_CONVERSA}
       acao="Esquecer conversa"
     />
   );

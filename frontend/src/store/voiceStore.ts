@@ -3,12 +3,15 @@ import { persist } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { useSettingsStore } from "./settingsStore";
+import { useCommunityStore } from "./communityStore";
 import { useToastStore } from "./toastStore";
 import { codigoDoErro } from "../ipc/frames";
 import type { Channel, MeshStatus, ScreenShareSession, VoiceParticipant } from "../domain/types";
-import type { ShareViewerHealthDto, VoiceRosterEntry } from "../ipc/api";
+import type { EscolhaDaFila, ModeracaoDaFila, ShareViewerHealthDto, VoiceRosterEntry } from "../ipc/api";
 import { motivoDaFalhaDeCaptura } from "../live/recusaDeCaptura";
 import { motivoDaRecusa } from "../live/recusas";
+import { limitarVolume } from "../live/ganho";
+import { SEM_REVERB, type Reverb } from "../live/reverb";
 
 /**
  * A chamada de voz e o compartilhamento de tela (§9, 2.3 / 2.3.1 / 2.4 · fluxos B5, B6, B7 e C11).
@@ -72,9 +75,10 @@ export interface PortaDeMalha {
   definirSurdo: (surdo: boolean) => void;
   /** Fora da vez, ou calada por quem modera: nem a voz nem a música saem. */
   definirMudoImpositivo: (imposto: boolean) => void;
-  definirMusica: (ligada: boolean) => Promise<{ erro: FalhaDaMusica | null }>;
-  /** De 0 a 100. */
+  definirMusica: (ligada: boolean, pedidoAtual?: () => boolean) => Promise<{ erro: FalhaDaMusica | null }>;
+  /** Em porcentagem do nível capturado. */
   definirVolumeMusica: (volume: number) => void;
+  definirReverb?: (ajuste: Reverb) => void;
   /** Pede ao computador de outra pessoa que feche o microfone dela, ou desfaça isso. */
   mutarParticipante: (identityKey: string, muted: boolean) => Promise<void>;
   /** O que a gravação local mistura: quem se ouve aqui, e o que sai daqui. */
@@ -91,15 +95,16 @@ export interface PortaDeCamera {
 export interface PortaDeFila {
   entrar: (a: { communityId: string; channelId: string }) => Promise<void>;
   sair: (a: { communityId: string; channelId: string }) => Promise<void>;
-  moderar: (a: { communityId: string; channelId: string; action: AcaoDeFila; targetKey?: string; seconds?: number }) => Promise<void>;
+  moderar: (a: { communityId: string; channelId: string } & ModeracaoDaFila) => Promise<void>;
+  escolher: (a: { communityId: string; channelId: string; action: EscolhaDaFila }) => Promise<void>;
 }
-type AcaoDeFila = "promote" | "skip" | "remove" | "addTime" | "open" | "close";
 
 export interface FilaDaSala {
   channelId: string;
   open: boolean;
-  items: Array<{ keyHex: string; queuedAt: number }>;
-  turn: { keyHex: string; endsAt: number } | null;
+  paused?: boolean;
+  items: Array<{ keyHex: string; queuedAt: number; repetir?: boolean }>;
+  turn: { keyHex: string; endsAt: number; durationMs?: number; pausedRemainingMs?: number; repetir?: boolean } | null;
 }
 
 /** Uma linha da lista de quem está na sala. */
@@ -213,16 +218,14 @@ export interface VoiceState {
   mudoImposto: boolean;
   /** Quem modera fechou o meu microfone. O botão o abre de novo; a tecla de falar, não. */
   calado: boolean;
-  /** §17.5 — Modo Música. A captura é da chamada; o volume e `musicaMutarMic` são preferências. */
+  /** §17.5 — Modo Música. A captura é da chamada. Volume e reverb são preferências. */
   musicaAtiva: boolean;
   /** Entre o clique e o som, que pode esperar a caixa do sistema. */
   musicaPendente: boolean;
   musicaErro: string | null;
   musicaVolume: number;
-  /** Fechar o microfone enquanto a música toca (US-02). */
-  musicaMutarMic: boolean;
-  /** Quem fechou o microfone foi a música, e não a pessoa: quando ela acaba, ele volta. */
-  mudoPelaMusica: boolean;
+  reverb: Reverb;
+  ajustarReverb: (mudanca: Partial<Reverb>) => void;
   /** §16.4 — a fila do karaokê deste canal. `null` fora do modo fila, ou enquanto nada chegou. */
   fila: FilaDaSala | null;
   motivoDaFila: string | null;
@@ -264,6 +267,8 @@ export interface VoiceState {
   encerrada: (motivo: string, adiantaTentar?: boolean) => void;
 
   toggleMute: () => void;
+  /** Só muda por um gesto explícito, inclusive em chamada direta. */
+  acaoMicrofone: number;
   toggleDeafen: () => void;
   /** Apertar para falar: a tecla abre o microfone, e soltá-la o fecha. */
   aplicarPTT: (pressionado: boolean) => void;
@@ -274,14 +279,14 @@ export interface VoiceState {
 
   toggleMusica: () => Promise<void>;
   definirMusicaVolume: (volume: number) => void;
-  definirMusicaMutarMic: (quer: boolean) => void;
   /** O som do computador acabou por fora: o sistema encerrou a captura. */
   musicaCaiu: () => void;
 
   aplicarFila: (fila: FilaDaSala) => void;
   entrarNaFila: () => Promise<void>;
   sairDaFila: () => Promise<void>;
-  moderarFila: (a: { action: AcaoDeFila; targetKey?: string; seconds?: number }) => Promise<void>;
+  moderarFila: (a: ModeracaoDaFila) => Promise<void>;
+  escolherNaFila: (action: EscolhaDaFila) => Promise<void>;
 
   toggleCamera: () => void;
   /** A câmera parou por fora: cabo puxado, outro programa, permissão retirada. */
@@ -363,8 +368,7 @@ function entrarNaMalha(
       },
     ],
   });
-  // Fechar vale já. Abrir espera a chamada anterior ser largada (`live/vozDaSala.ts`): daqui, o
-  // microfone que a música segurava ainda sairia por ela.
+  // Só abra o microfone depois de largar a chamada anterior (live/vozDaSala.ts).
   if (mudo) portaDeMalha?.definirMudo(true);
   return portaDeMalha?.entrar(a);
 }
@@ -403,6 +407,8 @@ function fraseDaEntrada(codigo: string): string {
 /** O que se diz de uma chamada que acabou com a pessoa dentro. Os códigos são os mesmos da entrada. */
 export function motivoDoFim(codigo: string | undefined): string {
   switch (codigo) {
+    case "E_VOICE_DISCONNECTED":
+      return "A moderação desconectou você da chamada.";
     case "E_CHANNEL_NOT_FOUND":
       return "O canal desta chamada foi excluído.";
     case "E_TIMED_OUT":
@@ -498,7 +504,6 @@ function definirMudoProprio(mudo: boolean, peloBotao = false): void {
   useVoiceStore.setState({
     selfMuted: mudo,
     selfDeafened: mudo ? s.selfDeafened : false,
-    mudoPelaMusica: false,
     participants: s.participants.map((p) =>
       p.identityId === s.localId
         ? { ...p, muted: mudo || s.mudoImposto, deafened: mudo ? p.deafened : false, speaking: false }
@@ -517,50 +522,22 @@ function definirMudoProprio(mudo: boolean, peloBotao = false): void {
 let pedidoDeCamera = 0;
 let pedidoDeMusica = 0;
 
-/** §17.5 (US-02) — "Microfone mudo enquanto toca". */
-function fecharPelaMusica(): void {
-  const { selfMuted, selfDeafened, mudoAntesDeEnsurdecer } = useVoiceStore.getState();
-  if (!selfMuted) definirMudoProprio(true);
-  // Ensurdecido, o microfone já está fechado, e o que a música segura é a volta dele.
-  else if (selfDeafened && !mudoAntesDeEnsurdecer) useVoiceStore.setState({ mudoAntesDeEnsurdecer: true });
-  else return;
-  useVoiceStore.setState({ mudoPelaMusica: true });
-}
-
-/**
- * O microfone como estava antes da música, que acabou. Só volta o que ela fechou: com "Apertar para
- * falar" quem abre é a tecla, e ensurdecido ele volta junto com o som.
- */
-function semOMudoDaMusica(
-  s: VoiceState,
-): Pick<VoiceState, "mudoPelaMusica" | "selfMuted" | "mudoAntesDeEnsurdecer"> {
-  const volta = s.mudoPelaMusica && !useSettingsStore.getState().pttAtivo;
-  return {
-    mudoPelaMusica: false,
-    selfMuted: s.selfMuted && (s.selfDeafened || !volta),
-    mudoAntesDeEnsurdecer: s.mudoAntesDeEnsurdecer && !volta,
-  };
-}
-
-/** Com a chamada de pé, devolver o microfone é também abrir o som. Diz se ele abriu. */
-function devolverMicrofone(): boolean {
-  const estavaMudo = useVoiceStore.getState().selfMuted;
-  useVoiceStore.setState(semOMudoDaMusica);
-  const s = useVoiceStore.getState();
-  if (s.selfMuted === estavaMudo) return false;
-  useVoiceStore.setState({
-    participants: s.participants.map((p) => (p.identityId === s.localId ? { ...p, muted: s.mudoImposto } : p)),
-  });
-  portaDeMalha?.definirMudo(false);
-  return true;
-}
-
-/** A música parou com a chamada de pé. Sem ela o mudo próprio cala tudo, e os outros voltam a saber dele. */
-function musicaParou(): boolean {
+/** Ao parar o som do computador, a sala volta a ouvir só o que sai do microfone. */
+function musicaParou(): void {
   useVoiceStore.setState({ musicaAtiva: false, musicaPendente: false, musicaErro: null });
-  const abriu = devolverMicrofone();
   if (semSom(useVoiceStore.getState())) contarMudo();
-  return abriu;
+}
+
+/** Uma captura pertence a uma única vez, mesmo que a pessoa volte logo ao palco. */
+function encerrarMusicaDaVez() {
+  const estado = useVoiceStore.getState();
+  if (!estado.musicaAtiva && !estado.musicaPendente) {
+    if (estado.musicaErro) useVoiceStore.setState({ musicaErro: null });
+    return;
+  }
+  pedidoDeMusica++;
+  void portaDeMalha?.definirMusica(false).catch(() => undefined);
+  musicaParou();
 }
 
 function motivoDaMusica(erro: FalhaDaMusica | undefined): string | null {
@@ -742,7 +719,6 @@ const IDLE = {
   fixadoId: null,
   mudoImposto: false,
   calado: false,
-  mudoPelaMusica: false,
   lugarNaFilaAntes: false,
   cameraSeq: 0,
   telaSeq: 0,
@@ -764,7 +740,13 @@ export const useVoiceStore = create<VoiceState>()(
       selfDeafened: false,
       mudoAntesDeEnsurdecer: false,
       musicaVolume: 100,
-      musicaMutarMic: true,
+      reverb: SEM_REVERB,
+      ajustarReverb: (mudanca) => {
+        const reverb = { ...get().reverb, ...mudanca };
+        reverb.intensidade = Math.min(100, limitarVolume(reverb.intensidade));
+        set({ reverb });
+        portaDeMalha?.definirReverb?.(reverb);
+      },
 
       configurarVoz: (porta) => {
         portaDeMalha = porta;
@@ -784,7 +766,6 @@ export const useVoiceStore = create<VoiceState>()(
       join: (channel, localId) => {
         const minha = ++geracaoDaEntrada;
         estadoDosPares.clear();
-        set(semOMudoDaMusica);
         const eu = localId.toLowerCase();
         // Quem já está lá aparece na hora, como a lista de canais o mostrava; a da sala vem logo atrás.
         const outros = (channel.voiceParticipantIds ?? []).filter((id) => id.toLowerCase() !== eu);
@@ -818,7 +799,6 @@ export const useVoiceStore = create<VoiceState>()(
         if (channelId === null || communityId === null || localId === null) return;
         const minha = ++geracaoDaEntrada;
         estadoDosPares.clear();
-        set(semOMudoDaMusica);
         /*
          * A chamada refeita nasce sem câmera, sem tela e sem música, e a tela precisa dizer isso.
          * Religá-las é gesto de quem está na chamada: pediria as permissões do sistema de novo. A
@@ -846,7 +826,7 @@ export const useVoiceStore = create<VoiceState>()(
         estadoDosPares.clear();
         soltarImagem();
         void portaDeMalha?.sair().catch(() => undefined);
-        set((state) => ({ ...IDLE, ...semOMudoDaMusica(state) }));
+        set(IDLE);
       },
 
       aplicarRoster: (participantes) => {
@@ -854,7 +834,15 @@ export const useVoiceStore = create<VoiceState>()(
         if (get().semChamada !== null) return;
         const euHex = get().localId?.toLowerCase();
         const meu = participantes.find((p) => p.keyHex.toLowerCase() === euHex);
-        const calado = meu?.calado === true;
+        if (meu?.plateia && meu.semVez) encerrarMusicaDaVez();
+        // A lista do núcleo traz a permissão da plateia só no karaokê, inclusive para quem canta.
+        if (meu && !meu.plateia && get().fila) {
+          encerrarMusicaDaVez();
+          set({ fila: null, avisoDaFila: null, motivoDaFila: null });
+        }
+        const restricaoDaSala = meu?.semVez === true &&
+          !!useCommunityStore.getState().remote.communities[get().communityId ?? ""]?.room;
+        const calado = meu?.calado === true || restricaoDaSala;
         const meCalaram = calado && !get().calado;
         set((state) => {
           const mudoImposto = calado || meu?.semVez === true;
@@ -904,6 +892,8 @@ export const useVoiceStore = create<VoiceState>()(
           };
         });
         portaDeMalha?.definirMudoImpositivo(get().mudoImposto);
+        // A liderança só devolve a permissão. Abrir a captura exige uma decisão local.
+        if (restricaoDaSala && !get().selfMuted) definirMudoProprio(true);
         if (meu !== undefined) recontar(meu);
         if (meCalaram) {
           useToastStore
@@ -947,7 +937,6 @@ export const useVoiceStore = create<VoiceState>()(
         // A chamada acaba, e a tela dela fica para dizer por quê: sumir sem explicação é o que não pode.
         set((state) => ({
           ...IDLE,
-          ...semOMudoDaMusica(state),
           channelId: state.channelId,
           communityId: state.communityId,
           localId: state.localId,
@@ -960,11 +949,18 @@ export const useVoiceStore = create<VoiceState>()(
 
       /* ── O meu microfone, e o que eu ouço ── */
 
+      acaoMicrofone: 0,
       toggleMute: () => {
-        const { participants, localId, selfMuted } = get();
+        const { communityId, localId } = get();
+        if (communityId && localId && (useCommunityStore.getState().remote.communities[communityId]?.room?.mutedVoice.includes(localId))) {
+          useToastStore.getState().showToast("A liderança da sala silenciou seu microfone.", "warning");
+          return;
+        }
+        const { participants, selfMuted } = get();
         const eu = participants.find((p) => p.identityId === localId);
         // Fora da chamada não há linha minha: quem responde é a preferência.
         definirMudoProprio(!(eu?.muted ?? selfMuted), true);
+        set((s) => ({ acaoMicrofone: s.acaoMicrofone + 1 }));
       },
 
       /** Ensurdecer cala a saída de cada pessoa e, por convenção do gênero, também o próprio microfone. */
@@ -1002,6 +998,7 @@ export const useVoiceStore = create<VoiceState>()(
       },
 
       setParticipantMuted: (identityId, muted) => {
+        if (!muted || identityId.toLowerCase() === get().localId?.toLowerCase()) return;
         const alvo = identityId.toLowerCase();
         const comMudo = (mudo: boolean): void => {
           set((state) => ({
@@ -1038,14 +1035,19 @@ export const useVoiceStore = create<VoiceState>()(
         // música que a primeira ligou.
         if (get().musicaPendente) return;
         if (get().musicaAtiva) {
+          const pedido = ++pedidoDeMusica;
           await portaDeMalha?.definirMusica(false);
-          if (get().musicaAtiva) musicaParou();
+          if (pedido === pedidoDeMusica && get().musicaAtiva) musicaParou();
           return;
         }
+        const { fila, localId, channelId } = get();
+        const karaoke = fila !== null || useCommunityStore.getState().remote.channels[channelId ?? ""]?.speechMode === "queue";
+        if (karaoke && fila?.turn?.keyHex !== localId) return;
         const minha = ++pedidoDeMusica;
         set({ musicaPendente: true, musicaErro: null });
+        portaDeMalha?.definirReverb?.(get().reverb);
         portaDeMalha?.definirVolumeMusica(get().musicaVolume);
-        const r = await portaDeMalha?.definirMusica(true).catch(() => ({ erro: "recusada" as const }));
+        const r = await portaDeMalha?.definirMusica(true, () => minha === pedidoDeMusica).catch(() => ({ erro: "recusada" as const }));
         // A chamada que pediu acabou, e quem espera agora, se alguém espera, é outra.
         if (minha !== pedidoDeMusica || !get().musicaPendente) return;
         if (r === undefined || r.erro !== null) {
@@ -1055,39 +1057,27 @@ export const useVoiceStore = create<VoiceState>()(
         set({ musicaAtiva: true, musicaPendente: false, musicaErro: null });
         // Quem já estava mudo tinha contado isso aos outros, e com música não está calado.
         if (get().selfMuted || get().erroDeMicrofone !== null) contarMudo();
-        if (get().musicaMutarMic) fecharPelaMusica();
       },
 
       musicaCaiu: () => {
         if (!get().musicaAtiva && !get().musicaPendente) return;
         void portaDeMalha?.definirMusica(false).catch(() => undefined);
-        // Ninguém mexeu no microfone: se ele abre sozinho, a tela diz.
-        const abriu = musicaParou();
-        set({
-          musicaErro:
-            "A música parou: o sistema encerrou a captura do som." +
-            (abriu ? " Seu microfone está aberto de novo." : ""),
-        });
+        musicaParou();
+        set({ musicaErro: "A música parou: o sistema encerrou a captura do som." });
       },
 
       definirMusicaVolume: (volume) => {
-        set({ musicaVolume: Math.max(0, Math.min(100, volume)) });
+        set({ musicaVolume: limitarVolume(volume) });
         portaDeMalha?.definirVolumeMusica(get().musicaVolume);
-      },
-
-      /** Com a música tocando, fecha ou devolve o microfone na hora. */
-      definirMusicaMutarMic: (quer) => {
-        set({ musicaMutarMic: quer });
-        if (!get().musicaAtiva) return;
-        if (quer) fecharPelaMusica();
-        else devolverMicrofone();
       },
 
       /* ── A fila do karaokê (§16.4) ── */
 
       aplicarFila: (fila) => {
+        if (fila.channelId !== get().channelId) return;
+        const { localId, fila: anterior } = get();
+        if (fila.turn?.keyHex !== localId || anterior?.turn?.keyHex !== localId) encerrarMusicaDaVez();
         const st = get();
-        if (fila.channelId !== st.channelId) return;
         const estou = estouNaFila(fila, st.localId);
         set({
           fila,
@@ -1096,8 +1086,11 @@ export const useVoiceStore = create<VoiceState>()(
           avisoDaFila: estou ? null : st.lugarNaFilaAntes ? AVISO_DE_LUGAR_PERDIDO : st.avisoDaFila,
           lugarNaFilaAntes: false,
         });
-        // A vez abre o microfone sozinha. Com a grade à vista a fila diz isso; recolhida, a pessoa
-        // está noutro canal e passaria a ser ouvida sem saber.
+        // O turno autoriza transmitir. A escolha de abrir o microfone continua no perfil.
+        if (fila.items[0]?.keyHex === st.localId && !fila.paused &&
+            (st.fila?.items.some((item, i) => i > 0 && item.keyHex === st.localId) || st.fila?.paused)) {
+          useToastStore.getState().showToast("Você é a próxima pessoa a cantar.", "info");
+        }
         const minhaVezChegou =
           fila.turn !== null && fila.turn.keyHex === st.localId && st.fila?.turn?.keyHex !== st.localId;
         if (minhaVezChegou && !st.expanded) {
@@ -1105,7 +1098,9 @@ export const useVoiceStore = create<VoiceState>()(
           useToastStore
             .getState()
             .showToast(
-              semVoz ? "É a sua vez no karaokê. Ative o microfone para cantar." : "É a sua vez no karaokê. Seu microfone está aberto.",
+              semVoz ? "É a sua vez no karaokê. Ative o microfone para cantar."
+                : st.selfMuted ? "É a sua vez no karaokê. A música está tocando."
+                : "É a sua vez no karaokê. Seu microfone está aberto.",
               "warning",
             );
         }
@@ -1114,9 +1109,11 @@ export const useVoiceStore = create<VoiceState>()(
       entrarNaFila: async () => {
         const { communityId, channelId } = get();
         if (communityId === null || channelId === null) return;
+        const geracao = geracaoDaEntrada;
         try {
           await portaDeFila?.entrar({ communityId, channelId });
         } catch (e) {
+          if (geracao !== geracaoDaEntrada) return;
           const code = codigoDoErro(e);
           set({
             motivoDaFila:
@@ -1134,26 +1131,35 @@ export const useVoiceStore = create<VoiceState>()(
       sairDaFila: async () => {
         const { communityId, channelId } = get();
         if (communityId === null || channelId === null) return;
+        const geracao = geracaoDaEntrada;
         try {
           await portaDeFila?.sair({ communityId, channelId });
         } catch {
+          if (geracao !== geracaoDaEntrada) return;
           set({ motivoDaFila: "Não foi possível sair da fila agora." });
         }
       },
 
-      moderarFila: async ({ action, targetKey, seconds }) => {
+      escolherNaFila: async (action) => {
+        const { communityId, channelId } = get();
+        if (!communityId || !channelId) return;
+        const geracao = geracaoDaEntrada;
+        try {
+          await portaDeFila?.escolher({ communityId, channelId, action });
+        } catch {
+          if (geracao === geracaoDaEntrada) set({ motivoDaFila: "Não foi possível atualizar seu lugar na fila." });
+        }
+      },
+
+      moderarFila: async (acao) => {
         const { communityId, channelId } = get();
         if (communityId === null || channelId === null) return;
+        const geracao = geracaoDaEntrada;
         try {
-          await portaDeFila?.moderar({
-            communityId,
-            channelId,
-            action,
-            ...(targetKey === undefined ? {} : { targetKey }),
-            ...(seconds === undefined ? {} : { seconds }),
-          });
-          set({ motivoDaFila: null });
+          await portaDeFila?.moderar({ communityId, channelId, ...acao });
+          if (geracao === geracaoDaEntrada) set({ motivoDaFila: null });
         } catch (e) {
+          if (geracao !== geracaoDaEntrada) return;
           set({
             motivoDaFila:
               codigoDoErro(e) === "E_PERMISSION_DENIED"
@@ -1500,14 +1506,12 @@ export const useVoiceStore = create<VoiceState>()(
       name: "comunidade-p2p:voice",
       version: 1,
       partialize: (state) => {
-        const { selfDeafened, musicaVolume, musicaMutarMic } = state;
-        // O mudo da música é da chamada: guardado, o Uniduni reabria com o microfone fechado.
-        const { selfMuted, mudoAntesDeEnsurdecer } = semOMudoDaMusica(state);
-        return { selfMuted, selfDeafened, mudoAntesDeEnsurdecer, musicaVolume, musicaMutarMic };
+        const { selfMuted, selfDeafened, mudoAntesDeEnsurdecer, musicaVolume, reverb } = state;
+        return { selfMuted, selfDeafened, mudoAntesDeEnsurdecer, musicaVolume, reverb };
       },
-      // §3.6/U-35 — tudo o que sobrevive ao fechar o aplicativo é deste computador, e não da conta.
+      // O reverb é da conta. Os níveis e o estado dos dispositivos são deste computador.
       storage: armazenamentoPorConta({
-        globais: ["selfMuted", "selfDeafened", "mudoAntesDeEnsurdecer", "musicaVolume", "musicaMutarMic"],
+        globais: ["selfMuted", "selfDeafened", "mudoAntesDeEnsurdecer", "musicaVolume"],
       }),
     },
   ),

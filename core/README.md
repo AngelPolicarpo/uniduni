@@ -1,5 +1,14 @@
 # `core/` — o núcleo
 
+A versão sem host único usa `src/l1/ordem` para calcular a ordem, `src/l2/consenso` para confirmá-la e
+`src/l1/projector` para atualizar o banco local. A integração com a interface e o transporte fica em
+`src/composition`. Para rodar as suítes e os ensaios de rede, veja o [guia de validação](../docs/validacao-sem-host.md).
+
+## Histórico da implementação anterior
+
+Os nomes de módulos e testes abaixo refletem as fases originais. A implementação atual substituiu
+o host único e a fila de envio a ele.
+
 Primeiro código de **produto** do repositório — tudo que existia antes daqui era
 especificação (`docs/`) ou harness descartável de gate (`poc/`). Hoje ele divide o produto
 com `frontend/` (o renderer, que lê deste núcleo pela IPC-R e carrega a mídia WebRTC) e

@@ -21,6 +21,7 @@ import {
   useCommunityStore,
 } from "../../store/communityStore";
 import { usePendingInviteStore } from "../../store/inviteStore";
+import { useDmStore } from "../../store/dmStore";
 import { useUiStore } from "../../store/uiStore";
 import { conviteNoTexto } from "./conviteNoTexto";
 
@@ -69,14 +70,14 @@ function textoDaFalhaNaPrevia(falha: Falha): string {
 }
 
 /** A recusa do resgate em cima da prévia, que continua valendo. */
-function textoDaRecusaDeEntrada(falha: Falha): string {
+function textoDaRecusaDeEntrada(falha: Falha, sala = false): string {
   switch (falha.codigo) {
     case "E_RATE_LIMITED":
       return textoDeTaxa(falha.retryAfterMs);
     case "E_VERSION_UNSUPPORTED":
       return TEXTO_DE_VERSAO;
     case "E_LIMIT_EXCEEDED":
-      // §26.2 — aqui o limite é o de comunidades de que EU participo.
+      if (sala) return "Não há vaga. Confira se a sala já tem 10 pessoas ou se você atingiu o limite de comunidades.";
       return "Você já participa do máximo de comunidades. Saia de uma para entrar em outra.";
     case "E_VALIDATION":
       return "Seu nome não foi aceito. Confira em Minha conta e tente de novo.";
@@ -308,6 +309,10 @@ export function JoinCommunityOverlay({ layout }: JoinCommunityOverlayProps) {
   }
 
   function goToCommunity(communityId: string, channelId?: string) {
+    if (useCommunityStore.getState().remote.communities[communityId]?.room) {
+      useDmStore.setState({ filtro: "todas", notasAbertas: false });
+      useUiStore.setState({ mobilePane: "content", rightPanel: null, searchScope: null });
+    }
     // Quem colou o convite estando nas conversas diretas continuava nelas.
     useUiStore.getState().abrirComunidades();
     setActiveCommunity(communityId);
@@ -531,14 +536,14 @@ function PreviewCard({
           className="mt-3 flex items-start gap-2 text-body text-feedback-danger"
         >
           <CircleAlert size={16} strokeWidth={2} aria-hidden="true" className="mt-0.5 shrink-0" />
-          {textoDaRecusaDeEntrada(erroDeEntrada)}
+          {textoDaRecusaDeEntrada(erroDeEntrada, preview?.status === "ok" && preview.community.privateRoom)}
         </p>
       )}
 
       {preview?.status === "ok" && (
         // A decisão de quem entra: ligar-se direto às pessoas mostra o endereço a elas.
         <p className="mt-3 text-meta text-pretty text-text-secondary">
-          No Uniduni as pessoas se ligam direto umas às outras. Quem é da comunidade pode ver o
+          No Uniduni as pessoas se ligam direto umas às outras. Quem é {preview.community.privateRoom ? "da sala" : "da comunidade"} pode ver o
           endereço de internet (IP) deste computador.
         </p>
       )}
@@ -585,8 +590,9 @@ function PreviewCard({
               ) : (
                 <>
                   <p className="text-meta text-text-secondary">
-                    {preview.community.memberCount.toLocaleString("pt-BR")}{" "}
-                    {preview.community.memberCount === 1 ? "membro" : "membros"}
+                    {preview.community.privateRoom
+                      ? "Sala privada · " + preview.community.memberCount + " de 10"
+                      : preview.community.memberCount.toLocaleString("pt-BR") + (preview.community.memberCount === 1 ? " membro" : " membros")}
                   </p>
                   {/* §6.1 L-5 (a) — o `handle` junto do nome na prévia de convite. */}
                   <p className="text-meta wrap-anywhere text-text-tertiary">
@@ -623,7 +629,7 @@ function PreviewCard({
             ),
             acao: (
               <Button size="lg" onClick={() => onGoTo(preview.community.id)}>
-                Ir para a comunidade
+                {preview.community.privateRoom ? "Ir para a sala" : "Ir para a comunidade"}
               </Button>
             ),
             semCancelar: true,

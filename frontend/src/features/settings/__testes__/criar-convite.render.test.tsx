@@ -70,6 +70,19 @@ async function criar() {
 describe("o convite criado", () => {
   beforeEach(() => void render(<CommunitySettings community={comunidade} onClose={() => {}} />));
 
+  it("orienta sobre links reutilizáveis e envia o limite de um uso quando escolhido", async () => {
+    await clicar(botao("Criar convite"));
+    const limite = screen.getByRole("combobox", { name: "Limite de usos" });
+    const dica = () => document.getElementById(limite.getAttribute("aria-describedby")!)?.textContent;
+    expect(dica()).toContain("Contas falsas");
+    fireEvent.change(limite, { target: { value: "10" } });
+    expect(dica()).toContain("escolha “1 uso”");
+    fireEvent.change(limite, { target: { value: "1" } });
+    expect(dica()).toContain("A primeira pessoa a entrar");
+    await clicar(botao("Criar convite"));
+    expect(api.inviteCreate).toHaveBeenCalledWith({ communityId: "c1", maxUses: 1 });
+  });
+
   it("mostra o link inteiro no próprio diálogo, com validade e usos, e o foco em \"Copiar link\"", async () => {
     await criar();
     expect(api.inviteCreate).toHaveBeenCalledWith({ communityId: "c1", expiresInDays: 7, maxUses: 10 });

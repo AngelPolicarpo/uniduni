@@ -12,7 +12,10 @@ describe("opcoesDeCaptura", () => {
   it("com som, pede o da máquina sem o do próprio Uniduni", () => {
     expect(opcoesDeCaptura("screen", true)).toEqual({
       video: true,
-      audio: { restrictOwnAudio: true },
+      audio: {
+        restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false,
+        autoGainControl: false, channelCount: 2, sampleRate: 48_000,
+      },
       windowAudio: "exclude",
       systemAudio: "include",
     });

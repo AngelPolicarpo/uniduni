@@ -33,6 +33,7 @@ export type AbaDaConta =
   | "devices"
   | "appearance"
   | "notifications"
+  | "storage"
   | "network"
   | "about";
 
@@ -118,6 +119,7 @@ interface UiState {
   joinSource: JoinSource;
   mobilePane: MobilePane;
   canalParaEscrever: string | null;
+  dmParaEscrever: string | null;
   abrirParaEscrever: (channelId: string) => void;
   rightPanel: RightPanel;
   searchScope: SearchScope | null;
@@ -173,6 +175,7 @@ export const useUiStore = create<UiState>()((set, get) => ({
   joinSource: "manual",
   mobilePane: "channels",
   canalParaEscrever: null,
+  dmParaEscrever: null,
   abrirParaEscrever: (channelId) =>
     set({ mobilePane: "content", rightPanel: null, highlightedMessageId: null, canalParaEscrever: channelId }),
   rightPanel: null,

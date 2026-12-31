@@ -302,12 +302,12 @@ describe("§9 2.1 — o teclado e o anexo no composer", () => {
     expect(cancelar).toHaveBeenCalled();
   });
 
-  it("o anexo pronto diz que falta texto, ou que está pronto", () => {
+  it("uma imagem pronta pode sair com ou sem legenda", () => {
     anexoFalso.atual = { fase: "pronto", ticketId: "t", nome: "a.png", tamanho: 1, guardado: { kind: 1, hash: "h" } };
     render(<Composer channel={canal} />);
     const campo = screen.getByRole("textbox", { name: "Conversar em #geral" });
-    expect(document.body.textContent).toContain("escreva algo para enviar");
-    expect(document.body.textContent).not.toContain("pronto para enviar");
+    expect(document.body.textContent).not.toContain("escreva algo para enviar");
+    expect(document.body.textContent).toContain("pronto para enviar");
     fireEvent.change(campo, { target: { value: "olha" } });
     expect(document.body.textContent).toContain("pronto para enviar");
     expect(document.body.textContent).not.toContain("escreva algo");

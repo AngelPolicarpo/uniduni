@@ -24,9 +24,9 @@ import createTestnet from 'hyperdht/testnet.js';
 import {
   comprimentosDosPares,
   deriveDmCoreKeyPair,
-  openWritableCore,
   type CoreHandle,
 } from '../src/l0/corestore/index.ts';
+import { Loja } from '../src/l0/corestore/loja.ts';
 import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
@@ -73,14 +73,14 @@ async function no(opts: {
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     logger: undefined,
-    now: () => T0 + 5_000,
+    now: Date.now,
     schedule: () => 0,
     cancel: () => {},
   });
+  // O boot devolve o controle antes de abrir todas as conversas.
+  for (const row of manifest.listDmConversations()) await runtime.dm!.dm.garante(row.conversation_id);
   const transport = startCommunityTransport({ runtime, swarm });
-  await transport.flush();
   let proximo = 0;
   return {
     runtime,
@@ -227,7 +227,7 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
   const dirAna = tempDir('desynced-ana');
   const dirBea = tempDir('desynced-bea');
   const copia = tempDir('desynced-copia');
-  const selfDeAna = path.join(dirAna, 'cores', 'dm', conversationId, 'self');
+  const registros = path.join(dirAna, 'cores', 'dm', 'registros');
 
   let testnet: Awaited<ReturnType<typeof createTestnet>> | null = null;
   let nA: No | null = null;
@@ -282,13 +282,14 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
     // A perda: o disco de Ana volta à cópia; o manifesto, não.
     await fecharAna();
     await fecharBea();
-    fs.rmSync(selfDeAna, { recursive: true, force: true });
-    const curto = await openWritableCore(
-      selfDeAna,
-      deriveDmCoreKeyPair(ana.secretKey.subarray(0, 32), Buffer.from(conversationId, 'hex')),
-    );
-    await curto.append(prefixo);
-    await curto.close();
+    const loja = new Loja(registros, 'mensagens');
+    try {
+      const par = deriveDmCoreKeyPair(ana.secretKey.subarray(0, 32), Buffer.from(conversationId, 'hex'));
+      await loja.apaga(par.publicKey);
+      const curto = await loja.abre({ key: par.publicKey, par, dono: conversationId + '/self' });
+      await curto.append(prefixo);
+      await curto.close();
+    } finally { await loja.close(); }
     for (const f of arquivosDaView(dirAna)) fs.rmSync(path.join(dirAna, f));
     for (const f of arquivosDaView(copia)) fs.copyFileSync(path.join(copia, f), path.join(dirAna, f));
 
@@ -375,6 +376,7 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
     await b.runtime.dm!.escrever(conversationId, 'dm.message', { content: 'voltei' });
     await ate(() => a.runtime.dm!.dm.conversa(conversationId)?.state === 'pending-in', 'o recontato de Bea não chegou');
     assert.equal((await a.runtime.dm!.dm.aceitar(conversationId)).ok, true);
+    await ate(() => a.runtime.dm!.dm.sync(conversationId) !== 'desynced', 'a conversa retomada ainda não recompôs o registro');
     await a.runtime.dm!.escrever(conversationId, 'dm.message', { content: 'm6' });
     await ate(() => conteudos(b, conversationId).includes('m6'), 'm6 não chegou a Bea');
 
@@ -397,7 +399,9 @@ describe('§31.13 — a saída de `desynced` na DHT real (B57, §103.1)', { time
     await ate(() => conteudos(b, conversationId).includes('m7'), 'm7 não chegou a Bea');
     await new Promise((r) => setTimeout(r, 1_500));
     const proprio = a.runtime.dm!.dm.coreDe(conversationId)!;
-    for (let i = 0; i < esquecidoAte; i++) {
+    // O bloco zero identifica o registro (dm.hello). Só os seguintes carregam conteúdo.
+    assert.ok(await proprio.get(0));
+    for (let i = 1; i < esquecidoAte; i++) {
       assert.equal(await proprio.get(i), null, `o bloco ${i}, esquecido, voltou ao disco`);
     }
     assert.ok(!conteudos(a, conversationId).includes('m1'), 'a conversa esquecida voltou à tela');

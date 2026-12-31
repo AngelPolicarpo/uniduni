@@ -1,5 +1,9 @@
 # Especificação Técnica do Backend — Uniduni — **v2**
 
+> **Comunidades sem host único.** Para a versão de trabalho, comece pela
+> [emenda de 28/12/2026](#comunidades-sem-host-unico). Ela identifica os contratos que mudaram
+> e as partes da descrição original que hoje só se aplicam ao protocolo anterior.
+
 > **Status normativo:** esta é a **única** fonte de verdade para a arquitetura e para a
 > implementação do backend. Ela **substitui integralmente** `docs/historico/backend.md` (v1), que
 > passa a ser documento histórico.
@@ -74,10 +78,98 @@ superfícies de chamada:
 | Nomes de campo | `camelCase` em IPC/RPC; `snake_case` em SQLite. O tradutor é o módulo `projector`. |
 | Nomes de comando | `dominio.acao` (`message.send`). Nomes de evento: `dominio.fato` no passado. |
 | Ausência | `undefined` nunca cruza fronteira. Campo opcional ausente é **omitido**; `null` significa "explicitamente vazio". |
-| Ordenação canônica | `seq` do registro no log da comunidade (§7). Nenhum outro critério é canônico. |
+| Ordenação canônica | `seq` na interpretação local da ordem comum. A posição pode mudar no trecho provisório. Para manter referências, use o identificador da entidade. |
 | Texto | UTF-8. Limites em **bytes UTF-8**, salvo onde a tabela disser "code points" — escalares Unicode, nunca grafemas (§8.6). |
 | `REQUIRES POC` | A decisão está tomada e escrita, mas **não pode ser implementada** antes do gate citado passar. |
 | `LIMITAÇÃO DECLARADA` | Propriedade que o sistema **não** entrega, registrada aqui e obrigatoriamente comunicada na UI. |
+
+---
+
+<a id="comunidades-sem-host-unico"></a>
+
+### 0.5 Comunidades sem host único
+
+Esta emenda descreve a implementação do branch `comunidade-sem-host-unico` em 28/12/2026.
+Consulte a [decisão A33](adr-v2.md#decisao-a33) e o [roteiro de validação](validacao-sem-host.md).
+Os trechos sobre um único computador que ordena, recebe todas as submissões ou autoriza toda a
+mídia registram a arquitetura anterior. As referências abaixo são relativas a `core/src`.
+
+#### Escrita, confirmação e leitura (§§1, 4, 6 a 11, 21, 23)
+
+Cada participante escreve no próprio Hypercore. Um registro identifica as partes dos outros
+registros que seu autor já conhecia. Essas dependências vêm primeiro. Entre ações concorrentes,
+`l1/ordem/ordenacao.ts` considera a autoridade da ação, suas dependências e os critérios de
+desempate. Usar a hora do computador ou a ordem de chegada como chave de exibição pode produzir
+históricos distintos. O renderer lê a sequência calculada pelo núcleo.
+
+Em cada posição, `l1/ordem/passo.ts` vincula o registro ao escritor e aplica as regras de
+admissão, troca de escritor e escolha de guardiões. A interpretação das operações de domínio
+continua em `l1/fold`. Todos os participantes com as mesmas entradas e a mesma versão das regras
+devem obter o mesmo resultado. Há três identificadores distintos na implementação atual.
+
+| Identificador | Valor | Significado |
+|---|---|---|
+| `OP_VERSION` | `3` | Formato da operação de domínio em `l1/opCodec` |
+| `VERSAO_DAS_REGRAS` | `1` | Interpretação comum em `l1/ordem/passo.ts` |
+| `PROTOCOLO_DA_ORDEM` | `uniduni/ordem/1` | Canal de comunicação em `l2/consenso/vizinho.ts` |
+
+Cada corte identifica o anterior e delimita o trecho confirmado de cada registro. A maioria
+dos guardiões assina o corte. O voto pertence à identidade, inclusive quando ela troca de
+escritor. Tudo além do corte ainda pode mudar de posição ou de efeito. Uma mensagem escrita
+offline pode perder efeito se a ordem comum colocar a retirada da permissão antes do envio.
+
+| Sinal da escrita em `l2/escrita` | Interpretação |
+|---|---|
+| `queued` | A gravação local está pendente, por exemplo durante a abertura da comunidade. |
+| `accepted` e `message.accepted` | A gravação local foi aceita. Ainda pode faltar a cópia em outro computador ou a confirmação da ordem. |
+| `community.delivery` | Indica operações locais que continuam esperando uma cópia fora deste computador. |
+| `op.undone` | A ordem comum invalidou uma ação que já tinha efeito local. O evento traz o motivo e, quando possível, o texto para recuperação. |
+
+`l1/projector` aplica os efeitos à base de leitura. O diário de `l0/view` permite desfazer e
+reaplicar o trecho alterado. As notificações saem após a gravação. `messages.reordered` indica
+que mudou a ordem e `messages.late` atende à chegada de mensagens antigas. Em
+`composition/unread.ts`, a marca de leitura acompanha a identidade da mensagem. Uma mensagem
+nova que chegou antes da marca continua pendente até ser lida.
+
+#### Entrada, cópia da conta e continuidade (§§12 a 16, 18, 19)
+
+Os membros se anunciam no ponto de encontro da comunidade. A conexão entre duas pessoas pode
+transportar várias comunidades. Cada comunidade decide o que pode replicar. Uma pessoa que
+aceita a prévia de um convite envia um pedido assinado. Um membro que atende ao convite pode
+registrá-lo mesmo com o criador offline. A entrada depende do resultado das regras na ordem
+comum. Em particular, a prévia ainda não consome a última vaga de um convite.
+
+O estado da conexão aparece em `composition/comunidade.ts`. Em `joining`, o pedido de entrada
+continua pendente. Em `alone`, uma pessoa já admitida pode ler a cópia local e gravar sem outra
+pessoa conectada. Em `elsewhere`, a conta passou a escrever em outro computador. Quando um registro
+tem versões conflitantes, `l2/consenso/proprio.ts` trata a substituição do escritor e a recuperação
+das operações cabíveis. O pedido de **Usar neste computador** vale até a primeira confirmação da
+troca. Se a cópia receber duas trocas de uma vez, a primeira atende ao pedido e a segunda decide
+onde a conta escreve. A cópia precisa de um novo pedido da pessoa para retomar a escrita.
+Para testar cópias concorrentes, use o critério 12 do ensaio de ordem e
+`core/test/l2/consenso.test.ts`.
+
+A escolha automática em `l1/ordem/guardioes.ts` tem como alvo um guardião para até dois membros,
+três para três ou quatro membros e cinco a partir de cinco membros. O número efetivo depende
+dos candidatos elegíveis. O papel de guardião serve para confirmar a ordem e não concede
+permissões de moderação. Quando falta a maioria, ainda se pode escrever provisoriamente.
+Após sete dias de ausência, `l2/consenso/recomeco.ts` pode iniciar uma nova composição de
+guardiões. A proposta depende dos participantes que restam e das regras em `l1/ordem/recomeco.ts`.
+O prazo sozinho não garante a recuperação. Ao reencontrar outros participantes, o núcleo compara
+propostas concorrentes e verifica se a cadeia de confirmações contradiz a ausência alegada.
+
+#### Presença, chamadas e compartilhamento (§§15 a 18)
+
+`l2/viva` distribui presença, digitação e estado da sala como informações temporárias.
+`l2/sala` verifica as permissões de cada participante. A condução da fila de karaokê passa
+para a próxima pessoa elegível quando a anterior sai. A nova pessoa parte da última fila recebida.
+
+`composition/voz.ts` coordena a participação em uma sala ou chamada direta por vez.
+Voz, vídeo e tela usam WebRTC. Em `composition/midia.ts`, além da ligação direta, há caminhos
+pela conexão existente ou por outro participante que alcance os dois lados. O encaminhamento
+para terceiros depende da configuração de ajuda e das cotas. A presença na sala e a identidade
+associada ao caminho entram na autorização. A sessão de compartilhamento também depende da
+escolha de fonte e das permissões do sistema operacional no Electron.
 
 ---
 
@@ -1808,13 +1900,11 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 
 | `kind` | # | Payload | Perm. | Aud. |
 |---|---:|---|---|---|
-| `community.create` | 40 | `str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · key blobsKey` | — (gênese) | — |
-| `community.update` | 41 | `opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage` | `manage_community` | sim |
-| `community.end` | 42 | `opt<str> reason` | host | sim |
+| `community.create` | 40 | `str name · opt<str> iconEmoji · u8 iconColor · opt<str> description · opt<bool> privateRoom` | — (gênese) | — |
+| `community.update` | 41 | `opt<str> name · opt<str> iconEmoji · opt<u8> iconColor · opt<str> description · opt<bytes> iconImage · opt<str> roomAction · opt<key> roomTarget` | `manage_community` | sim |
+| `community.end` | 42 | `opt<str> reason` | fundador | sim |
 | `invite.create` | 50 | `key invitePublicKey · opt<u64> expiresAt · opt<u32> maxUses · opt<str> label` | `create_invite` | — |
 | `invite.revoke` | 51 | `key invitePublicKey` | autor do convite \| `manage_community` | sim |
-| `relay.volunteer` | 60 | `key relayPublicKey · u64 expiresAt · sig possession` | — | — |
-| `relay.withdraw` | 61 | *(vazio)* | — | — |
 
 #### 7.4.6 Permissões por canal — síncrona (emenda de 2026-12-11)
 
@@ -1827,7 +1917,7 @@ gera entrada de auditoria · `Fila` = pode ser enfileirada na outbox (§11.1).
 `{0,1}` é `E_VALIDATION.scope`. `allow` e `deny` são números de §9.1. As regras são as de
 §9.6; os números ficam no bloco de estrutura (10–19) porque o alvo é canal ou categoria.
 
-**Total: 38 `kind`s.** O número é normativo e fechado para `opVersion = 3` — o bump de
+**Total anterior à mudança de arquitetura, 38 `kind`s.** O número é normativo e fechado para `opVersion = 3` — o bump de
 2026-09-04 não acrescenta nem remove `kind` nenhum. Fecha `F-23`.
 
 **Emenda de 2026-12-11 — `category.move` (17), e um `kind` novo sem trocar de versão.** O
@@ -1853,6 +1943,10 @@ volta a **38**. O app não tinha sido lançado e nenhuma tela os escrevia; um re
 números é `kind` desconhecido, e os números não voltam a ser usados. O payload de
 `community.create` também perde os dois campos finais, que eram opcionais: bytes a mais no fim já
 são ignorados (§7.2 regra 2), então uma gênese anterior continua válida.
+
+**Comunidades sem host único (28/12/2026).** O total passa a **36**. Os números 60 e 61
+do antigo relay voluntário ficam reservados. A ajuda nas chamadas é uma preferência local.
+Cada participante anuncia seu próprio registro de anexos. Só o fundador pode encerrar a comunidade.
 
 Para os `kind`s com `Fila = sim`, `sequenceScope` é o canal referido pela operação. Os
 `kind`s sem canal usam `sequenceScope = community`; isso inclui as operações síncronas e o
@@ -2696,7 +2790,7 @@ com as demais tabelas de `view.db`.
 
 | Tabela | Colunas | Notas |
 |---|---|---|
-| `ds_snapshot` | `community_id TEXT PK`, `interpreted_seq INT`, `blob BLOB`, `fold_build_id TEXT NOT NULL`, `taken_at INT` | Serialização do `DecisionState` **exceto** `messages`/`rootOfThread`. Acelera o boot; se ausente ou inconsistente, o `fold` recomeça do `seq` 0 (§10.6) |
+| `pontos` | `community_id TEXT PK` · `h INT` · `topo TEXT` · `n INT` · `rol BLOB` · `blob BLOB` · `fold_build_id TEXT` · `taken_at INT` | Estado confirmado no corte. As mensagens são relidas do banco. |
 
 **`fold_build_id` (fecha `H-22`).** §10.6 exige que o snapshot carregue o hash do binário do
 `fold` e seja descartado quando ele não bate; sem a coluna o requisito é inexpressável, e a
@@ -2708,13 +2802,12 @@ produziu o estado não pode herdá-lo.
 
 | Tabela | Colunas (tipo, restrição) | Índices |
 |---|---|---|
-| `communities` | `id TEXT NOT NULL` · `core_key BLOB NOT NULL` · `blobs_key BLOB NOT NULL` · `host_key BLOB NOT NULL` · `founder_key BLOB NOT NULL` · `name TEXT NOT NULL` · `icon_emoji TEXT` · `icon_color TEXT NOT NULL` · `description TEXT` · `created_at INT NOT NULL` · `member_count INT NOT NULL DEFAULT 0` · `ended_at INT` · `icon_image_id TEXT` · `icon_image BLOB` — **PK `(community_id, id)`**. **Emenda de 2026-12-24 (§6.4.2, versão 10):** as duas últimas são o id e os bytes da imagem; só o `community.update` as escreve. **Emenda de 2026-12-25 (versão 11):** saem `origin_community_id` e `successor_keys`, da sucessão retirada (§18.8) | — |
+| `communities` | `id TEXT NOT NULL` · `core_key BLOB NOT NULL` · `founder_key BLOB NOT NULL` · `name TEXT NOT NULL` · `icon_emoji TEXT` · `icon_color TEXT NOT NULL` · `description TEXT` · `created_at INT NOT NULL` · `member_count INT NOT NULL DEFAULT 0` · `ended_at INT` · `icon_image_id TEXT` · `icon_image BLOB` — **PK `(community_id, id)`**. **Emenda de 2026-12-24 (§6.4.2, versão 10):** as duas últimas são o id e os bytes da imagem; só o `community.update` as escreve. **Emenda de 2026-12-25 (versão 11):** saem `origin_community_id` e `successor_keys`, da sucessão retirada (§18.8) | — |
 | `members` | `community_id TEXT` · `identity_key BLOB` · `display_name TEXT NOT NULL` · `avatar_color TEXT NOT NULL` · `nickname TEXT` · `blobs_core_key BLOB` · `joined_at INT NOT NULL` · `left_at INT` · `banned INT NOT NULL DEFAULT 0` · `timeout_until INT` · `storage_used_bytes INT NOT NULL DEFAULT 0` · `display_name_collision INT NOT NULL DEFAULT 0` · `avatar_rgb INT` · `avatar_image_id TEXT` · `avatar_image BLOB` — **PK `(community_id, identity_key)`**. **Emenda de 2026-12-08 (§6.4.2, versão 9):** as três últimas são a cor livre, o id e os bytes da foto; só o `identity.update` as escreve, e `member.join`/ban as zeram | `idx_members_active(community_id, left_at, banned)`; `idx_members_avatar(avatar_image_id) WHERE avatar_image_id IS NOT NULL` |
 | `member_roles` | `community_id` · `identity_key` · `role_id` — PK dos três | `idx_member_roles_role(community_id, role_id)` |
 | `roles` | `community_id TEXT` · `id TEXT` · `name` · `color` · `rank TEXT NOT NULL` · `permissions TEXT NOT NULL` (JSON) · `mentionable INT` · `is_founder INT` · `is_default INT` · `member_count INT` · `deleted_at INT` · `color_rgb INT` (cor livre, §6.4.2 — emenda de 2026-12-08, versão 9) — **PK `(community_id, id)`** | `idx_roles_rank(community_id, rank DESC)` |
 | `categories` | `community_id` · `id` · `name` · `rank TEXT` · `deleted_at` — PK `(community_id, id)` | `idx_categories_rank(community_id, rank)` |
 | `channels` | `community_id` · `id` · `category_id` · `type` · `name` · `topic` · `rank TEXT` · `read_only_role_ids TEXT` (JSON) · `speech_mode INT` · `queue_turn_seconds INT` · `max_participants INT` · `deleted_at` — PK `(community_id, id)`. **Emenda de 2026-12-01:** a linha não listava `speech_mode`/`queue_turn_seconds`, que existem desde a emenda de 2026-08-28 (`view_schema_version` 5); `max_participants` entra com B38 (versão 8) | `uniq_channels_name(community_id, type, name) WHERE deleted_at IS NULL`; `idx_channels_cat(community_id, category_id, rank)` |
-| `observed_ops` | `community_id` · `op_id` · `seq INT NOT NULL` · `author_key BLOB NOT NULL` · `sequence_scope TEXT NOT NULL` · `author_seq INT NOT NULL` — **PK `(community_id, op_id)`** | `idx_observed_ops_seq(community_id, seq)`; contém somente registros `APPLIED` e é o índice derivado consultado pela reconciliação (§11.6) |
 | `messages` | `community_id` · `id` · `seq INT NOT NULL` · `channel_id` · `author_key BLOB` · `content TEXT` (**NULL quando tombstonada** — fecha `DR-17`) · `author_ts INT` · `host_ts INT` · `clock_skewed INT` · `edited_at INT` · `pinned INT` · `reply_to_id TEXT` · `thread_id TEXT` · `mentions TEXT` (JSON) · `mention_everyone_effective INT` · `deleted_at INT` · `hidden_by_ban INT` · `orphaned INT` — PK `(community_id, id)` | `idx_messages_channel(community_id, channel_id, seq DESC)`; `idx_messages_author(community_id, author_key)`; `idx_messages_pinned(community_id, channel_id) WHERE pinned=1`; `idx_messages_thread(community_id, thread_id, seq)` |
 | `messages_fts` | FTS5 **contentless-delete** (`content=''` **com `contentless_delete=1`** — ver abaixo), colunas `content`, com `rowid = messages.rowid`, `tokenize='unicode61 remove_diacritics 2'`, `prefix='2 3'` | — |
 | `message_links` | `community_id` · `message_id` · `idx INT` · `url TEXT` · `host TEXT` · `seq INT` — PK `(community_id, message_id, idx)` | `idx_links_channel(community_id, message_id)` — fecha `DR-38` |
@@ -2725,7 +2818,6 @@ produziu o estado não pode herdá-lo.
 | `bans` | `community_id` · `target_key BLOB` · `by_key BLOB` · `at INT` · `reason` · `revoked_at INT` — PK `(community_id, target_key)` | — |
 | `timeouts` | `community_id` · `target_key BLOB` · `by_key BLOB` · `at INT` · `until INT` · `reason` — PK `(community_id, target_key)` | `idx_timeouts_until(community_id, until)` |
 | `moderation_log` | `community_id` · `id` · `seq INT` · `type` · `target_id` · `target_label` · `by_key BLOB` · `by_label TEXT` · `reason` · `at INT` — PK `(community_id, id)` | `idx_modlog(community_id, seq DESC)`; `idx_modlog_type(community_id, type, seq DESC)` |
-| `relay_volunteers` | `community_id` · `identity_key BLOB` · `relay_public_key BLOB` · `since INT` · `expires_at INT` · `withdrawn_at INT` — PK `(community_id, identity_key)` | — |
 | `rejected_records` | `community_id` · `seq INT` · `kind INT` · `author_key BLOB` · `reason TEXT` — PK `(community_id, seq)` | Só para diagnóstico; podado acima de `REJECTED_LOG_MAX` linhas por comunidade. `kind`/`author_key` vêm do `FoldResult` (§8.0) e são **`NULL` exatamente** quando o `Op` não decodificou — ou seja, só na recusa do estágio 0 |
 | `meta` | `key TEXT PK` · `value TEXT` | Chaves em §10.3.1 |
 | `dm_ds_snapshot`, `dm_messages`, `dm_reactions`, `dm_attachments`, `dm_participants`, `dm_rejected_records` | §31.12 | **Emenda de 2026-09-01.** Conteúdo derivado da conversa direta. Toda PK inclui `conversation_id`; a ordem é `ord_sum` (§31.6), nunca `seq`. **Sem FTS no v1** — §31.12 |
@@ -3773,6 +3865,17 @@ de dado (replicação de blobs) são cores diferentes, conexões diferentes e or
 diferentes. Fecha `F-03` e o cenário de 8 GiB monopolizando o RPC.
 
 ### 13.2 Fluxo de upload
+
+**Imagem colada (2026-12-29).** O gesto de colar mantém a imagem no rascunho da conversa.
+Quando a pessoa confirma o envio, `file.stageImage` recebe o identificador da comunidade ou
+conversa e um `ArrayBuffer` de até 32 MiB. O núcleo identifica PNG, JPEG, WebP, GIF ou AVIF
+pelo cabeçalho, atribui nome e extensão e gera um bilhete interno sem caminho de origem.
+A gravação segue a fila, os blocos e as verificações de espaço dos demais anexos. O retorno
+contém o bilhete já preparado para o canal e o descritor para a conversa direta. O bilhete
+sem caminho não pode ser reaberto por `blob.stage`. Os registros de mensagem continuam
+exigindo texto. Se a pessoa dispensar a legenda, a interface usa um rótulo do tipo de arquivo.
+
+**Arquivo escolhido pelo clipe**
 
 ```
 1. renderer: file.pickForAttachment{communityId}
@@ -4875,7 +4978,8 @@ HTTP em lugar nenhum.
 | `voice.muteParticipant` | `{communityId, identityKey, muted}` | `voice_mute_others` | `{}` | `E_PERMISSION_DENIED` |
 | `voice.queueJoin` | `{communityId, channelId}` | participante da voz (§16.4) | `{}` | `E_SESSION_GONE`, `E_QUEUE_CLOSED` |
 | `voice.queueLeave` | `{communityId, channelId}` | — | `{}` | — (idempotente) |
-| `voice.queueModerate` | `{communityId, channelId, action:'promote'\|'skip'\|'remove'\|'addTime'\|'open'\|'close', targetKey?, seconds?}` | `voice_mute_others` | `{}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED` |
+| `voice.queueChoice` | `{communityId, channelId, action:'repeat'\|'once'\|'pass'}` | Participante da fila | `{}` | `E_SESSION_GONE`, `E_VALIDATION` |
+| `voice.queueModerate` | `{communityId, channelId, action:'promote'\|'skip'\|'remove'\|'addTime'\|'open'\|'close'\|'move'\|'pause'\|'resume', targetKey?, seconds?, position?}` | `voice_mute_others` | `{}` | `E_SESSION_GONE`, `E_PERMISSION_DENIED`, `E_VALIDATION` |
 | `music.start` | `{communityId}` | `voice_share_screen` — conferida **localmente** pelo núcleo (emenda de 2026-08-28 em §17.5) | `{captureToken, expiresAt}` | `E_PERMISSION_DENIED`, `E_DEVICE_BLOCKED` |
 | `voice.signal` | `{peerKey, ticketId, sdp?, ice?}` | — | `{}` | `E_PEER_UNREACHABLE`, `E_TICKET_INVALID` |
 | `share.start` ⏱ | `{communityId, channelId, quality}` | `voice_share_screen` | `{sessionId, captureToken}` (§17.5) | `E_ALREADY_SHARING`, `E_PERMISSION_DENIED` |
@@ -4893,6 +4997,7 @@ HTTP em lugar nenhum.
 | Comando | Argumento | Cl. | Resposta | Erros |
 |---|---|---|---|---|
 | `file.pickForAttachment` | `{communityId}` | standard | `{ticketId, name, sizeBytes, kind}` — o main abre o diálogo | `E_CANCELLED`, `E_ATTACHMENT_TOO_LARGE`, `E_VALIDATION.name`, `E_DM_FORKED` (§31.14) |
+| `file.stageImage` | `{communityId, bytes}` | standard | `{ticketId, attachment}` com o descritor de `blob.stage` | `E_VALIDATION`, `E_IMAGE_INVALID`, `E_IMAGE_TOO_LARGE`, `E_STORAGE_FULL`, `E_DM_FORKED` (§31.14) |
 | `blob.stage` | `{ticketId}` | standard | `{blobsCoreKey, blobId, name, sizeBytes, kind, hash}` | `E_TICKET_INVALID`, `E_FILE_UNREADABLE`, `E_STORAGE_FULL`, `E_DM_FORKED` (§31.14) |
 | `blob.download` | `{communityId, blobsCoreKey, blobId}` | standard | `{state}` | `E_NO_PEERS` |
 | `blob.cancel` | `{blobsCoreKey, blobId}` | standard | `{}` | — |
@@ -4946,7 +5051,7 @@ Cada evento é **sinal para reconsultar**, com o mínimo para a UI decidir se pr
 | `voice.revoked` | `{communityId, targetKey, sessionId}` | Moderação (§17.4) **Emenda de 2026-12-24:** quando o alvo é outra pessoa, o renderer só fecha a conexão com ela; o mudo e as imposições de quem fica não mudam |
 | `voice.signal` | `{peerKey, ticketId, sdp?, ice?}` | Sinalização recebida |
 | `voice.tickets` | `{communityId, sessionId, tickets[], iceServers?}` | **Novo (2026-08-22)** — renovação de §17.4 na cadência `MEDIA_TICKET_TTL_MS/3`, empurrada pelo núcleo. **Emenda de 2026-08-30:** ganha `iceServers` **opcional** — a credencial TURN vence junto do ticket (§17.3) e não tem evento próprio, então a renovação embute o `voiceJoin` idempotente (§21.2) e traz a lista com a credencial recém-costurada. O renderer a aplica por `setConfiguration` nas conexões vivas — sem isto, chamada que dependia de relay morria no vencimento da credencial, com o `Allocate` novo a responder 401. Ausente = sem renovação a anunciar (a renovação de tickets falhou, ou a sessão não tem TURN anunciado) |
-| `voice.queueChanged` | `{communityId, channelId, open, items[{keyHex, queuedAt}], turn: {keyHex, endsAt} \| null}` | **Novo (2026-08-28)** — a fila de karaokê mudou (§16.4). A cada mudança, **e como instantâneo na conexão** de quem entra na comunidade (mesma regra de `voice.occupancyChanged`: fila é NÍVEL, não sequência) |
+| `voice.queueChanged` | `{communityId, channelId, open, paused, items[{keyHex, queuedAt, repetir?}], turn: {keyHex, endsAt, durationMs, pausedRemainingMs?, repetir?} \| null}` | A fila do karaokê mudou. O evento descreve o estado atual (§16.4). |
 | `share.started` / `share.stopped` | `{sessionId, presenterKey, channelId}` | — |
 | `share.viewersChanged` | `{sessionId, viewerCount}` | — |
 | `share.health` | `{sessionId, viewers[{key, rttMs, lossPct, quality}]}` | **Só ao apresentador** (fecha `RT-08`) |
@@ -5074,7 +5179,7 @@ type CoreStatus = {
 | `query.hostStatus` | `{communityId}` | `{ status: HostStatus, lastSeenAt?, inactiveDays, replication: {state, lag}, attempt? }` — **emenda de 2026-08-23:** `lastSeenAt`/`inactiveDays` ficam AUSENTES enquanto não houver contato observado nenhum com o host (réplica que nunca o viu não tem dias para contar, e inventar zero seria mentir); `inactiveDays` é derivado na leitura do LS (§22.2 emendado); `attempt` só existe acima de zero |
 | `query.resolveMessageLink` | `{ref}` | `{ status:'ok', communityId, channelId, messageId, seq } \| { status:'not-member', communityId } \| { status:'not-synced', communityId, channelId } \| { status:'deleted' } \| { status:'malformed' }` — fecha `RT-04`. **Emenda de 2026-12-02 (B15):** `deleted` cobre também a mensagem oculta por ban (§18.2) — o link não diz se ela existe; revogado o ban, ele volta a resolver `ok` |
 | `query.selfModeration` | `{communityId}` | `{ banned: boolean, bannedAt?, kicked: boolean, timeoutUntil?, byLabel?, reason? }` — alimenta a tela de §18.4 |
-| `query.voiceQueue` | `{communityId, channelId}` | `{ open, items: [{keyHex, displayName, queuedAt}], turn: {keyHex, displayName, endsAt} \| null } \| null` — **novo (2026-08-28)**; `null` quando o canal não tem fila (sem sessão ou `speechMode ≠ 1`). É a consulta que reconstrói `voice.queueChanged` (§16.3 regra 1). `displayName` vem da leitura, não da fila: a fila guarda só chave |
+| `query.voiceQueue` | `{communityId, channelId}` | `{ open, paused, items: [{keyHex, displayName, queuedAt, repetir?}], turn: {keyHex, displayName, endsAt, durationMs, pausedRemainingMs?, repetir?} \| null } \| null` — **novo (2026-08-28)**; `null` quando o canal não tem fila (sem sessão ou `speechMode ≠ 1`). É a consulta que reconstrói `voice.queueChanged` (§16.3 regra 1). `displayName` vem da leitura, não da fila: a fila guarda só chave |
 
 #### 15.6.1 `MessageDto` e derivados
 
@@ -5468,6 +5573,40 @@ perfil em todas as outras. A tela mostra o estado próprio, não "offline" (`fro
 emenda de 2026-12-02).
 
 ### 16.4 A fila de karaokê — turn-taking do modo fila (emenda de 2026-08-28)
+
+**Emenda de 2026-12-30 — implementação sem host.** As regras a seguir prevalecem sobre
+o histórico desta seção. Em `l2/sala`, um dos participantes conduz a fila durante a
+chamada. A condução pode passar a outro participante com o estado da fila em memória.
+O turno começa imediatamente quando há alguém esperando e a fila está em andamento.
+O núcleo limita a transmissão à vez da pessoa, preservando o silêncio escolhido no
+perfil e a moderação de voz. `endsAt` usa o relógio local de quem recebe o evento e
+`durationMs` inclui o tempo acrescentado por quem modera.
+
+- `pause` marca o instante da pausa no turno replicado e suspende a expiração.
+  O evento e a consulta informam o saldo em `pausedRemainingMs`. O cliente congela a
+  contagem e o arco de progresso. `resume` desloca o início e o fim pelo intervalo
+  pausado, preservando a duração e o tempo já usado. A voz permanece com o titular.
+  Se ele deixar a vez, o próximo aguarda a retomada. `close` e `open` controlam as
+  inscrições separadamente.
+- `move` desloca um participante da espera para o índice `position`, a partir de zero.
+  `remove` tira alguém da espera. `skip` encerra o turno. `skip` e `addTime` verificam
+  se o `targetKey` fornecido continua no palco. `promote` exige alguém na espera e
+  fila em andamento. Todas essas ações exigem `voice_mute_others`.
+- Cada pessoa pode escolher `repeat` ou `once` na própria inscrição. Ao expirar ou
+  passar a vez (`pass`), quem escolheu voltar só retorna ao fim se as inscrições
+  estiverem abertas, houver espaço e outra pessoa estiver esperando. Sair, perder
+  a conexão em definitivo ou ter a vez pulada pela moderação exclui o retorno.
+- No karaokê, `music.start` exige a vez no palco e `voice_share_screen`.
+  A troca de turno revoga a autorização da captura de áudio do computador.
+  O cliente encerra a trilha e descarta respostas pendentes do seletor do sistema.
+  Pausar, retomar ou somar tempo preserva a captura da mesma apresentação.
+- Em canais de karaokê o roster inclui `plateia` com as permissões de mensagens e
+  reações de cada pessoa. Os pares usam um canal de dados WebRTC `plateia/1`
+  durante a chamada. Cada receptor identifica o autor pela conexão, consulta o
+  roster e descarta mensagens de bloqueados. As mensagens são temporárias, sem
+  sincronização de histórico ou gravação no log da comunidade.
+
+**Histórico da implementação com host**
 
 A fila existe **por canal de voz em `speechMode = 1` (§6.6) com sessão de voz ativa**, é
 **efêmera** (§6.16: nunca persiste, morre com o host e com a sessão de §17.4) e mora no
@@ -7243,9 +7382,10 @@ de `getDisplayMedia` com `systemAudio: include`, Windows loopback); o Modo Músi
    **Emenda de 2026-12-23 — o `muted` do roster a meu respeito.** Ele é o eco do que contei ou uma
    imposição do host. É imposição quando não contei nada, e continua sendo até ele publicar que não.
    Com a música tocando, o mudo próprio não é contado: o host o leria como mudo de tudo. Quem já
-   estava mudo ao ligá-la desfaz o aviso, e ele volta quando ela para. “Microfone mudo enquanto
-   toca” devolve o microfone como estava antes, menos com "Apertar para falar", em que quem abre é a
-   tecla. Se a captura cai sozinha e o microfone reabre, a tela diz.
+   estava mudo ao ligá-la desfaz o aviso, e ele volta quando ela para.
+   **Emenda de 2026-12-30.** Iniciar, parar ou perder a captura do sistema preserva o
+   estado local do microfone. O controle no perfil continua valendo durante a transmissão,
+   assim como a tecla de falar e o estado anterior a ensurdecer.
    **Emenda de 2026-12-23 — cada recusa tem a sua frase:** plataforma sem loopback, cargo sem
    permissão, chamada que ainda não conectou, captura recusada, captura sem som e mistura que não
    montou. Cancelar a caixa do sistema não é erro, e não mostra nenhuma.
@@ -8025,27 +8165,21 @@ Coluna **R** = a outbox retenta.
 | `E_UNKNOWN_KIND` | cliente | 400 | não | `kind` de op desconhecido |
 | `E_BAD_CURSOR` | cliente | 400 | não | Cursor inválido ou de outro escopo |
 | `E_BAD_SIGNATURE` | segurança | 401 | não | Assinatura do autor inválida |
-| `E_BAD_HOST_SIGNATURE` | segurança | 401 | não | `hostSig` inválida |
 | `E_WRONG_COMMUNITY` | segurança | 400 | não | `op.communityId` ≠ core |
 | `E_AUTHOR_MISMATCH` | segurança | 401 | não | `op.author` ≠ chave do par |
 | `E_DUPLICATE` | idempotência | 200 | — | `authorSeq` já visto — **sucesso** para o cliente |
-| `E_AUTHOR_SEQ_OVERTAKEN` | bug | 409 | não | A `sequenceScope` avançou sem o `opId` correspondente na réplica; falha de protocolo/escalonador, nunca entrega |
 | `E_NOT_MEMBER` | autorização | 403 | não | Autor não é membro ativo |
 | `E_BANNED` | autorização | 403 | não | Autor banido |
 | `E_TIMED_OUT` | autorização | 403 | **sim**, após `until` | Timeout ativo |
 | `E_PERMISSION_DENIED` | autorização | 403 | não | Falta permissão |
 | `E_HIERARCHY` | autorização | 403 | não | Alvo com `rank ≥` o do autor |
 | `E_FOUNDER_IMMUNE` | autorização | 403 | não | Alvo é o Fundador |
-| `E_HOST_IMMUNE` | autorização | 403 | não | Alvo é o host corrente |
 | `E_SELF_TARGET` | autorização | 403 | não | Moderação sobre si mesmo |
 | `E_FOUNDER_IMMUTABLE` | autorização | 403 | não | Cargo Fundador não é editável |
 | `E_FOUNDER_TOP` | autorização | 403 | não | Fundador é sempre o topo |
 | `E_PERMISSION_ESCALATION` | autorização | 403 | não | Conceder permissão que não tem (R-5) |
 | `E_BASE_ROLE_REQUIRED` | regra | 409 | não | Cargo base obrigatório / indeletável / rank imutável |
 | `E_BASE_ROLE_RESTRICTED` | segurança | 403 | não | Permissão proibida no cargo base (R-11) |
-| `E_NOT_HOST` | autorização | 403 | não | Só o host pode |
-| `E_HOST_CANNOT_LEAVE` | regra | 409 | não | Host encerra ou sucede, não sai |
-| `E_NICKNAME_SELF_ONLY` | regra | 403 | não | Apelido é auto-atribuído |
 | `E_CANNOT_EDIT_OTHERS` | regra | 403 | não | Moderação apaga, não reescreve |
 | `E_NOT_FOUND` | estado | 404 | não | Genérico |
 | `E_CHANNEL_NOT_FOUND` | estado | 404 | não | Canal sumiu |
@@ -8062,7 +8196,6 @@ Coluna **R** = a outbox retenta.
 | `E_REACTION_LIMIT` | regra | 409 | não | > 20 emojis distintos |
 | `E_CHANNEL_READ_ONLY` | autorização | 403 | não | Somente-leitura para os cargos do autor |
 | `E_LIMIT_EXCEEDED` | regra | 409 | não | Limite de cardinalidade de §26.2 — traz `limit` |
-| `E_QUOTA_EXCEEDED` | proteção | 429 | **sim** | Cota determinística de escrita (R-15) — traz `retryAfterMs` estimado |
 | `E_INVITE_INVALID` | estado | 404 | não | Inválido, revogado ou expirado |
 | `E_INVITE_EXHAUSTED` | estado | 409 | não | `maxUses` atingido |
 | `E_ATTACHMENT_TOO_LARGE` | validação | 413 | não | > `ATTACHMENT_MAX_BYTES` |
@@ -8070,27 +8203,19 @@ Coluna **R** = a outbox retenta.
 | `E_FILE_UNREADABLE` | infra | 400 | não | Arquivo local ilegível |
 | `E_BLOB_NOT_STAGED` | regra | 409 | não | `message.send` com anexo antes de o `blob.stage` completar (§13.7 regra 1) |
 | `E_TICKET_INVALID` | segurança | 403 | não | Ticket de staging ou de mídia inválido/expirado |
-| `E_TICKET_DENIED` | autorização | 403 | não | Host recusou emitir ticket de mídia |
 | `E_TYPE_NOT_OPENABLE` | segurança | 403 | não | Tipo fora da allowlist de §13.6 |
 | `E_NOT_DOWNLOADED` | estado | 409 | não | Abrir antes de baixar |
 | `E_NO_PEERS` | rede | 503 | **sim** | Zero pares com o blob |
 | `E_RATE_LIMITED` | proteção | 429 | **sim** | + `retryAfterMs` |
 | `E_OUTBOX_FULL` | proteção | 429 | não | Fila cheia |
-| `E_ALREADY_SENT` | estado | 409 | não | Cancelar item já em voo |
-| `E_HOST_UNAVAILABLE` | rede | 503 | **sim** | Host offline/inalcançável |
-| `E_SWARM_DEGRADED` | rede | 503 | **sim** | Sem bootstrap/pares |
 | `E_PEER_UNREACHABLE` | rede | 503 | **sim** | Sinalização não chegou |
 | `E_TIMEOUT` | rede | 504 | **sim** | Estouro de prazo |
 | `E_BUSY` | proteção | 429 | **sim** | Fila do host cheia / concorrência máxima |
-| `E_NOT_ATTEMPTED` | lote | 202 | **sim** | Item de `submitOps` que o host não chegou a processar; permanece `queued` (§11.9) |
-| `E_NOT_AUTHORIZED_FOR_COMMUNITY` | autorização | 403 | não | Canal de replicação recusado (§14.3) |
 | `E_SESSION_GONE` | estado | 410 | não | Sessão de mídia acabou |
 | `E_ALREADY_SHARING` | conflito | 409 | não | Você já está compartilhando neste canal (uma por apresentador, §17.5) |
 | `E_QUEUE_CLOSED` | estado | 409 | não | **Novo (2026-08-28)** — entrada na fila de karaokê com a fila fechada (§16.4) |
 | `E_DEVICE_BLOCKED` | infra | 403 | não | **Novo** — o SO negou microfone/câmera (fecha `RT-10`) |
-| `E_CONSENT_REQUIRED` | regra | 403 | não | Relay sem consentimento |
 | `E_VERSION_UNSUPPORTED` | compat. | 426 | não | `opVersion` incompatível — **terminal** na outbox |
-| `E_CLOCK_UNREASONABLE` | validação | 400 | não | `op.ts` fora da janela (R-2) |
 | `E_GENESIS_MISPLACED` | regra | 409 | não | `community.create` fora do `seq` 0 |
 | `E_ID_COLLISION` | bug | 500 | não | Colisão de id determinístico |
 | `E_IDENTITY_EXISTS` | conflito | 409 | não | Já há identidade |
@@ -8101,32 +8226,22 @@ Coluna **R** = a outbox retenta.
 | `E_KEYSTORE_INSECURE` | segurança | 500 | não | Fallback `basic_text` sem aceite explícito (§3.2 L-2) |
 | `E_CORE_ALREADY_RUNNING` | infra | 409 | não | Lock ocupado |
 | `E_CORE_RESTARTED` | infra | 503 | não | Request perdido por crash do núcleo (§15.2) |
-| `E_CORE_CORRUPT` | infra | 500 | não | Core ilegível |
 | `E_SCHEMA_AHEAD` | infra | 500 | não | Banco de versão futura |
 | `E_STORAGE_FULL` | infra | 507 | não | Disco cheio |
 | `E_WIPE_INCOMPLETE` | infra | 500 | não | `identity.wipe` parcial (§18.6) — traz `stage` |
 | `E_INTERNAL` | bug | 500 | **sim** (1×) | Não classificado |
 | `E_DM_BLOCKED` | estado | 409 | não | **Novo (2026-09-01)** — a conversa direta está bloqueada nesta instalação (§31.9) |
 | `E_DM_FORKED` | estado | 409 | não | **Novo** — o próprio core de DM está `forked` ou `desynced`; escrever produziria fork (§31.13) |
-| `E_COMMUNITY_FORKED` | estado | 409 | **sim** | **Novo (2026-12-02, B70)** — o log da comunidade bifurcou e ninguém escolheu ainda a cópia que fica (§18.9). Retentável: na fila, a escrita espera a escolha |
 | `E_DM_CORE_MISMATCH` | segurança | 403 | não | **Novo** — o par anunciou chave de core diferente da já vinculada (RD-6) |
 | `E_DM_NOT_AUTHORIZED` | autorização | 403 | não | **Novo** — canal de DM recusado: par errado, bloqueado, ou política de contato (§31.8, §31.9) |
 | `E_KEYSTORE_MODE_CHANGED` | infra | 500 | não | **Novo (2026-09-05)** — a Data Key está embrulhada em modo `secure` e o cofre atual é o inseguro (§3.2 L-2, regra 3): não há o que reembrulhar |
 | `E_CORE_LOCK_UNAVAILABLE` | infra | 500 | não | **Novo (2026-09-05)** — o lock exclusivo de §10.8(2) não pôde ser tentado (addon de `flock`/`LockFileEx` ausente); o núcleo não abre sem exclusão |
+| `E_NOT_FOUNDER` | autorização | 403 | não | Só quem criou a comunidade pode encerrá-la |
+| `E_NOT_READY` | estado | 503 | sim | Este computador ainda não pode escrever na comunidade |
+| `E_NO_IDENTITY` | estado | 409 | não | Esta instalação ainda não tem identidade |
 
-**94 códigos.** O catálogo é **fonte única**: nenhum código pode aparecer em qualquer parte
-deste documento sem estar nesta tabela (fecha `F-28`).
-
-**Emenda de 2026-08-26 (§90) — saíram `E_SESSION_FULL`, `E_VOICE_FULL` e `E_CAMERA_LIMIT`.**
-Os três nomeavam recusa por **lotação**, e a lotação deixou de existir: os tetos de §27.1
-eram números de política, não invariantes, e nada no `fold` dependia deles. Código de erro
-sem produtor é superfície declarada que ninguém alcança — a forma de defeito que §86 e §89
-fecharam três vezes —, então eles saem do catálogo em vez de ficar como letra morta.
-
-**Emenda de 2026-12-01 (B38) — entra `E_CHANNEL_FULL`.** Não é a volta de `E_VOICE_FULL`: aquele
-nomeava um teto que o protocolo inventava; este nomeia o limite que **quem administra** gravou
-no canal (§6.6), e tem produtor — o `voiceJoin` do host (§17.4). É a frase "a sala está cheia"
-que §90 admitiu ter perdido, agora dita sobre um número que alguém escolheu.
+**80 códigos na versão sem host único.** As seções históricas sobre o host, seus bilhetes de
+voz e a fila de envio ainda citam códigos que saíram do protocolo.
 
 ### 20.3 Regras de tratamento
 
@@ -8775,6 +8890,8 @@ por L2 ao mesmo tempo.
 `INVITE_SECRET_BYTES` 10 · `RELAY_TTL_MS` 24 h ·
 `MEDIA_TICKET_TTL_MS` 5 min · `TEXT_COUNT_UNIT` = code point (escalar Unicode; §8.6) ·
 `DM_VERSION` 1 (versão de protocolo da conversa direta, §31.4 — **independente de `opVersion`**) ·
+`VERSAO_DAS_REGRAS` 1 (interpretação da ordem comum, §0.5) ·
+`PROTOCOLO_DA_ORDEM` `uniduni/ordem/1` (canal de sincronização, §0.5) ·
 `OP_VERSION` 3 (o `opVersion` desta seção, com o nome que o `opCodec` exporta — emenda de
 2026-12-01, B82) · `COLOR_RGB_MAX` `0xFFFFFF` (cor livre, §6.4.2 — emenda de 2026-12-08) ·
 `AVATAR_IMAGE_MAX_BYTES` 16 384 (foto de perfil, §6.4.2 — emenda de 2026-12-08 — e imagem da
@@ -8837,33 +8954,33 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 | `P2P_LOG_RETENTION_DAYS` | 7 | 1–90 | — |
 | `P2P_LOG_MAX_TOTAL_BYTES` | 200 MiB | ≥ 10 MiB | — |
 | ~~`P2P_DHT_PERSIST`~~ | ~~`true`~~ | ~~bool~~ | ~~Cache de nós do DHT~~ **Sai em 2026-12-01 (B82):** não existe cache de nós da DHT para configurar |
-| `P2P_SWARM_MAX_CONNECTIONS` | 128 | 8–512 | §14.2 — **sem efeito até o B46** (emenda de 2026-12-01) |
-| `P2P_HOST_MAX_PEERS` | 256 | 16–1024 | §14.2 — **sem efeito até o B46** (emenda de 2026-12-01) |
+| `P2P_SWARM_MAX_CONNECTIONS` | 128 | 8–512 | Conexões simultâneas |
+| ~~`P2P_HOST_MAX_PEERS`~~ | 256 | 16–1024 | §14.2 — **sem efeito até o B46** (emenda de 2026-12-01) |
 | `P2P_PREMEMBER_CONN_BUDGET` | 8 | 1–64 | §12.6 |
-| `P2P_BG_ROTATION_MS` | 60 000 | 5 000–600 000 | Anti-starvation — **sem efeito até o B46** (emenda de 2026-12-01) |
-| `P2P_PROJECTOR_BATCH` | 256 | 32–2048 | Registros por transação |
-| `P2P_DS_SNAPSHOT_INTERVAL` | 5 000 | 500–100 000 | §10.6 |
-| `P2P_REPROJECT_PROGRESS_SEQ` | 100 000 | ≥ 1 000 | Mostra barra a partir daí |
+| ~~`P2P_BG_ROTATION_MS`~~ | 60 000 | 5 000–600 000 | Anti-starvation — **sem efeito até o B46** (emenda de 2026-12-01) |
+| ~~`P2P_PROJECTOR_BATCH`~~ | 256 | 32–2048 | Registros por transação |
+| ~~`P2P_DS_SNAPSHOT_INTERVAL`~~ | 5 000 | 500–100 000 | §10.6 |
+| ~~`P2P_REPROJECT_PROGRESS_SEQ`~~ | 100 000 | ≥ 1 000 | Mostra barra a partir daí |
 | ~~`P2P_OPEN_CONCURRENCY`~~ | ~~4~~ | ~~1–16~~ | **Sai em 2026-12-01 (B82):** o boot abre uma comunidade por vez (§3.3), e não há limite de concorrência a configurar |
-| `P2P_OUTBOX_MAX_ITEMS` | 500 | 10–5 000 | Por comunidade |
-| `P2P_OUTBOX_MAX_AGE_MS` | 72 h | ≥ 1 h | Só após reconciliação (§11.6) |
-| `P2P_OUTBOX_RECONCILE_MS` | 30 000 | 5 000–600 000 | — |
-| `P2P_GROUP_COMMIT_WINDOW_MS` | 4 | 0–50 | §11.5 |
-| `P2P_GROUP_COMMIT_MAX` | 64 | 1–512 | — |
-| `P2P_HOST_QUEUE_DEPTH` | 512 | 32–8 192 | Shedding (§11.8) |
-| `P2P_HOST_RESTORE_WAIT_MS` | 60 000 | 5 000–3 600 000 | Quanto o host que restaurou o backup espera sem notícia de log mais novo antes de voltar a escrever (§5.5, emenda de 2026-12-25) |
-| `P2P_FLUSH_RATE_PER_S` | 20 | 1–500 | Anti-avalanche |
-| `P2P_RECONNECT_FLUSH_DELAY_MS` | 1 000 | 0–30 000 | — |
-| `P2P_REPLICATION_WATCH_MS` | 5 000 | 1 000–60 000 | §14.5 |
-| `P2P_REPLICATION_STALL_MS` | 20 000 | 5 000–300 000 | — |
+| ~~`P2P_OUTBOX_MAX_ITEMS`~~ | 500 | 10–5 000 | Por comunidade |
+| ~~`P2P_OUTBOX_MAX_AGE_MS`~~ | 72 h | ≥ 1 h | Só após reconciliação (§11.6) |
+| ~~`P2P_OUTBOX_RECONCILE_MS`~~ | 30 000 | 5 000–600 000 | — |
+| ~~`P2P_GROUP_COMMIT_WINDOW_MS`~~ | 4 | 0–50 | §11.5 |
+| ~~`P2P_GROUP_COMMIT_MAX`~~ | 64 | 1–512 | — |
+| ~~`P2P_HOST_QUEUE_DEPTH`~~ | 512 | 32–8 192 | Shedding (§11.8) |
+| ~~`P2P_HOST_RESTORE_WAIT_MS`~~ | 60 000 | 5 000–3 600 000 | Quanto o host que restaurou o backup espera sem notícia de log mais novo antes de voltar a escrever (§5.5, emenda de 2026-12-25) |
+| ~~`P2P_FLUSH_RATE_PER_S`~~ | 20 | 1–500 | Anti-avalanche |
+| ~~`P2P_RECONNECT_FLUSH_DELAY_MS`~~ | 1 000 | 0–30 000 | — |
+| ~~`P2P_REPLICATION_WATCH_MS`~~ | 5 000 | 1 000–60 000 | §14.5 |
+| ~~`P2P_REPLICATION_STALL_MS`~~ | 20 000 | 5 000–300 000 | — |
 | `P2P_IPC_SUB_WINDOW` | 256 | 16–4 096 | §15.1 |
 | `P2P_IPC_STALE_MS` | 3 000 | 500–30 000 | — |
 | `P2P_BLOB_CACHE_MAX_BYTES` | 20 GiB | ≥ 1 GiB | GC |
 | `P2P_STAGING_TICKET_TTL_MS` | 900 000 | 60 000–3 600 000 | §13.3 |
 | `P2P_DRAIN_BUDGET_MS` | 5 000 | 1 000–7 000 (~~1 000–60 000~~, emenda de 2026-12-01) | §18.7 e o draining de §3.3; o teto cabe no prazo de 8 s do main |
 | `P2P_REMOVED_RETENTION_DAYS` | 7 | 0–365 | §18.4 |
-| `P2P_INACTIVE_COMMUNITY_DAYS` | 30 | 1–365 | Rótulo do rail |
-| `P2P_PRESENCE_TICK_MS` | 2 000 | 500–30 000 | §17.6 |
+| ~~`P2P_INACTIVE_COMMUNITY_DAYS`~~ | 30 | 1–365 | Rótulo do rail |
+| ~~`P2P_PRESENCE_TICK_MS`~~ | 2 000 | 500–30 000 | §17.6 |
 | `P2P_TURN_RATE_KBPS` | 512 | 64–4 096 | §17.3 |
 | `P2P_RELAY_MAX_BYTES_PER_DAY` | 5 GiB | ≥ 100 MiB | §17.7 |
 | ~~`P2P_TESTNET`~~ | ~~`false`~~ | ~~bool~~ | ~~`hyperdht/testnet`; nunca a DHT pública em teste~~ **Sai em 2026-12-01 (B82):** os testes sobem a `hyperdht/testnet` e a apontam por `P2P_BOOTSTRAP`, e a regra "nunca a DHT pública em teste" continua valendo por esse caminho; a segunda chave para o mesmo efeito nunca teve leitor |
@@ -8872,14 +8989,14 @@ entregue pronto ao núcleo; cada valor chega ao módulo que o aplica.
 | `P2P_PREMEMBER_MAX_FRAME_BYTES` | 4 096 | 1 024–65 536 | Teto antes do decode, pré-membro (§12.6) |
 | `P2P_INVITE_RATE_PER_PEER` | `30 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por `remotePublicKey` (§12.6) |
 | `P2P_INVITE_RATE_PER_SUBNET` | `120 / 60 s` | pedidos 1–1 000 / janela 1–3 600 s (emenda de 2026-12-01) | Rate limit de admissão por prefixo /24 (§12.6) |
-| `P2P_HELLO_INTERVAL_MS` | 30 000 | 5 000–300 000 | Frequência do `hello` que alimenta `synced` (§14.5) |
-| `P2P_HOST_CLOCK_ALARM_MS` | 300 000 | 60 000–3 600 000 | Limiar de `core.clockSuspect` (§11.4; o nome era `host.clockSuspect` aqui e lá, e `core.clockSuspect` na tabela de §15.5 — vale o da tabela) |
+| ~~`P2P_HELLO_INTERVAL_MS`~~ | 30 000 | 5 000–300 000 | Frequência do `hello` que alimenta `synced` (§14.5) |
+| ~~`P2P_HOST_CLOCK_ALARM_MS`~~ | 300 000 | 60 000–3 600 000 | Limiar de `core.clockSuspect` (§11.4; o nome era `host.clockSuspect` aqui e lá, e `core.clockSuspect` na tabela de §15.5 — vale o da tabela) |
 | `P2P_STAGING_ORPHAN_MS` | 86 400 000 | ≥ 1 h | Coleta de staging abandonado (§13.5) |
 | `P2P_REJECTED_LOG_MAX` | 2 000 | 0–100 000 | Linhas de `rejected_records` por comunidade (§10.3) |
 | `P2P_TURN_ALLOC_TTL_MS` | 600 000 | 60 000–3 600 000 | Vida da alocação TURN (§17.3) |
-| `P2P_TURN_ALLOC_PER_MEMBER` | 2 | 1–8 | Alocações simultâneas por membro (§17.3) |
+| `P2P_TURN_ALLOC_PER_MEMBER` | 4 | 1–8 | Alocações simultâneas por membro (§17.3) |
 | `TURN_PERMISSION_LIFETIME_MS` | 300 000 | — | **Constante de protocolo, não configuração** (RFC 5766 §9): vida de uma permissão de par, renovada por `CreatePermission`/`ChannelBind`. Está nesta tabela por vizinhança com os controles de §17.3; o valor é o da RFC e não se ajusta por ambiente |
-| `P2P_TURN_SESSION_MAX_BYTES` | 2 GiB | ≥ 64 MiB | Teto de bytes por sessão TURN (§17.3) |
+| ~~`P2P_TURN_SESSION_MAX_BYTES`~~ | 2 GiB | ≥ 64 MiB | Teto de bytes por sessão TURN (§17.3) |
 | ~~`P2P_TURN_ANNOUNCE`~~ | ~~`0`~~ | ~~bool~~ | ~~Anunciar o `turn:` do host em `iceServers` (§17.3)~~ **Sai em 2026-12-06 (B52):** o relay é alcançado pelo túnel (§17.3), e não há anúncio a ligar. `P2P_TURN_ANNOUNCE` deixou de ser lida |
 | `P2P_RELAY_MAX_ALLOCS` | 4 | 1–32 | Alocações simultâneas aceitas por um voluntário (§17.7) |
 | `P2P_DM_MAX_CONVERSATIONS` | 500 | 1–5 000 | Conversas diretas em estado `accepted` por instalação (§31.18) |
@@ -8896,11 +9013,11 @@ variável que o shell lia para isso até esta data saiu.
 
 | Variável | Efeito |
 |---|---|
-| `P2P_RENDERER_URL` | Carrega o renderer de uma URL (o servidor do Vite) em vez de `frontend/dist` |
-| `P2P_CORE_DIST` | Aponta o `utilityProcess` para outro build do núcleo |
-| `P2P_PICK_FILE` | Troca o diálogo de anexo por um caminho fixo (smoke/CI); o ticket de §13.3 nasce igual |
-| `P2P_FORCE_UPDATE_CHECK` | `1` faz a verificação real de atualização (§25.7) fora do pacote |
-| `P2P_MOCK_UPDATE` | `1` simula uma atualização disponível fora do pacote |
+| ~~`P2P_RENDERER_URL`~~ | Carrega o renderer de uma URL (o servidor do Vite) em vez de `frontend/dist` |
+| ~~`P2P_CORE_DIST`~~ | Aponta o `utilityProcess` para outro build do núcleo |
+| ~~`P2P_PICK_FILE`~~ | Troca o diálogo de anexo por um caminho fixo (smoke/CI); o ticket de §13.3 nasce igual |
+| ~~`P2P_FORCE_UPDATE_CHECK`~~ | `1` faz a verificação real de atualização (§25.7) fora do pacote |
+| ~~`P2P_MOCK_UPDATE`~~ | `1` simula uma atualização disponível fora do pacote |
 
 ### 27.3 Valores derivados (emenda de 2026-08-26)
 
@@ -9853,6 +9970,9 @@ Regras normativas:
 3. **Bloqueio é local e permanente até revogado localmente.** Não vai para log nenhum,
    porque não há log compartilhado onde ele fosse verdade para os dois — e porque um
    bloqueio replicado seria o aviso que a regra 2 recusa dar.
+   Ao esquecer uma conversa bloqueada, o estado continua `blocked`. Na abertura,
+   o núcleo corrige registros antigos cujo `blocked_at` sobreviveu em outro estado.
+   Desbloquear limpa essa marca antes de restabelecer a comunicação.
 4. **Teto de pendentes.** No máximo `P2P_DM_PENDING_MAX` conversas em `pending-in`
    simultâneas. Cheio → o nó recusa `dmHello` novo com `E_LIMIT_EXCEEDED` e `limit`. **Não
    há descarte silencioso do mais antigo:** um pedido que o usuário nunca viu não pode sumir
@@ -10046,7 +10166,7 @@ no boot (RD-3). Uma tabela a menos do que a comunidade precisa.
 
 | Tabela | Colunas | Índices |
 |---|---|---|
-| `dm_ds_snapshot` | `conversation_id TEXT PK` · `interpreted_ord_sum INT` · `lo_length INT` · `hi_length INT` · `blob BLOB` · `fold_build_id TEXT NOT NULL` · `taken_at INT` | — |
+| `dm_pontos` | `conversation_id TEXT` · `papel TEXT` · `n INT` · `estado TEXT` · `fold_build_id TEXT NOT NULL` | PK composta por conversa e papel |
 | `dm_messages` | `conversation_id TEXT` · `id TEXT` · `ord_sum INT NOT NULL` · `author_key BLOB NOT NULL` · `author_seq INT NOT NULL` · `content TEXT` (**NULL quando tombstonada**) · `ts INT NOT NULL` · `clock_skewed INT NOT NULL` · `ack_ahead INT NOT NULL` · `edited_at INT` · `reply_to_id TEXT` · `deleted_at INT` — **PK `(conversation_id, id)`** | `idx_dm_messages_ord(conversation_id, ord_sum, author_key)`; `idx_dm_messages_author(conversation_id, author_key)` |
 | `dm_reactions` | `conversation_id` · `message_id` · `emoji` · `identity_key BLOB` · `ord_sum INT` — PK dos quatro | `idx_dm_reactions_message(conversation_id, message_id)` |
 | `dm_attachments` | `conversation_id` · `message_id` · `owner_key BLOB` · `blobs_core_key BLOB` · `blob_id TEXT` (JSON) · `name` · `size_bytes INT` · `kind` · `hash BLOB` — PK `(conversation_id, message_id)` | `idx_dm_attachments_ref(blobs_core_key, blob_id)` |
@@ -10749,7 +10869,8 @@ Regras normativas:
    ele seguiria trazendo blocos dela. Até esta emenda as marcas eram gravadas e nada as lia.
 2. A linha de `dm_conversations` sobrevive a `dm.forget` **para sempre**, reduzida a
    `conversation_id`, `peer_key`, `self_core_key`, `self_high_water`, os dois
-   `forgotten_*_length`, o **ponto de corte** (`forget_cut`) e `state = 'left'`. É o mínimo
+   `forgotten_*_length`, o **ponto de corte** (`forget_cut`) e `state = 'left'`.
+   Se houver bloqueio, mantém `state = 'blocked'` e `blocked_at` (§31.9). É o mínimo
    indispensável para não forkar e para retomar sem o esquecido, e está declarado em
    **L-25**.
 

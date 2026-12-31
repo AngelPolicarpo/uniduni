@@ -144,8 +144,17 @@ export interface ShareViewerHealthDto {
 }
 
 /** §17.6 — quem está na sala, como este computador vê; `keyHex` é a identidade de §5.5. */
+export type EscolhaDaFila = "repeat" | "once" | "pass";
+export interface ModeracaoDaFila {
+  action: "promote" | "skip" | "remove" | "addTime" | "open" | "close" | "move" | "pause" | "resume";
+  targetKey?: string;
+  seconds?: number;
+  position?: number;
+}
+
 export interface VoiceRosterEntry {
   keyHex: string;
+  plateia?: { chat: boolean; reacoes: boolean };
   muted: boolean;
   deafened: boolean;
   sharing: boolean;
@@ -257,7 +266,7 @@ export const api = {
   /* ── Comunidade (§15.4 "Comunidade", §8.1, §18.8) ─────────────────────────── */
 
   /** §6.4.2 (emenda de 2026-12-24) — `iconImage` é WebP em base64. */
-  communityCreate: (arg: { name: string; iconEmoji?: string; iconColor: number; description?: string; iconImage?: string }) =>
+  communityCreate: (arg: { name: string; iconEmoji?: string; iconColor: number; description?: string; iconImage?: string; privateRoom?: boolean }) =>
     req<{ communityId: string; defaultChannelId: string }>("community.create", arg),
 
   /**
@@ -286,11 +295,13 @@ export const api = {
     req<Record<string, never>>("voice.queueJoin", arg, PRAZO_LONGO_MS),
   voiceQueueLeave: (arg: { communityId: string; channelId: string }) =>
     req<Record<string, never>>("voice.queueLeave", arg, PRAZO_LONGO_MS),
-  voiceQueueModerate: (arg: { communityId: string; channelId: string; action: "promote" | "skip" | "remove" | "addTime" | "open" | "close"; targetKey?: string; seconds?: number }) =>
+  voiceQueueChoice: (arg: { communityId: string; channelId: string; action: EscolhaDaFila }) =>
+    req<Record<string, never>>("voice.queueChoice", arg, PRAZO_LONGO_MS),
+  voiceQueueModerate: (arg: { communityId: string; channelId: string } & ModeracaoDaFila) =>
     req<Record<string, never>>("voice.queueModerate", arg, PRAZO_LONGO_MS),
   /** §15.6 — a leitura que reconstrói o evento; `null` quando não há fila conhecida. */
   voiceQueue: (arg: { communityId: string; channelId: string }) =>
-    req<{ open: boolean; items: Array<{ keyHex: string; displayName: string; queuedAt: number }>; turn: { keyHex: string; displayName: string; endsAt: number } | null } | null>("query.voiceQueue", arg),
+    req<{ open: boolean; paused: boolean; items: Array<{ keyHex: string; displayName: string; queuedAt: number; repetir?: boolean }>; turn: { keyHex: string; displayName: string; endsAt: number; durationMs: number; pausedRemainingMs?: number; repetir?: boolean } | null } | null>("query.voiceQueue", arg),
 
   /**
    * §17.5 (emenda de 2026-08-28) — Modo Música: pede ao núcleo para capturar o som do computador
@@ -321,6 +332,8 @@ export const api = {
   /** Silencia alguém da sala em que estou, para todos. */
   voiceMuteParticipant: (arg: { identityKey: string; muted: boolean }) =>
     req<Record<string, never>>("voice.muteParticipant", arg),
+  voiceModerate: (arg: { communityId: string; channelId: string; identityKey: string; action: "mute" | "move" | "disconnect"; destination?: string }) =>
+    req<Record<string, never>>("voice.moderate", arg),
 
   /**
    * §17.4 passo 3 — SDP e ICE viajam pelo núcleo, pela conexão autenticada com a pessoa: é ela que
@@ -507,6 +520,8 @@ export const api = {
   /* ── Estrutura e identidade da comunidade — todas ⏱ (§15.4) ───────────────── */
 
   communityUpdate: (arg: {
+    roomAction?: "transfer" | "muteText" | "unmuteText" | "muteVoice" | "unmuteVoice";
+    roomTarget?: string;
     communityId: string;
     name?: string;
     iconEmoji?: string;
@@ -656,9 +671,19 @@ export const api = {
     ),
 
   blobStage: (ticketId: string) => req<StagedAttachmentDto>("blob.stage", { ticketId }, SEM_PRAZO_MS),
+  fileStageImage: (communityId: string, bytes: ArrayBuffer) =>
+    req<{ ticketId: string; attachment: StagedAttachmentDto }>("file.stageImage", { communityId, bytes }, SEM_PRAZO_MS),
 
   blobDownload: (arg: { communityId: string; blobsCoreKey: string; blobId: AttachmentDto["blobId"] }) =>
     req<{ state: string }>("blob.download", arg),
+
+  blobPreview: (arg: { communityId: string; blobsCoreKey: string; blobId: AttachmentDto["blobId"]; offset: number }) =>
+    req<{ mime: string; base64: string }>("blob.preview", arg),
+  storageResources: () => req<{
+    preferences: Record<string, boolean>;
+    items: Array<{ id: string; name: string; sizeBytes: number; type: "image" | "video" | "file" }>;
+  }>("storage.resources", {}),
+  storagePreserve: (id: string, keep: boolean | null) => req<Record<string, never>>("storage.preserve", { id, keep }),
 
   blobCancel: (arg: { blobsCoreKey: string; blobId: AttachmentDto["blobId"] }) =>
     req<Record<string, never>>("blob.cancel", arg),

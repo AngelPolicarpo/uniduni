@@ -27,7 +27,7 @@ import {
   lerCorte,
   serializarCorte,
 } from '../src/l1/dmProjector/index.ts';
-import { loadDmSnapshot } from '../src/l1/dmProjector/snapshot.ts';
+import { lePonto } from '../src/l1/dmProjector/ponto.ts';
 
 import { dmHello, dmRecord, dmWorld, type DmWorld } from './helpers/dm.ts';
 import {
@@ -134,15 +134,6 @@ function retrato(s: DmState): string {
     partialInterpretation: s.partialInterpretation,
     lo: lado('lo'),
     hi: lado('hi'),
-    msgs: [...s.messages.entries()]
-      .map(([id, m]) => ({
-        id,
-        ordSum: m.ordSum,
-        deletedAt: m.deletedAt ?? null,
-        editedAt: m.editedAt ?? null,
-        reactions: [...m.reactionEmojis].sort(),
-      }))
-      .sort((a, b) => a.id.localeCompare(b.id)),
   });
 }
 
@@ -204,7 +195,7 @@ describe('§31.12 — projeção de um lote', () => {
     }
   });
 
-  it('meta.dm_interpreted carrega as três coordenadas do último lote commitado', async () => {
+  it('o ponto de retomada carrega as coordenadas do último lote', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusMeio(w);
     const h = harness(w);
@@ -213,11 +204,11 @@ describe('§31.12 — projeção de um lote', () => {
       h.cores.hi.push(...hi);
       const p = projetor(h);
       await p.boot();
-      assert.deepEqual(h.view.dmInterpretedMarker(w.conversationId), {
-        ordSum: p.state.interpretedOrdSum,
-        loLength: lo.length,
-        hiLength: hi.length,
-      });
+      const topo = lePonto(h.view, w.conversationId, 'topo', p.state.messages);
+      assert.equal(topo?.n, lo.length + hi.length);
+      assert.equal(topo?.estado.interpretedOrdSum, p.state.interpretedOrdSum);
+      assert.equal(topo?.estado.sides.lo.length, lo.length);
+      assert.equal(topo?.estado.sides.hi.length, hi.length);
     } finally {
       fechar(h);
     }
@@ -291,7 +282,7 @@ describe('§31.13 — inserção retroativa: a projeção é função do par de 
   it('empate de ordSum desempatado por autor: a recusa vira reação, e o hash bate', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusEmpate(w);
-    const { hash: esperado, h: ref } = await referencia(w, lo, hi);
+    const { hash: esperado } = referencia(w, lo, hi);
 
     // Chegada fora de ordem: `hi` inteiro primeiro, `lo` depois.
     const h = harness(w);
@@ -318,14 +309,14 @@ describe('§31.13 — inserção retroativa: a projeção é função do par de 
       assert.equal(sobrou.n, 0, 'a linha de recusa antiga precisa SUMIR, não sobreviver');
       assert.equal(retrato(p.state), retrato(dmFoldLogs(w.state(), lo, hi, w.ctx).state));
     } finally {
-      fechar(h, ref);
+      fechar(h);
     }
   });
 
   it('dm.reordered{fromOrdSum} sai DEPOIS do commit, com a projeção já corrente', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusEmpate(w);
-    const { hash: esperado, h: ref } = await referencia(w, lo, hi);
+    const { hash: esperado } = referencia(w, lo, hi);
     const h = harness(w);
     try {
       let hashNoEvento: string | null = null;
@@ -348,20 +339,20 @@ describe('§31.13 — inserção retroativa: a projeção é função do par de 
       // §10.7 — evento é sinal, e quem o recebe precisa achar no banco o que ele anuncia.
       assert.equal(hashNoEvento, esperado);
     } finally {
-      fechar(h, ref);
+      fechar(h);
     }
   });
 
-  it('ACHADO-G14-03 — com snapshot e sem, a reinterpretação converge para o mesmo hash', async () => {
+  it('com diferentes tamanhos de diário a reinterpretação converge para o mesmo hash', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusMeio(w);
-    const { hash: esperado, h: ref } = await referencia(w, lo, hi);
-    const abertos: DmHarness[] = [ref];
+    const { hash: esperado } = referencia(w, lo, hi);
+    const abertos: DmHarness[] = [];
     try {
       for (const intervalo of [1, 2, 3, 5, Number.MAX_SAFE_INTEGER]) {
         const h = harness(w);
         abertos.push(h);
-        const p = projetor(h, { snapshotInterval: intervalo });
+        const p = projetor(h, { diario: intervalo });
         // `lo` inteiro e a gênese de `hi`: a interpretação chega ao fim de `lo`…
         h.cores.lo.push(...lo);
         h.cores.hi.push(hi[0] as Uint8Array);
@@ -378,82 +369,50 @@ describe('§31.13 — inserção retroativa: a projeção é função do par de 
     }
   });
 
-  it('o snapshot que deixou de ser prefixo da ordem canônica é descartado, não reusado', async () => {
+  it('reiniciar com um ponto posterior à inserção recupera a ordem canônica', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusMeio(w);
-    const { hash: esperado, h: ref } = await referencia(w, lo, hi);
+    const { hash: esperado } = referencia(w, lo, hi);
     const h = harness(w);
     try {
-      // Snapshot a cada 5: o único que existe fica em `ordSum` 5 (lo_length 5), depois do
-      // ponto de inserção (3). Ele **não** pode ser recarregado.
-      const p = projetor(h, { snapshotInterval: 5 });
+      const p = projetor(h, { diario: 2 });
       h.cores.lo.push(...lo);
       h.cores.hi.push(hi[0] as Uint8Array);
       await p.boot();
-      const antes = loadDmSnapshot(h.view, w.conversationId, DM_BUILD_A);
-      assert.ok(antes !== null && antes.interpretedOrdSum >= 5, 'o cenário exige snapshot adiante do ponto');
+      assert.ok(p.state.interpretedOrdSum >= 5);
 
       h.cores.hi.push(...hi.slice(1));
-      await p.catchUp();
+      await projetor(h, { diario: 2 }).boot();
       assert.equal(h.hash(), esperado, dmDumpText(h.view, w.conversationId));
     } finally {
-      fechar(h, ref);
+      fechar(h);
     }
   });
 
-  it('fold_build_id trocado descarta o snapshot e reprojeta do zero (§10.6)', async () => {
-    const w = dmWorld();
-    const { lo, hi } = corpusMeio(w);
-    const { hash: esperado, h: ref } = await referencia(w, lo, hi);
-    const dir = tempDirDm();
-    try {
-      const viewPath = path.join(dir, 'view.db');
-      const view = openViewDb(viewPath);
-      const cores = harness(w).cores;
-      cores.lo.push(...lo);
-      cores.hi.push(...hi);
-
-      const a = new DmProjector(view, cores, w.ctx, {
-        foldBuildId: DM_BUILD_A,
-        snapshotInterval: 2,
-        now: () => 1,
-      });
-      await a.boot();
-      assert.equal(dmDumpHash(view, w.conversationId).hash, esperado);
-      assert.ok(loadDmSnapshot(view, w.conversationId, DM_BUILD_A) !== null);
-      assert.equal(loadDmSnapshot(view, w.conversationId, DM_BUILD_B), null, 'procedência que não bate ⇒ null');
-
-      // Boot com outro binário do `dmFold`: o snapshot não é herdável, e o resultado é o mesmo.
-      const b = new DmProjector(view, cores, w.ctx, {
-        foldBuildId: DM_BUILD_B,
-        snapshotInterval: 2,
-        now: () => 1,
-      });
-      await b.boot();
-      assert.equal(dmDumpHash(view, w.conversationId).hash, esperado);
-      assert.equal(retrato(b.state), retrato(dmFoldLogs(w.state(), lo, hi, w.ctx).state));
-      view.close();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-      fechar(ref);
-    }
-  });
-
-  it('reprojetar a conversa do zero dá o mesmo hash — §28.4 teste 1, no escopo de §31.12', async () => {
+  it('mudança do código reprojeta a conversa e substitui o ponto persistido', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusMeio(w);
     const h = harness(w);
     try {
       h.cores.lo.push(...lo);
       h.cores.hi.push(...hi);
-      const p = projetor(h, { snapshotInterval: 2 });
-      await p.boot();
-      const antes = h.hash();
-      await p.reproject();
-      assert.equal(h.hash(), antes, dmDumpText(h.view, w.conversationId));
-    } finally {
-      fechar(h);
-    }
+      const a = projetor(h);
+      await a.boot();
+      const topo = () => lePonto(h.view, w.conversationId, 'topo', a.state.messages);
+      assert.equal(topo()?.codigo, DM_BUILD_A);
+      const esperado = referencia(w, lo, hi);
+      assert.equal(h.hash(), esperado.hash);
+      let lidos = 0;
+      const b = projetor(h, {
+        foldBuildId: DM_BUILD_B,
+        fold: (...args) => { lidos++; return dmFoldRecord(...args); },
+      });
+      await b.boot();
+      assert.ok(lidos >= lo.length + hi.length);
+      assert.equal(topo()?.codigo, DM_BUILD_B);
+      assert.equal(h.hash(), esperado.hash);
+      assert.equal(retrato(b.state), retrato(esperado.state));
+    } finally { fechar(h); }
   });
 });
 
@@ -527,7 +486,7 @@ describe('§31.16.2 — `hasIncoming` e `dm.partialInterpretation`', () => {
     }
   });
 
-  it('a versão desconhecida entra em `unknownVersions`, e o snapshot a devolve', async () => {
+  it('a versão desconhecida entra em `unknownVersions`, e o ponto de retomada a devolve', async () => {
     const w = dmWorld();
     const h = harness(w);
     try {
@@ -536,12 +495,13 @@ describe('§31.16.2 — `hasIncoming` e `dm.partialInterpretation`', () => {
         dmHello(w, w.lo),
         dmRecord(w, w.lo, { kind: 'dm.message', v: 7, authorSeq: 2, ack: 0, payload: { content: 'x' } }),
       );
-      const p = projetor(h, { snapshotInterval: 1 });
+      const p = projetor(h);
       await p.boot();
       assert.deepEqual(p.state.unknownVersions, [7]);
 
-      const snap = loadDmSnapshot(h.view, w.conversationId, DM_BUILD_A);
-      assert.deepEqual(snap?.state.unknownVersions, [7], 'o snapshot precisa carregar a lista');
+      const q = projetor(h);
+      await q.boot();
+      assert.deepEqual(q.state.unknownVersions, [7]);
     } finally {
       fechar(h);
     }
@@ -549,45 +509,26 @@ describe('§31.16.2 — `hasIncoming` e `dm.partialInterpretation`', () => {
 });
 
 describe('§31.7.1 — a rede de segurança do dmFold, vista do projetor', () => {
-  it('um fold que lança vira IGNORED, marca dm_fold_panic e o boot seguinte reprojeta', async () => {
+  it('uma exceção durante o lote desfaz a transação e permite retomar', async () => {
     const w = dmWorld();
     const { lo, hi } = corpusMeio(w);
-    const { hash: esperado, h: ref } = await referencia(w, lo, hi);
     const h = harness(w);
     try {
       h.cores.lo.push(...lo);
       h.cores.hi.push(...hi);
-      let panico: { ordSum: number; kind: number | null } | null = null;
-      let lancou = false;
+      const vazio = h.hash();
       const p = projetor(h, {
-        onPanic: (ordSum, kind) => {
-          panico = { ordSum, kind };
-        },
-        fold: (state, rec, origin, index, ctx, metrics) => {
-          if (origin === 'lo' && index === 2 && !lancou) {
-            lancou = true;
-            throw new Error('bug de implementação');
-          }
-          return dmFoldRecord(state, rec, origin, index, ctx, metrics);
+        fold: (state, rec, origin, index, ctx) => {
+          if (origin === 'lo' && index === 2) throw new Error('falha durante o lote');
+          return dmFoldRecord(state, rec, origin, index, ctx);
         },
       });
-      await p.boot();
-      assert.ok(panico !== null, '§31.7.1 — o pânico é contado, nunca engolido');
-      // O `fold` injetado lançou para FORA: não há `DmFoldResult`, e portanto não há `kind`.
-      assert.equal((panico as { kind: number | null }).kind, null);
-      assert.equal(h.view.dmFoldPanicOrdSum(w.conversationId), (panico as { ordSum: number }).ordSum);
-      assert.equal(p.metrics.panic, 1);
-      // A interpretação **continua**: um bug nunca vira perda de conversa.
-      assert.equal(p.state.sides.lo.length, lo.length);
-
-      // O marcador sobrevive ao processo, e o boot seguinte reprojeta (§10.5, §31.12).
-      const q = projetor(h);
-      await q.boot();
-      assert.equal(h.view.dmFoldPanicOrdSum(w.conversationId), null, 'a reprojeção limpa o marcador');
-      assert.equal(h.hash(), esperado, dmDumpText(h.view, w.conversationId));
-    } finally {
-      fechar(h, ref);
-    }
+      await assert.rejects(p.boot(), /falha durante o lote/);
+      assert.equal(h.hash(), vazio);
+      assert.equal(h.eventos.length, 0);
+      await projetor(h).boot();
+      assert.equal(h.hash(), referencia(w, lo, hi).hash);
+    } finally { fechar(h); }
   });
 });
 

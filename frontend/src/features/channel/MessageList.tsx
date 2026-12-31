@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { AlertTriangle, Hash } from "lucide-react";
+import { AlertTriangle, Hash, UsersRound } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { carregarMensagensAnteriores, marcarCanalLido, sincronizarMensagens } from "../../live/sincronizacao";
 import { ChegaramNoMeio } from "../mensagens/ChegaramNoMeio";
+import { mostrarMensagem, useStorageStore } from "../../store/storageStore";
 import { DivisorDeNovas, SeparadorDeDia } from "../mensagens/Divisores";
 import { EsqueletoDeMensagens } from "../mensagens/EsqueletoDeMensagens";
 import { InicioDaConversa } from "../mensagens/InicioDaConversa";
@@ -25,28 +26,28 @@ import {
   useThreadRoots,
 } from "../../store/messageStore";
 import { cn } from "../../lib/cn";
-import { useLocalMemberId } from "../../store/communityStore";
+import { useCommunityStore, useLocalMemberId } from "../../store/communityStore";
 import { useIrAteMensagem } from "../../live/irAteMensagem";
 import { useToastStore } from "../../store/toastStore";
 import { useUiStore } from "../../store/uiStore";
 import type { Channel, Message } from "../../domain/types";
 
-const MARCA_DO_CANAL = (
+function marca(sala?: string) { return (
   <span
     className="grid size-16 place-items-center rounded-2xl border border-accent-readable/20 bg-accent-muted-bg text-accent-readable"
     aria-hidden="true"
   >
-    <Hash size={32} strokeWidth={1.5} />
+    {sala ? <UsersRound size={32} strokeWidth={1.5}/> : <Hash size={32} strokeWidth={1.5} />}
   </span>
-);
+); }
 
 /** §9, 2.1 — canal sem histórico nenhum. */
-function ChannelEmptyState({ channel, readOnly }: { channel: Channel; readOnly: boolean }) {
+function ChannelEmptyState({ channel, readOnly, sala }: { channel: Channel; readOnly: boolean; sala: string | undefined }) {
   return (
     <div className="empty-conversation m-auto flex w-full max-w-xl flex-col items-center justify-center px-6 py-8 text-center">
-      {MARCA_DO_CANAL}
+      {marca(sala)}
       <h2 className="mt-5 max-w-full wrap-anywhere text-balance text-heading-1 text-text-primary">
-        Este é o início de #{channel.name}
+        {sala ? "Este é o início da sala " + sala : "Este é o início de #" + channel.name}
       </h2>
       {channel.topic && (
         <p className="mt-2 max-w-[420px] wrap-anywhere text-body text-text-secondary">{channel.topic}</p>
@@ -108,6 +109,11 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   const highlightedId = useUiStore((state) => state.highlightedMessageId);
   const showToast = useToastStore((state) => state.showToast);
   const euId = useLocalMemberId(channel.communityId);
+  const sala = useCommunityStore(s => {
+    const c = s.remote.communities[channel.communityId];
+    return c?.room ? c.name : undefined;
+  });
+  const nome = sala ?? "#" + channel.name;
   const soAqui = useSoAqui(channel.communityId);
   const atrasadas = useAtrasadas(channel.id);
   // §9 2.1 — a primeira leitura do canal: carregando (skeleton) ou falhou ("Tentar de novo").
@@ -118,7 +124,11 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   const falhou = semPagina && pagina?.estado === "erro" && !tentando;
   const carregando = semPagina && !falhou;
   const historico = pagina?.estado === "ok" ? pagina : undefined;
-  const messages = useMemo(() => trechoDaTela(guardadas, pagina), [guardadas, pagina]);
+  const { exibir, ocultoAte } = useStorageStore();
+  const trecho = useMemo(() => trechoDaTela(guardadas, pagina), [guardadas, pagina]);
+  const messages = useMemo(() => trecho.filter((m) =>
+    mostrarMensagem({ exibir, ocultoAte }, channel.id, m.id, Date.parse(m.timestamp))),
+    [trecho, channel.id, exibir, ocultoAte]);
 
   // A bolha do que acabei de escrever entra no fim da lista: enviar leva até ela. A resposta
   // de thread não conta, porque quem escreve no painel está lendo o canal em outro ponto.
@@ -291,6 +301,7 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
   const vazia = messages.length === 0;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {messages.length < trecho.length && <p className="py-2 text-center text-meta text-text-secondary">Há mensagens ocultas em Armazenamento.</p>}
       <div
         ref={rolagem.lista}
         onScroll={aoRolar}
@@ -307,16 +318,16 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-8 py-12 text-center">
               <AlertTriangle size={28} strokeWidth={1.5} aria-hidden="true" className="text-feedback-warning" />
               <p className="max-w-[420px] text-body text-text-secondary" role="alert">
-                Não foi possível carregar as mensagens de #{channel.name}.
+                Não foi possível carregar as mensagens de {nome}.
               </p>
               <Button variant="secondary" size="sm" onClick={() => void tentarDeNovo()}>
                 Tentar de novo
               </Button>
             </div>
           ) : vazia && carregando ? (
-            <EsqueletoDeMensagens linhas={6} rotulo={`Carregando mensagens de #${channel.name}`} />
+            <EsqueletoDeMensagens linhas={6} rotulo={`Carregando mensagens de ${nome}`} />
           ) : vazia ? (
-            <ChannelEmptyState channel={channel} readOnly={readOnly || !canCompose} />
+            trecho.length ? null : <ChannelEmptyState channel={channel} sala={sala} readOnly={readOnly || !canCompose} />
           ) : (
             <>
               {historico !== undefined && (
@@ -326,8 +337,8 @@ export function MessageList({ canCompose = true, channel, readOnly, onReply }: M
                   aoCarregar={() => void carregarMensagensAnteriores(channel.communityId, channel.id)}
                 >
                   <InicioDaConversa
-                    marca={MARCA_DO_CANAL}
-                    titulo={`Este é o início de #${channel.name}`}
+                    marca={marca(sala)}
+                    titulo={sala ? "Este é o início da sala " + sala : "Este é o início de " + nome}
                     detalhe={channel.topic}
                   />
                 </TopoDoHistorico>

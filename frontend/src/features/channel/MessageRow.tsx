@@ -8,6 +8,7 @@ import {
 import { destinoCanal, useTemRascunho } from "../../store/rascunhos";
 import { cn } from "../../lib/cn";
 import { AttachmentCard } from "./AttachmentCard";
+import { apenasRotuloDeMidia } from "./edicaoDoCampo";
 import { MessageActions } from "./MessageActions";
 import { MessageContent } from "./MessageContent";
 import { MessageEditor } from "./MessageEditor";
@@ -39,6 +40,7 @@ import { useSessao } from "../../live/sessao";
 import { marcaDeHorario } from "./horario";
 import { LinhaDaMensagem } from "../mensagens/LinhaDaMensagem";
 import { LinhaDeResposta } from "../mensagens/LinhaDeResposta";
+import { mostrarMensagem, useStorageStore } from "../../store/storageStore";
 import { useEdicaoNoLugar } from "../mensagens/useEdicaoNoLugar";
 
 /**
@@ -313,6 +315,8 @@ export function MessageRow({
   const { editando, editar, terminar: terminarEdicao } = useEdicaoNoLugar(linhaId, !semAcao, artigo);
   const citacao = citacaoDe(message, repliedTo);
   const citadaId = message.replyToId;
+  const exibeCitada = useStorageStore((s) => !citadaId ||
+    mostrarMensagem(s, message.channelId, citadaId, repliedTo ? Date.parse(repliedTo.timestamp) : 0));
   const marcaHorario = marcaDeHorario(message);
 
   // Sem barra de ações não há menu para abrir: a linha apagada (R-8) e a em edição — o
@@ -357,7 +361,7 @@ export function MessageRow({
               Fixado
             </p>
           )}
-          {citacao && citadaId !== undefined && (
+          {citacao && citadaId !== undefined && exibeCitada && (
             <ReplyPreview
               communityId={communityId}
               citacao={citacao}
@@ -404,7 +408,7 @@ export function MessageRow({
             terminarEdicao();
           }}
         />
-      ) : (
+      ) : !message.edited && message.attachments.length === 1 && apenasRotuloDeMidia(message.content, message.attachments[0].kind) ? null : (
         <MessageContent message={message} communityId={communityId} />
       )}
 

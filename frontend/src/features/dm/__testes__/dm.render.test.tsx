@@ -257,7 +257,7 @@ describe("o arquivo da conversa direta vem na mensagem, no cartão de §13", () 
       blobId: { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: 2048 },
       name: "foto.png",
       sizeBytes: 2048,
-      kind: 1,
+      kind: 0,
       hash: HASH,
       state: "remote",
       progress: 0,
@@ -268,9 +268,21 @@ describe("o arquivo da conversa direta vem na mensagem, no cartão de §13", () 
   });
   const linha = (m: DmMessageDto) => <DmMessageRow agora={m.ts} mensagem={m} agrupada={false} />;
 
+  it("omite o rótulo de mídia e conserva a legenda da pessoa", () => {
+    const foto = comArquivo();
+    const { rerender } = render(linha({ ...foto, content: "Imagem" }));
+    expect(screen.queryByText("Imagem")).toBeNull();
+    rerender(linha({ ...foto, content: "Imagem do encontro" }));
+    expect(screen.getByText("Imagem do encontro")).toBeTruthy();
+    rerender(linha({ ...comArquivo({ kind: 1, name: "a.mp4" }), content: "Vídeo" }));
+    expect(screen.queryByText("Vídeo")).toBeNull();
+    rerender(linha({ ...foto, content: "Imagem", editedAt: 2 }));
+    expect(screen.getByText("Imagem")).toBeTruthy();
+  });
+
   it("o progresso chega ao cartão, e concluir oferece abrir e mostrar na pasta", () => {
     const { rerender } = render(linha(comArquivo()));
-    expect(screen.getByRole("button", { name: "Baixar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ver imagem" })).toBeTruthy();
 
     useDownloadStore.setState({ emCursoById: { [BLOB]: true }, progressById: { [BLOB]: 40 } });
     rerender(linha(comArquivo()));

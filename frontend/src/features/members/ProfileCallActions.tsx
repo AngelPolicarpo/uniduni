@@ -1,6 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import { Slider } from "../../components/ui/Slider";
-import { useHasChannelPermission } from "../../store/communityStore";
+import { usePodeGerirVoz } from "../voice/moderacaoDeVoz";
 import { useSettingsStore, volumeDaPessoa } from "../../store/settingsStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
@@ -34,7 +34,7 @@ export function ProfileCallActions({
   // §15: ação que a permissão não autoriza não aparece — nunca desabilitada.
   // §9 2.1 (emenda de 2026-12-11) — a da sala da chamada (`backend-v2.md` §9.6).
   const salaDaChamada = useVoiceStore((state) => state.channelId);
-  const canMuteOthers = useHasChannelPermission(communityId, salaDaChamada, "voice_mute_others");
+  const canMuteOthers = usePodeGerirVoz(communityId, salaDaChamada, identityId);
 
   return (
     <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
@@ -47,16 +47,14 @@ export function ProfileCallActions({
         />
       )}
 
-      {!isSelf && canMuteOthers && (
+      {!isSelf && canMuteOthers && !participantMuted && (
         <Button
           variant="secondary"
           size="sm"
           fullWidth
-          onClick={() => setParticipantMuted(identityId, !participantMuted)}
+          onClick={() => setParticipantMuted(identityId, true)}
         >
-          {participantMuted
-            ? "Reativar microfone nesta chamada"
-            : "Silenciar nesta chamada"}
+          Silenciar nesta chamada
         </Button>
       )}
 

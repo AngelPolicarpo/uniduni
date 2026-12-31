@@ -7,9 +7,9 @@
 import { randomBytes } from 'node:crypto';
 import { CHANNEL_TYPE, SPEECH_MODE, type DecisionState } from '../../l1/fold/index.ts';
 import { resumoDe } from '../../l1/ordem/index.ts';
-import { memberHasChannelPermission, memberHasPermission } from '../../l1/permissions/index.ts';
+import { authorizeOverTarget, memberHasChannelPermission, memberHasPermission, topRank } from '../../l1/permissions/index.ts';
 import type { Fim, NomeDeClasse, Viva } from '../viva/index.ts';
-import { ACOES_DA_FILA, FILA_VAZIA, anda, entra, esperaNela, leFila, modera, sai, sobra, type AcaoDaFila, type Fila } from './fila.ts';
+import { ACOES_DA_FILA, ESCOLHAS_DA_FILA, FILA_VAZIA, anda, entra, escolhe, esperaNela, leFila, modera, sai, sobra, type AcaoDaFila, type EscolhaDaFila, type Fila } from './fila.ts';
 import { MinhaTela, type Amostra, type Qualidade } from './tela.ts';
 
 export { ACOES_DA_FILA, type AcaoDaFila } from './fila.ts';
@@ -32,6 +32,7 @@ const VEZ_PADRAO_S = 300;
 const NAO_SOU_EU = 'E_NOT_CONDUCTING';
 
 export type Participante = {
+  readonly plateia?: { chat: boolean; reacoes: boolean };
   readonly keyHex: string; readonly muted: boolean; readonly deafened: boolean; readonly sharing: boolean; readonly cameraOn: boolean; readonly speaking: boolean;
   /** A sala não deixa esta pessoa falar agora: quem recebe não toca a voz dela, diga o app dela o que disser. */
   readonly semVez?: true;
@@ -44,14 +45,17 @@ export type Nao = { readonly ok: false; readonly code: string };
 export type Sim = { readonly ok: true };
 export type EuNaSala = { readonly muted?: boolean; readonly deafened?: boolean; readonly cameraOn?: boolean; readonly speaking?: boolean };
 export type Sinal = { readonly sdp?: string; readonly ice?: string };
-export type FilaNaTela = { readonly channelId: string; readonly open: boolean; readonly items: Fila['itens']; readonly turn: { readonly keyHex: string; readonly endsAt: number } | null };
+export type FilaNaTela = {
+  readonly channelId: string; readonly open: boolean; readonly paused: boolean; readonly items: Fila['itens'];
+  readonly turn: (Omit<NonNullable<Fila['vez']>, 'inicio' | 'pausaEm'> & { durationMs: number; pausedRemainingMs?: number }) | null;
+};
 export type Captura = { readonly allowed: boolean; readonly audio: boolean; readonly reason?: 'gone' };
 
 /** O que cada pessoa diz de si. */
 type Dito = { readonly canal: string; readonly desde: number; readonly mudo: boolean; readonly surdo: boolean; readonly camera: boolean; readonly tela: string | null; readonly assiste: readonly string[] };
 type Eu = {
   readonly canal: string; readonly desde: number; readonly chegando: number;
-  /** Fechado por mim, e fechado por quem modera. Só o segundo quem modera pode desfazer. */
+  /** Fechado por mim ou por quem modera. Só eu posso reabrir. */
   mudo: boolean; calado: boolean;
   surdo: boolean; camera: boolean; falando: boolean; repeteFala: number; musica: boolean;
   tela: MinhaTela | null; saudeEm: number; readonly assiste: Set<string>;
@@ -72,7 +76,7 @@ export type OpcoesDaSala = {
 
 const SIM: Sim = { ok: true };
 /** O que outro computador pode responder a um pedido meu. */
-const RECUSAS = new Set(['E_SESSION_GONE', 'E_PERMISSION_DENIED', 'E_QUEUE_CLOSED', 'E_VALIDATION']);
+const RECUSAS = new Set(['E_SESSION_GONE', 'E_PERMISSION_DENIED', 'E_QUEUE_CLOSED', 'E_VALIDATION', 'E_CHANNEL_FULL']);
 const nao = (code: string): Nao => ({ ok: false, code });
 const TELA = /^[0-9a-f]{32}$/;
 
@@ -146,6 +150,7 @@ export class Sala {
   }
   #podeFalar(canal: string, id: string): boolean {
     const ds = this.#o.estado();
+    if (ds.members.get(id)?.roomVoiceMuted) return false;
     switch (ds.channels.get(canal)?.speechMode) {
       case SPEECH_MODE.admins: return memberHasChannelPermission(ds, id, canal, 'voice_mute_others');
       case SPEECH_MODE.queue: return this.#fila.vez?.keyHex === id;
@@ -209,6 +214,11 @@ export class Sala {
       const pode = this.#podeFalar(d.canal, id);
       const muted = d.mudo || !pode;
       return {
+        // Cada receptor consulta as regras locais antes de aceitar a participação no chat da chamada.
+        ...(this.#emFila(d.canal) ? { plateia: {
+          chat: memberHasChannelPermission(this.#o.estado(), id, d.canal, 'send_messages'),
+          reacoes: memberHasChannelPermission(this.#o.estado(), id, d.canal, 'add_reactions'),
+        } } : {}),
         keyHex: id, muted, deafened: d.surdo, sharing: this.#telaDe(id, d) !== null, cameraOn: d.camera, speaking: falando && !muted,
         ...(pode ? {} : { semVez: true as const }), ...(id === this.id && e.calado ? { calado: true as const } : {}), ...(this.#semSinal.has(id) ? { semSinal: true as const } : {}),
       };
@@ -393,14 +403,42 @@ export class Sala {
     if (fala) this.#agenda(e.repeteFala);
   }
 
-  /** Fecha o microfone de outra pessoa, ou desfaz isso. Quem o faz é o app dela, que confere se eu posso. */
+  #podeGerir(autor: string, alvo: string, canal: string): boolean {
+    if (this.#porQueNao(canal, autor) !== null || !this.#modera(canal, autor)) return false;
+    const ds = this.#o.estado();
+    const topo = (id: string) => topRank([...(ds.members.get(id)?.roleIds ?? [])], (key) => {
+      const r = ds.roles.get(key);
+      return r === undefined || r.deletedAt !== undefined ? undefined :
+        { id: key, rank: r.rank, isFounder: r.isFounder, isDefault: r.isDefault, permissions: [] };
+    });
+    return authorizeOverTarget({
+      authorTopRank: topo(autor), targetTopRank: topo(alvo),
+      targetIsSelf: alvo === autor, targetIsOriginalFounder: alvo === ds.community.founderKey.toString('hex'),
+    }) === null;
+  }
+
+  /** O pedido só vale para a entrada observada. Cada ponta confere os dois canais. */
+  async moderarVoz(canal: string, alvo: string, acao: 'move' | 'disconnect' | 'mute', destino?: string): Promise<Nao | Sim> {
+    this.#emDia();
+    if (!this.#podeGerir(this.id, alvo, canal)) return nao('E_PERMISSION_DENIED');
+    const dito = this.#salas().get(canal)?.find(([id]) => id === alvo)?.[1];
+    if (!dito) return nao('E_SESSION_GONE');
+    if (acao === 'move' && !this.#podeMover(this.id, alvo, canal, destino)) return nao('E_PERMISSION_DENIED');
+    return this.#resposta(await this.#viva.pede(alvo, { o: 'gestao', canal, desde: dito.desde, acao, ...(destino ? { destino } : {}) }));
+  }
+  #podeMover(autor: string, alvo: string, canal: string, destino: unknown): destino is string {
+    return typeof destino === 'string' && destino !== canal && this.#porQueNao(destino, alvo) === null &&
+      this.#porQueNao(destino, autor) === null && this.#modera(destino, autor);
+  }
+
+  /** A moderação só fecha. Abrir é um gesto da pessoa em voice.setSelf. */
   async cala(alvo: string, mudo: boolean): Promise<Nao | Sim> {
     const e = this.#eu;
     if (e === null) return nao('E_SESSION_GONE');
-    if (!memberHasChannelPermission(this.#o.estado(), this.id, e.canal, 'voice_mute_others')) return nao('E_PERMISSION_DENIED');
-    if (alvo === this.id) { this.#fuiCalado(e, mudo); return SIM; }
+    if (!mudo) return nao('E_PERMISSION_DENIED');
+    if (!this.#podeGerir(this.id, alvo, e.canal)) return nao('E_PERMISSION_DENIED');
     if (!this.#comigo.has(alvo)) return nao('E_SESSION_GONE');
-    return this.#resposta(await this.#viva.pede(alvo, { o: 'calar', canal: e.canal, mudo }));
+    return this.#resposta(await this.#viva.pede(alvo, { o: 'calar', canal: e.canal, mudo, desde: this.#comigo.get(alvo)!.desde }));
   }
   #fuiCalado(e: Eu, mudo: boolean): void {
     if (e.calado === mudo) return;
@@ -457,6 +495,7 @@ export class Sala {
   }
   #conduz(e: Eu): void {
     if (!this.#emFila(e.canal)) {
+      if (this.#filaDita) e.musica = false;
       if (this.#conduzo) { this.#conduzo = false; this.#viva.cala('fila'); }
       this.#fila = FILA_VAZIA;
       this.#filaDita = '';
@@ -470,7 +509,7 @@ export class Sala {
       const f = anda(sobra(this.#fila, new Set([this.id, ...this.#comigo.keys()]), agora, dura), agora, dura);
       this.#filaDeQuem = this.id;
       if (f !== this.#fila || !this.#conduzo) { this.#conduzo = true; this.#fila = f; this.#viva.diz('fila', { canal: e.canal, ...f }); }
-      if (f.vez !== null) this.#agenda(performance.now() + Math.max(20, f.vez.endsAt - agora + 5));
+      if (f.vez !== null && f.vez.pausaEm === undefined) this.#agenda(performance.now() + Math.max(20, f.vez.endsAt - agora + 5));
     } else {
       if (this.#conduzo) { this.#conduzo = false; this.#viva.cala('fila'); }
       const dita = this.#viva.um('fila', quem);
@@ -483,6 +522,8 @@ export class Sala {
         if (perdi) void this.entraNaFila(e.canal);
       }
     }
+    // A autorização de capturar o computador pertence a esta vez no palco.
+    if (this.#fila.vez?.keyHex !== this.id) e.musica = false;
     const dita = JSON.stringify(this.#fila);
     if (dita === this.#filaDita) return;
     this.#filaDita = dita;
@@ -490,21 +531,28 @@ export class Sala {
     if (e.falando) this.#dizFala(e);
   }
   #filaNaTela(canal: string): FilaNaTela {
-    const { aberta, itens, vez } = this.#fila;
+    const { aberta, pausada, itens, vez } = this.#fila;
     // A hora do fim da vez, no relógio deste computador: é com ele que a tela conta quanto falta.
-    return { channelId: canal, open: aberta, items: itens, turn: vez === null ? null : { keyHex: vez.keyHex, endsAt: Math.round(vez.endsAt - this.#o.agora() + Date.now()) } };
+    return { channelId: canal, open: aberta, paused: !!pausada, items: itens, turn: vez === null ? null : {
+      keyHex: vez.keyHex, endsAt: Math.round(vez.endsAt - this.#o.agora() + Date.now()), durationMs: vez.endsAt - vez.inicio,
+      ...(vez.pausaEm === undefined ? {} : { pausedRemainingMs: vez.endsAt - vez.pausaEm }),
+      ...(vez.repetir ? { repetir: true } : {}),
+    } };
   }
   filaDe(canal: string): FilaNaTela | null { return this.#eu?.canal === canal && this.#emFila(canal) ? this.#filaNaTela(canal) : null; }
 
   entraNaFila(canal: string): Promise<Nao | Sim> { this.#queroVez = true; return this.#pedeNaFila(canal, 'entra'); }
   saiDaFila(canal: string): Promise<Nao | Sim> { this.#queroVez = false; return this.#pedeNaFila(canal, 'sai'); }
-  async moderaFila(canal: string, acao: AcaoDaFila, alvo?: string, segundos?: number): Promise<Nao | Sim> {
+  escolheNaFila(canal: string, acao: EscolhaDaFila): Promise<Nao | Sim> {
+    return this.#pedeNaFila(canal, acao);
+  }
+  async moderaFila(canal: string, acao: AcaoDaFila, alvo?: string, segundos?: number, posicao?: number): Promise<Nao | Sim> {
     if (this.#eu?.canal === canal && !this.#modera(canal, this.id)) return nao('E_PERMISSION_DENIED');
-    return this.#pedeNaFila(canal, acao, alvo, segundos);
+    return this.#pedeNaFila(canal, acao, alvo, segundos, posicao);
   }
   /** Quem conduz pode sair no meio do pedido: pergunta-se à próxima pessoa, e o pedido leva um número para não valer duas vezes. */
-  async #pedeNaFila(canal: string, acao: string, alvo?: string, segundos?: number): Promise<Nao | Sim> {
-    const q = { o: 'fila', n: randomBytes(9).toString('base64url'), canal, acao, ...(alvo === undefined ? {} : { alvo }), ...(segundos === undefined ? {} : { segundos }) };
+  async #pedeNaFila(canal: string, acao: string, alvo?: string, segundos?: number, posicao?: number): Promise<Nao | Sim> {
+    const q = { o: 'fila', ...(posicao === undefined ? {} : { posicao }), n: randomBytes(9).toString('base64url'), canal, acao, ...(alvo === undefined ? {} : { alvo }), ...(segundos === undefined ? {} : { segundos }) };
     for (let i = 0; i < 4; i++) {
       this.#emDia();
       const e = this.#eu;
@@ -519,7 +567,8 @@ export class Sala {
   }
   #naFila(e: Eu, quem: string, q: any): Nao | Sim {
     if (this.#condutor(e) !== this.id) return nao(NAO_SOU_EU);
-    const feito = this.#pedidos.get(q.n);
+    const chavePedido = typeof q.n === 'string' && q.n.length <= 24 ? quem + '/' + q.n : null;
+    const feito = chavePedido === null ? undefined : this.#pedidos.get(chavePedido);
     if (feito !== undefined) return feito;
     const [agora, dura] = [this.#o.agora(), this.#dura(e.canal)];
     const alvo = typeof q.alvo === 'string' ? q.alvo : undefined;
@@ -529,13 +578,19 @@ export class Sala {
     else if (q.acao === 'entra' || q.acao === 'sai') {
       const f = q.acao === 'entra' ? entra(this.#fila, quem, agora, dura) : sai(this.#fila, quem, agora, dura);
       if (f === 'fechada') r = nao('E_QUEUE_CLOSED'); else this.#mudaFila(e, f);
+    } else if (ESCOLHAS_DA_FILA.includes(q.acao)) {
+      const f = escolhe(this.#fila, quem, q.acao, agora, dura);
+      if (f === 'invalida') r = nao('E_VALIDATION'); else this.#mudaFila(e, f);
     } else if (!ACOES_DA_FILA.includes(q.acao)) r = nao('E_VALIDATION');
     else if (!this.#modera(e.canal, quem)) r = nao('E_PERMISSION_DENIED');
     else {
-      const f = modera(this.#fila, q.acao, alvo, segundos, agora, dura);
+      const f = modera(this.#fila, q.acao, alvo, segundos, agora, dura, q.posicao);
       if (f === 'invalida') r = nao('E_VALIDATION'); else this.#mudaFila(e, f);
     }
-    if (typeof q.n === 'string' && q.n.length <= 24) { this.#pedidos.set(q.n, r); if (this.#pedidos.size > 200) this.#pedidos.delete(this.#pedidos.keys().next().value!); }
+    if (chavePedido !== null) {
+      this.#pedidos.set(chavePedido, r);
+      if (this.#pedidos.size > 200) this.#pedidos.delete(this.#pedidos.keys().next().value!);
+    }
     return r;
   }
   #mudaFila(e: Eu, f: Fila): void {
@@ -547,13 +602,28 @@ export class Sala {
   }
 
   #atende(autor: string, q: any): Nao | Sim | null {
-    if (q.o !== 'calar' && q.o !== 'fila') return null;
+    if (q.o !== 'calar' && q.o !== 'fila' && q.o !== 'gestao') return null;
     this.#emDia();
     const e = this.#eu;
-    if (e === null || q.canal !== e.canal || !this.#comigo.has(autor)) return nao('E_SESSION_GONE');
+    if (e === null || q.canal !== e.canal) return nao('E_SESSION_GONE');
+    if (q.o === 'gestao') {
+      if (q.desde !== e.desde) return nao('E_SESSION_GONE');
+      if (!this.#podeGerir(autor, this.id, e.canal)) return nao('E_PERMISSION_DENIED');
+      if (q.acao === 'mute') { this.#fuiCalado(e, true); return SIM; }
+      if (q.acao === 'disconnect') { this.#cai('E_VOICE_DISCONNECTED'); return SIM; }
+      if (q.acao !== 'move') return nao('E_VALIDATION');
+      if (!this.#podeMover(autor, this.id, e.canal, q.destino)) return nao('E_PERMISSION_DENIED');
+      const r = this.entra(q.destino, { muted: true, deafened: e.surdo });
+      if (!r.ok) return r;
+      this.#emite('voice.moved', { sessionId: this.sessaoDe(e.canal), channelId: q.destino, destinationSessionId: r.sessionId });
+      return SIM;
+    }
+    if (!this.#comigo.has(autor)) return nao('E_SESSION_GONE');
     if (q.o === 'fila') return this.#naFila(e, autor, q);
-    if (!this.#modera(e.canal, autor)) return nao('E_PERMISSION_DENIED');
-    this.#fuiCalado(e, q.mudo === true);
+    if (q.desde !== undefined && q.desde !== e.desde) return nao('E_SESSION_GONE');
+    if (!this.#podeGerir(autor, this.id, e.canal)) return nao('E_PERMISSION_DENIED');
+    if (q.mudo !== true) return nao('E_PERMISSION_DENIED');
+    this.#fuiCalado(e, true);
     return SIM;
   }
 
@@ -627,14 +697,17 @@ export class Sala {
 
   /** O som do computador, sem a tela: a mesma permissão de mostrá-la. */
   musica(): Nao | (Sim & { readonly sessionId: string }) {
+    this.#emDia();
     const e = this.#eu;
     if (e === null) return nao('E_SESSION_GONE');
     if (!memberHasChannelPermission(this.#o.estado(), this.id, e.canal, 'voice_share_screen')) return nao('E_PERMISSION_DENIED');
+    if (this.#emFila(e.canal) && this.#fila.vez?.keyHex !== this.id) return nao('E_PERMISSION_DENIED');
     e.musica = true;
     return { ok: true, sessionId: this.sessaoDe(e.canal) };
   }
   /** Quem captura a tela ou o som pergunta aqui antes: só com a sala de pé e a permissão de agora. */
   autorizaCaptura(p: { readonly sessionId: string; readonly kind?: 'screen' | 'music'; readonly audio?: boolean }): Captura {
+    if (p.kind === 'music') this.#emDia();
     const e = this.#eu;
     const minha = e !== null && (p.kind === 'music' ? e.musica && this.sessaoDe(e.canal) === p.sessionId : e.tela?.id === p.sessionId);
     if (!minha || !memberHasChannelPermission(this.#o.estado(), this.id, e.canal, 'voice_share_screen')) return { allowed: false, audio: false, reason: 'gone' };

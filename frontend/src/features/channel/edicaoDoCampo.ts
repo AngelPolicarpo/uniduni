@@ -1,4 +1,6 @@
 import { codePoints } from "../../lib/texto";
+import type { AttachmentKind } from "../../domain/types";
+import type { AnexoDoRascunho } from "./composerAttachment";
 
 /**
  * Escrever no campo de mensagem por código: emoji, menção e formatação.
@@ -35,6 +37,23 @@ export function trocarTrecho(
  */
 export function conteudoDaMensagem(texto: string): string {
   return texto.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+}
+
+const rotulos = ["Imagem", "Vídeo", "Áudio", "Documento"];
+
+/** O registro não distingue o rótulo automático de uma legenda literalmente igual a ele.
+ * Mantém o original na busca, na edição e nas respostas. */
+export function apenasRotuloDeMidia(texto: string | null, tipo: AttachmentKind | undefined) {
+  return (tipo === "image" && texto === rotulos[0]) || (tipo === "video" && texto === rotulos[1]);
+}
+
+/** Os dois registros exigem texto. O nome do arquivo fica fora do Markdown e das menções. */
+export function conteudoParaEnvio(texto: string, anexo: AnexoDoRascunho | null): string {
+  const escrito = conteudoDaMensagem(texto);
+  if (escrito) return escrito;
+  if (anexo?.fase === "colado") return rotulos[0];
+  if (anexo?.fase !== "pronto") return "";
+  return rotulos[anexo.guardado.kind] ?? "Arquivo";
 }
 
 /** §8.6 — o teto de `content` no núcleo, no canal e na conversa direta, em code points. */

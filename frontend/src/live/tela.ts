@@ -13,6 +13,7 @@
  */
 import { SHARE_QUALITY_KBPS, type ShareQualityDto, type ShareViewerHealthDto } from "../ipc/api";
 import { desistencia, motivoDaFalhaDeCaptura } from "./recusaDeCaptura";
+import { prepararEnvio, encerrarEnvio } from "./ganho";
 import type { EnvioDeTrilha } from "./voz";
 
 function log(msg: string): void {
@@ -185,7 +186,7 @@ export class EstrelaDeTela {
       const stream = await this.#captura.capturar({ kind, audio });
       this.#stream = stream;
       this.#imagem = stream.getVideoTracks()[0] ?? null;
-      this.#som = stream.getAudioTracks()[0] ?? null;
+      this.#som = prepararEnvio(stream).getAudioTracks()[0] ?? null;
     } catch (e) {
       if (!desistiu()) await this.#naoSubiu(e);
       throw e;
@@ -230,8 +231,7 @@ export class EstrelaDeTela {
     this.#relogio = null;
     for (const e of this.#espectadores.values()) encerra(e);
     this.#espectadores.clear();
-    if (this.#imagem !== null) this.#imagem.onended = null;
-    for (const t of this.#stream?.getTracks() ?? []) t.stop();
+    if (this.#stream) encerrarEnvio(this.#stream);
     this.#stream = this.#imagem = this.#som = this.#sessionId = null;
     this.#audiencia = [];
     this.#semCaminho = "";

@@ -232,7 +232,7 @@ console.log('\nC — main real: adicionar, porta, descartar, trocar');
   // leva o main direto ao modo explícito de L-2 — que a página aceita como a pessoa aceitaria.
   fs.writeFileSync(path.join(ud, 'keystore-backend-probe'), JSON.stringify({ tentados: [], esgotadoEm: Date.now() }));
   const pagina = pathToFileURL(path.join(AQUI, 'smoke-contas-pagina.html')).href;
-  const { texto } = await rodar(
+  const { codigo, texto } = await rodar(
     [RAIZ, `--user-data-dir=${ud}`, '--no-sandbox', '--password-store=basic_text'],
     {
       env: { ...process.env, P2P_RENDERER_URL: pagina, ELECTRON_ENABLE_LOGGING: '1', P2P_BOOTSTRAP: '127.0.0.1:9' },
@@ -259,6 +259,7 @@ console.log('\nC — main real: adicionar, porta, descartar, trocar');
   ];
   for (const [nome, msg] of marcas) conferir(texto.includes(`SMOKE_CONTAS_C:${nome}=OK`), msg);
   const falhas = [...texto.matchAll(/SMOKE_CONTAS_C:(\w+)=FALHOU[^"\n]*/g)].map((m) => m[0]);
+  conferir(codigo === 0 && texto.includes('SMOKE_CONTAS_C:FIM') && falhas.length === 0, 'a janela fecha sem exceção e o processo termina normalmente');
   if (falhas.length > 0) console.log(`  detalhe das falhas:\n    ${falhas.join('\n    ')}`);
 
   let reg = null;

@@ -56,3 +56,10 @@ it("a vez de outra pessoa não avisa ninguém", () => {
   vezDe(BIA);
   expect(avisos()).toEqual([]);
 });
+
+it("avisa uma vez ao avançar para o primeiro lugar de espera", () => {
+  vezDe(BIA, ["cc", EU]);
+  vezDe(BIA, [EU]);
+  vezDe(BIA, [EU]);
+  expect(avisos()).toEqual(["Você é a próxima pessoa a cantar."]);
+});

@@ -28,7 +28,7 @@ const DUMP_TABLES: ReadonlyArray<{
 }> = [
   {
     table: 'communities',
-    cols: ['id', 'core_key', 'founder_key', 'name', 'icon_emoji', 'icon_color', 'description', 'created_at', 'member_count', 'ended_at', 'icon_image_id', 'icon_image'],
+    cols: ['id', 'core_key', 'founder_key', 'name', 'icon_emoji', 'icon_color', 'description', 'created_at', 'member_count', 'ended_at', 'icon_image_id', 'icon_image', 'private_room'],
     order: ['id'],
   },
   {

@@ -67,7 +67,23 @@ export function blobAttachmentPort(opts: {
       return { ticketId, name, sizeBytes, kind };
     },
     async stage(ticketId) { return paraATela(await blobs.stage(ticketId)); },
+    async stageImage(communityId, bytes) {
+      const { ticketId, attachment } = await blobs.stageImage(communityId, bytes);
+      return { ticketId, attachment: paraATela(attachment) };
+    },
     staged(ticketId) { const r = blobs.stagedResult(ticketId); return r === null ? null : paraATela(r); },
+    resources() {
+      return {
+        preferences: blobs.cache.preferencias(),
+        items: blobs.cache.list().filter((row) => row.state === 'downloaded' && row.path).map((row) => blobs.cache.recurso(row)),
+      };
+    },
+    preserve(id, keep) { blobs.cache.preservar(id, keep); },
+    async preview(a) {
+      const x = acha(a);
+      if (!x) throw Object.assign(new Error('anexo desconhecido'), { code: 'E_NOT_FOUND' });
+      return blobs.previas.ler(blobs.cache.get(x.blobsCoreKey, x.blobIdHex), { ...x, communityId: a.communityId }, a.offset);
+    },
     download(a) {
       const x = acha(a);
       if (x === null) throw Object.assign(new Error('anexo desconhecido'), { code: 'E_NOT_FOUND' });

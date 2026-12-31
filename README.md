@@ -1,7 +1,11 @@
 # Uniduni
 
-Uniduni é uma comunidade P2P de voz, vídeo e tela — sem servidor central. Cada comunidade é hospedada
-pela máquina de quem a criou.
+O Uniduni reúne mensagens, chamadas de voz e vídeo e compartilhamento de tela em comunidades P2P.
+Nesta versão, os membros conseguem conversar mesmo quando a pessoa que criou a comunidade está offline.
+
+**Antes de atualizar para a 1.9.0**, salve o histórico e os arquivos importantes das comunidades
+com host único. Essas comunidades deixam de aparecer na nova versão. O grupo precisa atualizar,
+criar outra comunidade e gerar novos convites. Leia as [instruções de atualização](docs/notas-de-versao/v1.9.0.md).
 
 ## Sumário
 
@@ -16,42 +20,39 @@ pela máquina de quem a criou.
 
 ## Sobre
 
-Uniduni é um app de comunidade em voz, vídeo e compartilhamento de tela, no formato de
-servidores/canais, mas sem backend central: os dados moram na máquina de quem hospeda a
-comunidade e são descobertos por DHT, não por um servidor de terceiros.
+Cada participante mantém uma cópia local do histórico. Quem está offline pode ler o que já recebeu
+e escrever. Quando os participantes se encontram na rede, trocam os registros que faltam e calculam
+a mesma ordem. Uma mensagem pode mudar de lugar até que a maioria dos guardiões confirme aquele
+trecho do histórico. O app escolhe os guardiões automaticamente.
 
-Todas as fases do v1 estão implementadas (`docs/backend-v2.md` §29, emenda de 2026-09-04).
-`core/` é o núcleo determinístico do estado da comunidade **e** a camada de rede —
-`Hyperswarm`/`Hypercore`/`corestore` vivem em `core/src/l0/swarm/`, `corestore/`, e o
-`utilityProcess` de `app/` liga o `HyperswarmBackend` real à DHT. `frontend/` é o renderer de
-produto: lê todo o dado do núcleo pela IPC-R e é onde mora a mídia P2P (malha de voz e estrela
-de tela em WebRTC, §17.2/§17.5). Consulte [`docs/backlog.md`](docs/backlog.md) para o que
-continua aberto.
+Para receber algo novo, é preciso alcançar alguém que tenha os dados. Isso inclui os arquivos
+anexados. A descoberta de participantes usa uma DHT. Em uma conexão direta, outros participantes
+podem conhecer seu endereço de internet.
+
+O [guia de validação](docs/validacao-sem-host.md) explica como testar esta versão com perfis
+descartáveis, quais cenários o laboratório cobre e o que ainda precisa de máquinas diferentes.
 
 ## Funcionalidades principais
 
-O que a arquitetura normativa (`docs/backend-v2.md`) define para o produto:
-
-- Comunidades hospedadas pela máquina de quem as cria, sem servidor central.
-- Estado da comunidade como `fold(log)` — função pura, total e determinística sobre um log
-  append-only.
-- Voz em malha P2P direta entre participantes.
-- Compartilhamento de tela via WebRTC em estrela, com degradação medida sob carga (§17.5).
-- Sem teto artificial de ocupação — nem de voz, nem de câmeras, nem de espectadores de tela
-  (`docs/sequenciamento-pos-fase-0.md` §90); o limite real é a máquina do host.
-- Shell Electron com fronteiras de processo explícitas (main / `utilityProcess` / renderer).
-
-Partes marcadas `REQUIRES POC` ou `BENCHMARK REQUIRED` na especificação só entram em
-produto depois de evidência experimental — ver [`poc/`](poc/) e
-[`docs/plano-de-validacao-experimental-v2.md`](docs/plano-de-validacao-experimental-v2.md).
+- Comunidades, canais, convites, cargos e moderação.
+- Mensagens com respostas, reações, menções, fixados, anexos e busca.
+- Conversas diretas, salas privadas de até dez pessoas, favoritos e notas locais.
+- Voz, câmera, compartilhamento de tela e karaokê.
+- Contas locais e restauração de identidade por backup.
 
 ## Instalação / quick start
+
+Para usar o aplicativo, baixe o [Uniduni para Windows ou Linux x64](https://github.com/AngelPolicarpo/uniduni/releases/latest).
+O [guia de recursos](docs/recursos-locais-e-voz.md) explica como organizar conversas, configurar
+downloads, compartilhar áudio e usar o karaokê.
+
+### Compilar a partir do código
 
 Requer Node.js ≥ 22. O repositório é um monorepo sem workspace raiz — cada pacote
 (`core/`, `frontend/`, `app/`) tem seu próprio `package.json`.
 
 ```bash
-# núcleo (fold, projector, permissions, outbox...)
+# núcleo, projeção do histórico e rede
 cd core
 npm install
 npm run build
@@ -65,21 +66,15 @@ npm run build
 # shell Electron — carrega frontend/dist e core/dist diretamente em dev
 cd ../app
 npm install
+npm run build
 npm run dev
 ```
 
-Os três comandos de build acima foram executados neste repositório antes desta seção ser
-escrita.
-
 ## Uso
 
-`app` é o produto (Electron: main + `utilityProcess` + renderer). `npm run dev` em `app/`
-abre o shell com a interface de `frontend/` e o núcleo de `core/` rodando como
-`utilityProcess`, com o swarm ligado à DHT. É uma comunidade efetivamente distribuída: o
-produto empacotado para Windows e Linux foi exercitado com outros usuários, em uso normal
-(`docs/sequenciamento-pos-fase-0.md` §123), e é essa evidência que fechou as fases 3, 7, 8 e
-10. O que ela **não** mediu está declarado em §123.2 (`tc/netem`, CGNAT real e a garantia
-reproduzível do piso de glibc).
+O Electron abre a interface compilada em `frontend/dist` e inicia o núcleo em um processo separado.
+Crie uma identidade, crie uma comunidade e compartilhe o link de convite com a outra pessoa.
+Todos os membros devem usar a mesma versão para sincronizar as comunidades.
 
 Para rodar só o núcleo, sem Electron:
 
@@ -89,17 +84,15 @@ npm test          # build + suíte unitária/projeção/fronteira
 npm run typecheck
 ```
 
-Para empacotar (Windows x64 / Linux x64, glibc ≥ 2.31 — únicos alvos do v1):
+Para gerar e conferir o pacote local no Linux x64 após compilar os três pacotes, execute a partir da raiz.
 
 ```bash
-cd app
-npm run montar        # copia frontend/dist e core/dist para dentro do pacote
-npm run dist:win       # ou dist:linux
+npm --prefix app run dist:linux
+npm --prefix app run smoke:pacote-linux
 ```
 
 O [guia da Microsoft Store](docs/microsoft-store.md) cobre o AppX x64, o primeiro
-envio privado e os lançamentos coordenados. A tag prepara a release do GitHub em
-rascunho. O fluxo **Liberar versão do GitHub** conclui a publicação após a Store.
+envio privado e os lançamentos coordenados. A 1.9.0 tem distribuição independente pelo GitHub.
 
 ## Documentação
 
@@ -113,12 +106,10 @@ precedência:
 5. [`docs/frontend.md`](docs/frontend.md) — UX e frontend, no que os deltas não tocam.
 6. [`docs/resolucao-arquitetural-v2.md`](docs/resolucao-arquitetural-v2.md) — a disposição dos achados das auditorias.
 
-[`docs/backlog.md`](docs/backlog.md) não é normativo: diz o que está aberto hoje. O
-[plano da comunidade sem host único](docs/plano-comunidade-sem-host-unico.md) é proposta, ainda não
-aprovada. A v1 e as
-auditorias estão em [`docs/historico/`](docs/historico/), sem precedência.
-
-`core/README.md` documenta o estado módulo a módulo do núcleo.
+O [plano da comunidade sem host único](docs/plano-comunidade-sem-host-unico.md) registra as
+decisões de projeto. A [validação desta versão](docs/validacao-sem-host.md) descreve o que já
+está integrado. Partes da especificação e do [histórico do núcleo](core/README.md) ainda
+descrevem o protocolo anterior. Consulte também o [backlog](docs/backlog.md).
 
 ## Configuração
 

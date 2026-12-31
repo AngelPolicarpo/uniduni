@@ -27,7 +27,9 @@ export class CapturaRecusada extends Error {
  */
 export async function capturarTela(opcoes: DisplayMediaStreamOptions): Promise<MediaStream> {
   try {
-    return await navigator.mediaDevices.getDisplayMedia(opcoes);
+    const stream = await navigator.mediaDevices.getDisplayMedia(opcoes);
+    for (const trilha of stream.getAudioTracks()) trilha.contentHint = "music";
+    return stream;
   } catch (e) {
     const perguntar = window.electron?.captureOutcome;
     if (perguntar === undefined) throw e;

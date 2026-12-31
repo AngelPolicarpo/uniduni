@@ -57,16 +57,16 @@ type Rig = {
   cleanup(): void;
 };
 
-function rig(reader: BlobsReaderPort | null, timeoutMs = 1_000): Rig {
+function rig(reader: BlobsReaderPort | null, timeoutMs = 1_000, cacheMaxBytes?: number): Rig {
   const dir = tempDir('anexos-core');
   const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
   const eventos: BlobEvent[] = [];
   const blobs = new BlobManager({
     manifest,
-    swarm: new Swarm(),
     dataDir: path.join(dir, 'cache'),
     openReader: () => reader,
     downloadTimeoutMs: timeoutMs,
+    ...(cacheMaxBytes === undefined ? {} : { cacheMaxBytes }),
     onEvent: (ev) => eventos.push(ev),
   });
   return {
@@ -102,6 +102,26 @@ function optsDe(
 }
 
 describe('§13.4 — o download monta o arquivo a partir dos blocos que chegaram', () => {
+  it('o item tem prioridade sobre o tipo, mas preservar não impede a remoção obrigatória', async () => {
+    const conteudo = crypto.randomBytes(5_000);
+    const r = rig(leitorFake(conteudo), 1_000, 1);
+    const { blobs } = r;
+    try {
+      const opts = optsDe(conteudo);
+      const { path: arquivo } = await blobs.download(opts);
+      const id = CHAVE_REMOTA.toString('hex') + '.' + opts.blobIdHex;
+      blobs.cache.preservar('file', true);
+      assert.equal((await blobs.limpa(() => 'pode')).removed, 0);
+      assert.ok(fs.existsSync(arquivo));
+      blobs.cache.preservar(id, false);
+      assert.equal((await blobs.limpa(() => 'pode')).removed, 1);
+      assert.equal(fs.existsSync(arquivo), false);
+      await blobs.download(opts);
+      blobs.cache.preservar(id, true);
+      assert.equal((await blobs.limpa(() => 'apaga')).removed, 1);
+      assert.equal(blobs.cache.preferencias()[id], undefined);
+    } finally { r.cleanup(); }
+  });
   it('faixa íntegra: blocos → hash verificado → arquivo em disco e `blob.completed`', async () => {
     // Três blocos: duas fatias cheias e uma resto.
     const conteudo = crypto.randomBytes(BLOB_CHUNK_BYTES * 2 + 700);
@@ -180,24 +200,23 @@ describe('§13.4 — o download monta o arquivo a partir dos blocos que chegaram
     }
   });
 
-  it('sem `openReader` injetado, o caminho local de rig continua valendo (compatibilidade)', async () => {
+  it('um arquivo solto com o nome esperado não é uma entrada do cache', async () => {
     const dir = tempDir('anexos-core-local');
     const manifest = new ManifestDb(path.join(dir, 'manifest.db'));
     try {
-      const blobs = new BlobManager({ manifest, swarm: new Swarm(), dataDir: dir });
+      const blobs = new BlobManager({ manifest, dataDir: dir });
       const conteudo = Buffer.from('só-disco-mesmo');
       const chave = Buffer.alloc(32, 6);
       fs.mkdirSync(path.join(dir, chave.toString('hex')), { recursive: true });
       fs.writeFileSync(path.join(dir, chave.toString('hex'), `${hashForBlobContent(conteudo).toString('hex').slice(0, 32)}-x.pdf`), conteudo);
-      const { path: arquivo } = await blobs.download({
+      await assert.rejects(blobs.download({
         blobsCoreKey: chave,
         blobIdHex: hashForBlobContent(conteudo).toString('hex').slice(0, 32),
         declaredSize: conteudo.byteLength,
         hash: hashForBlobContent(conteudo),
         name: 'x.pdf',
         blobId: { byteOffset: 0, blockOffset: 0, blockLength: 1, byteLength: conteudo.byteLength },
-      });
-      assert.ok(fs.readFileSync(arquivo).equals(conteudo));
+      }), { code: 'E_NO_PEERS' });
     } finally {
       manifest.close();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });

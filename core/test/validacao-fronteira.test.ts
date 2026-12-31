@@ -56,7 +56,6 @@ async function rig(rotulo: string, opts: { readonly semIdentidade?: boolean } = 
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     now: () => T0 + 1000,
     schedule: () => 0,
     cancel: () => {},

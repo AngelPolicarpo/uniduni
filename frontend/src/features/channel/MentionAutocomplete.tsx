@@ -3,7 +3,7 @@ import { AtSign } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { corDoCargoComoFundo, corDoCargoComoTexto, type CorAplicada } from "../../lib/role";
-import type { MentionCandidate } from "./mentions";
+import { idDaOpcao, type MentionCandidate } from "./mentions";
 
 function SectionHeader({ children }: { children: string }) {
   return (
@@ -14,11 +14,6 @@ function SectionHeader({ children }: { children: string }) {
       {children}
     </li>
   );
-}
-
-/** O `id` da opção na tela, que o campo aponta com `aria-activedescendant`. */
-export function idDaOpcao(listaId: string, candidate: MentionCandidate): string {
-  return `${listaId}-${candidate.id}`;
 }
 
 function CandidateRow({

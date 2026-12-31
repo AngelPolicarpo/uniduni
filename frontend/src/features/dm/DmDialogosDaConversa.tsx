@@ -7,6 +7,7 @@ import {
 } from "./DmDialogs";
 import { bloquearConversa, definirPerfil, esquecerConversa } from "../../live/dm";
 import { useDmStore } from "../../store/dmStore";
+import { Destaque, MoverPara } from "./Organizar";
 import { useIdentityStore } from "../../store/identityStore";
 import { destinoDm, useApagarRascunho } from "../../store/rascunhos";
 import type { DialogoDaConversa } from "./menuDaConversa";
@@ -48,6 +49,8 @@ export function DmDialogosDaConversa({ conversa, nome, aberto, onClose }: DmDial
 
   return (
     <>
+      {aberto === "destaque" && <Destaque id={id} nome={nome} peer={conversa.peer} fechar={onClose} />}
+      {aberto === "categoria" && <MoverPara id={id} nome={nome} fechar={onClose} />}
       <DmBloquearModal
         open={aberto === "bloquear"}
         nomeDoPar={nome}
@@ -55,6 +58,7 @@ export function DmDialogosDaConversa({ conversa, nome, aberto, onClose }: DmDial
         onConfirm={() => void bloquearConversa(id)}
       />
       <DmEsquecerModal
+        bloqueada={conversa.state === "blocked"}
         open={aberto === "esquecer"}
         nomeDoPar={nome}
         onClose={onClose}

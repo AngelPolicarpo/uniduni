@@ -237,8 +237,12 @@ export function criaComandos(o: OpcoesDosComandos): Comandos {
     'settings.setCallHelp': (a) => preferencias.settingsSetCallHelp(o.preferencias, a),
 
     'file.pickForAttachment': (a) => o.arquivos.pick(a.communityId),
+    'file.stageImage': (a) => o.arquivos.stageImage(a.communityId, a.bytes),
     'blob.stage': (a) => o.arquivos.stage(a.ticketId),
     'blob.download': (a) => o.arquivos.download(a),
+    'blob.preview': (a) => o.arquivos.preview(a),
+    'storage.resources': () => o.arquivos.resources(),
+    'storage.preserve': (a) => { o.arquivos.preserve(a.id, a.keep); return {}; },
     'blob.cancel': (a) => o.arquivos.cancel(a),
     'blob.reveal'(a, confirma) {
       // Um pacote compactado pode trazer qualquer coisa: abri-lo pede a confirmação do sistema (§13.6).
@@ -250,11 +254,13 @@ export function criaComandos(o: OpcoesDosComandos): Comandos {
     'voice.leave'(a) { voz.sai(a.sessionId); return {}; },
     'voice.setSelf': (a) => sala().eu(a),
     'voice.muteParticipant': (a) => sala().cala(a.identityKey, a.muted),
+    'voice.moderate': (a) => salaDe(a.communityId).moderarVoz(a.channelId, a.identityKey, a.action, a.destination),
     async 'voice.iceFor'(a) { return { iceServers: (await voz.caminhos(a.peerKey, a.semCaminho === true)) ?? recusa('E_SESSION_GONE') }; },
     'voice.signal': (a) => sala().sinal(a.peerKey, { ...(a.sdp === undefined ? {} : { sdp: a.sdp }), ...(a.ice === undefined ? {} : { ice: a.ice }) }),
     'voice.queueJoin': (a) => salaDe(a.communityId).entraNaFila(a.channelId),
     'voice.queueLeave': (a) => salaDe(a.communityId).saiDaFila(a.channelId),
-    'voice.queueModerate': (a) => salaDe(a.communityId).moderaFila(a.channelId, a.action, a.targetKey, a.seconds),
+    'voice.queueChoice': (a) => salaDe(a.communityId).escolheNaFila(a.channelId, a.action),
+    'voice.queueModerate': (a) => salaDe(a.communityId).moderaFila(a.channelId, a.action, a.targetKey, a.seconds, a.position),
     'music.start': () => sala().musica(),
     'share.start': (a) => sala().apresenta(a.channelId, a.quality),
     'share.stop': (a) => sala().fechaTela(a.sessionId),

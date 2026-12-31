@@ -1,7 +1,9 @@
-import { Bell, BellOff, ChevronLeft, Hash, Pin, Search, Users, Volume2 } from "lucide-react";
+import { Bell, BellOff, ChevronLeft, Hash, MoreHorizontal, Pin, Search, Users, Volume2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { Menu } from "../../components/ui/Menu";
+import { useContextMenu } from "../../components/shell/useContextMenu";
 import { useUiStore } from "../../store/uiStore";
 import { useCommunityStore } from "../../store/communityStore";
 import type { Channel } from "../../domain/types";
@@ -39,6 +41,38 @@ function HeaderAction({
   );
 }
 
+/** Mesmas ações, ordem e estados nas salas privadas e nos canais de texto. */
+export function FerramentasDoCanal({ channel, sala = false }: { channel: Channel; sala?: boolean }) {
+  const menu = useContextMenu();
+  const acervo = useUiStore(s => s.rightPanel?.kind === "channel-info");
+  const busca = useUiStore(s => s.searchScope === "channel");
+  const acoes = [
+    {
+      id: "notificacoes",
+      label: sala ? (channel.muted ? "Reativar notificações da sala" : "Silenciar notificações da sala")
+        : (channel.muted ? "Reativar notificações" : "Silenciar canal"),
+      icon: channel.muted ? BellOff : Bell, active: channel.muted,
+      onSelect: () => useCommunityStore.getState().toggleChannelMuted(channel.id),
+    },
+    { id: "acervo", label: "Fixados, arquivos e links", icon: Pin, active: acervo,
+      onSelect: () => useUiStore.getState().toggleChannelInfoPanel() },
+    { id: "buscar", label: "Buscar", icon: Search, active: busca,
+      onSelect: () => useUiStore.getState().openSearch("channel") },
+  ];
+  const botoes = acoes.map(({ id, ...props }) => <HeaderAction key={id} {...props} />);
+  if (!sala) return <>{botoes}</>;
+  return <>
+    <div className="hidden gap-1 @min-[420px]:flex">{botoes}</div>
+    <div className="relative @min-[420px]:hidden">
+      <button type="button" aria-label="Mais opções da sala" aria-haspopup="menu" aria-expanded={menu.open}
+        className="grid size-9 place-items-center rounded-md text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
+        onClick={menu.toggle}><MoreHorizontal size={20}/></button>
+      <Menu open={menu.open} onClose={menu.close} label="Mais opções da sala" side="bottom-end"
+        items={acoes.map(({ id, label, icon: Icon, onSelect }) => ({ id, label, icon: <Icon size={16}/>, onSelect }))}/>
+    </div>
+  </>;
+}
+
 export interface ChannelHeaderProps {
   channel: Channel;
   /** §16, Mobile: volta para a lista de canais. */
@@ -50,16 +84,9 @@ export function ChannelHeader({ channel, onBack }: ChannelHeaderProps) {
   const ChannelIcon = channel.type === "voice" ? Volume2 : Hash;
   const rightPanel = useUiStore((state) => state.rightPanel);
   const toggleMembersPanel = useUiStore((state) => state.toggleMembersPanel);
-  const toggleChannelInfoPanel = useUiStore(
-    (state) => state.toggleChannelInfoPanel,
-  );
-  const toggleChannelMuted = useCommunityStore(
-    (state) => state.toggleChannelMuted,
-  );
-  const openSearch = useUiStore((state) => state.openSearch);
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
+    <header className="shell-header gap-2 px-4">
       <button
         type="button"
         onClick={onBack}
@@ -97,29 +124,7 @@ export function ChannelHeader({ channel, onBack }: ChannelHeaderProps) {
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5 tablet:gap-1">
-        <HeaderAction
-          label={channel.muted ? "Reativar notificações" : "Silenciar canal"}
-          icon={channel.muted ? BellOff : Bell}
-          onSelect={() => toggleChannelMuted(channel.id)}
-          active={channel.muted}
-        />
-        {/*
-          "Threads" saiu daqui (2026-12-10): era inerte desde sempre, porque a lista de threads
-          do canal não está especificada (B91). As threads abrem pela mensagem-raiz (2.2).
-        */}
-        {/* §9, 2.1.2 — o alfinete abre o acervo do canal, no slot direito. */}
-        <HeaderAction
-          label="Fixados, arquivos e links"
-          icon={Pin}
-          onSelect={toggleChannelInfoPanel}
-          active={rightPanel?.kind === "channel-info"}
-        />
-        {/* Lupa do canal abre a busca já escopada nele (§8, 1.2). */}
-        <HeaderAction
-          label="Buscar"
-          icon={Search}
-          onSelect={() => openSearch("channel")}
-        />
+        <FerramentasDoCanal channel={channel} />
         <HeaderAction
           label="Membros"
           icon={Users}

@@ -315,9 +315,9 @@ describe('search/service — consulta FTS5 sobre CS (§23)', () => {
     const plain = service.search({ communityId: 'c1', query: 'revis' });
     assert.equal(plain.partial, false);
     assert.equal(plain.partialReason, undefined);
-    const partial = service.search({ communityId: 'c1', query: 'revis', partialReason: 'host-offline' });
+    const partial = service.search({ communityId: 'c1', query: 'revis', partialReason: 'offline' });
     assert.equal(partial.partial, true);
-    assert.equal(partial.partialReason, 'host-offline');
+    assert.equal(partial.partialReason, 'offline');
   });
 
   after(() => {

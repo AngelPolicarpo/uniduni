@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import Corestore from 'corestore';
+import { bancoDe } from '../src/l0/corestore/loja.ts';
 import Hypercore from 'hypercore';
 import { Computador, Enlace, type Prazos } from './apoio/computador.ts';
 import { ZEROS, deBytes, emBytes, hashDoCorte, textoDoAceite, textoDoVoto, type Aceite, type Cedula, type Certificado, type Fechado } from '../src/l1/ordem/index.ts';
@@ -28,7 +29,7 @@ Error.stackTraceLimit = 25;
 let grupos = 0;
 /** Em que etapa o cenário está, para quando não termina. */
 let etapa = (): string => '';
-async function grupo(nome: string, n: number, prazos: Partial<Prazos> = {}): Promise<Grupo> {
+async function grupo(nome: string, n: number, prazos: Partial<Prazos> = {}, primeiros = n): Promise<Grupo> {
   const dir = join(pasta, `${nome}-${++grupos}`);
   rmSync(dir, { recursive: true, force: true });
   let adianta = 0;
@@ -39,6 +40,15 @@ async function grupo(nome: string, n: number, prazos: Partial<Prazos> = {}): Pro
   const nos = [ana];
   const fios: Enlace[] = [];
   for (const x of NOMES.slice(1, n)) {
+    // Quando o cenário precisa de guardiões específicos, eles aparecem antes
+    // dos demais. Se todos aparecerem juntos, a ordem de chegada decide a vaga.
+    if (nos.length === primeiros) {
+      for (let i = 0; i < 5 && ana.no.guardas().length < primeiros; i++) {
+        adianta += 2 * H;
+        for (const p of nos) await p.no.hora();
+        await firmes(nos);
+      }
+    }
     const q = await abre(x, ana.no.chave);
     for (const y of nos) fios.push(new Enlace(y, q));
     await ate(() => q.vizinhos > 0, 4000);
@@ -241,7 +251,7 @@ const cenarios: Record<string, (semente: number) => Promise<Record<string, unkno
    * presentes. Gil estava fora e, na volta, encontra primeiro só as duas.
    */
   async 'recomeco-mentira'() {
-    const g = await grupo('mentira', 7);
+    const g = await grupo('mentira', 7, {}, 5);
     const [ana, bia, caio, duda, eva, fabi, gil] = g.nos as [Computador, Computador, Computador, Computador, Computador, Computador, Computador];
     // Só os de confiança e eva aparecem por uns dias: são os guardiões.
     for (let i = 0; i < 12 && ![ana, bia, caio, duda].every((x) => ana.no.guardas().includes(x.no.id)); i++) { g.hora(24 * H); for (const x of [ana, bia, caio, duda, eva]) await x.no.hora(); await firmes(g.nos); }
@@ -668,7 +678,7 @@ const cenarios: Record<string, (semente: number) => Promise<Record<string, unkno
     const chave = mau.no.writer;
     g.fios.filter((f) => f.a === mau || f.b === mau).forEach((f) => f.corta());
     await mau.fecha();
-    const loja = new Corestore(join(g.dir, mau.nome, 'registros'), { allowBackup: true });
+    const loja = new Corestore(bancoDe(join(g.dir, mau.nome, 'registros'), 'mensagens'));
     const local = loja.get({ key: Buffer.from(chave, 'hex') });
     await local.ready();
     const podia = local.writable;
@@ -709,7 +719,7 @@ for (let s = ini; s < ini + qtd; s++) {
   for (const d of readdirSync(pasta, { withFileTypes: true })) rmSync(join(pasta, d.name), { recursive: true, force: true });
   const mau = 'falha' in r || Object.values(r).includes(false) || (Array.isArray((r as any).erros) && (r as any).erros.length > 0);
   falhou ||= mau;
-  console.log(JSON.stringify({ cenario: qual, ...r, ok: !mau }));
+  console.log(JSON.stringify({ cenario: qual, ...r, semente: s, ok: !mau }));
 }
 rmSync(pasta, { recursive: true, force: true });
 process.exit(falhou ? 1 : 0);

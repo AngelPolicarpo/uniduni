@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Bell, Headphones, Info, Palette, User, Wifi } from "lucide-react";
+import { Bell, HardDrive, Headphones, Info, Palette, User, Wifi } from "lucide-react";
+import { AccountStorageTab } from "./AccountStorageTab";
 import { SettingsLayout } from "./SettingsLayout";
 import { AccountAppearanceTab } from "./AccountAppearanceTab";
 import { AccountAboutTab } from "./AccountAboutTab";
@@ -15,6 +16,7 @@ const TABS = [
   { id: "devices", label: "Dispositivos", icon: <Headphones size={16} strokeWidth={2} /> },
   { id: "appearance", label: "Aparência", icon: <Palette size={16} strokeWidth={2} /> },
   { id: "notifications", label: "Notificações", icon: <Bell size={16} strokeWidth={2} /> },
+  { id: "storage", label: "Armazenamento", icon: <HardDrive size={16} /> },
   { id: "network", label: "Rede", icon: <Wifi size={16} strokeWidth={2} /> },
   { id: "about", label: "Sobre e atualizações", icon: <Info size={16} strokeWidth={2} /> },
 ];
@@ -57,6 +59,7 @@ export function AccountSettings({ onClose }: AccountSettingsProps) {
 
       {tab === "appearance" && <AccountAppearanceTab />}
       {tab === "notifications" && <AccountNotificationsTab />}
+      {tab === "storage" && <AccountStorageTab />}
       {tab === "network" && <AccountNetworkTab />}
       {tab === "about" && <AccountAboutTab />}
     </SettingsLayout>

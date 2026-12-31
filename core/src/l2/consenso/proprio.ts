@@ -123,6 +123,13 @@ export class Proprio {
     const g = this.#g;
     let mudou = false;
     for (const { w, valor, antes } of itens) {
+      // Ao reconectar, a confirmação da nossa troca e a escolha seguinte podem chegar
+      // entre duas rondas. O pedido já foi atendido, mesmo se outro registro nos substitui
+      // logo a seguir. A troca pode ter sido gravada por qualquer membro.
+      if (g.quer === true && antes.escritorDe.get(this.o.id) === this.o.writer) {
+        delete g.quer;
+        mudou = true;
+      }
       if (!g.meus.includes(w) || !daOrdem(valor)) continue;
       const nome = `${w}/${curto(valor)}`;
       const ja = g.recusados.includes(nome);

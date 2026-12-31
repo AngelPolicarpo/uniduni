@@ -87,19 +87,9 @@ function specCatalog(): Map<string, { class: string; http: number; retry: string
 describe('catálogo (§20.2) — paridade com o normativo', () => {
   const spec = specCatalog();
 
-  it('tem os 94 códigos que a spec declara', () => {
-    // 87 até 2026-08-22; `E_BLOB_NOT_STAGED` entrou com a barreira de §13.7 no roteador,
-    // e `E_SESSION_FULL`/`E_VOICE_FULL`/`E_CAMERA_LIMIT` saíram com os tetos de §90.
-    // `E_QUEUE_CLOSED` entrou com a fila de karaokê (§16.4, emenda de 2026-08-28).
-    // Os quatro `E_DM_*` de §31.17 entraram com `directMessages` (§103).
-    // `E_KEYSTORE_MODE_CHANGED` e `E_CORE_LOCK_UNAVAILABLE` entraram com as emendas de
-    // 2026-09-05 em §3.2 L-2 (mudança de modo do cofre) e §10.8 (sem `flock` não há lock).
-    // `E_CHANNEL_FULL` entrou com o limite por canal escolhido por quem administra (B38).
-    // `E_COMMUNITY_FORKED` entrou com o fork do log de §18.9 (emenda de 2026-12-02, B70).
-    // `E_IDENTITY_IN_OTHER_ACCOUNT` entrou com as contas de §3.6 (emenda de 2026-12-08, B83).
-    // `E_SUCCESSION_DENIED` saiu com a sucessão (emenda de 2026-12-25, §18.8).
-    assert.equal(spec.size, 94, 'a tabela de §20.2 deixou de ter 94 linhas');
-    assert.equal(ERROR_CODES.length, 94);
+  it('tem os 80 códigos que a spec declara', () => {
+    assert.equal(spec.size, 80, 'a tabela de §20.2 deixou de ter 80 linhas');
+    assert.equal(ERROR_CODES.length, 80);
   });
 
   it('não tem código a mais nem a menos que §20.2', () => {
@@ -142,10 +132,9 @@ describe('error() — a forma de §20.1', () => {
     assert.equal(e.code, 'E_VALIDATION');
   });
 
-  it('E_RATE_LIMITED, E_BUSY e E_QUOTA_EXCEEDED carregam retryAfterMs (§20.1, §20.2)', () => {
+  it('E_RATE_LIMITED e E_BUSY carregam retryAfterMs (§20.1, §20.2)', () => {
     assert.equal(error('E_RATE_LIMITED', { retryAfterMs: 2_000 }).retryAfterMs, 2_000);
     assert.equal(error('E_BUSY', { retryAfterMs: 50 }).retryAfterMs, 50);
-    assert.equal(error('E_QUOTA_EXCEEDED', { retryAfterMs: 1 }).retryAfterMs, 1);
   });
 
   it('E_LIMIT_EXCEEDED traz limit e E_WIPE_INCOMPLETE traz stage (§20.2)', () => {
@@ -176,7 +165,7 @@ describe('retentativa (§20.2 coluna R, §20.3.5)', () => {
   });
 
   it('os cinco casos não-"não" da coluna R são retentáveis', () => {
-    for (const code of ['E_TIMED_OUT', 'E_QUOTA_EXCEEDED', 'E_NO_PEERS', 'E_INTERNAL'] as const) {
+    for (const code of ['E_TIMED_OUT', 'E_NO_PEERS', 'E_INTERNAL'] as const) {
       assert.equal(isRetryable(code), true, code);
       assert.equal(isTerminalForOutbox(code), false, code);
     }
@@ -204,8 +193,8 @@ describe('§20.3.3 — rede nunca vira validação', () => {
     assert.equal(network.filter((c) => validation.includes(c)).length, 0);
   });
 
-  it('E_HOST_UNAVAILABLE e E_RATE_LIMITED são distinguíveis por classe (§20.3.4)', () => {
-    assert.equal(classOf('E_HOST_UNAVAILABLE'), 'network');
+  it('E_PEER_UNREACHABLE e E_RATE_LIMITED são distinguíveis por classe (§20.3.4)', () => {
+    assert.equal(classOf('E_PEER_UNREACHABLE'), 'network');
     assert.equal(classOf('E_RATE_LIMITED'), 'protection');
   });
 });
@@ -239,9 +228,9 @@ describe('guardas e conversão', () => {
   });
 
   it('AppErrorException guarda o AppError fora da mensagem serializável', () => {
-    const e = new AppErrorException(error('E_CORE_CORRUPT'));
-    assert.equal(e.error.code, 'E_CORE_CORRUPT');
-    assert.match(e.message, /^E_CORE_CORRUPT: /);
+    const e = new AppErrorException(error('E_INTERNAL'));
+    assert.equal(e.error.code, 'E_INTERNAL');
+    assert.match(e.message, /^E_INTERNAL: /);
     assert.equal(e.name, 'AppErrorException');
   });
 

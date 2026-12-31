@@ -1,6 +1,10 @@
 # Construção: o Uniduni sem host, para testar entre casas
 
-**Plano de 2026-12-26. Não é normativo e nenhum código do app mudou ainda.** Diz como levar a peça de ordem própria
+> Este plano de 26/12/2026 registra as etapas propostas antes da integração. A versão em desenvolvimento
+> já usa o próprio Uniduni, com mensagens, voz, tela e karaokê. Os roteiros e comandos atuais estão no
+> [guia de validação](validacao-sem-host.md).
+
+O plano original descreve como levar a peça de ordem própria
 (`poc/poc-16-ordem-propria`) para dentro do app e chegar a um instalador que pessoas possam usar em casas diferentes.
 O porquê da mudança, os ataques e as medições estão em
 [`plano-comunidade-sem-host-unico.md`](plano-comunidade-sem-host-unico.md).

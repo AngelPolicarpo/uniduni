@@ -2,7 +2,7 @@
 // gravar, é só para a tela saber na hora qual campo está errado (§8.7).
 import type { ManifestDb } from '../l0/manifest/index.ts';
 import {
-  CHANNEL_TYPE, INVITE_EXPIRY_MAX_MS, INVITE_EXPIRY_MIN_MS, INVITE_MAX_USES_MAX, INVITE_MAX_USES_MIN,
+  CHANNEL_TYPE, PRIVATE_ROOM_MAX, INVITE_EXPIRY_MAX_MS, INVITE_EXPIRY_MIN_MS, INVITE_MAX_USES_MAX, INVITE_MAX_USES_MIN,
   checkCommunityDescription, checkCommunityName, checkIconEmoji, checkInviteLabel, checkModerationReason,
 } from '../l1/fold/index.ts';
 import { entityId } from '../l1/idgen/index.ts';
@@ -42,6 +42,7 @@ const PERMISSOES_DE_TODOS: readonly Permission[] = ['send_messages', 'attach_fil
  * entrando (sem convite, que é a única exceção a R-9), uma categoria e um canal. Vão numa gravação só.
  */
 export function loteDeNascimento(a: {
+  readonly privateRoom?: boolean;
   readonly chave: Buffer;
   readonly par: Par;
   readonly ts: number;
@@ -66,17 +67,23 @@ export function loteDeNascimento(a: {
   };
   poe('community.create', {
     name: a.name, iconColor: a.iconColor,
+    ...(a.privateRoom ? { privateRoom: true } : {}),
     ...(a.iconEmoji === undefined ? {} : { iconEmoji: a.iconEmoji }), ...(a.description === undefined ? {} : { description: a.description }),
   });
   poe('role.create', { name: 'Fundador', color: 0, permissions: ALL_PERMISSIONS.map(permissionNumber), mentionable: true });
-  poe('role.create', { name: 'Membro', color: 6, permissions: PERMISSOES_DE_TODOS.map(permissionNumber), mentionable: false });
+  const base = poe('role.create', { name: 'Membro', color: 6, permissions: PERMISSOES_DE_TODOS.map(permissionNumber), mentionable: false });
   poe('member.join', { invitePublicKey: Buffer.alloc(32), joinProof: Buffer.alloc(64), displayName: a.displayName, avatarColor: a.avatarColor, blobsCoreKey: a.blobsCoreKey });
   const geral = poe('category.create', { name: 'GERAL' });
   const canal = poe('channel.create', { categoryId: entityId('category', a.chave, eu, geral), type: CHANNEL_TYPE.text, name: 'geral', readOnlyForRoleIds: [] });
+  if (a.privateRoom) {
+    const voz = poe('channel.create', { categoryId: entityId('category', a.chave, eu, geral), type: CHANNEL_TYPE.voice, name: 'Chamada', readOnlyForRoleIds: [], maxParticipants: PRIVATE_ROOM_MAX });
+    poe('overwrite.set', { scope: 0, scopeId: entityId('channel', a.chave, eu, voz), roleId: entityId('role', a.chave, eu, base), allow: [permissionNumber('voice_share_screen')], deny: [] });
+  }
   return { registros, canal: entityId('channel', a.chave, eu, canal) };
 }
 
 export type CreateCommunityInput = {
+  readonly privateRoom?: boolean;
   readonly name: string;
   readonly iconEmoji?: string;
   readonly iconColor?: number;
@@ -106,6 +113,7 @@ export async function createCommunity(deps: CommunityDeps, input: CreateCommunit
       id = nova.communityId;
       const lote = loteDeNascimento({
         chave: nova.key, par: nova.ordem.par, ts: Math.floor(nova.ordem.agora()), name: nome.value, iconColor,
+        ...(input.privateRoom ? { privateRoom: true } : {}),
         ...(input.iconEmoji === undefined ? {} : { iconEmoji: input.iconEmoji }), ...(input.description === undefined ? {} : { description: input.description }),
         displayName: eu.displayName ?? 'Membro', avatarColor: eu.avatarColor ?? 0,
         blobsCoreKey: chaveDeAnexos({ manifest: deps.manifest, dataKey: deps.dataKey, communityId: id }),

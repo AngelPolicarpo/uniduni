@@ -44,7 +44,9 @@ export async function energia(p, linha = LINHA.voz) {
 /** Do que se ouviu em `ms`, quantos por cento o navegador teve de inventar, porque não chegou a tempo. O pior de todos. */
 export async function falhas(p, ms = 4_000) {
   const vozes = (await p.trafego(ms)).map((l) => l.entra[LINHA.voz]).filter((m) => m?.amostras > 0);
-  return Math.max(0, ...vozes.map((m) => (100 * m.inventadas) / m.amostras));
+  // Sem amostras não há voz. Contar isso como 0% esconderia uma queda da ligação.
+  if (!vozes.length) return 100;
+  return Math.max(...vozes.map((m) => (100 * m.inventadas) / m.amostras));
 }
 
 /** Por onde vai cada ligação que funciona: `host`, `srflx`, `prflx` (direto) ou `relay` (pelo Uniduni). */
@@ -61,4 +63,70 @@ export async function ligacoes(p) {
 /** O que toca neste computador: a voz de cada um, e a que volume. */
 export function saidas(p) {
   return p.avalia('__lab.sons.filter((a) => a.srcObject !== null).map((a) => ({ mudo: a.muted, volume: a.volume, tocando: !a.paused }))');
+}
+
+async function ajustarVolume(p, seletor, valor) {
+  await p.avalia(`(() => {
+    const el = document.querySelector(${JSON.stringify(seletor)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '${valor}');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+}
+
+export async function confereMusica(de, para) {
+  const nivel = () => para.avalia('__lab.nivelDaMusica()');
+  // Isole o sinal de teste pelo controle do perfil. Iniciar a música deixa a voz como estava.
+  await de.acha('button', 'Desligar Modo Música');
+  await de.clica('button', 'Silenciar microfone', { dentro: await de.acha('group', 'Controles do usuário') });
+  await de.clica('button', 'Ajustes do Modo Música');
+  await de.acha('slider', 'Volume da música');
+  await para.ate(async () => (await nivel()) > 0.18, 'ouvir o sinal da música');
+  const amostras = [await nivel(), await nivel(), await nivel()];
+  console.log('  nível da música a 100%', amostras.map((n) => n.toFixed(3)));
+  if (amostras.some((n) => Math.abs(n - 0.255) > 0.04)) throw new Error('a música oscilou ou perdeu volume');
+  const controle = 'dialog[open] input[type=range]';
+  await ajustarVolume(de, controle, 200);
+  // O primeiro intervalo depois do gesto pode misturar amostras antigas e
+  // novas na fila do WebRTC. Registre a transição e meça o patamar seguinte.
+  const transicao = await nivel();
+  const dobro = [await nivel(), await nivel(), await nivel()];
+  console.log('  transição', transicao.toFixed(3), 'e nível da música a 200%', dobro.map((n) => n.toFixed(3)));
+  await de.clica('button', 'Voltar a 100%');
+  await de.tecla('Escape');
+  await de.some('dialog', 'Ajustes do Modo Música');
+  await de.clica('button', 'Ativar microfone');
+  if (dobro.some((n) => Math.abs(n - 0.51) > 0.08)) throw new Error('o reforço da música não se manteve');
+}
+
+/** O controle local precisa mudar o áudio real da tela, sem alterar as vozes. */
+export async function confereVolumeDaTela(de, p) {
+  const nivel = () => p.avalia('__lab.nivelDaTela()');
+  const vozes = JSON.stringify(await saidas(p));
+  const original = await nivel();
+  if (original < 0.03) throw new Error(`o vídeo chegou sem áudio mensurável (${original})`);
+  await de.passaPor('Video', /^Sua tela/);
+  await de.clica('button', 'Volume enviado com a tela');
+  await de.acha('slider', 'Volume enviado com a tela');
+  await ajustarVolume(de, 'dialog[open] input[type=range]', 50);
+  const metade = await nivel();
+  console.log('  nível da tela com envio a 50%', metade.toFixed(3));
+  if (Math.abs(metade / original - 0.5) > 0.1) throw new Error('o volume enviado não chegou à outra ponta');
+  await de.clica('button', 'Voltar a 100%');
+  await de.tecla('Escape');
+  await p.passaPor('Video', /^Tela de /);
+  await p.clica('button', /^Volume da transmissão de /);
+  await p.acha('slider', 'Volume da transmissão');
+  await ajustarVolume(p, 'dialog[open] input[type=range]', 200);
+  const dobro = await nivel();
+  if (dobro < original * 1.7 || dobro > original * 2.3) throw new Error(`reforço incorreto (${original} → ${dobro})`);
+  await p.clica('button', 'Silenciar');
+  await p.acha('button', 'Reativar som');
+  if (await nivel() !== 0) throw new Error('a tela continua tocando depois de silenciar');
+  await p.clica('button', 'Voltar a 100%');
+  await p.tecla('Escape');
+  const voltou = await nivel();
+  if (Math.abs(voltou / original - 1) > 0.15 || JSON.stringify(await saidas(p)) !== vozes) {
+    throw new Error(`o volume original da tela ou das vozes mudou (${original} → ${voltou})`);
+  }
+  console.log('  nível da tela a 100%, 200% e 100%', [original, dobro, voltou].map((n) => n.toFixed(3)));
 }

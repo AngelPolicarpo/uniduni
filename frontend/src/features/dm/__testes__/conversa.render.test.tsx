@@ -6,6 +6,7 @@ import "../../../testes/dialogoJsdom";
 
 import type { DmConversationItem, DmPeerRef } from "../../../ipc/dto";
 import { useDmCallStore } from "../../../store/dmCallStore";
+import { useUiStore } from "../../../store/uiStore";
 import { useDmStore } from "../../../store/dmStore";
 import { useVoiceStore } from "../../../store/voiceStore";
 
@@ -79,6 +80,15 @@ describe("sem mensagens na tela", () => {
 });
 
 describe("o foco ao abrir", () => {
+  it("selecionar de novo a mesma conversa devolve o foco à caixa", () => {
+    comPagina();
+    mostrar();
+    screen.getByRole("button", { name: "Ações da conversa" }).focus();
+    act(() => useUiStore.setState({ dmParaEscrever: CONVERSA }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
+    expect(useUiStore.getState().dmParaEscrever).toBeNull();
+  });
+
   it("vai para o composer, e não é tomado de quem já está noutro lugar", () => {
     comPagina();
     const { rerender } = mostrar({ state: "pending-in" });

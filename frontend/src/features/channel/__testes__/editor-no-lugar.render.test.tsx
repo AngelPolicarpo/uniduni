@@ -80,6 +80,7 @@ it("com uma edição aberta, abrir o canal para escrever foca a caixa, e não o 
     identity: { id: EU, handle: "@aaaa-aaaa", displayName: "Ana", avatarColor: "accent", publicKey: EU, presence: "online" } as never,
   });
   render(<ChannelView community={comunidade} channel={canal} onBack={() => {}} />);
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Conversar em #geral" }));
 
   act(() => useUiStore.getState().pedirEdicao("msg-m1"));
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Editar mensagem" }));

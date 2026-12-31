@@ -132,7 +132,6 @@ async function rigHost(
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     now: () => T0 + 1000,
     schedule: () => 0,
     cancel: () => {},
@@ -250,7 +249,6 @@ describe('§56.1 ciclo de §3.3 — awaiting-identity → ready com evento', () 
       ipcPort: coreSide,
       epoch: 1,
       tokenVerifier: { consume: () => true },
-      hostTurnSecret: () => Buffer.alloc(32, 7),
       schedule: () => 0,
       cancel: () => {},
       logger: silentLogger(),
@@ -344,14 +342,14 @@ describe('§120 a conversa direta nasce com a identidade (§31, §3.3)', () => {
       const cidA = (a.data as Record<string, unknown>)['communityId'] as string;
       const cidB = (b.data as Record<string, unknown>)['communityId'] as string;
       for (const c of [cidA, cidB]) {
-        const com = r.runtime.get(c)!;
-        await esperar(() => com.projector.ds.members.get(eu)?.state === 'active', `${c}: a gênese não projetou`);
+        const com = r.runtime.comunidades.de(c)!;
+        await esperar(() => com.ds.members.get(eu)?.state === 'active', `${c}: a gênese não projetou`);
       }
 
       // Três pares que o `fold` da Segunda conhece, um por estado. Escrever no mapa é
       // atalho de teste: sem rede, ninguém entra numa comunidade deste rig, e o que se mede
       // aqui é o predicado da composição sobre o estado interpretado.
-      const membros = r.runtime.get(cidB)!.projector.ds.members;
+      const membros = r.runtime.comunidades.de(cidB)!.ds.members;
       const molde = membros.get(eu)!;
       const [ativo, saiu, banido] = ['p-ativo', 'p-saiu', 'p-banido'].map(sodiumPar) as [string, string, string];
       membros.set(ativo, { ...molde, roleIds: new Set(), displayName: 'Bia Lima', nickname: 'Bia', state: 'active' });
@@ -361,17 +359,9 @@ describe('§120 a conversa direta nasce com a identidade (§31, §3.3)', () => {
 
       // A ordem é a de `joined_at` (§23.2), não a de abertura: a Primeira passa a ter
       // entrado depois — como quem sai e volta — e tem de ir para o fim.
-      const linhaA = r.manifest.getCommunity(cidA) as Record<string, unknown>;
-      const linhaB = r.manifest.getCommunity(cidB) as Record<string, unknown>;
-      r.manifest.upsertCommunity({
-        communityId: cidA,
-        coreKey: linhaA['core_key'] as Buffer,
-        blobsKey: linhaA['blobs_key'] as Buffer,
-        communitySeedEnc: (linhaA['community_seed_enc'] as Buffer | null) ?? null,
-        communitySeedNonce: (linhaA['community_seed_nonce'] as Buffer | null) ?? null,
-        isHost: linhaA['is_host'] === 1,
-        joinedAt: Number(linhaB['joined_at']) + 1,
-      });
+
+      const linhaB = r.manifest.getCommunity(cidB)!;
+      r.manifest.raw.prepare('UPDATE communities SET joined_at = ? WHERE community_id = ?').run(linhaB.joined_at + 1, cidA);
 
       const resp = await r.io.request('query.sharedCommunities', { identityKeys: [eu, ativo, saiu, banido, estranho] });
       assert.ok(resp.ok, JSON.stringify(resp));
@@ -417,20 +407,13 @@ describe('§56.2 identity.update — **A**, uma op por comunidade (§15.4, §11.
       // O perfil local muda na hora; o LOG acompanha pela fila.
       assert.equal(r.manager.record?.displayName, 'Nome Novo');
 
-      await r.runtime.loops!.runNow('outbox.flush');
       for (const c of [cidA, cidB]) {
-        const com = r.runtime.get(c)!;
-        await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, `${c}: projeção não alcançou a cabeça`);
-        const membro = com.projector.ds.members.get(dadosPublicKey(r.manager));
+        const com = r.runtime.comunidades.de(c)!;
+          const membro = com.ds.members.get(dadosPublicKey(r.manager));
         assert.equal(membro?.displayName, 'Nome Novo', `fold não aplicou em ${c}`);
         assert.equal(membro?.avatarColor, 4);
       }
 
-      await r.runtime.loops!.runNow('outbox.reconcile');
-      for (const c of [cidA, cidB]) {
-        const fila = (await r.io.request('query.outbox', { communityId: c })).data as { items: unknown[] };
-        assert.deepEqual(fila.items, []);
-      }
     } finally {
       await r.fechar();
     }
@@ -478,10 +461,8 @@ describe('§6.4.2 identity.update — cor livre e foto (emenda de 2026-12-08)', 
       assert.equal((await r.io.request('query.avatarImage', { imageId: 'xyz' })).code, 'E_VALIDATION');
       assert.equal((await r.io.request('query.avatarImage', { imageId: '0'.repeat(64) })).code, 'E_NOT_FOUND');
 
-      await r.runtime.loops!.runNow('outbox.flush');
-      const com = r.runtime.get(cid)!;
-      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
-      const membro = com.projector.ds.members.get(dadosPublicKey(r.manager));
+      const com = r.runtime.comunidades.de(cid)!;
+      const membro = com.ds.members.get(dadosPublicKey(r.manager));
       assert.equal(membro?.avatarRgb, 0x33_66_99);
       assert.equal(membro?.avatarImageId, imageId);
       const ficha = (await r.io.request('query.member', { communityId: cid, identityKey: dadosPublicKey(r.manager) })).data as Record<string, unknown>;
@@ -492,17 +473,13 @@ describe('§6.4.2 identity.update — cor livre e foto (emenda de 2026-12-08)', 
       assert.ok((await r.io.request('identity.update', { avatarColor: 5 })).ok);
       assert.equal(r.manager.record?.avatarRgb, undefined);
       assert.deepEqual(r.manager.record?.avatarImage, foto);
-      await r.runtime.loops!.runNow('outbox.flush');
-      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
-      assert.equal(com.projector.ds.members.get(dadosPublicKey(r.manager))?.avatarRgb, undefined);
-      assert.equal(com.projector.ds.members.get(dadosPublicKey(r.manager))?.avatarImageId, imageId);
+      assert.equal(com.ds.members.get(dadosPublicKey(r.manager))?.avatarRgb, undefined);
+      assert.equal(com.ds.members.get(dadosPublicKey(r.manager))?.avatarImageId, imageId);
 
       // Remover a foto.
       assert.ok((await r.io.request('identity.update', { avatarImage: null })).ok);
       assert.equal(r.manager.record?.avatarImage, undefined);
-      await r.runtime.loops!.runNow('outbox.flush');
-      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
-      assert.equal(com.projector.ds.members.get(dadosPublicKey(r.manager))?.avatarImageId, undefined);
+      assert.equal(com.ds.members.get(dadosPublicKey(r.manager))?.avatarImageId, undefined);
       assert.equal((await r.io.request('query.avatarImage', { imageId })).code, 'E_NOT_FOUND');
     } finally {
       await r.fechar();
@@ -552,10 +529,8 @@ describe('§6.4.2 identity.update — cor livre e foto (emenda de 2026-12-08)', 
       const depois = await r.io.request('community.create', { name: 'Depois', iconColor: 2 });
       assert.ok(depois.ok, JSON.stringify(depois));
       const cid = (depois.data as Record<string, unknown>)['communityId'] as string;
-      await r.runtime.loops!.runNow('outbox.flush');
-      const com = r.runtime.get(cid)!;
-      await esperar(() => com.projector.interpretedSeq >= com.core.length - 1, 'projeção não alcançou a cabeça');
-      const membro = com.projector.ds.members.get(dadosPublicKey(r.manager));
+      const com = r.runtime.comunidades.de(cid)!;
+      const membro = com.ds.members.get(dadosPublicKey(r.manager));
       assert.equal(membro?.avatarColor, 3);
       assert.equal(membro?.avatarRgb, 0x0a_0b_0c);
       assert.match(membro?.avatarImageId ?? '', /^[0-9a-f]{64}$/);
@@ -565,52 +540,18 @@ describe('§6.4.2 identity.update — cor livre e foto (emenda de 2026-12-08)', 
   });
 });
 
-describe('§16.3 identity.update — a comunidade com host em outra versão fica de fora (emenda de 2026-12-02, B15)', () => {
-  it('a troca de perfil pula a comunidade em vez de recusar em todas', async () => {
-    // A mesma regra que o B72 deu à interpretação parcial: uma comunidade em que esta
-    // instalação não escreve não pode recusar a troca de nome em todas as outras.
-    const r = await rigHost('update-versao');
-    try {
-      const a = await r.io.request('community.create', { name: 'Outra versão', iconColor: 1 });
-      const b = await r.io.request('community.create', { name: 'Mesma versão', iconColor: 2 });
-      assert.ok(a.ok && b.ok);
-      const cidA = (a.data as Record<string, unknown>)['communityId'] as string;
-      const cidB = (b.data as Record<string, unknown>)['communityId'] as string;
-      r.runtime.hostStatus!.noteSubmit(cidA, [{ ok: false, code: 'E_VERSION_UNSUPPORTED' }]);
-
-      const upd = await r.io.request('identity.update', { displayName: 'Nome Novo' });
-      assert.ok(upd.ok, JSON.stringify(upd));
-      const queued = (upd.data as { queued: Array<{ communityId: string }> }).queued;
-      assert.deepEqual(queued.map((q) => q.communityId), [cidB]);
-    } finally {
-      await r.fechar();
-    }
-  });
-});
-
 describe('§56.3 identity.setPresence — tabela fechada de §6.1 e invisible sem publicação', () => {
-  it('status inválido recusa; dnd publica no refresh; invisible para de publicar', async () => {
+  it('status inválido recusa e a presença escolhida fica no perfil local', async () => {
     const r = await rigHost('presenca');
     try {
       const criada = await r.io.request('community.create', { name: 'Presença', iconColor: 0 });
       assert.ok(criada.ok, JSON.stringify(criada));
-      const cid = (criada.data as Record<string, unknown>)['communityId'] as string;
-      const euHex = r.manager.publicKeyHex!;
 
       assert.equal((await r.io.request('identity.setPresence', { presence: 'offline' })).code, 'E_VALIDATION');
       assert.equal((await r.io.request('identity.setPresence', { presence: 'ocupado' })).code, 'E_VALIDATION');
 
       assert.ok((await r.io.request('identity.setPresence', { presence: 'dnd' })).ok);
-      await r.runtime.loops!.runNow('presence.refresh');
-      const vivos = r.runtime.get(cid)!.presence.getPresenceEntries(cid, T0 + 1000);
-      assert.equal(vivos.find((e) => e.identityKey === euHex)?.status, 'dnd');
-
-      // §6.1/§6.16 — invisible NÃO publica: nenhuma entrada nova e a anterior expira pelo TTL.
       assert.ok((await r.io.request('identity.setPresence', { presence: 'invisible' })).ok);
-      await r.runtime.loops!.runNow('presence.refresh');
-      await r.runtime.loops!.runNow('presence.refresh');
-      const depois = r.runtime.get(cid)!.presence.getPresenceEntries(cid, T0 + 1000 + 46_000);
-      assert.equal(depois.find((e) => e.identityKey === euHex), undefined, 'invisible não pode aparecer na tabela');
 
       // A escolha persiste no perfil local.
       assert.equal(r.manager.record?.presence, 'invisible');

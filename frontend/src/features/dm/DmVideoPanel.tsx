@@ -6,7 +6,8 @@ import { cn } from "../../lib/cn";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
 import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
 import { aparenciaDoPar, corDoPar, nomeComHandle, palcoDeVideo } from "./dmRegras";
-import { useEscapeExitsFullscreen, useSomDoVideo } from "../voice/screenShareHooks";
+import { useEscapeExitsFullscreen, useVideoDaChamada, useVolumeDaTela, type ControleDeVolume } from "../voice/screenShareHooks";
+import { VolumeDaTransmissao, VolumeDoEnvio } from "../voice/VolumeDaTransmissao";
 import { useDmCallStore } from "../../store/dmCallStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -35,7 +36,8 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
   const parComCamera = useDmCallStore((s) => s.parComCamera);
   const telaLigada = useDmCallStore((s) => s.telaLigada);
   const parComTela = useDmCallStore((s) => s.parComTela);
-  const videoSeq = useDmCallStore((s) => s.videoSeq);
+  useDmCallStore((s) => s.videoSeq);
+  const som = useVolumeDaTela(peer.key);
   const meuPerfil = useIdentityStore((s) => s.identity);
   const minhaCor = meuPerfil?.avatarColor;
   const [cheia, setCheia] = useState(false);
@@ -93,8 +95,7 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
             aparencia={aparenciaDoPar(peer)}
             nome={nome}
             obterStream={palco.tela === "par" ? () => telaRecebida(peer.key) : telaDoApresentador}
-            seq={videoSeq}
-            comSom={palco.comSom}
+            som={palco.comSom ? { ...som, nome } : undefined}
             // A tela vai INTEIRA: `object-contain`. Recortar para preencher esconderia
             // justamente as bordas, que é onde moram menus e barras de ferramentas.
             inteira
@@ -102,6 +103,11 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
             cheia={cheia}
             aoExpandir={() => setCheia((v) => !v)}
           />
+          {telaLigada && (
+            <div className="absolute top-1 left-1">
+              <VolumeDoEnvio />
+            </div>
+          )}
         </div>
       )}
 
@@ -128,7 +134,6 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
           // a pessoa vê, e o áudio do próprio microfone voltando seria eco.
           espelhada
           obterStream={cameraLocal}
-          seq={videoSeq}
           tamanho={palco.tela !== null ? "miniatura" : "proporcao"}
         />
         <DmVideoTile
@@ -138,7 +143,6 @@ export function DmVideoPanel({ peer, nomeDoPar, className }: DmVideoPanelProps) 
           aparencia={aparenciaDoPar(peer)}
           nome={nome}
           obterStream={() => cameraRecebida(peer.key)}
-          seq={videoSeq}
           tamanho={palco.tela !== null ? "miniatura" : "proporcao"}
         />
       </div>
@@ -172,9 +176,8 @@ interface DmVideoTileProps {
   /** Tela vai inteira (`contain`); câmera preenche (`cover`). */
   inteira?: boolean;
   /** O `<video>` toca o som que vier junto. Só a tela da outra pessoa: a câmera não leva som, e a voz toca à parte. */
-  comSom?: boolean;
+  som?: ControleDeVolume;
   obterStream: () => MediaStream | null;
-  seq: number;
 }
 
 function DmVideoTile({
@@ -189,41 +192,13 @@ function DmVideoTile({
   aparencia,
   espelhada = false,
   inteira = false,
-  comSom = false,
+  som,
   obterStream,
-  seq,
 }: DmVideoTileProps) {
   const ref = useRef<HTMLVideoElement>(null);
-  const mudo = useVoiceStore((s) => s.selfDeafened) || !comSom;
-  useSomDoVideo(ref, { mudo, montado: ativo });
-
-  useEffect(() => {
-    const el = ref.current;
-    if (el === null) return;
-    if (!ativo) {
-      // Soltar o `srcObject` é o que de fato para a decodificação; esconder por CSS
-      // continuaria pintando quadro a quadro para ninguém.
-      el.srcObject = null;
-      return;
-    }
-    const stream = obterStream();
-    if (stream === null) return;
-    // Reatribuir o MESMO stream reinicia a decodificação e pisca a imagem.
-    if (el.srcObject !== stream) el.srcObject = stream;
-    void el.play().catch(() => undefined);
-    // `obterStream` é recriada a cada render e não entra nas dependências de propósito: o
-    // que diz "há stream novo" é `seq`, e incluí-la faria o efeito rodar a cada render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ativo, seq]);
-
-  // Desmontar solta o stream, em efeito próprio: juntá-lo ao de cima faria a limpeza rodar a
-  // cada troca de dependência, e um `srcObject` que vai a `null` e volta pisca a imagem.
-  useEffect(() => {
-    const el = ref.current;
-    return () => {
-      if (el !== null) el.srcObject = null;
-    };
-  }, []);
+  const surdo = useVoiceStore((s) => s.selfDeafened);
+  const mudo = surdo || !som;
+  useVideoDaChamada(ref, ativo ? obterStream() : null, { mudo, volume: som?.volume });
 
   return (
     <div
@@ -235,14 +210,14 @@ function DmVideoTile({
             ? "aspect-video h-full shrink-0"
             : "aspect-video",
       )}
-      onDoubleClick={aoExpandir}
     >
       {ativo ? (
         <video
           ref={ref}
           autoPlay
           playsInline
-          muted={mudo}
+          muted={mudo || som?.volume === 0}
+          onDoubleClick={aoExpandir}
           className={cn(
             "size-full",
             inteira ? "object-contain" : "object-cover",
@@ -269,6 +244,12 @@ function DmVideoTile({
       <span className="absolute bottom-1 left-1 max-w-[90%] truncate rounded-sm bg-surface-app/80 px-1 text-meta text-text-secondary">
         {rotulo}
       </span>
+
+      {som && (
+        <div className="absolute top-1 right-10">
+          <VolumeDaTransmissao {...som} aviso={surdo ? "O áudio da chamada está desativado." : undefined} />
+        </div>
+      )}
 
       {/* O duplo clique acima é de ponteiro; §19.4 exige o caminho equivalente. */}
       {aoExpandir && (

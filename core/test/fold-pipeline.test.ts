@@ -13,9 +13,7 @@ import { describe, it } from 'node:test';
 import {
   MAX_ENVELOPE_BYTES,
   MAX_ENVELOPE_BYTES_ATTACHMENT,
-  CLOCK_ACCEPT_MS,
   authorSequenceKey,
-  QUOTA_OPS_PER_WINDOW,
   foldRecord,
   emptyState,
   newMetrics,
@@ -55,16 +53,15 @@ describe('§8.2 — estágio 0: teto de bytes antes de decode e de Ed25519', () 
   it('recusa acima do teto absoluto sem decodificar nada', () => {
     const state = emptyState(keypairFromSeed('core').publicKey);
     const enorme = Buffer.alloc(MAX_ENVELOPE_BYTES_ATTACHMENT + 1, 0x41);
-    const r = foldRecord(state, enorme, 0);
+    const r = foldRecord(state, { envelope: enorme, hostTs: HOST_TS }, 0);
     assert.equal(r.decision, 'REJECTED');
     assert.equal(r.reason, 'E_PAYLOAD_TOO_LARGE');
   });
 
-  it('roda antes do estágio 1: registro grande **e** com assinatura de host falsa é do 0', () => {
-    // Se o estágio 1 rodasse primeiro, o desfecho seria `IGNORED`/`E_BAD_HOST_SIGNATURE`.
+  it('o teto vem antes da assinatura do autor', () => {
     const g = genesis();
     const rec = makeRecord(g.world.core, {
-      ...envio(g, g.founder, { corruptHostSig: true, padding: MAX_ENVELOPE_BYTES_ATTACHMENT }),
+      ...envio(g, g.founder, { corruptSig: true, padding: MAX_ENVELOPE_BYTES_ATTACHMENT }),
       authorSeq: 7,
     });
     const r = foldRecord(g.world.state, rec, 6);
@@ -90,58 +87,24 @@ describe('§8.2 — estágio 0: teto de bytes antes de decode e de Ed25519', () 
   });
 });
 
-describe('§8.2 — estágio 1: `hostSig` sobre a chave do core', () => {
-  it('assinatura de host falsa é IGNORED, não REJECTED', () => {
-    const g = genesis();
-    const membro = joinMember(g, 'ana');
-    const r = g.world.submit(envio(g, membro, { corruptHostSig: true }));
-    assert.equal(r.decision, 'IGNORED');
-    assert.equal(r.reason, 'E_BAD_HOST_SIGNATURE');
-  });
-
-  it('registro de outro core não passa: a chave do host é a da comunidade', () => {
-    const g = genesis();
-    const membro = joinMember(g, 'ana');
-    const outroCore = keypairFromSeed('outro-core');
-    const rec = makeRecord(outroCore, { ...envio(g, membro), authorSeq: 9 } as RecordOptions<'message.send'>);
-    const r = foldRecord(g.world.state, rec, g.world.seq);
-    assert.equal(r.decision, 'IGNORED');
-    assert.equal(r.reason, 'E_BAD_HOST_SIGNATURE');
-  });
-
-  it('bytes aleatórios param no estágio 1 e nunca avançam `lastAuthorSeq`', () => {
-    const g = genesis();
-    const antes = new Map(g.world.state.lastAuthorSeq);
-    const r = g.world.push(Buffer.from([1, 2, 3, 4, 5]));
-    assert.equal(r.decision, 'IGNORED');
-    assert.deepEqual(new Map(g.world.state.lastAuthorSeq), antes);
-    // Mas `interpretedSeq` avança **sempre** (§8.0).
-    assert.equal(g.world.state.interpretedSeq, 6);
-  });
-});
-
 describe('§8.2 — estágio 2: decode, versão e `kind`', () => {
-  it('versão desconhecida é IGNORED e liga `partialInterpretation`', () => {
+  it('versão desconhecida é IGNORED', () => {
     const g = genesis();
     const membro = joinMember(g, 'ana');
     const r = g.world.submit(envio(g, membro, { v: 99 }));
     assert.equal(r.decision, 'IGNORED');
     assert.equal(r.reason, 'E_VERSION_UNSUPPORTED');
-    assert.equal(g.world.state.partialInterpretation, true);
   });
 
-  it('`kind` desconhecido é IGNORED e liga `partialInterpretation`', () => {
+  it('`kind` desconhecido é IGNORED', () => {
     const g = genesis();
     const membro = joinMember(g, 'ana');
     const r = g.world.submit(envio(g, membro, { kindNumber: 4242 }));
     assert.equal(r.decision, 'IGNORED');
     assert.equal(r.reason, 'E_UNKNOWN_KIND');
-    assert.equal(g.world.state.partialInterpretation, true);
   });
 
-  it('payload que não casa o layout é `E_MALFORMED`, **sem** ligar `partialInterpretation`', () => {
-    // §8.2 estágio 2: só versão/`kind` desconhecido marcam interpretação parcial. Um payload
-    // truncado é registro quebrado, não binário desatualizado.
+  it('payload que não casa o layout é `E_MALFORMED`', () => {
     const g = genesis();
     const membro = joinMember(g, 'ana');
     const rec = makeRecord(g.world.core, {
@@ -152,11 +115,10 @@ describe('§8.2 — estágio 2: decode, versão e `kind`', () => {
       payload: { messageId: 'msg-x', pinned: true },
     });
     // Corta o payload pelo meio: o `Reader` falha e `decodePayload` devolve `null`.
-    const truncado = rec.subarray(0, rec.length - 3);
+    const truncado = { ...rec, envelope: rec.envelope.subarray(0, -3) };
     const r = foldRecord(g.world.state, truncado, g.world.seq);
     assert.equal(r.decision, 'IGNORED');
-    assert.equal(r.reason, 'E_BAD_HOST_SIGNATURE'); // truncar quebra a assinatura antes
-    assert.equal(r.next.partialInterpretation, false);
+    assert.equal(r.reason, 'E_MALFORMED');
   });
 });
 
@@ -223,13 +185,12 @@ describe('§8.2 — estágios 3 a 7', () => {
     assert.equal(g.world.submit(envio(g, membro, { authorSeq: 6 })).decision, 'APPLIED');
   });
 
-  it('7: `op.ts` fora de 24 h do `hostTs` é `E_CLOCK_UNREASONABLE` e **queima** o número', () => {
+  it('relógio adiantado do autor não recusa uma mensagem', () => {
     const g = genesis();
     const membro = joinMember(g, 'ana');
     const hex = membro.publicKey.toString('hex');
-    const r = g.world.submit(envio(g, membro, { ts: HOST_TS + CLOCK_ACCEPT_MS + 1 }));
-    assert.equal(r.decision, 'REJECTED');
-    assert.equal(r.reason, 'E_CLOCK_UNREASONABLE');
+    const r = g.world.submit(envio(g, membro, { ts: HOST_TS + 48 * 3_600_000 }));
+    assert.equal(r.decision, 'APPLIED');
     assert.equal(
       g.world.state.lastAuthorSeq.get(authorSequenceKey(hex, { kind: 'channel', channelId: g.channelId })),
       2,
@@ -237,18 +198,13 @@ describe('§8.2 — estágios 3 a 7', () => {
     );
   });
 
-  it('7 usa o `hostTs` **efetivo** de R-1, não o do registro', () => {
+  it('a hora oficial não volta quando o relógio atrasa', () => {
     const g = genesis();
     const membro = joinMember(g, 'ana');
-    // O host carimba três dias atrás e o autor combina o `ts` com esse carimbo: contra o
-    // `hostTs` do registro os dois batem. R-1 clampa para `lastHostTs`, e é contra o valor
-    // clampado que o estágio 7 mede — sem isso um host adversário legitimaria carimbo
-    // arbitrariamente antigo só concordando com o autor.
     const tresDias = 3 * 24 * 3_600_000;
     const r = g.world.submit(envio(g, membro, { hostTs: HOST_TS - tresDias, ts: HOST_TS - tresDias }));
     assert.equal(r.hostTsClamped, true);
-    assert.equal(r.decision, 'REJECTED');
-    assert.equal(r.reason, 'E_CLOCK_UNREASONABLE');
+    assert.equal(r.decision, 'APPLIED');
   });
 });
 
@@ -379,49 +335,7 @@ describe('§8.2 — estágios 8 e 9', () => {
   });
 });
 
-describe('§8.2 — estágio 10: cota determinística (R-15)', () => {
-  it('R-15 conta o registro corrente: a op nº 2001 é a primeira recusada', () => {
-    const g = genesis();
-    const ana = joinMember(g, 'ana');
-    let recusadaEm = -1;
-    for (let i = 1; i <= QUOTA_OPS_PER_WINDOW + 2; i++) {
-      const r = g.world.submit(envio(g, ana));
-      if (r.reason === 'E_QUOTA_EXCEEDED') {
-        recusadaEm = i;
-        break;
-      }
-    }
-    assert.equal(recusadaEm, QUOTA_OPS_PER_WINDOW + 1);
-  });
-
-  it('a cota é **por autor**, não global', () => {
-    const g = genesis();
-    const ana = joinMember(g, 'ana');
-    for (let i = 0; i < QUOTA_OPS_PER_WINDOW; i++) g.world.submit(envio(g, ana));
-    assert.equal(g.world.submit(envio(g, ana)).reason, 'E_QUOTA_EXCEEDED');
-
-    const bia = joinMember(g, 'bia', HOST_TS);
-    assert.equal(g.world.submit(envio(g, bia)).decision, 'APPLIED');
-  });
-
-  it('recusar num estágio posterior **não** devolve a cota', () => {
-    // R-15: entram na janela os registros que **alcançaram o estágio 10**, `APPLIED` ou não.
-    // Sem isso um autor inunda o log com ops que falham tarde e não paga nada.
-    const g = genesis();
-    const ana = joinMember(g, 'ana');
-    const hex = ana.publicKey.toString('hex');
-    for (let i = 0; i < 10; i++) {
-      // Recusada no estágio 14 (canal inexistente), bem depois do 10.
-      g.world.submit({
-        kind: 'message.send',
-        author: ana,
-        hostTs: HOST_TS,
-        payload: { channelId: 'ch-INEXISTENTE0000000000000', content: 'x', mentions: [] },
-      });
-    }
-    assert.equal(g.world.state.members.get(hex)?.opBudget.ops, 10);
-  });
-
+describe('§8.2 — tamanho dos anexos', () => {
   it('anexo acima da antiga cota de 5 GiB não é mais recusado no estágio 10', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
@@ -522,10 +436,10 @@ describe('§8.2 — estágios 11 e 12', () => {
     assert.equal(g.world.submit(envio(g, ana)).decision, 'APPLIED');
   });
 
-  it('11: `host` recusa com `E_NOT_HOST`, não com `E_PERMISSION_DENIED` (R-17)', () => {
+  it('11: `founder` recusa com `E_NOT_FOUNDER`, não com `E_PERMISSION_DENIED` (R-17)', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
-    // Dá as 17 permissões a ana: mesmo assim `community.end` é só do host.
+    // Dá as 17 permissões a ana: mesmo assim `community.end` é só do fundador.
     g.world.submit({
       kind: 'member.setRoles',
       author: g.founder,
@@ -533,7 +447,7 @@ describe('§8.2 — estágios 11 e 12', () => {
       payload: { targetKey: ana.publicKey, roleIds: [g.baseRoleId] },
     });
     const r = g.world.submit({ kind: 'community.end', author: ana, hostTs: HOST_TS, payload: {} });
-    assert.equal(r.reason, 'E_NOT_HOST');
+    assert.equal(r.reason, 'E_NOT_FOUNDER');
   });
 
   it('12: a imunidade do alvo vem **antes** da comparação de rank (fecha `HOLE-16`)', () => {
@@ -600,7 +514,7 @@ describe('§8.2 — o bookkeeping do estágio final', () => {
     const g = genesis();
     const ana = joinMember(g, 'ana');
     const base = g.world.state.interpretedSeq;
-    g.world.push(Buffer.from([9, 9, 9])); // IGNORED
+    g.world.push({ envelope: Buffer.from([9, 9, 9]), hostTs: HOST_TS }); // IGNORED
     g.world.submit(envio(g, ana, { corruptSig: true })); // REJECTED
     g.world.submit(envio(g, ana)); // APPLIED
     assert.equal(g.world.state.interpretedSeq, base + 3);
@@ -639,7 +553,7 @@ describe('§8.2 — o bookkeeping do estágio final', () => {
     const r = g.world.submit(envio(g, ana, { kindNumber: 4242 }));
     assert.equal(r.reason, 'E_UNKNOWN_KIND');
     // E todo `kind` do catálogo **tem** linha — provado em fold-policy.test.ts.
-    assert.equal(Object.keys(KINDS).length, 38); // 38 desde a emenda de 2026-12-25 (saem 43–45)
+    assert.equal(Object.keys(KINDS).length, 36);
   });
 });
 
@@ -651,15 +565,15 @@ describe('§8.2 — o bookkeeping do estágio final', () => {
 describe('§8.0 — `kind` e `author`: a fronteira de diagnóstico do estágio 2', () => {
   it('ausentes na recusa do estágio 0 — não há decode, e ninguém pode inventá-los', () => {
     const state = emptyState(keypairFromSeed('core').publicKey);
-    const r = foldRecord(state, Buffer.alloc(MAX_ENVELOPE_BYTES_ATTACHMENT + 1, 0x41), 0);
+    const r = foldRecord(state, { envelope: Buffer.alloc(MAX_ENVELOPE_BYTES_ATTACHMENT + 1, 0x41), hostTs: HOST_TS }, 0);
     assert.equal(r.reason, 'E_PAYLOAD_TOO_LARGE');
     assert.equal(r.kind, undefined);
     assert.equal(r.author, undefined);
   });
 
-  it('ausentes quando o `HostRecord` nem decodifica (estágio 1)', () => {
+  it('ausentes quando o envelope nem decodifica (estágio 1)', () => {
     const state = emptyState(keypairFromSeed('core').publicKey);
-    const r = foldRecord(state, Buffer.from([1, 2, 3]), 0);
+    const r = foldRecord(state, { envelope: Buffer.from([1, 2, 3]), hostTs: HOST_TS }, 0);
     assert.equal(r.decision, 'IGNORED');
     assert.equal(r.kind, undefined);
     assert.equal(r.author, undefined);

@@ -55,8 +55,15 @@ app.whenReady().then(async () => {
 
 async function principal() {
   const verde = new BrowserWindow({ width: 640, height: 360, backgroundColor: '#00ff00', title: 'uniduni-smoke-verde' });
+  // A segunda tela fica parada até o portal conceder a captura. Só então
+  // um canto muda para o compositor ter quadros novos para transmitir.
   await verde.loadURL(
-    'data:text/html,' + encodeURIComponent('<title>uniduni-smoke-verde</title><body style="margin:0;background:#00ff00">'),
+    'data:text/html,' + encodeURIComponent(`<title>uniduni-smoke-verde</title>
+      <style>
+        body { margin: 0; background: #00ff00 }
+        div { width: 24px; height: 24px; background: black; animation: pisca 500ms infinite alternate }
+        @keyframes pisca { to { opacity: 0 } }
+      </style><body></body>`),
   );
   const w = new BrowserWindow({
     width: 640,
@@ -89,25 +96,38 @@ async function principal() {
       },
       (c) => {
         concessao = { video: c.video?.id ?? null, nome: c.video?.name ?? null, audio: c.audio ?? null };
-        cb(c);
+        C.responderCaptura(cb, c);
+        if (concessao.video !== null && declaracao.kind === 'screen') {
+          void verde.webContents.executeJavaScript('document.body.append(document.createElement("div"))');
+        }
       },
     );
   });
 
   /** Um pedido inteiro: a declaração do renderer, o "clique" na caixa e a página medindo. */
-  async function cenario(nome, { kind, audio, aponta }) {
+  async function cenario(nome, { kind, audio, aponta, mode = 'share' }) {
     escolher(aponta);
     fs.writeFileSync(OFERTAS, '');
-    declaracao = { kind, sourceId: null, audio, mode: 'share' };
+    declaracao = { kind, sourceId: null, audio, mode };
     pedidos = [];
     concessao = null;
-    const pagina = await w.webContents.executeJavaScript(`medir(${JSON.stringify({ kind, audio })})`, true);
+    let limite;
+    const pagina = await Promise.race([
+      w.webContents.executeJavaScript(`medir(${JSON.stringify({ kind, audio })})`, true),
+      new Promise((_, rejeita) => {
+        limite = setTimeout(() => rejeita(new Error(`${nome} em espera há 35 s. ${JSON.stringify({ pedidos, concessao, ofertas: ofertasLidas() })}`)), 35_000);
+      }),
+    ]).finally(() => clearTimeout(limite));
     diz(nome, { pedidos, concessao, pagina, ofertas: ofertasLidas() });
   }
 
   // 0. O que o produto lê do portal — a mesma função que o `captureSupport` do main chama.
   const suporte = await C.suporteDeCaptura(process.platform, process.env, C.executarComPrazo);
   diz('SUPORTE', suporte);
+
+  if (arg('testar-volume') === '1') {
+    await cenario('MUSICA', { kind: 'screen', audio: true, aponta: 'Monitor: HEADLESS-2', mode: 'music' });
+  }
 
   // 1. Tela inteira com som, apontando a SEGUNDA tela.
   await cenario('TELA', { kind: 'screen', audio: true, aponta: 'Monitor: HEADLESS-2' });

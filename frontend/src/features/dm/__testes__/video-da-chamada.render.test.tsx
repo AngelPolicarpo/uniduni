@@ -123,6 +123,31 @@ describe("a tela cheia", () => {
 });
 
 describe("o som", () => {
+  it("ajusta a transmissão sem trocar o vídeo e fecha primeiro o controle em tela cheia", () => {
+    abre({ parComTela: true });
+    const v = video("Tela de Bia");
+    const fonte = v.srcObject;
+    fireEvent.doubleClick(v);
+    fireEvent.click(screen.getByRole("button", { name: "Volume da transmissão de Bia" }));
+    const controle = screen.getByRole("slider", { name: "Volume da transmissão" });
+    expect(controle.getAttribute("max")).toBe("300");
+    fireEvent.change(controle, { target: { value: "60" } });
+    expect(v.volume).toBeCloseTo(0.6);
+    fireEvent.click(screen.getByRole("button", { name: "Silenciar" }));
+    expect([v.muted, v.volume]).toEqual([true, 0]);
+    fireEvent.click(screen.getByRole("button", { name: "Reativar som" }));
+    expect([v.muted, v.volume]).toEqual([false, 0.6]);
+    fireEvent.keyDown(controle, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(palco()).not.toBeNull();
+    expect(v.srcObject).toBe(fonte);
+    act(() => useSettingsStore.setState({ outputVolume: 50 }));
+    expect(v.volume).toBeCloseTo(0.3);
+    act(() => useDmCallStore.getState().telaDoPar(false));
+    act(() => useDmCallStore.getState().telaDoPar(true));
+    expect(video("Tela de Bia").volume).toBeCloseTo(0.3);
+  });
+
   it("só o da tela dela: a minha voltaria pelo microfone, e a voz toca à parte", () => {
     abre({ parComTela: true, cameraLigada: true, parComCamera: true });
     expect(videos().map((v) => v.muted)).toEqual([false, true, true]);

@@ -70,13 +70,15 @@ describe("stores reais — uma conta por documento", () => {
     expect(s.pttAtivo).toBe(true);
   });
 
-  it("tudo o que a chamada guarda é deste computador, e nada dela fica com a conta", async () => {
+  it("o volume e o mudo são deste computador e o reverb é da conta", async () => {
     const a = await abrirDocumento("padrao");
     a.voice.setState({ selfMuted: true, musicaVolume: 40 });
+    a.voice.getState().ajustarReverb({ ligado: true, alvo: "ambas" });
     expect(chaves()).toContain("comunidade-p2p:voice");
-    expect(chaves()).not.toContain("comunidade-p2p:voice@padrao");
+    expect(chaves()).toContain("comunidade-p2p:voice@padrao");
     const b = await abrirDocumento("0123456789abcdef");
-    expect(b.voice.getState()).toMatchObject({ selfMuted: true, musicaVolume: 40 });
+    expect(b.voice.getState()).toMatchObject({ selfMuted: true, musicaVolume: 40, reverb: { ligado: false } });
+    expect((await abrirDocumento("padrao")).voice.getState().reverb).toMatchObject({ ligado: true, alvo: "ambas" });
   });
 
   it("sem ponte (navegador, harness) o documento é da `padrao`", async () => {

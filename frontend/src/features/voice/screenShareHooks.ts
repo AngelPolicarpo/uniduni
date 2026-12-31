@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { aoMudarDispositivos, tocarNaSaida } from "../../live/dispositivos";
-import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
+import { amplificarTela, limitarVolume } from "../../live/ganho";
 import { useSettingsStore } from "../../store/settingsStore";
-import { useVoiceStore } from "../../store/voiceStore";
 
 /**
  * Quanto tempo os controles ficam sobre a imagem depois do último movimento.
@@ -16,104 +15,74 @@ import { useVoiceStore } from "../../store/voiceStore";
  */
 const CONTROLES_SOMEM_EM_MS = 3_000;
 
-export interface ShareVideoParams {
-  videoRef: RefObject<HTMLVideoElement | null>;
-  isPresenter: boolean;
-  oculto: boolean;
-  presenterId: string;
-  phase: string;
-  /** Volume que esta máquina deu a quem apresenta (§9, 2.3). */
-  volume: number;
-  /** §9 (2.3) — ensurdecimento local cala todo áudio entrante, incluindo tela alheia. */
-  surdo?: boolean;
+export function useVolumeDaTela(pessoa: string, comunidade?: string) {
+  const chave = JSON.stringify([comunidade ?? null, pessoa.toLowerCase()]);
+  const valor = useSettingsStore((s) => s.volumePorTela[chave] ?? 100);
+  const mudar = useSettingsStore((s) => s.setVolumeDaTela);
+  return { volume: limitarVolume(valor), definir: (v: number) => mudar(chave, v) };
 }
 
-/**
- * O som de um `<video>`: mudo ou não, no volume e na saída que valem neste computador (§10, 3.1). É por
- * propriedade do elemento porque `volume` não existe como prop dele. `montado`: o `<video>` está na tela.
- */
-export function useSomDoVideo(
-  videoRef: RefObject<HTMLVideoElement | null>,
-  { mudo, volume = 100, montado = true }: { mudo: boolean; volume?: number; montado?: boolean },
-): void {
-  const outputId = useSettingsStore((state) => state.outputId);
-  const outputVolume = useSettingsStore((state) => state.outputVolume);
+export type ControleDeVolume = ReturnType<typeof useVolumeDaTela> & {
+  nome?: string;
+  aviso?: string;
+};
+
+/** A mesma reprodução na comunidade e na chamada direta. O fluxo original é da malha. */
+export function useVideoDaChamada(
+  ref: RefObject<HTMLVideoElement | null>,
+  stream: MediaStream | null,
+  { mudo, volume = 100 }: { mudo: boolean; volume?: number },
+) {
+  const outputId = useSettingsStore((s) => s.outputId);
+  const outputVolume = useSettingsStore((s) => s.outputVolume);
+  const reforco = useRef<ReturnType<typeof amplificarTela>>(null);
+  const [revisao, atualizar] = useState(0);
 
   useEffect(() => {
-    const el = videoRef.current;
+    const el = ref.current;
     if (el === null) return;
-    el.muted = mudo;
-    el.volume = mudo ? 0 : Math.max(0, Math.min(100, volume * (outputVolume / 100))) / 100;
-  }, [videoRef, mudo, volume, outputVolume, montado]);
-
-  useEffect(() => {
-    const acerta = (): void => {
-      if (videoRef.current !== null) tocarNaSaida(videoRef.current);
-    };
+    const acerta = () => tocarNaSaida(el);
     acerta();
     return aoMudarDispositivos(acerta);
-  }, [videoRef, outputId, montado]);
-}
+  }, [ref, outputId, stream]);
 
-/**
- * Liga o `<video>` da transmissão ao que o sistema decidiu: a stream, o
- * volume e a saída de áudio (§17.5 · §10, 3.1 B47).
- */
-export function useShareVideoElement({
-  videoRef,
-  isPresenter,
-  oculto,
-  presenterId,
-  phase,
-  volume,
-  surdo = false,
-}: ShareVideoParams) {
-  // O aviso de que há `MediaStream` de tela novo ou atualizado fora do React.
-  const telaSeq = useVoiceStore((state) => state.telaSeq);
-
-  /**
-   * O `MediaStream` mora fora do React (`live/telaStreams`): ele precisa sobreviver a
-   * re-render, e um `srcObject` recriado a cada render pisca a imagem. O apresentador vê o
-   * que captura; quem assiste vê o que chegou pela malha.
-   */
+  // A linha de áudio pode chegar depois da imagem. Só recrie o grafo se a
+  // origem mudar, nunca em cada passo do controle ou ao entrar em tela cheia.
   useEffect(() => {
-    const el = videoRef.current;
-    if (el === null) return;
-    // §17.5 — quem assiste pode ocultar. Desde a emenda de 2026-12-07 (B37), ocultar tira
-    // esta máquina da audiência e a trilha para de chegar; soltar o `srcObject` é o que
-    // tira do elemento o último quadro e o som, em vez de deixá-los presos a um stream
-    // que ninguém está mais alimentando.
-    if (!isPresenter && oculto) {
-      el.srcObject = null;
-      return;
-    }
-    const stream = isPresenter ? telaDoApresentador() : telaRecebida(presenterId);
-    if (stream === null) return;
-    // Reatribuir o MESMO stream reinicia a decodificação e pisca a imagem — e este efeito
-    // roda de novo a cada tela que entra na chamada ou a cada tick de telaSeq.
-    if (el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
-    void el.play().catch(() => undefined);
-  }, [videoRef, isPresenter, oculto, presenterId, phase, telaSeq]);
-
-  /**
-   * Desmontar solta o stream. Fica num efeito próprio, sem dependências dinâmicas,
-   * porque juntá-lo ao de cima faria a limpeza rodar a cada troca de dependência — e
-   * um `srcObject` que vai a `null` e volta no mesmo fôlego pisca a imagem ou
-   * deixa a tela preta caso o stream esteja em transição.
-   */
-  useEffect(() => {
-    const el = videoRef.current;
+    const mudou = () => atualizar((n) => n + 1);
+    stream?.addEventListener?.("addtrack", mudou);
+    stream?.addEventListener?.("removetrack", mudou);
     return () => {
-      if (el !== null) {
-        el.srcObject = null;
-      }
+      stream?.removeEventListener?.("addtrack", mudou);
+      stream?.removeEventListener?.("removetrack", mudou);
+      reforco.current?.fechar();
+      reforco.current = null;
     };
-  }, [videoRef]);
+  }, [stream, revisao]);
 
-  // Quem apresenta não ouve a própria tela: o som voltaria pelo microfone. Ensurdecer cala a dos outros também.
-  useSomDoVideo(videoRef, { mudo: isPresenter || surdo, volume });
+  useEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    const nivel = limitarVolume(volume);
+    if (stream && nivel > 100 && !reforco.current) {
+      reforco.current = amplificarTela(stream, nivel);
+    } else {
+      reforco.current?.ajustar(Math.max(100, nivel));
+    }
+    el.muted = mudo || nivel === 0;
+    el.volume = mudo ? 0 : Math.min(100, nivel) * Math.max(0, Math.min(100, outputVolume)) / 10_000;
+    const fonte = reforco.current?.stream ?? stream;
+    if (el.srcObject === fonte) return;
+    el.srcObject = fonte;
+    if (fonte !== null) void el.play().catch(() => undefined);
+  }, [ref, stream, revisao, mudo, volume, outputVolume]);
+
+  useEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el !== null) el.srcObject = null;
+    };
+  }, [ref]);
 }
 
 /**
@@ -161,7 +130,7 @@ export function useEscapeExitsFullscreen(fullscreen: boolean, sair: () => void) 
   useEffect(() => {
     if (!fullscreen) return;
     const aoTeclar = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
       e.stopPropagation();
       sair();
     };

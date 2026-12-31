@@ -170,9 +170,9 @@ export class Pessoa {
     await this.pede('identity.create', { displayName: this.nome, avatarColor: 1 });
     return this;
   }
-  /** Os textos de um canal, do mais velho ao mais novo. */
-  async textos(communityId: string, channelId: string, limit = 50): Promise<string[]> {
-    const r = await this.pede<{ messages?: { content: string }[]; items?: { content: string }[] }>('query.messages', { communityId, channelId, limit });
+  /** Os textos de um canal, do mais velho ao mais novo. Uma mensagem apagada tem conteúdo nulo. */
+  async textos(communityId: string, channelId: string, limit = 50): Promise<(string | null)[]> {
+    const r = await this.pede<{ messages?: { content: string | null }[]; items?: { content: string | null }[] }>('query.messages', { communityId, channelId, limit });
     return (r.messages ?? r.items ?? []).map((m) => m.content);
   }
 

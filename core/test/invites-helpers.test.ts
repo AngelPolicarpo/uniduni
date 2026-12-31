@@ -3,8 +3,8 @@ import { describe, it } from 'node:test';
 
 import {
   generateInviteSecret,
-  inviteSecretToCode,
-  inviteCodeToSecret,
+  inviteCode,
+  parseCodeOrLink,
   normalizeInviteCode,
   deriveInviteKeypair,
   deriveInviteSeed,
@@ -21,41 +21,42 @@ import {
 } from '../src/l2/invites/index.ts';
 
 describe('invites helpers — código e derivação (§12.1)', () => {
-  it('roundtrip 10B ↔ 16 chars, 4 grupos (§12.1, §15.4)', () => {
+  it('o código leva o segredo de 10 bytes e a marca da comunidade', () => {
     for (let i = 0; i < 20; i++) {
       const secret = generateInviteSecret();
       assert.equal(secret.length, INVITE_SECRET_BYTES);
-      const code = inviteSecretToCode(secret);
-      assert.match(code, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-      const recovered = inviteCodeToSecret(code);
-      assert.ok(recovered !== null && secret.equals(recovered!));
+      const code = inviteCode(secret, Buffer.alloc(32, 7));
+      assert.match(code, /^(?:[0-9A-Z]{4}-){5}[0-9A-Z]{4}$/);
+      const recovered = parseCodeOrLink(code);
+      assert.ok('secret' in recovered && secret.equals(recovered.secret));
+      assert.equal(recovered.marca?.length, 5);
+      const curto = parseCodeOrLink(recovered.normalized.slice(0, 16));
+      assert.ok('secret' in curto && curto.secret.equals(secret));
+      assert.equal(curto.marca, null);
+      assert.deepEqual(parseCodeOrLink(code.slice(1)), { error: 'E_MALFORMED' });
     }
   });
 
   it('decodificação tolera minúsculas, `-` e espaço, e aliases I→1 L→1 O→0 (§15.4)', () => {
     const secret = Buffer.alloc(10, 0xab);
-    const code = inviteSecretToCode(secret); // maiúsculo com hífens
+    const code = inviteCode(secret, Buffer.alloc(32, 7));
     const lower = code.toLowerCase();
     const spaced = code.replace(/-/g, ' ');
-    assert.ok(inviteCodeToSecret(lower)?.equals(secret));
-    assert.ok(inviteCodeToSecret(spaced)?.equals(secret));
+    assert.deepEqual(parseCodeOrLink(lower), parseCodeOrLink(code));
+    assert.deepEqual(parseCodeOrLink(spaced), parseCodeOrLink(code));
     // aliases: troca 1→I→L, 0→O e volta
     const aliased = lower.replace(/1/g, 'I').replace(/0/g, 'O');
-    assert.ok(inviteCodeToSecret(aliased)?.equals(secret));
+    assert.deepEqual(parseCodeOrLink(aliased), parseCodeOrLink(code));
   });
 
-  it('link com esquema extrai CODE16 do último segmento (§15.4)', () => {
+  it('link com esquema extrai o código do último segmento', () => {
     const secret = generateInviteSecret();
-    const code = inviteSecretToCode(secret);
+    const code = inviteCode(secret, Buffer.alloc(32));
     const codeBare = code.replace(/-/g, '');
     const link = `https://example.com/invite/${codeBare}`;
-    // normalize extrai CODE16 do último segmento, aceitando link
     const norm = normalizeInviteCode(link);
     assert.equal(norm, codeBare);
-    // inviteCodeToSecret aceita link via normalize interno (§12.1 randezvous)
-    const recovered = inviteCodeToSecret(link);
-    assert.ok(recovered !== null && recovered!.equals(secret));
-    assert.ok(inviteCodeToSecret(norm!)?.equals(secret));
+    assert.deepEqual(parseCodeOrLink(link), parseCodeOrLink(code));
   });
 
   it('inviteSeed e keypair são determinísticos do segredo (§12.1)', () => {

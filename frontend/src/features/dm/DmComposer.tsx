@@ -7,7 +7,7 @@ import { useDmStore } from "../../store/dmStore";
 import { useIdentityStore } from "../../store/identityStore";
 import { CaixaDeMensagem } from "../channel/CaixaDeMensagem";
 import { useAttachmentStaging } from "../channel/composerAttachment";
-import { conteudoDaMensagem } from "../channel/edicaoDoCampo";
+import { conteudoParaEnvio } from "../channel/edicaoDoCampo";
 import { TEXTO_MENSAGEM_APAGADA } from "../channel/citacao";
 
 /** §31.8 — o aviso vale 5 s do outro lado, e o núcleo aceita um a cada 2 s. */
@@ -52,9 +52,7 @@ export function DmComposer({
   const [texto, setTexto] = useCampoRascunho(destino, "texto");
   const [ocupado, setOcupado] = useCampoRascunho(destino, "enviando");
   const [, setResposta] = useCampoRascunho(destino, "respostaDm");
-  const { anexo, anexar, limpar: limparAnexo, limparEnviado } = useAttachmentStaging(conversationId, destino);
-  // §13.7 — vai no `dm.send` o que o `blob.stage` devolveu; a tela nunca monta um `attachment`.
-  const guardado = anexo?.fase === "pronto" ? anexo.guardado : undefined;
+  const { anexo, anexar, colar, prepararImagem, limpar: limparAnexo, limparEnviado } = useAttachmentStaging(conversationId, destino);
   /** Quando saiu o último "digitando…"; 0 quando o par não está vendo nenhum. */
   const avisadoEm = useRef(0);
   const campo = useRef<HTMLTextAreaElement>(null);
@@ -84,9 +82,12 @@ export function DmComposer({
     [conversationId],
   );
 
-  const conteudo = conteudoDaMensagem(texto);
+  const conteudo = conteudoParaEnvio(texto, anexo);
 
   async function enviar() {
+    const pronto = anexo?.fase === "colado" ? await prepararImagem(anexo) : anexo;
+    if (anexo?.fase === "colado" && !pronto) return;
+    const guardado = pronto?.fase === "pronto" ? pronto.guardado : undefined;
     setOcupado(true);
     const ok = await enviarMensagem(conversationId, conteudo, guardado, respondendoA?.id);
     setOcupado(false);
@@ -95,7 +96,7 @@ export function DmComposer({
     if (ok) {
       // Sai só o que foi: texto, arquivo ou resposta trocados enquanto ela ia são da próxima.
       setTexto((atual) => (atual === texto ? "" : atual));
-      limparEnviado(anexo);
+      limparEnviado(pronto);
       setResposta((atual) => (atual === respostaId ? null : atual));
       avisarQueParou();
     }
@@ -134,10 +135,8 @@ export function DmComposer({
       onMudar={aoDigitar}
       minhaUltima={minhaUltima}
       onEnviar={() => void enviar()}
-      // §31.7.5 — o texto é obrigatório (1–4000), com ou sem anexo, como no canal. O `dm.send` não
-      // confere: responde que escreveu, o `dmFold` recusa dos dois lados e o arquivo some calado.
       podeEnviar={conteudo !== "" && !ocupado}
-      faltaNoAnexo={conteudo === "" ? "escreva algo para enviar" : undefined}
+      onColarImagem={colar}
       desabilitado={desabilitado}
       resposta={
         respondendoA && {

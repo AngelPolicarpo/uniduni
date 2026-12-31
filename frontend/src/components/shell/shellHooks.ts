@@ -82,6 +82,37 @@ export function useActiveCommunityFallback() {
   ]);
 }
 
+function atalhoDeColar(e: KeyboardEvent) {
+  return (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v";
+}
+
+/**
+ * Um clique no fundo deixa o teclado sem destino. Focar no keydown permite ao
+ * navegador inserir a primeira letra normalmente, inclusive acentos, sem
+ * reconstruir o texto, a seleção ou o histórico de desfazer.
+ */
+export function useFocoAoDigitar() {
+  useEffect(() => {
+    function digitar(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.target !== document.body || e.isComposing || e.repeat) return;
+      if (!atalhoDeColar(e)) {
+        if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "Dead" && !/^\S$/u.test(e.key))) return;
+        const { pttAtivo, pttTecla } = useSettingsStore.getState();
+        if (pttAtivo && e.key.toLowerCase() === pttTecla.toLowerCase()) return;
+      }
+      const { overlay, rightPanel, searchScope } = useUiStore.getState();
+      if (overlay || searchScope || (rightPanel && rightPanel.kind !== "thread")) return;
+      if (document.querySelector('dialog[open], [role="menu"]') || window.getSelection()?.isCollapsed === false) return;
+      const seletor = rightPanel ? "aside" : "section";
+      const campo = document.querySelector<HTMLTextAreaElement>(`${seletor} textarea[data-compositor]:enabled`);
+      if (!campo || campo.readOnly || campo.closest("[inert]") || !campo.getClientRects().length) return;
+      campo.focus({ preventScroll: true });
+    }
+    window.addEventListener("keydown", digitar);
+    return () => window.removeEventListener("keydown", digitar);
+  }, []);
+}
+
 /** Com o foco num campo, o tempo de saber se Ctrl é fala ou o começo de um Ctrl+C. */
 const ESPERA_DE_ATALHO_MS = 200;
 const MODIFICADORA = /^(Control|Alt|Meta|Shift|AltGraph)$/;
@@ -127,6 +158,7 @@ export function usePushToTalk() {
       if (!pttAtivo || event.repeat) return;
       // Outra tecla antes de o microfone abrir: era atalho, e não fala.
       if (espera !== undefined) largar();
+      if (atalhoDeColar(event)) return;
       if (event.key.toLowerCase() !== pttTecla.toLowerCase() || doCampo(event.target, event.key)) return;
       const modificadora = MODIFICADORA.test(event.key);
       // Sozinha, a modificadora não faz nada a evitar, e o que vem com ela é de quem digita.

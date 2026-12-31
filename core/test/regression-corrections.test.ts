@@ -22,7 +22,7 @@ import {
   type Genesis,
   type Keypair,
 } from './helpers/world.ts';
-import { BUILD_A, makeProjector, setup } from './helpers/projector.ts';
+import { BUILD_A, projeta, setup } from './helpers/projector.ts';
 
 const TS = 1_755_000_000_000;
 
@@ -110,8 +110,7 @@ describe('Correções de Auditoria e Especificação (Regressão)', () => {
     // Projeta o log na view.db
     const h = await setup(g.world.log);
     try {
-      const p = makeProjector(h, { foldBuildId: BUILD_A });
-      await p.boot();
+      projeta(h);
 
       // Ana na view.db só deve ter o cargo base em member_roles (1 linha)
       const rows = h.view
@@ -274,8 +273,7 @@ describe('Correções de Auditoria e Especificação (Regressão)', () => {
     // Projeta e verifica se a FTS na view.db continua SEM a mensagem órfã
     const h = await setup(g.world.log);
     try {
-      const p = makeProjector(h, { foldBuildId: BUILD_A });
-      await p.boot();
+      projeta(h);
 
       const ftsCount = (
         h.view.prepare("SELECT COUNT(*) AS n FROM messages_fts WHERE messages_fts MATCH 'abacaxi'").get() as {
@@ -388,34 +386,5 @@ describe('Correções de Auditoria e Especificação (Regressão)', () => {
     });
     assert.equal(rRemoveRepetido.decision, 'APPLIED');
     assert.equal(rRemoveRepetido.effects.length, 0, 'reenvio sem timeout é silencioso');
-  });
-
-  it('7. relay.withdraw sem voluntariado por membro ativo é APPLIED silencioso (§21.2); não-membro segue E_NOT_MEMBER', () => {
-    const g = genesis();
-    const ana = joinMember(g, 'ana');
-    const forasteiro = keypairFromSeed('forasteiro');
-
-    // 1. Ana é membro ativo sem nenhum voluntariado registrado
-    assert.equal(g.world.state.relays.get(ana.publicKey.toString('hex')), undefined);
-
-    // 2. Ana submete relay.withdraw sem ter voluntariado
-    const rWithdrawSemVoluntariado = g.world.submit({
-      kind: 'relay.withdraw',
-      author: ana,
-      hostTs: TS + 1,
-      payload: {},
-    });
-    assert.equal(rWithdrawSemVoluntariado.decision, 'APPLIED');
-    assert.equal(rWithdrawSemVoluntariado.effects.length, 0, 'sem voluntariado é sucesso silencioso sem efeitos');
-
-    // 3. Forasteiro (não-membro) submete relay.withdraw -> recusa no estágio 8
-    const rForasteiro = g.world.submit({
-      kind: 'relay.withdraw',
-      author: forasteiro,
-      hostTs: TS + 2,
-      payload: {},
-    });
-    assert.equal(rForasteiro.decision, 'REJECTED');
-    assert.equal(rForasteiro.reason, 'E_NOT_MEMBER', 'não-membro é barrado no estágio 8');
   });
 });

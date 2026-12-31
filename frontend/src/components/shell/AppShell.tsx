@@ -5,6 +5,7 @@ import { ShellRightPanel } from "./ShellRightPanel";
 import { SemCanalDeTexto } from "./SemCanalDeTexto";
 import {
   useActiveCommunityFallback,
+  useFocoAoDigitar,
   usePendingInviteOverlay,
   usePushToTalk,
   useRecolherVozAoNavegar,
@@ -12,6 +13,7 @@ import {
 } from "./shellHooks";
 import { ChannelView } from "../../features/channel/ChannelView";
 import { DmChamadaRecebida } from "../../features/dm/DmChamadaRecebida";
+import { AvisosDeSala } from "../../features/dm/AvisosDeSala";
 import { DmDestino } from "../../features/dm/DmDestino";
 import { DmList } from "../../features/dm/DmList";
 import { SearchPanel } from "../../features/search/SearchPanel";
@@ -29,6 +31,8 @@ import {
   useLocalMemberId,
 } from "../../store/communityStore";
 import { useToastStore } from "../../store/toastStore";
+import { GestaoDaVoz } from "../../features/voice/gestaoDaVoz";
+import { PreservarRecursos } from "../../store/recursosLocais";
 import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import { useDmCallStore } from "../../store/dmCallStore";
@@ -87,6 +91,7 @@ export function AppShell() {
   usePendingInviteOverlay();
   useActiveCommunityFallback();
   usePushToTalk();
+  useFocoAoDigitar();
   useSearchShortcut();
   useRecolherVozAoNavegar();
 
@@ -102,8 +107,8 @@ export function AppShell() {
   function handleSelectChannel(channelId: string) {
     if (!activeCommunityId) return;
     setActiveChannel(activeCommunityId, channelId);
-    // §16, Mobile: escolher um canal avança para a tela de conteúdo.
-    setMobilePane("content");
+    // Também quando a pessoa escolhe de novo o canal aberto. Preserve o painel lateral.
+    useUiStore.setState({ mobilePane: "content", highlightedMessageId: null, canalParaEscrever: channelId });
     /*
       §9, 2.3.1 é explícita: o painel recolhido existe "sempre que está conectada a
       um canal de voz **e não está olhando a grade expandida** (por exemplo,
@@ -163,13 +168,13 @@ export function AppShell() {
       )}
     >
       <ShellLeftColumn
-        community={destino === "dm" ? undefined : activeCommunity}
+        community={destino === "dm" || activeCommunity?.room ? undefined : activeCommunity}
         activeChannel={activeChannel}
         contentPaneVisible={contentPaneVisible}
         // U-33 — a lista de conversas ocupa o slot da lista de canais, **dentro** da
         // coluna: é ali que a barra de usuário e a chamada ficam embaixo dela (§8, 1.1).
         lista={
-          destino === "dm" ? (
+          destino === "dm" || activeCommunity?.room ? (
             <DmList className={cn(contentPaneVisible && "hidden tablet:flex")} />
           ) : undefined
         }
@@ -242,6 +247,8 @@ export function AppShell() {
       )}
 
       <ShellOverlays community={activeCommunity} />
+      <GestaoDaVoz />
+      <PreservarRecursos />
 
       {/*
         U-33 (emenda de 2026-09-13) — a chamada de DM que chega, por cima de qualquer destino
@@ -249,6 +256,7 @@ export function AppShell() {
         tocando não pode apagar o modal que a pessoa estava preenchendo.
       */}
       <DmChamadaRecebida />
+      <AvisosDeSala />
 
       {/*
         §16: no Mobile a barra de chamada é a única coisa que sobrevive à

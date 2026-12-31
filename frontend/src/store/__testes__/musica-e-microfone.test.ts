@@ -1,7 +1,4 @@
-/**
- * §17.5 (US-02) — "Microfone mudo enquanto toca" vale enquanto toca. O microfone ficava fechado
- * depois da música, e a pessoa falava para ninguém.
- */
+/** O Modo Música controla apenas a captura do som do computador. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSettingsStore } from "../settingsStore";
@@ -41,41 +38,32 @@ beforeEach(async () => {
     definirVolumeMusica: vi.fn(),
     fluxosParaGravacao: () => [],
   } as unknown as PortaDeMalha);
-  useVoiceStore.setState({ musicaMutarMic: true });
   voz().join(CANAL as never, EU);
 });
 afterEach(() => {
   voz().leave();
   voz().configurarVoz(null);
   useSettingsStore.setState({ pttAtivo: false });
-  useVoiceStore.setState({ selfMuted: false, selfDeafened: false, mudoAntesDeEnsurdecer: false, musicaMutarMic: true });
+  useVoiceStore.setState({ selfMuted: false, selfDeafened: false, mudoAntesDeEnsurdecer: false });
 });
 
-/** A música tocando, com o microfone que ela fechou. */
 async function tocar() {
+  const estavaAberto = aberto();
+  ordem = [];
   await voz().toggleMusica();
   expect(voz().musicaAtiva).toBe(true);
-  expect(aberto()).toBe(false);
+  expect(aberto()).toBe(estavaAberto);
+  expect(ordem).toEqual(["toca"]);
   ordem = [];
 }
 
-describe("a música acaba, e o microfone volta", () => {
-  it("no botão, depois de a música sair do ar", async () => {
+describe("a captura de música é independente do microfone", () => {
+  it.each([true, false])("iniciar e parar preserva o microfone aberto = %s", async (microfoneAberto) => {
+    if (!microfoneAberto) voz().toggleMute();
     await tocar();
     await voz().toggleMusica();
-    expect(aberto()).toBe(true);
-    expect(ordem).toEqual(["para", "abre"]);
-  });
-
-  it("ao desmarcar a opção com ela tocando; marcar de novo volta a calar", async () => {
-    await tocar();
-    voz().definirMusicaMutarMic(false);
-    expect(aberto()).toBe(true);
-    voz().definirMusicaMutarMic(true);
-    expect(aberto()).toBe(false);
-    await voz().toggleMusica();
-    expect(aberto()).toBe(true);
-    expect(ordem).toEqual(["abre", "fecha", "para", "abre"]);
+    expect(aberto()).toBe(microfoneAberto);
+    expect(ordem).toEqual(["para"]);
   });
 
   it.each([
@@ -92,14 +80,15 @@ describe("a música acaba, e o microfone volta", () => {
     expect(ordem).not.toContain("abre");
   });
 
-  it("quando o sistema encerra a captura, dizendo que o microfone voltou", async () => {
+  it("quando o sistema encerra a captura, só a música para", async () => {
     await tocar();
     voz().musicaCaiu();
     expect(malha.definirMusica).toHaveBeenLastCalledWith(false);
+    expect(ordem).toEqual(["para"]);
     expect(voz().musicaAtiva).toBe(false);
     expect(aberto()).toBe(true);
     expect(voz().musicaErro).toBe(
-      "A música parou: o sistema encerrou a captura do som. Seu microfone está aberto de novo.",
+      "A música parou: o sistema encerrou a captura do som.",
     );
   });
 
@@ -119,13 +108,14 @@ describe("o que a pessoa escolheu vale mais", () => {
     expect(malha.mudarSelf).toHaveBeenLastCalledWith({ muted: true });
   });
 
-  it("quem abriu e fechou o microfone durante a música o encontra fechado", async () => {
+  it.each([true, false])("mantém a mudança manual durante a música (aberto = %s)", async (microfoneAberto) => {
+    if (microfoneAberto) voz().toggleMute();
     await tocar();
     voz().toggleMute();
-    expect(aberto()).toBe(true);
-    voz().toggleMute();
+    expect(aberto()).toBe(microfoneAberto);
     await voz().toggleMusica();
-    expect(aberto()).toBe(false);
+    expect(aberto()).toBe(microfoneAberto);
+    expect(ordem).toEqual([microfoneAberto ? "abre" : "fecha", "para"]);
   });
 
   it("quando o sistema encerra a captura de quem já estava mudo, a frase não fala do microfone", async () => {
@@ -137,9 +127,14 @@ describe("o que a pessoa escolheu vale mais", () => {
   });
 
   it('com "Apertar para falar", quem abre é a tecla', async () => {
-    await tocar();
     useSettingsStore.setState({ pttAtivo: true });
+    voz().aplicarPTT(false);
+    await tocar();
+    expect(aberto()).toBe(false);
+    voz().aplicarPTT(true);
     await voz().toggleMusica();
+    expect(aberto()).toBe(true);
+    voz().aplicarPTT(false);
     expect(aberto()).toBe(false);
   });
 
@@ -152,20 +147,22 @@ describe("o que a pessoa escolheu vale mais", () => {
     expect(aberto()).toBe(true);
   });
 
-  it("voltar a ouvir com a música tocando não abre o microfone que ela segura", async () => {
+  it("voltar a ouvir com a música tocando respeita o estado de antes", async () => {
     voz().toggleDeafen();
-    await voz().toggleMusica();
+    await tocar();
     voz().toggleDeafen();
-    expect(aberto()).toBe(false);
+    expect(aberto()).toBe(true);
     await voz().toggleMusica();
     expect(aberto()).toBe(true);
   });
 });
 
-it("fechar o Uniduni com a música tocando não guarda o microfone fechado", async () => {
+it.each([true, false])("ao fechar o Uniduni a preferência continua sendo a do perfil (mudo = %s)", async (mudo) => {
+  if (mudo) voz().toggleMute();
   await tocar();
   const guardar = useVoiceStore.persist.getOptions().partialize!;
-  expect(guardar(voz())).toMatchObject({ selfMuted: false });
+  expect(guardar(voz())).toMatchObject({ selfMuted: mudo });
+  expect(guardar(voz())).not.toHaveProperty("musicaMutarMic");
 });
 
 describe("a música que não começou", () => {

@@ -17,7 +17,6 @@ import { describe, it } from 'node:test';
 
 import { opId } from '../src/l1/idgen/index.ts';
 import {
-  FLAG_CLOCK_SKEWED,
   OP_VERSION,
   Reader,
   Writer,
@@ -25,13 +24,9 @@ import {
   type Op,
   canonicalEnvelope,
   decodeEnvelope,
-  decodeHostRecord,
   decodeOp,
   encodeEnvelope,
-  encodeHostRecord,
   encodeOp,
-  hostRecordSigningHash,
-  isClockSkewed,
   isSupportedVersion,
   opSigningHash,
 } from '../src/l1/opCodec/index.ts';
@@ -68,14 +63,10 @@ describe('paridade com a implementação do protocolo escopado', () => {
     assert.ok(encodeEnvelope(ENV).toString('hex').startsWith('6e03abab'));
   });
 
-  it('os dois hashes de assinatura batem (§5.2)', () => {
+  it('o hash da operação bate (§5.2)', () => {
     assert.equal(
       opSigningHash(ENV.op).toString('hex'),
       'd30941994e8a7df06f63abf345e8980a4fb5278e93d8da3bda7680375eb66629',
-    );
-    assert.equal(
-      hostRecordSigningHash(encodeEnvelope(ENV), 1_755_300_001_234, 1).toString('hex'),
-      '70fb61e1b1baed357214710ed7a64b8ce42abbf4a07437f954dc51fa7b36cd0a',
     );
   });
 
@@ -101,15 +92,9 @@ describe('round-trip (§7.1)', () => {
     assert.ok(back!.payload.equals(OP.payload));
   });
 
-  it('Envelope e HostRecord sobrevivem', () => {
+  it('Envelope sobrevive', () => {
     const env = decodeEnvelope(encodeEnvelope(ENV));
     assert.ok(env!.op.equals(ENV.op) && env!.sig.equals(ENV.sig));
-
-    const hr = { envelope: encodeEnvelope(ENV), hostTs: 1_755_300_001_234, flags: 1, hostSig: Buffer.alloc(64, 0x99) };
-    const back = decodeHostRecord(encodeHostRecord(hr));
-    assert.equal(back!.hostTs, hr.hostTs);
-    assert.equal(back!.flags, 1);
-    assert.ok(back!.envelope.equals(hr.envelope) && back!.hostSig.equals(hr.hostSig));
   });
 
   it('payload vazio e authorSeq no topo de uint53', () => {
@@ -119,13 +104,6 @@ describe('round-trip (§7.1)', () => {
     assert.equal(back!.payload.length, 0);
   });
 
-  it('flags: bit 0 é clockSkewed, bits desconhecidos são ignorados (§7.1)', () => {
-    assert.equal(FLAG_CLOCK_SKEWED, 1);
-    assert.equal(isClockSkewed(0b0000_0001), true);
-    assert.equal(isClockSkewed(0b1111_1111), true);
-    assert.equal(isClockSkewed(0b1111_1110), false);
-    assert.equal(isClockSkewed(0), false);
-  });
 });
 
 describe('forma canônica (§7.2)', () => {
@@ -194,7 +172,6 @@ describe('§8.5 — totalidade: nada lança', () => {
       const b = Buffer.from(Array.from({ length: n % 200 }, rnd));
       assert.doesNotThrow(() => decodeOp(b), `op n=${n}`);
       assert.doesNotThrow(() => decodeEnvelope(b), `env n=${n}`);
-      assert.doesNotThrow(() => decodeHostRecord(b), `hr n=${n}`);
     }
   });
 
@@ -202,7 +179,6 @@ describe('§8.5 — totalidade: nada lança', () => {
     const v = Buffer.alloc(0);
     assert.equal(decodeOp(v), null);
     assert.equal(decodeEnvelope(v), null);
-    assert.equal(decodeHostRecord(v), null);
   });
 });
 

@@ -53,6 +53,7 @@ interface Sessao {
   definirPresenca(presence: Presence): Promise<void>;
   /** §15.4 — `community.create`. */
   criarComunidade(arg: {
+    privateRoom?: boolean;
     name: string;
     iconEmoji?: string;
     iconColor: number;

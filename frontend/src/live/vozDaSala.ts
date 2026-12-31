@@ -20,7 +20,9 @@ import { MalhaDeVoz } from "./voz";
 import type { MeshStatus } from "../domain/types";
 import { api, cliente, type ShareViewerHealthDto, type VoiceRosterEntry } from "../ipc/api";
 import { codigoDoErro } from "../ipc/frames";
-import { useCommunityStore } from "../store/communityStore";
+import { selectChannel, useCommunityStore } from "../store/communityStore";
+import { useToastStore } from "../store/toastStore";
+import { atualizarPlateia, limparPlateia, receberPlateia } from "../store/plateiaStore";
 import { useSettingsStore, volumeDaPessoa } from "../store/settingsStore";
 import { motivoDoFim, useVoiceStore, type FalhaDaMusica, type FilaDaSala } from "../store/voiceStore";
 
@@ -58,7 +60,10 @@ export function configurarVoz(): ChamadaAqui {
           () => api.voiceJoin({ communityId: a.communityId, channelId: a.channelId, muted, deafened }),
           () => aindaQuer(a.channelId),
         );
-        if (aindaQuer(a.channelId)) voz().aplicarRoster(r.roster);
+        if (aindaQuer(a.channelId)) {
+          voz().aplicarRoster(r.roster);
+          atualizarPlateia(voz().localId ?? "", r.roster, (id, dado) => malha.enviarPlateia(id, dado));
+        }
         return { sessionId: r.sessionId, roster: r.roster };
       },
       leave: (a) => api.voiceLeave(a?.sessionId),
@@ -95,7 +100,11 @@ export function configurarVoz(): ChamadaAqui {
       aoFalhar: ({ texto }) => voz().falhouAoConectar(texto),
       aoMicrofoneAusente: (motivo) => voz().microfoneCaiu(motivo),
       // O que se grava é a chamada, e ela acabou. A câmera e a tela quem para é a store.
-      aoSair: descartarGravacao,
+      aoPlateia: receberPlateia,
+      aoSair: () => {
+        limparPlateia();
+        descartarGravacao();
+      },
     },
   );
 
@@ -122,13 +131,14 @@ export function configurarVoz(): ChamadaAqui {
     definirMudo: (mudo) => malha.definirMudo(mudo),
     definirSurdo: () => som.acerta(),
     definirMudoImpositivo: (imposto) => malha.definirMudoImpositivo(imposto),
-    definirMusica: async (ligada) => {
+    definirMusica: async (ligada, pedidoAtual) => {
       const minha = chamada;
-      if (ligada) return { erro: await ligarMusica(malha, () => minha === chamada) };
+      if (ligada) return { erro: await ligarMusica(malha, () => minha === chamada && (pedidoAtual?.() ?? true)) };
       malha.desativarMusica();
       return { erro: null };
     },
     definirVolumeMusica: (volume) => malha.definirVolumeMusica(volume / 100),
+    definirReverb: (ajuste) => malha.definirReverb(ajuste),
     mutarParticipante: async (identityKey, muted) => {
       await api.voiceMuteParticipant({ identityKey, muted });
     },
@@ -142,16 +152,20 @@ export function configurarVoz(): ChamadaAqui {
     sair: async (a) => {
       await api.voiceQueueLeave(a);
     },
+    escolher: async (a) => {
+      await api.voiceQueueChoice(a);
+    },
     moderar: async (a) => {
       await api.voiceQueueModerate(a);
     },
   });
 
   cliente.subscribe("voice.roster", (d) => {
-    const { channelId, participants } = d as { channelId: string; participants: VoiceRosterEntry[] };
+    const { communityId, channelId, participants } = d as { communityId?: string; channelId: string; participants: VoiceRosterEntry[] };
     // A lista da sala de antes, ou a de antes de eu entrar, não é a desta chamada.
-    if (malha.sessionId === null || malha.entrando || channelId !== voz().channelId) return;
+    if (malha.sessionId === null || malha.entrando || channelId !== voz().channelId || (communityId && communityId !== voz().communityId)) return;
     voz().aplicarRoster(participants);
+    atualizarPlateia(voz().localId ?? "", participants, (id, dado) => malha.enviarPlateia(id, dado));
     malha.aplicarRoster(participants);
     som.acerta();
     const eu = voz().localId?.toLowerCase();
@@ -159,6 +173,23 @@ export function configurarVoz(): ChamadaAqui {
   });
 
   cliente.subscribe("voice.signal", (d) => malha.aplicarSinal(d as { peerKey: string; sdp?: string; ice?: string }));
+
+  cliente.subscribe("voice.moved", (d) => {
+    const { sessionId, communityId, channelId, destinationSessionId } = d as {
+      sessionId: string; communityId: string; channelId: string; destinationSessionId: string;
+    };
+    const { localId } = voz();
+    const destino = selectChannel(useCommunityStore.getState(), channelId);
+    if (malha.entrando || malha.sessionId !== sessionId || !localId || voz().communityId !== communityId ||
+      destino?.communityId !== communityId || destino.type !== "voice") {
+      void api.voiceLeave(destinationSessionId).catch(() => undefined);
+      if (!malha.entrando && malha.sessionId === sessionId) voz().encerrada("A sala de destino está indisponível.", false);
+      return;
+    }
+    useVoiceStore.setState({ selfMuted: true, mudoAntesDeEnsurdecer: true });
+    voz().join(destino, localId);
+    useToastStore.getState().showToast(`A moderação moveu você para ${destino.name}. Seu microfone está fechado.`, "info");
+  });
 
   // Tiraram a pessoa da sala, ou a sala acabou. A saída que ela pede não passa por aqui.
   cliente.subscribe("voice.revoked", (d) => {
@@ -174,7 +205,11 @@ export function configurarVoz(): ChamadaAqui {
     useCommunityStore.getState().aplicarOcupacaoDeVoz(channelId, firstKeys, count);
   });
 
-  cliente.subscribe("voice.queueChanged", (d) => voz().aplicarFila(d as FilaDaSala));
+  cliente.subscribe("voice.queueChanged", (d) => {
+    const fila = d as FilaDaSala & { communityId?: string };
+    if (fila.communityId && fila.communityId !== voz().communityId) return;
+    voz().aplicarFila(fila);
+  });
 
   configurarTela(malha);
   return { malha, som, ...configurarCamera(malha), aoMicrofone: (motivo) => voz().microfoneCaiu(motivo) };
@@ -281,28 +316,31 @@ async function ligarMusica(malha: MalhaDeVoz, aindaVale: () => boolean): Promise
   try {
     // O processo principal só entrega o som do computador a quem o núcleo autorizou.
     const { sessionId } = await api.musicStart();
+    if (!aindaVale()) return "cancelada";
     await window.electron?.declareCaptureSession?.({ sessionId, kind: "screen", mode: "music" });
   } catch (e) {
     const codigo = codigoDoErro(e);
     if (codigo === "E_PERMISSION_DENIED") return "negado";
     return codigo === "E_SESSION_GONE" ? "sem-chamada" : "recusada";
   }
-  const sistema = await somDoSistema();
+  if (!aindaVale()) return "cancelada";
+  const sistema = await somDoSistema(aindaVale);
   if (typeof sistema === "string") return sistema;
-  // A caixa do sistema ficou aberta, e a chamada que pediu o som acabou.
+  // A caixa do sistema pode ficar aberta até depois de uma troca de turno.
   if (!aindaVale()) {
     soltar(sistema);
     return "cancelada";
   }
-  for (const t of sistema.getAudioTracks()) t.onended = () => voz().musicaCaiu();
+  for (const t of sistema.getAudioTracks()) t.onended = () => { if (aindaVale()) voz().musicaCaiu(); };
   if (malha.ativarMusica(sistema)) return null;
   soltar(sistema);
   return "sem-mistura";
 }
 
-async function somDoSistema(): Promise<MediaStream | FalhaDaMusica> {
+async function somDoSistema(aindaVale: () => boolean): Promise<MediaStream | FalhaDaMusica> {
   const suporte = await (window.electron?.captureSupport?.() ?? Promise.resolve(null)).catch(() => null);
-  if (suporte?.screen === false) return somDoMonitor();
+  if (!aindaVale()) return "cancelada";
+  if (suporte?.screen === false) return somDoMonitor(aindaVale);
   let captura: MediaStream;
   try {
     captura = await capturarTela(opcoesDeCaptura("screen", true));
@@ -324,13 +362,16 @@ async function somDoSistema(): Promise<MediaStream | FalhaDaMusica> {
  * Onde o sistema não entrega o próprio som, resta uma entrada que a pessoa tenha criado para isso (um "monitor"). Quem a
  * reconhece é o nome, que só aparece depois de haver permissão para o microfone.
  */
-async function somDoMonitor(): Promise<MediaStream | FalhaDaMusica> {
+async function somDoMonitor(aindaVale: () => boolean): Promise<MediaStream | FalhaDaMusica> {
   const { mediaDevices } = navigator;
   try {
     let lista = await mediaDevices.enumerateDevices();
+    if (!aindaVale()) return "cancelada";
     if (lista.some((d) => d.deviceId !== "" && d.label === "")) {
       soltar(await mediaDevices.getUserMedia({ audio: true }));
+      if (!aindaVale()) return "cancelada";
       lista = await mediaDevices.enumerateDevices();
+      if (!aindaVale()) return "cancelada";
     }
     const monitor = acharMonitorDeSistema(lista);
     if (monitor === null) return "indisponivel";

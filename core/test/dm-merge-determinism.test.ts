@@ -1,3 +1,4 @@
+import { DmMessagesEmMemoria } from '../src/l1/dmFold/state.ts';
 /**
  * §31.6 — a ordem canônica, e o critério 1 de G14 (§31.26): dois nós com os mesmos dois logs,
  * chegando em ordens de replicação diferentes, produzem o mesmo estado.
@@ -45,18 +46,15 @@ function logs(w: DmWorld, roteiro: readonly { side: 'lo' | 'hi'; ack: number }[]
 
 /** Uma leitura estável do estado, para comparar dois nós sem depender de identidade de objeto. */
 function retrato(s: DmState): string {
+  assert.ok(s.messages instanceof DmMessagesEmMemoria);
   const msgs = [...s.messages.entries()]
     .map(([id, m]) => ({
       id,
-      ordSum: m.ordSum,
       author: m.author.toString('hex'),
       deletedAt: m.deletedAt ?? null,
-      editedAt: m.editedAt ?? null,
-      replyToId: m.replyToId ?? null,
-      hasAttachment: m.hasAttachment,
-      reactions: [...m.reactionEmojis].sort(),
+      reactions: [...m.reactions.keys()].sort(),
     }))
-    .sort((a, b) => (a.ordSum - b.ordSum) || a.id.localeCompare(b.id));
+    .sort((a, b) => a.id.localeCompare(b.id));
   const lado = (o: 'lo' | 'hi') => {
     const x = s.sides[o];
     return {

@@ -16,6 +16,8 @@
  */
 
 import { nivelDe } from "./vad";
+import { ajustarGanho, limitarVolume, protegerPicos } from "./ganho";
+import { ReverbDaSala, SEM_REVERB, type Reverb } from "./reverb";
 
 /** Taxa do Opus, o som das chamadas. Sem pedi-la, o grafo roda na da placa, que pode ser 192 kHz. */
 const TAXA_HZ = 48_000;
@@ -34,6 +36,8 @@ export interface OpcoesDoSom {
 }
 
 interface Grafo {
+  readonly mistura: AudioNode;
+  readonly efeito: ReverbDaSala;
   readonly ctx: AudioContext;
   readonly voz: GainNode;
   readonly musica: GainNode;
@@ -80,6 +84,7 @@ export class Som {
   #imposto = false;
   #volume = 1;
   #volumeDaMusica = 1;
+  #reverb = SEM_REVERB;
   /** O microfone foi pedido e ainda não veio. A saída já vale: o som entra nela quando ele abrir. */
   #abrindo = false;
   /** Sobe a cada pedido de microfone e no fim da chamada: o que chegar de um pedido velho é solto. */
@@ -166,6 +171,7 @@ export class Som {
     for (const t of novo.getAudioTracks()) t.onended = () => this.#perdeu();
     this.#entraVoz?.disconnect();
     this.#entraVoz = this.#liga(novo, this.#grafo?.voz, this.#grafo?.medidor);
+    this.#atualizaReverb();
     encerra(antigo);
   }
 
@@ -174,6 +180,7 @@ export class Som {
     this.#entraVoz = null;
     encerra(this.#microfone);
     this.#microfone = null;
+    this.#atualizaReverb();
     this.#conta();
     this.#o.aoPerder("O microfone foi desconectado.");
   }
@@ -186,6 +193,8 @@ export class Som {
     this.#entraMusica?.disconnect();
     this.#entraMusica = this.#liga(sistema, this.#grafo.musica);
     this.#musica = sistema;
+    const saida = this.#deSaida();
+    if (saida) saida.contentHint = "music";
     if (antes !== sistema) encerra(antes);
     this.#aplica();
     this.#conta();
@@ -197,6 +206,9 @@ export class Som {
     this.#entraMusica = null;
     encerra(this.#musica);
     this.#musica = null;
+    this.#atualizaReverb();
+    const saida = this.#deSaida();
+    if (saida) saida.contentHint = "";
     this.#conta();
   }
 
@@ -212,15 +224,33 @@ export class Som {
     this.#conta();
   }
 
-  /** De 0 a 1, cada um no seu: o do microfone não mexe na música, nem o contrário. */
+  /** O microfone vai de 0 a 1. A música pode ultrapassar o nível original. */
   volume(v: number): void {
     this.#volume = Math.max(0, Math.min(1, v));
     if (this.#grafo !== null) this.#grafo.voz.gain.value = this.#volume;
+    this.#atualizaReverb();
   }
 
   volumeDaMusica(v: number): void {
-    this.#volumeDaMusica = Math.max(0, Math.min(1, v));
-    if (this.#grafo !== null) this.#grafo.musica.gain.value = this.#volumeDaMusica;
+    this.#volumeDaMusica = limitarVolume(v * 100) / 100;
+    if (this.#grafo !== null) ajustarGanho(this.#grafo.musica, this.#volumeDaMusica);
+    this.#atualizaReverb();
+  }
+
+  reverb(ajuste: Reverb): void {
+    this.#reverb = ajuste;
+    this.#atualizaReverb();
+  }
+
+  #atualizaReverb(): void {
+    const g = this.#grafo;
+    if (!g) return;
+    const { ligado, alvo, intensidade } = this.#reverb;
+    if (!ligado || !this.#musica || this.#imposto) return g.efeito.desligar();
+    const fontes: AudioNode[] = [];
+    if (alvo !== "musica" && this.audivel && this.#volume > 0) fontes.push(g.voz);
+    if (alvo !== "voz" && this.#volumeDaMusica > 0) fontes.push(g.musica);
+    g.efeito.ligar(g.ctx, fontes, g.mistura, intensidade);
   }
 
   /** Fim da chamada: os dispositivos fecham e o grafo vai embora. Os volumes e o mudo da pessoa ficam. */
@@ -235,6 +265,7 @@ export class Som {
     encerra(this.#musica);
     this.#microfone = this.#musica = null;
     this.#dita = null;
+    this.#grafo?.efeito.desligar();
     void this.#grafo?.ctx.close().catch(() => undefined);
     this.#grafo = null;
   }
@@ -244,6 +275,7 @@ export class Som {
   }
 
   #aplica(): void {
+    this.#atualizaReverb();
     const saida = this.#deSaida();
     if (saida !== null) saida.enabled = !this.#imposto;
     const aberto = !this.#mudo && (saida !== null || !this.#imposto);
@@ -275,9 +307,10 @@ export class Som {
       medidor.fftSize = AMOSTRAS;
       voz.gain.value = this.#volume;
       musica.gain.value = this.#volumeDaMusica;
-      voz.connect(saida);
-      musica.connect(saida);
-      this.#grafo = { ctx, voz, musica, medidor, saida };
+      const mistura = protegerPicos(ctx, saida);
+      voz.connect(mistura);
+      musica.connect(mistura);
+      this.#grafo = { ctx, voz, musica, medidor, saida, mistura, efeito: new ReverbDaSala() };
     } catch (e) {
       console.log("[voz] sem Web Audio: sai o microfone como ele vem", e);
     }

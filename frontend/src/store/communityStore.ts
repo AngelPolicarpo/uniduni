@@ -943,6 +943,8 @@ export function selectHasChannelPermission(
   channelId: string | null | undefined,
   permission: Permission,
 ): boolean {
+  const sala = state.remote.communities[communityId]?.room;
+  if (permission === "send_messages" && sala?.mutedText.includes(state.remote.euId ?? "")) return false;
   const channel = channelId ? state.remote.channels[channelId] : undefined;
   if (channel === undefined) return selectHasPermission(state, communityId, permission);
   if (state.localRoleOverrides[communityId] !== undefined) {
@@ -980,6 +982,7 @@ export function selectCanTransmitIn(
 ): boolean {
   const channel = state.remote.channels[channelId];
   if (channel === undefined || channel.type !== "voice") return true;
+  if (state.remote.communities[channel.communityId]?.room?.mutedVoice.includes(state.remote.euId ?? "")) return false;
   if (channel.speechMode === "queue") {
     return turnHolderId !== undefined && turnHolderId !== null &&
       turnHolderId === state.remote.euId;

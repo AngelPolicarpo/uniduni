@@ -88,7 +88,6 @@ async function rigHost(rotulo: string, dirDado?: string) {
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     now: () => T0 + 1000,
     schedule: () => 0,
     cancel: () => {},

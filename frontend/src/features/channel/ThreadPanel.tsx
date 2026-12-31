@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { MessagesSquare } from "lucide-react";
 import { SlidePanel } from "../../components/ui/SlidePanel";
+import { mostrarMensagem, useStorageStore } from "../../store/storageStore";
 import { useMeuTimeout } from "../../store/meuTimeout";
 import { AvisoDeTimeout } from "./CaixaFechada";
 import { Composer } from "./Composer";
@@ -47,6 +48,7 @@ export function ThreadPanel({
   onClose,
 }: ThreadPanelProps) {
   const messages = useChannelMessages(channel.id);
+  const visibilidade = useStorageStore();
   const thread = useThreadForRoot(rootMessageId);
   const doCanal = useThreadReplies(channel.id, thread);
   const leitura = useThreadLeitura(thread?.id);
@@ -79,7 +81,13 @@ export function ThreadPanel({
     return null;
   }
 
-  const respostas = mesclarRespostas(doCanal, leitura?.respostas, overrides);
+  if (!mostrarMensagem(visibilidade, channel.id, root.id, Date.parse(root.timestamp))) {
+    return <SlidePanel title="Thread" onClose={onClose} width={320}>
+      <p className="p-4 text-meta text-text-secondary">A mensagem inicial está oculta em Armazenamento.</p>
+    </SlidePanel>;
+  }
+  const respostas = mesclarRespostas(doCanal, leitura?.respostas, overrides).filter((m) =>
+    mostrarMensagem(visibilidade, channel.id, m.id, Date.parse(m.timestamp)));
   const espera = ultimaSoAqui([root, ...respostas], soAqui);
   const esperaDe = (id: string) => (espera?.id === id ? espera.quantas : undefined);
 

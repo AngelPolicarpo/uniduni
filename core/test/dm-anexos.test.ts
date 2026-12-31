@@ -21,7 +21,6 @@ import { ManifestDb } from '../src/l0/manifest/index.ts';
 import { openViewDb } from '../src/l0/view/index.ts';
 import { Swarm } from '../src/l0/swarm/index.ts';
 import { deriveDmBlobsKeyPair, deriveDmCoreKeyPair } from '../src/l0/corestore/index.ts';
-import { deriveMemberBlobsPublicKey } from '../src/l2/blobs/index.ts';
 import { dmConversationKey } from '../src/l1/dmCodec/index.ts';
 import { MemoryIpcPort } from '../src/l3/ipcRenderer/index.ts';
 import { bootCore, type CoreRuntime } from '../src/composition/boot.ts';
@@ -65,14 +64,6 @@ describe('§31.3/§31.14 — `dmBlobsSeed` é derivada, por conversa', () => {
     );
   });
 
-  it('não colide com o core de blobs de COMUNIDADE de mesmo id — `ns/memberblobs/1`', () => {
-    // O `communityId` e o `conversationId` são os dois 32 bytes; sem a separação de domínio,
-    // uma conversa e uma comunidade de mesmo identificador serviriam o mesmo core.
-    assert.notDeepEqual(
-      deriveDmBlobsKeyPair(seed, conversaA).publicKey,
-      deriveMemberBlobsPublicKey(seed, conversaA),
-    );
-  });
 
   it('recusa entradas fora da forma em vez de derivar de lixo', () => {
     assert.throws(() => deriveDmBlobsKeyPair(Buffer.alloc(31), conversaA));
@@ -104,7 +95,6 @@ async function rig(nome: string, identity: { publicKey: Buffer; secretKey: Buffe
     ipcPort: coreSide,
     epoch: 1,
     tokenVerifier: { consume: () => true },
-    hostTurnSecret: () => Buffer.alloc(32, 7),
     now: () => T0 + 1_000,
     schedule: () => 0,
     cancel: () => {},

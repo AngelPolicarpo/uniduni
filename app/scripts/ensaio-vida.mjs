@@ -167,7 +167,8 @@ await laboratorio('vida', async (lab) => {
   }, { ate: 20_000 });
   await nova.fecha();
   await bia.reabre();
-  if ((await bia.quantos('button', 'Usar neste computador')) > 0) await bia.clica('button', 'Usar neste computador');
+  // Ao reabrir, a página pode aparecer antes de o núcleo ler de quem era a vez.
+  if (outro === bia) await bia.clica('button', 'Usar neste computador');
   await g.manda(bia, 'de volta ao de sempre');
   await lab.fato('fechado o novo, o de sempre volta a escrever', () => chega([ana], 'de volta ao de sempre', 40_000), { ate: 15_000 });
 
@@ -175,8 +176,15 @@ await laboratorio('vida', async (lab) => {
   await ana.fecha();
   const copia = await lab.pessoa('Ana copiada', { casa: 'praia', abre: false });
   fs.cpSync(ana.dados, copia.dados, { recursive: true });
+  fs.renameSync(ana.dados, path.join(ana.dir, 'disco-antigo'));
+  lab.rede.semWifi(copia.nome);
   await copia.abre();
   await lab.fato('noutro disco, o Uniduni abre com tudo', () => chega([copia], 'de volta ao de sempre'), { ate: 6_000 });
+  await lab.fato('sem rede nem o disco antigo, o arquivo abre inteiro na nova pasta', async () => {
+    const deNovo = await g.mostraNaPasta(copia, 'a receita');
+    return deNovo.startsWith(copia.dados + path.sep) && resumo(deNovo) === resumo(arquivo);
+  });
+  lab.rede.comWifi(copia.nome);
   await g.manda(copia, 'do disco novo');
   await lab.fato('e escreve', () => chega([bia], 'do disco novo', 40_000), { ate: 10_000 });
   await g.manda(bia, 'chegou');
@@ -186,8 +194,6 @@ await laboratorio('vida', async (lab) => {
   await g.vaiParaConversa(bia, 'Ana');
   await lab.fato('inclusive na conversa direta', () => chega([bia], 'por aqui também', 40_000), { ate: 10_000 });
   await naComunidade(copia);
-  const deNovo = await g.baixa(copia, 'a receita').catch(() => null);
-  lab.confere(deNovo === null || resumo(deNovo) === resumo(arquivo), 'e o arquivo de antes continua inteiro');
 
   lab.passo('— mais de uma conta');
   await copia.clica('button', 'Configurações de conta');

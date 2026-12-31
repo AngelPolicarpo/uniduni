@@ -37,6 +37,7 @@ import { effectiveWith, overwritesOfChannel } from './channelPerms.ts';
 import {
   ATTACHMENT_MAX_BYTES,
   CHANNEL_TYPE,
+  PRIVATE_ROOM_MAX,
   CLOCK_SKEW_MS,
   INVITE_EXPIRY_MAX_MS,
   INVITE_EXPIRY_MIN_MS,
@@ -522,6 +523,7 @@ export function applyKind(ctx: KindCtx, payload: unknown): Rejection | null {
 // ─── §7.4.1 Mensagem ────────────────────────────────────────────────────────────────────
 
 const messageSend: Handler<'message.send'> = (ctx, p) => {
+  if (ctx.member?.roomTextMuted) return rj('E_PERMISSION_DENIED');
   // 13 — limites de campo
   const content = checkMessageContent(p.content);
   if (!content.ok) return VAL(content.field);
@@ -676,6 +678,7 @@ const messageSend: Handler<'message.send'> = (ctx, p) => {
 };
 
 const messageEdit: Handler<'message.edit'> = (ctx, p) => {
+  if (ctx.member?.roomTextMuted) return rj('E_PERMISSION_DENIED');
   const content = checkMessageContent(p.content);
   if (!content.ok) return VAL(content.field);
 
@@ -1786,6 +1789,10 @@ const memberJoin: Handler<'member.join'> = (ctx, p) => {
   const existente = ctx.draft.state.members.get(ctx.authorHex);
   // §6.3 e §12.5: banido não entra. `mod.revokeBan` é o único caminho de volta.
   if (existente !== undefined && existente.state === 'banned') return rj('E_BANNED');
+  if (ctx.draft.state.community.privateRoom && existente?.state !== 'active' &&
+      [...ctx.draft.state.members.values()].filter((m) => m.state === 'active').length >= PRIVATE_ROOM_MAX) {
+    return rj('E_LIMIT_EXCEEDED', undefined, PRIVATE_ROOM_MAX);
+  }
 
   const formaDoFundador = p.invitePublicKey.equals(ZERO32) && p.joinProof.equals(ZERO64);
   let roleIds: Set<string>;
@@ -2259,7 +2266,8 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
   // 15
   const c = ctx.draft.community();
   c.exists = true;
-  c.founderKey = ctx.op.author; // imutável para sempre (§19.1)
+  c.founderKey = ctx.op.author;
+  if (p.privateRoom) c.privateRoom = true;
   c.name = name.value;
   c.iconColor = p.iconColor;
   c.createdAt = ctx.hostTs;
@@ -2274,6 +2282,7 @@ const communityCreate: Handler<'community.create'> = (ctx, p) => {
       id: ctx.draft.state.communityId,
       core_key: ctx.draft.state.communityKey,
       founder_key: ctx.op.author,
+      private_room: p.privateRoom ? 1 : 0,
       name: name.value,
       icon_emoji: p.iconEmoji ?? null,
       icon_color: p.iconColor,
@@ -2310,6 +2319,36 @@ const communityUpdate: Handler<'community.update'> = (ctx, p) => {
   const c = ctx.draft.community();
   const fields: Record<string, Primitive> = {};
   const mudados: string[] = [];
+  if (p.roomAction !== undefined || p.roomTarget !== undefined) {
+    if (!c.privateRoom || !c.founderKey.equals(ctx.op.author)) return rj('E_PERMISSION_DENIED');
+    if (!p.roomTarget || !p.roomAction) return VAL('roomTarget');
+    const alvo = p.roomTarget.toString('hex');
+    const membro = ctx.draft.mutMember(alvo);
+    if (!membro || membro.state !== 'active' || alvo === ctx.authorHex) return VAL('roomTarget');
+    switch (p.roomAction) {
+      case 'transfer': {
+        const topo = founderRoleId(ctx);
+        const base = baseRoleId(ctx);
+        if (!topo || !base) return rj('E_NOT_FOUND');
+        // Uma única operação muda permissões, imunidade e autoria dos próximos convites.
+        setMemberRoles(ctx, ctx.authorHex, new Set([base]));
+        setMemberRoles(ctx, alvo, new Set([base, topo]));
+        delete membro.roomTextMuted;
+        delete membro.roomVoiceMuted;
+        c.founderKey = p.roomTarget;
+        fields['founder_key'] = p.roomTarget;
+        mudados.push('founder');
+        break;
+      }
+      case 'muteText': membro.roomTextMuted = true; break;
+      case 'unmuteText': delete membro.roomTextMuted; break;
+      case 'muteVoice': membro.roomVoiceMuted = true; break;
+      case 'unmuteVoice': delete membro.roomVoiceMuted; break;
+      default: return VAL('roomAction');
+    }
+    mudados.push('roomMembers');
+    ctx.effects.push({ t: 'notify', topic: 'members.changed', data: { identityKeys: [alvo] } });
+  }
   if (nome !== undefined) {
     c.name = nome;
     fields['name'] = nome;
@@ -2345,11 +2384,8 @@ const communityUpdate: Handler<'community.update'> = (ctx, p) => {
     fields['description'] = desc;
     mudados.push('description');
   }
-  ctx.effects.push({
-    t: 'patch',
-    table: 'communities',
-    key: [ctx.draft.state.communityId],
-    fields,
+  if (Object.keys(fields).length) ctx.effects.push({
+    t: 'patch', table: 'communities', key: [ctx.draft.state.communityId], fields,
   });
   ctx.effects.push({ t: 'notify', topic: 'community.changed', data: { fields: mudados } });
   audit(ctx, AUDIT.updateCommunity, ctx.draft.state.communityId, c.name, null);

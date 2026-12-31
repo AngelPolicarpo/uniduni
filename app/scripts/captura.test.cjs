@@ -6,7 +6,7 @@
  */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { atenderPedidoDeCaptura, audioDaCaptura, excluiOProprioSom, suporteDeCaptura } = require('../dist/main/captura.js');
+const { atenderPedidoDeCaptura, audioDaCaptura, excluiOProprioSom, responderCaptura, suporteDeCaptura } = require('../dist/main/captura.js');
 
 const TELA = { id: 'screen:0:0', name: 'Tela inteira' };
 const JANELA = { id: 'window:42:0', name: 'Editor' };
@@ -46,6 +46,28 @@ async function pedir({
 const falha = async () => {
   throw new Error('Failed to get sources.');
 };
+
+test('a recusa chega ao Electron como null e uma concessão mantém a fonte e o áudio', () => {
+  const respostas = [];
+  const recebe = (x) => respostas.push(x);
+  responderCaptura(recebe, {});
+  responderCaptura(recebe, { video: undefined });
+  responderCaptura(recebe, { video: TELA, audio: 'loopback' });
+  assert.deepEqual(respostas, [null, null, { video: TELA, audio: 'loopback' }]);
+});
+
+test('a resposta do portal dispensa miniatura da tela ou janela escolhida', async () => {
+  for (const kind of ['screen', 'window']) {
+    const fonte = kind === 'screen' ? TELA : JANELA;
+    const opcoes = [];
+    const r = await pedir({
+      declarada: { kind }, plataforma: 'linux', doSistema: true,
+      fontes: async (o) => { opcoes.push(o); return [fonte]; },
+    });
+    assert.equal(r.video, fonte.id);
+    assert.deepEqual(opcoes, [{ types: [kind], thumbnailSize: { width: 0, height: 0 } }]);
+  }
+});
 
 for (const [nome, pedido, desfecho] of [
   ['sem sessão declarada', { sessao: null }, 'sem-sessao'],

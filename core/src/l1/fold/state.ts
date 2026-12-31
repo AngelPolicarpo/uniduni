@@ -22,6 +22,8 @@ export type MemberState = 'active' | 'left' | 'banned';
 
 export type Member = {
   state: MemberState;
+  roomTextMuted?: boolean;
+  roomVoiceMuted?: boolean;
   roleIds: Set<Id>;
   displayName: string;
   avatarColor: number;
@@ -145,8 +147,9 @@ export type Invite = {
 
 export type CommunityMeta = {
   exists: boolean;
-  /** Imutável: autor do lote de gênese (R-27). Quem criou é o dono, e é só isso: não hospeda nada. */
+  /** Autor da gênese nas comunidades. Nas salas privadas identifica a liderança vigente. */
   founderKey: Buffer;
+  privateRoom?: true;
   name: string;
   iconEmoji?: string;
   iconColor: number;

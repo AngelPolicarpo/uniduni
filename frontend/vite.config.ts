@@ -19,6 +19,11 @@ export default defineConfig({
     assetsInlineLimit: (arquivo: string) => (/\.(mp3|ogg|wav)$/.test(arquivo) ? false : undefined),
   },
   test: {
+    // O localStorage dos testes de tela pertence à janela do jsdom. No Node 26,
+    // a propriedade global do Node pode ficar indefinida e esconder a da janela.
+    execArgv: process.allowedNodeEnvironmentFlags.has('--no-experimental-webstorage')
+      ? ['--no-experimental-webstorage']
+      : [],
     // O Vitest devolve todo CSS vazio por padrão. `tokens.css` é a exceção: o catálogo de
     // cores de §6.4.2 tem um espelho em TS (`ipc/cores.ts`) e o teste lê o arquivo `?raw`
     // para conferir que os dois não divergem. `index.css`, só como texto: a regra de movimento

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { api } from "../ipc/api";
+import { opcao, useCopias, useStorageStore } from "./storageStore";
 
 /**
  * §6.4.2 (emenda de 2026-12-08) — as fotos de perfil e as imagens de comunidade, por id.
@@ -73,11 +74,15 @@ export const useAvatarStore = create<AvatarState>()((set, get) => ({
 
 /** A `data:` URL da foto, ou `null` enquanto não há (e então quem desenha mostra iniciais). */
 export function useAvatarImage(imageId: string | undefined): string | null {
+  const id = "avatar." + imageId;
+  const exibir = useStorageStore((s) => opcao(s.exibir, "avatar", id, true));
+  const guardar = useStorageStore((s) => opcao(s.preservar, "avatar", id, false));
+  const preservada = useCopias((s) => s.itens?.get(id)?.conteudo);
   const url = useAvatarStore((s) => (imageId === undefined ? undefined : s.imagens[imageId]));
   useEffect(() => {
-    if (imageId !== undefined && url === undefined) useAvatarStore.getState().pedir(imageId);
-  }, [imageId, url]);
-  return url ?? null;
+    if ((exibir || guardar) && imageId !== undefined && !url && !preservada) useAvatarStore.getState().pedir(imageId);
+  }, [imageId, url, exibir, guardar, preservada]);
+  return exibir ? url ?? preservada ?? null : null;
 }
 
 /** Só para testes: esquece pedidos e falhas. */

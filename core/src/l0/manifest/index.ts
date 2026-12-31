@@ -288,6 +288,10 @@ CREATE TABLE IF NOT EXISTS local_participant_volume (
   PRIMARY KEY (community_id, identity_key)
 );
 
+CREATE TABLE IF NOT EXISTS local_blob_keep (
+  resource TEXT PRIMARY KEY,
+  keep INTEGER NOT NULL CHECK (keep IN (0, 1))
+);
 CREATE TABLE IF NOT EXISTS local_blob_cache (
   blobs_core_key BLOB NOT NULL,
   blob_id_hex TEXT NOT NULL,

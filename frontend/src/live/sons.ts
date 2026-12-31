@@ -11,12 +11,14 @@ import chamadaRecebidaMp3 from "../assets/sons/chamadaRecebida.mp3";
 import entrarNoCanalMp3 from "../assets/sons/entrarNoCanal.mp3";
 import notificacaoMp3 from "../assets/sons/notificacao.mp3";
 import sairDoCanalMp3 from "../assets/sons/sairDoCanal.mp3";
+import microfoneMudoMp3 from "../assets/sons/microfoneMudo.mp3";
+import microfoneAtivoMp3 from "../assets/sons/microfoneAtivo.mp3";
 
 /**
  * Os efeitos sonoros do produto.
  *
  * **A norma é `frontend.md` §10 3.1a** (emenda de 2026-09-09, §136): catálogo fechado de
- * seis sons e oito regras, cinco delas de silêncio. Este arquivo é a implementação dela
+ * sons e suas regras de silêncio. Este arquivo é a implementação dela
  * e nada além — onde os dois discordarem, manda a spec. O interruptor e o nível são os
  * de `settings.setNotifications`, que a emenda de 2026-09-09 em `backend-v2.md` §15.4
  * declarou governarem **badge e som**: não existe interruptor de som, não existe volume
@@ -35,6 +37,8 @@ import sairDoCanalMp3 from "../assets/sons/sairDoCanal.mp3";
 /* ─── Catálogo ───────────────────────────────────────────────────────────── */
 
 export type NomeDeSom =
+  | "microfone-mudo"
+  | "microfone-ativo"
   | "entrar-no-canal"
   | "sair-do-canal"
   | "alguem-entrou"
@@ -43,6 +47,8 @@ export type NomeDeSom =
   | "chamada-recebida";
 
 const ARQUIVO: Record<NomeDeSom, string> = {
+  "microfone-mudo": microfoneMudoMp3,
+  "microfone-ativo": microfoneAtivoMp3,
   "entrar-no-canal": entrarNoCanalMp3,
   "sair-do-canal": sairDoCanalMp3,
   "alguem-entrou": alguemEntrouMp3,
@@ -53,7 +59,7 @@ const ARQUIVO: Record<NomeDeSom, string> = {
 
 /**
  * O único som que **repete**: uma chamada que toca uma vez só é uma chamada perdida.
- * Os outros cinco são pontuais, e repetir qualquer um deles seria ruído.
+ * Os demais são pontuais.
  */
 const EM_LACO: ReadonlySet<NomeDeSom> = new Set<NomeDeSom>(["chamada-recebida"]);
 
@@ -271,6 +277,10 @@ function ensurdecido(estado: ReturnType<typeof useVoiceStore.getState>): boolean
 
 function observarVoz(): () => void {
   return useVoiceStore.subscribe((estado, anterior) => {
+    if (estado.acaoMicrofone !== anterior.acaoMicrofone && !ensurdecido(estado)) {
+      pararSom(estado.selfMuted ? "microfone-ativo" : "microfone-mudo");
+      tocarSom(estado.selfMuted ? "microfone-mudo" : "microfone-ativo");
+    }
     if (estado.channelId !== anterior.channelId) {
       // Chamada nova (ou nenhuma): a lista desta não é a da anterior.
       rosterConhecido = null;

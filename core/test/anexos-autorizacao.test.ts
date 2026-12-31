@@ -1,3 +1,4 @@
+import hypercoreCrypto from 'hypercore-crypto';
 // §13.4 → §14.3(1) (emenda de 2026-12-07) — o core de blobs só entra no mux de quem pode lê-lo.
 //
 // §13.4 dizia que "a autorização continua sendo a de §14.3(1), canal a canal", e o manager
@@ -63,7 +64,6 @@ function manager(openReader?: (k: Buffer) => BlobsReaderPort | null): BlobManage
   manifests.push(manifest);
   return new BlobManager({
     manifest,
-    swarm: new Swarm(),
     dataDir: path.join(dir, 'cache'),
     downloadTimeoutMs: 50,
     ...(openReader !== undefined ? { openReader } : {}),
@@ -76,7 +76,7 @@ describe('§13.4 → §14.3(1) (emenda de 2026-12-07) — a quem cada core de bl
     const daComunidade = escritor(1);
     const daConversa = escritor(2);
     blobs.attachLocalCore('comunidade-a', daComunidade);
-    blobs.attachLocalCore('conversa-b', daConversa, { escopo: 'dm' });
+    blobs.attachLocalCore('conversa-b', daConversa);
 
     const doMembro = {};
     const doPar = {};
@@ -85,7 +85,10 @@ describe('§13.4 → §14.3(1) (emenda de 2026-12-07) — a quem cada core de bl
     blobs.serveMux(doPar, (escopo) => escopo === 'conversa-b');
     blobs.serveMux(deEstranho, () => false);
 
-    // Contrafactual: os dois cores entravam nos três muxes.
+    assert.deepEqual(daComunidade.ligados, [], 'sem pedido não há transferência');
+    for (const mux of [doMembro, doPar, deEstranho]) {
+      for (const c of [daComunidade, daConversa]) blobs.serve(hypercoreCrypto.discoveryKey(c.key), mux);
+    }
     assert.deepEqual(daComunidade.ligados, [doMembro]);
     assert.deepEqual(daConversa.ligados, [doPar]);
   });
@@ -97,6 +100,7 @@ describe('§13.4 → §14.3(1) (emenda de 2026-12-07) — a quem cada core de bl
     blobs.serveMux(doMembro, (escopo) => escopo === 'comunidade-a');
     blobs.serveMux(deEstranho, () => false);
     const tardio = escritor(3);
+    for (const mux of [doMembro, deEstranho]) blobs.serve(hypercoreCrypto.discoveryKey(tardio.key), mux);
     blobs.attachLocalCore('comunidade-a', tardio);
     assert.deepEqual(tardio.ligados, [doMembro]);
   });
@@ -108,6 +112,7 @@ describe('§13.4 → §14.3(1) (emenda de 2026-12-07) — a quem cada core de bl
     let membro = true;
     const mux = {};
     blobs.serveMux(mux, (escopo) => escopo === 'comunidade-a' && membro);
+    blobs.serve(hypercoreCrypto.discoveryKey(core.key), mux);
     assert.deepEqual(core.ligados, [mux]);
 
     // Ban: o lote projetado pede a reconferência. Contrafactual: a conexão de quem foi banido

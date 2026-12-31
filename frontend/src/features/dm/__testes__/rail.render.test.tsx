@@ -28,7 +28,7 @@ function montar(ligadas: boolean, ...conversas: DmConversationItem[]) {
   return {
     numero: container.querySelector(".tabular-nums")?.textContent,
     traco: container.querySelector(".left-0")?.classList.contains("h-2"),
-    nome: screen.getByRole("button").getAttribute("aria-label"),
+    nome: screen.getByRole("button", { name: /^Conversas diretas/ }).getAttribute("aria-label"),
   };
 }
 

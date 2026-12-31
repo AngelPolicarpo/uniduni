@@ -36,12 +36,14 @@ import type {
  * `self_high_water` escrever de novo para a mesma pessoa produziria fork contra a cópia
  * que ela tem. Prometer "apaga tudo" seria mentira verificável no disco.
  */
-export const TEXTO_ESQUECER_CONVERSA =
-  "As mensagens e os arquivos desta conversa são apagados deste computador. Não pode ser desfeito.\n\n" +
-  "Esquecer não é bloquear: se esta pessoa escrever de novo, a conversa volta como pedido, " +
-  "sem as mensagens apagadas.\n\n" +
-  "Uma marca mínima da conversa permanece no disco: sem ela, escrever de novo para esta " +
-  "pessoa corromperia a cópia que ela tem. Só apagar a identidade apaga tudo.";
+const APAGAR_LOCAL = "As mensagens e os arquivos desta conversa são apagados deste computador. Não pode ser desfeito.";
+const MARCA_LOCAL = "Uma marca mínima da conversa permanece no disco para preservar a cópia da outra pessoa. Só apagar a identidade apaga tudo.";
+export const TEXTO_ESQUECER_CONVERSA = [
+  APAGAR_LOCAL, "Se esta pessoa escrever de novo, a conversa volta como pedido, sem as mensagens apagadas.", MARCA_LOCAL,
+].join("\n\n");
+export const TEXTO_ESQUECER_BLOQUEADA = [
+  APAGAR_LOCAL, "O contato continuará em Bloqueados. Você poderá desbloqueá-lo por lá quando quiser.", MARCA_LOCAL,
+].join("\n\n");
 
 /**
  * Recusar um pedido é `dm.forget` sobre `pending-in` (U-33: as três ações do pedido são

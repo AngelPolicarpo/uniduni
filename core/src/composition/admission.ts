@@ -112,7 +112,8 @@ function lePrevia(x: Record<string, unknown>): InvitePreview | null {
   const iconColor = c?.['iconColor'];
   const iconEmoji = texto(c?.['iconEmoji'], 64);
   if (id === null || !/^[0-9a-f]{64}$/.test(id) || name === null || !Number.isInteger(iconColor)) return null;
-  const community = { id, name, iconColor: iconColor as number, ...(iconEmoji === null ? {} : { iconEmoji }) };
+  const community = { id, name, iconColor: iconColor as number, ...(iconEmoji === null ? {} : { iconEmoji }),
+    ...(c?.['privateRoom'] === true ? { privateRoom: true as const } : {}) };
   if (status === 'already-member') return { status, community };
   const memberCount = c?.['memberCount'];
   const por = x['invitedBy'] as Record<string, unknown> | undefined;
@@ -284,7 +285,9 @@ export class AdmissionService {
       if (estado !== 'active') return null;
       return {
         status: 'already-member',
-        community: { id: c.communityId, name: community.name, iconColor: community.iconColor, ...(community.iconEmoji === undefined ? {} : { iconEmoji: community.iconEmoji }) },
+        community: { id: c.communityId, name: community.name, iconColor: community.iconColor,
+          ...(community.privateRoom ? { privateRoom: true } : {}),
+          ...(community.iconEmoji === undefined ? {} : { iconEmoji: community.iconEmoji }) },
       };
     }
     return null;

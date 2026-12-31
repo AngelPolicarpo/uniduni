@@ -78,10 +78,8 @@ test('Fase 1 — L0: Identity e Keystore (A13, §3.2, §5.5, §6.1)', async (t) 
   await t.test('Exportação e Importação com frase secreta (§5.5)', async () => {
     const bundle = idManager.exportBundle('senha-forte-123', [
       {
-        communityId: 'c1',
-        coreKey: Buffer.alloc(32, 1),
-        blobsKey: Buffer.alloc(32, 2),
-        communitySeed: Buffer.alloc(32, 3),
+        communityId: '01'.repeat(32),
+        name: 'Casa', iconColor: 3,
       },
     ]);
     assert.ok(bundle.length > 0);
@@ -102,7 +100,7 @@ test('Fase 1 — L0: Identity e Keystore (A13, §3.2, §5.5, §6.1)', async (t) 
     assert.equal(importado.record.publicKeyHex, idManager.publicKeyHex);
     assert.equal(importado.record.displayName, 'Alice');
     // §5.5 — as comunidades do backup saem da MESMA decodificação que recriou a identidade.
-    assert.ok(Array.isArray(importado.communities));
+    assert.deepEqual(importado.communities, [{ communityId: '01'.repeat(32), name: 'Casa', iconColor: 3 }]);
     fs.rmSync(tmpEmpty, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 

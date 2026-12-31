@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Ban, MessageCircle, Mic, MicOff, Timer, TimerOff, User, UserMinus } from "lucide-react";
+import { Ban, MessageCircle, MicOff, Timer, TimerOff, User, UserMinus, Headphones } from "lucide-react";
+import { gerenciarVoz, usePodeGerirVoz } from "../voice/moderacaoDeVoz";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuItem, MenuProps, PontoDeMenu } from "../../components/ui/Menu";
 import {
   useFindMember,
-  useHasChannelPermission,
   useLocalMemberId,
   useMemberLabel,
 } from "../../store/communityStore";
@@ -34,6 +34,7 @@ export interface MemberContextMenuProps {
    * libera "silenciar nesta chamada" (§8, 1.4).
    */
   inCall?: boolean;
+  voiceChannelId?: string;
   /** "Ver perfil" abre o popover de 1.4 — o gatilho continua sendo do chamador. */
   onOpenProfile: () => void;
   side?: MenuProps["side"];
@@ -60,6 +61,7 @@ export function MemberContextMenu({
   open,
   onClose,
   inCall = false,
+  voiceChannelId,
   onOpenProfile,
   side = "bottom",
   ponto = null,
@@ -73,7 +75,8 @@ export function MemberContextMenu({
   const timeout = useTimeoutDe(communityId, identityId);
   // §9 2.1 (emenda de 2026-12-11) — silenciar outro é da sala da chamada (`backend-v2.md` §9.6).
   const salaDaChamada = useVoiceStore((state) => state.channelId);
-  const canMuteOthers = useHasChannelPermission(communityId, salaDaChamada, "voice_mute_others");
+  const origem = voiceChannelId ?? (inCall ? salaDaChamada : null);
+  const canMuteOthers = usePodeGerirVoz(communityId, origem, identityId);
 
   const isSelf = identityId === localMemberId;
   const participantMuted = useVoiceStore((state) =>
@@ -108,21 +111,21 @@ export function MemberContextMenu({
       onSelect: () => executarAcaoDeConversa(conversa, { peerKey: identityId, communityId }),
     });
 
-  if (inCall && !isSelf && canMuteOthers)
+  if (inCall && !isSelf && canMuteOthers && !participantMuted)
     items.push({
       id: "mute",
-      label: participantMuted
-        ? "Reativar microfone nesta chamada"
-        : "Silenciar nesta chamada",
-      description: participantMuted
-        ? undefined
-        : "Vale só enquanto a chamada durar",
-      icon: participantMuted ? (
-        <Mic size={ICON} strokeWidth={2} />
-      ) : (
-        <MicOff size={ICON} strokeWidth={2} />
-      ),
-      onSelect: () => setParticipantMuted(identityId, !participantMuted),
+      label: "Silenciar nesta chamada",
+      description: "Só a própria pessoa pode reativar o microfone.",
+      icon: <MicOff size={ICON} strokeWidth={2} />,
+      onSelect: () => setParticipantMuted(identityId, true),
+    });
+
+  if (origem && !isSelf && canMuteOthers)
+    items.push({
+      id: "voice-management",
+      label: "Gerenciar na voz",
+      icon: <Headphones size={ICON} />,
+      onSelect: () => gerenciarVoz({ communityId, channelId: origem, identityKey: identityId }),
     });
 
   if (posso.timeout)

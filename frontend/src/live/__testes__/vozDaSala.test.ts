@@ -29,6 +29,7 @@ const malha = vi.hoisted(() => ({
   definirVideoLocal: vi.fn<(t: unknown) => Promise<void>>(),
   removerVideoLocal: vi.fn<() => Promise<void>>(),
   definirVolumeMusica: vi.fn<(v: number) => void>(),
+  definirReverb: vi.fn(),
   ativarMusica: vi.fn<(s: unknown) => boolean>(),
   desativarMusica: vi.fn<() => void>(),
   enviarTrilha: vi.fn<(par: string, t: unknown) => unknown>(),
@@ -158,7 +159,7 @@ beforeEach(() => {
   captura.getDisplayMedia.mockReset().mockImplementation(async () => fluxo(trilha("video", "Tela 1"), trilha("audio")));
   captura.getUserMedia.mockReset().mockImplementation(async () => fluxo(trilha("video", "Webcam")));
   captura.enumerateDevices.mockReset().mockResolvedValue([]);
-  useVoiceStore.setState({ selfMuted: false, selfDeafened: false, musicaVolume: 100, musicaMutarMic: false, musicaErro: null });
+  useVoiceStore.setState({ selfMuted: false, selfDeafened: false, musicaVolume: 100, musicaErro: null });
   useSettingsStore.setState({ pttAtivo: false, outputVolume: 100, volumePorPessoa: {}, sensibilidadeVoz: 90 });
 });
 afterEach(async () => {
@@ -592,7 +593,9 @@ describe("a minha tela", () => {
 
   it("o som vem sem o do próprio Uniduni, e a minha imagem aparece para mim", async () => {
     await apresento();
-    expect(captura.getDisplayMedia).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ audio: { restrictOwnAudio: true } }));
+    expect(captura.getDisplayMedia).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      audio: expect.objectContaining({ restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }),
+    }));
     expect(telaDoApresentador()).not.toBeNull();
     voz().stopShare();
     await passa();
@@ -632,6 +635,77 @@ describe("o Modo Música (§17.5)", () => {
   };
   beforeEach(() => entro());
 
+  const vez = (keyHex: string | null, paused = false, tempo = 30_000) => avisa("voice.queueChanged", {
+    channelId: CANAL.id, open: true, items: [], paused,
+    turn: keyHex && { keyHex, endsAt: Date.now() + tempo, ...(paused && { pausedRemainingMs: tempo }) },
+  });
+
+  it("a música acompanha a pausa e o tempo extra, mas termina ao trocar de cantor", async () => {
+    vez(null);
+    await voz().toggleMusica();
+    vez(BIA);
+    await voz().toggleMusica();
+    expect(nucleo.musicStart).not.toHaveBeenCalled();
+    expect(captura.getDisplayMedia).not.toHaveBeenCalled();
+    vez(EU);
+    const anterior = trilha("audio");
+    captura.getDisplayMedia.mockResolvedValueOnce(fluxo(anterior));
+    voz().definirMusicaVolume(145);
+    await voz().toggleMusica();
+    vez(EU, true);
+    vez(EU, false, 90_000);
+    expect(voz().musicaAtiva).toBe(true);
+    expect(malha.desativarMusica).not.toHaveBeenCalled();
+    vez(BIA);
+    expect(malha.desativarMusica).toHaveBeenCalledOnce();
+    vez(EU);
+    expect(voz()).toMatchObject({ musicaAtiva: false, musicaPendente: false, musicaVolume: 145, selfMuted: false });
+    expect(captura.getDisplayMedia).toHaveBeenCalledOnce();
+    await voz().toggleMusica();
+    anterior.onended?.();
+    expect(voz()).toMatchObject({ musicaAtiva: true, musicaErro: null });
+    vez(null);
+    expect(malha.desativarMusica).toHaveBeenCalledTimes(2);
+  });
+
+  it("não abre o seletor se a vez terminar durante a consulta ao sistema", async () => {
+    vez(EU);
+    eletron.captureSupport.mockImplementationOnce(async () => {
+      vez(BIA);
+      return { screen: true, systemPicker: true };
+    });
+    await voz().toggleMusica();
+    expect(captura.getDisplayMedia).not.toHaveBeenCalled();
+    expect(voz()).toMatchObject({ musicaAtiva: false, musicaPendente: false, musicaErro: null });
+  });
+
+  it("a resposta tardia do seletor da vez anterior não toca nem na minha próxima vez", async () => {
+    vez(EU);
+    let escolhe!: (s: MediaStream) => void;
+    captura.getDisplayMedia.mockImplementationOnce(() => new Promise((r) => { escolhe = r; }));
+    const pedido = voz().toggleMusica();
+    await passa();
+    vez(BIA);
+    vez(EU);
+    const som = trilha("audio");
+    escolhe(fluxo(som));
+    await pedido;
+    expect(som.stop).toHaveBeenCalled();
+    expect(malha.ativarMusica).not.toHaveBeenCalled();
+    expect(voz()).toMatchObject({ musicaAtiva: false, musicaPendente: false, musicaErro: null });
+  });
+
+  it("encerrar o karaokê no canal encerra a captura e permite um novo pedido em voz comum", async () => {
+    vez(EU);
+    await voz().toggleMusica();
+    lista([{ keyHex: EU, plateia: { chat: true, reacoes: true } }]);
+    expect(voz().musicaAtiva).toBe(true);
+    lista([{ keyHex: EU }]);
+    expect(voz()).toMatchObject({ musicaAtiva: false, fila: null });
+    await voz().toggleMusica();
+    expect(voz().musicaAtiva).toBe(true);
+  });
+
   it("declara antes de capturar, fica com o som e larga a imagem", async () => {
     const [imagem, som] = [trilha("video"), trilha("audio")];
     captura.getDisplayMedia.mockImplementationOnce(async () => {
@@ -647,7 +721,9 @@ describe("o Modo Música (§17.5)", () => {
     expect(malha.desativarMusica).toHaveBeenCalledOnce();
   });
 
-  it("o volume vai de 0 a 1 à malha, e o guardado vale ao ligar", async () => {
+  it("o reforço da música chega à malha e o volume guardado vale ao ligar", async () => {
+    voz().definirMusicaVolume(380);
+    expect(malha.definirVolumeMusica).toHaveBeenLastCalledWith(3);
     voz().definirMusicaVolume(100);
     expect(malha.definirVolumeMusica).toHaveBeenLastCalledWith(1);
     voz().definirMusicaVolume(40);

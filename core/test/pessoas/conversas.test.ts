@@ -395,6 +395,36 @@ describe('uma conversa direta', () => {
     if ((await conversa(bia)).state !== 'accepted') await bia.pede('dm.accept', { conversationId: c });
     await ate('Bia ler', async () => (await textos(bia)).includes('está aí?'), 30_000);
   });
+  it('bloquear e esquecer impede pedidos mesmo ao reiniciar. Um desbloqueio basta para os dois voltarem a conversar', async () => {
+    const [sol, leo] = await Promise.all([rede.pessoa('Sol'), rede.pessoa('Leo')]) as [Pessoa, Pessoa];
+    const { conversationId } = await sol.pede<{ conversationId: string }>('dm.open', { peerKey: leo.key });
+    const ref = { conversationId };
+    const envia = (p: Pessoa, content: string) => p.pede('dm.send', { ...ref, content });
+    await envia(sol, 'antiga');
+    await ate('pedido inicial', async () => (await textos(leo, conversationId).catch(() => [] as string[])).includes('antiga'));
+    await leo.pede('dm.accept', ref);
+    await envia(leo, 'recebi');
+    await ate('a resposta', async () => (await textos(sol, conversationId)).includes('recebi'));
+    await leo.pede('dm.block', ref);
+    await leo.reabre();
+    await leo.pede('dm.forget', ref);
+    assert.equal((await conversa(leo, conversationId)).state, 'blocked');
+    // Simula uma instalação antiga com o estado inconsistente.
+    leo.manifest.raw.prepare("UPDATE dm_conversations SET state='left' WHERE conversation_id=?").run(conversationId);
+    await leo.reabre();
+    const pedidos = leo.quantos('dm.requested');
+    await envia(sol, 'durante');
+    await dorme(900);
+    assert.equal(leo.quantos('dm.requested'), pedidos);
+    assert.equal((await conversa(leo, conversationId)).state, 'blocked');
+    assert.equal(await leo.recusa('dm.accept', ref), 'E_DM_BLOCKED');
+    assert.deepEqual(await textos(leo, conversationId), []);
+    await leo.pede('dm.unblock', ref);
+    await envia(leo, 'voltei');
+    await envia(sol, 'nova');
+    await ate('entrega nos dois sentidos', async () => (await textos(sol, conversationId)).includes('voltei') && (await textos(leo, conversationId)).includes('nova'), 30_000);
+    assert.ok(!(await textos(leo, conversationId)).includes('antiga'));
+  });
   it('quem só recebe de conhecidos não vê pedido de estranho; e vê o de quem está na mesma comunidade', async () => {
     await caio.pede('dm.setContactPolicy', { policy: 'shared-community' });
     const { conversationId: k } = await ana.pede<{ conversationId: string }>('dm.open', { peerKey: caio.key });

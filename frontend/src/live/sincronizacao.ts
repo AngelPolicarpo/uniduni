@@ -252,12 +252,15 @@ function naoLidasDefasadas(c: CommunityListItem): boolean {
   if (emConsulta(`com:${c.id}`) !== undefined) return false;
   let count = 0;
   let mentions = 0;
+  let temVoz = false;
   for (const ch of Object.values(useCommunityStore.getState().remote.channels)) {
     if (ch.communityId !== c.id) continue;
+    if (ch.type === "voice") temVoz = true;
     count += ch.unreadCount;
     mentions += ch.pendingMentions;
   }
-  return count !== c.unread.count || mentions !== c.unread.mentions;
+  // As chamadas das salas precisam tocar mesmo sem abrir a conversa nesta sessão.
+  return (!!c.room && !temVoz && !c.removedReason && !c.endedAt) || count !== c.unread.count || mentions !== c.unread.mentions;
 }
 
 /** As entradas cuja chave é uma comunidade que ainda existe. */
@@ -1229,6 +1232,7 @@ export function assinarSincronizacao(): void {
   });
   cliente.subscribe("members.changed", (d) => {
     const { communityId, identityKeys } = d as { communityId: string; identityKeys?: string[] };
+    if (useCommunityStore.getState().remote.communities[communityId]?.room) void sincronizarComunidades();
     // §18.2 — ban e revogação chegam por aqui; o nome de quem escreveu também.
     relerMensagensDaComunidade(communityId);
     if (!daAtiva(d)) return;
@@ -1250,6 +1254,7 @@ export function assinarSincronizacao(): void {
   // ── Mensagens ──────────────────────────────────────────────────────────────
   cliente.subscribe("messages.appended", (d) => {
     const { communityId, channelId } = d as EvMessagesAppended;
+    if (useCommunityStore.getState().remote.communities[communityId]?.room) void sincronizarComunidades();
     void canalMudou(communityId, channelId);
   });
   cliente.subscribe("messages.reordered", (d) => {

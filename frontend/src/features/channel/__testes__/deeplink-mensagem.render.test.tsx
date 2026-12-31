@@ -20,7 +20,7 @@ import { useMessageStore } from "../../../store/messageStore";
 import { useUiStore } from "../../../store/uiStore";
 import { DeepLinkMensagem } from "../DeepLinkMensagem";
 
-const REF = "M".repeat(86);
+const REF = "M".repeat(69);
 
 const estadoInicial = {
   deeplinks: useDeeplinks.getState(),

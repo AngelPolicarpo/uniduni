@@ -26,9 +26,9 @@ function publicar() {
   );
 }
 
-export function useReservaInferior(ref: RefObject<HTMLElement | null>) {
+export function useReservaInferior(ref: RefObject<HTMLElement | null> | null) {
   useEffect(() => {
-    const el = ref.current;
+    const el = ref?.current;
     if (!el) return;
     montados.add(el);
     if (typeof ResizeObserver !== "undefined") {

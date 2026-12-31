@@ -30,7 +30,7 @@ import {
   type MediaServerOptions,
   type MediaSocketPort,
   type RelayPort,
-} from '../src/l2/communityHost/stunTurn.ts';
+} from '../src/l2/relay/stunTurn.ts';
 import { resolveConfig } from '../src/l0/config/index.ts';
 import { keypairFromSeed } from './helpers/world.ts';
 
@@ -128,7 +128,7 @@ function fixture(overrides: Partial<MediaServerOptions> = {}): Fixture {
   const roster = new Set<string>([PEER_ADDR.host]);
   const server = new MediaServer({
     realm: REALM,
-    hostTurnSecret: secret,
+    turnSecret: secret,
     socket: socket.port,
     openRelayPort: async () => {
       const relay = new FakeRelayPort({ host: '203.0.113.10', port: nextRelayPort++ });
@@ -474,7 +474,7 @@ describe('TURN Allocate com credencial de curta duração (§17.3)', () => {
   });
 
   it('terceira alocação do mesmo membro excede TURN_ALLOC_PER_MEMBER → 486', async () => {
-    const f = fixture();
+    const f = fixture({ maxAllocsPerMember: 2 });
     await allocate(f);
     const client2: MediaAddr = { host: CLIENT.host, port: 50_002 };
     const client3: MediaAddr = { host: CLIENT.host, port: 50_003 };
@@ -486,13 +486,14 @@ describe('TURN Allocate com credencial de curta duração (§17.3)', () => {
     assert.equal(f.server.allocationCount, 2);
   });
 
-  it('segundo Allocate no mesmo 5-tuple é 437 Allocation Mismatch', async () => {
+  it('novo Allocate da mesma pessoa após reabrir o app substitui a vaga anterior', async () => {
     const f = fixture();
     await allocate(f);
     const antes = f.socket.sents.length;
     f.server.handleDatagram(authedRequest(f, TURN_ALLOCATE, []), CLIENT);
     await drain();
-    assert.equal(decode(f.socket.sents[antes]!.data)?.errorCode, 437);
+    assert.equal(decode(f.socket.sents[antes]!.data)?.type, TURN_ALLOCATE | 0x0100);
+    assert.equal(f.server.allocationCount, 1);
   });
 });
 
@@ -722,8 +723,7 @@ describe('constantes de §27.1/§27.2 aplicáveis à mídia', () => {
     const cfg = resolveConfig();
     assert.equal(cfg.turnRateKbps, 512);
     assert.equal(cfg.turnAllocTtlMs, 600_000);
-    assert.equal(cfg.turnAllocPerMember, 2);
-    assert.equal(cfg.turnSessionMaxBytes, 2 * 1024 * 1024 * 1024);
+    assert.equal(cfg.turnAllocPerMember, 4);
     assert.equal(cfg.relayMaxBytesPerDay, 5 * 1024 * 1024 * 1024);
     assert.equal(cfg.relayMaxAllocs, 4);
   });

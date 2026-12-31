@@ -78,9 +78,28 @@ describe('uma sala de voz', () => {
     await ana.pede('voice.muteParticipant', { identityKey: caio.key, muted: true });
     await ate('Caio ficar mudo para todos', () => vejo(bia, caio)?.muted === true && vejo(caio, caio)?.muted === true);
     assert.equal(vejo(caio, caio)?.calado, true, 'a tela dele sabe que não foi ele');
+    assert.equal(await ana.recusa('voice.muteParticipant', { identityKey: caio.key, muted: false }), 'E_PERMISSION_DENIED');
+    assert.equal(await ana.recusa('voice.muteParticipant', { identityKey: bia.key, muted: false }), 'E_PERMISSION_DENIED');
+    assert.equal(vejo(ana, bia)?.muted, true);
     assert.equal(vejo(bia, caio)?.calado, undefined, 'e isso é só dele');
     await caio.pede('voice.setSelf', { muted: false });
     await ate('voltar', () => vejo(bia, caio)?.muted === false);
+  });
+  it('a moderação move com a mídia fechada e desconecta de fora da sala', async () => {
+    const mover = { ...id(), channelId: sala, identityKey: caio.key, action: 'move', destination: palco };
+    assert.equal(await bia.recusa('voice.moderate', mover), 'E_PERMISSION_DENIED');
+    assert.equal(await ana.recusa('voice.moderate', { ...mover, identityKey: ana.key }), 'E_PERMISSION_DENIED');
+    assert.equal(await ana.recusa('voice.moderate', { ...mover, destination: sala }), 'E_PERMISSION_DENIED');
+    await caio.pede('voice.setSelf', { muted: false, cameraOn: true });
+    await ana.pede('voice.moderate', mover);
+    await caio.aviso('voice.moved', (d) => d['channelId'] === palco);
+    await ate('Caio chegar em silêncio', () => vejo(caio, caio)?.muted === true && !vejo(caio, caio)?.cameraOn);
+    await ate('Ana ver a troca', () => vejo(ana, caio) === undefined);
+    assert.equal(await ana.recusa('voice.moderate', mover), 'E_SESSION_GONE');
+    await ana.pede('voice.moderate', { ...id(), channelId: palco, identityKey: caio.key, action: 'disconnect' });
+    await caio.aviso('voice.revoked', (d) => d['code'] === 'E_VOICE_DISCONNECTED');
+    await entraNaSala(caio, sala);
+    await ate('Caio voltar', () => vejo(ana, caio) !== undefined && vejo(caio, ana) !== undefined);
   });
   it('compartilhar a tela: os outros sabem, assistem, e o fim chega a todos', async () => {
     const { sessionId } = await ana.pede<{ sessionId: string }>('share.start', { channelId: sala, quality: 'balanced' });
@@ -147,7 +166,7 @@ describe('uma sala de voz', () => {
 });
 
 describe('o palco, em que se fala por vez', () => {
-  type Fila = { turn: { keyHex: string } | null; items: { keyHex: string }[] };
+  type Fila = { paused: boolean; turn: { keyHex: string; pausedRemainingMs?: number; endsAt: number } | null; items: { keyHex: string }[] };
   const fila = (p: Pessoa): Fila | undefined => ultimo(p, 'voice.queueChanged') as Fila | undefined;
   it('a vez passa de um para o outro, e só quem está nela é ouvido', async () => {
     for (const p of [ana, bia, caio]) await entraNaSala(p, palco);
@@ -157,10 +176,32 @@ describe('o palco, em que se fala por vez', () => {
     await caio.pede('voice.queueJoin', { ...id(), channelId: palco });
     await ate('Caio esperar', () => fila(ana)?.items.some((x) => x.keyHex === caio.key));
     await ate('Caio sem vez', () => vejo(ana, caio)?.semVez === true && vejo(ana, bia)?.semVez !== true);
+    const { sessionId } = await ate('a Bia pode ligar a música', () => bia.pede<{ sessionId: string }>('music.start'));
+    const captura = () => bia.core.authorizeCapture({ sessionId, kind: 'music' }).allowed;
+    assert.equal(captura(), true);
+    assert.equal(await caio.recusa('music.start', {}), 'E_PERMISSION_DENIED');
     assert.equal(await caio.recusa('voice.queueModerate', { ...id(), channelId: palco, action: 'skip' }), 'E_PERMISSION_DENIED');
     await ana.pede('voice.queueModerate', { ...id(), channelId: palco, action: 'skip' });
     await ate('ser a vez do Caio', () => fila(bia)?.turn?.keyHex === caio.key);
+    assert.equal(captura(), false, 'a troca de turno revoga a autorização anterior');
+    assert.equal(await bia.recusa('music.start', {}), 'E_PERMISSION_DENIED');
     assert.equal((await bia.pede<Fila>('query.voiceQueue', { ...id(), channelId: palco })).turn!.keyHex, caio.key);
+  });
+  it('todos veem o mesmo tempo parado e só o saldo é contado depois da retomada', async () => {
+    const canal = { ...id(), channelId: palco };
+    await ana.pede('voice.queueModerate', { ...canal, action: 'pause', targetKey: caio.key });
+    await ate('todos em pausa', () => [ana, bia, caio].every(p => fila(p)?.paused));
+    const saldo = fila(ana)!.turn!.pausedRemainingMs!;
+    assert.ok(saldo > 0);
+    await dorme(320);
+    for (const p of [bia, caio]) {
+      const atual = await p.pede<Fila>('query.voiceQueue', canal);
+      assert.equal(atual.turn?.pausedRemainingMs, saldo);
+      assert.equal(atual.turn?.keyHex, caio.key);
+    }
+    await ana.pede('voice.queueModerate', { ...canal, action: 'resume' });
+    await ate('todos retomaram', () => [ana, bia, caio].every(p => fila(p)?.paused === false));
+    assert.ok(Math.abs(fila(ana)!.turn!.endsAt - Date.now() - saldo) < 250);
   });
   it('quem pede a vez no instante em que entra não a perde para quem conduz', async () => {
     for (const p of [ana, bia, caio]) await p.recusa('voice.leave');
@@ -177,14 +218,23 @@ describe('o palco, em que se fala por vez', () => {
   it('se quem conduz a fila some, ela segue de onde estava', async () => {
     await bia.pede('voice.queueJoin', { ...id(), channelId: palco });
     await ate('Bia esperar', () => fila(caio)?.items.some((x) => x.keyHex === bia.key));
+    const canal = { ...id(), channelId: palco };
+    await ana.pede('voice.queueModerate', { ...canal, action: 'pause' });
+    await ate('pausa propagada', () => fila(bia)?.paused && fila(caio)?.paused);
+    const saldo = fila(bia)!.turn!.pausedRemainingMs;
     await ana.fecha();
     await ate('Ana sair', () => vejo(bia, ana) === undefined);
     await dorme(500);
     assert.equal(fila(bia)?.turn?.keyHex, caio.key, 'a vez continua do Caio');
-    await caio.pede('voice.queueLeave', { ...id(), channelId: palco });
-    await ate('passar à Bia', () => fila(caio)?.turn?.keyHex === bia.key);
+    assert.equal((await caio.pede<Fila>('query.voiceQueue', canal)).turn?.pausedRemainingMs, saldo);
     await ana.abre();
     await ate('Ana voltar', () => ana.core.comunidades.de(casa.communityId)?.ligacao.peers === 2);
+    await entraNaSala(ana, palco);
+    await ate('Ana recuperar a pausa', () => fila(ana)?.paused && fila(ana)?.turn?.keyHex === caio.key);
+    await ana.pede('voice.queueModerate', { ...canal, action: 'resume' });
+    await ate('Caio retomar', () => fila(caio)?.paused === false);
+    await caio.pede('voice.queueLeave', { ...id(), channelId: palco });
+    await ate('passar à Bia', () => fila(caio)?.turn?.keyHex === bia.key);
   });
 });
 
