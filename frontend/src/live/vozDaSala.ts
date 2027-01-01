@@ -4,6 +4,7 @@
  *
  * Começar e acabar é sempre a store que decide. O que o núcleo conta passa por ela antes da mídia.
  */
+import type { Distribuicao } from "./distribuicao";
 import { CameraDaChamada, motivoDoErroDeCamera } from "./camera";
 import { esquecerCameraRecebida, guardarCameraLocal, guardarCameraRecebida } from "./cameraStreams";
 import { capturarCamera, MIDIA, SomDosOutros, type ChamadaAqui } from "./chamada";
@@ -43,6 +44,7 @@ export function configurarVoz(): ChamadaAqui {
   const aindaQuer = (channelId: string): boolean => voz().channelId === channelId && voz().semChamada === null;
   /** Sobe a cada entrada e a cada saída. O `sessionId` não distingue duas chamadas: o de uma sala é sempre o mesmo. */
   let chamada = 0;
+  let distribuicao: Distribuicao | undefined;
 
   const som = new SomDosOutros((par) => ({
     volume: volumeDaPessoa(useSettingsStore.getState(), voz().communityId, par),
@@ -72,6 +74,8 @@ export function configurarVoz(): ChamadaAqui {
     },
     MIDIA,
     {
+      aoDistribuir: (par, dado) => distribuicao?.receber(par, dado),
+      aoRondar: () => distribuicao?.ronda(recalcular),
       aoMudarPar: (par, estado) => {
         if (estado === "closed") som.larga(par);
         voz().aplicarEstadoDoPar(par, NO_QUADRO[estado]);
@@ -83,9 +87,10 @@ export function configurarVoz(): ChamadaAqui {
           voz().cameraDoParChegou(par);
           return;
         }
-        guardarTelaRecebida(par, stream);
         const tela = voz().shares.find((s) => s.presenterId.toLowerCase() === par);
-        if (tela !== undefined) voz().telaChegou(tela.sessionId);
+        if (!tela || tela.oculto || tela.recebendoViaPar || tela.semBanda) return;
+        guardarTelaRecebida(par, stream);
+        voz().telaChegou(tela.sessionId);
         voz().telaDoParChegou();
       },
       // Quem diz se ela está com a câmera ligada é a sala. Aqui só se solta a imagem que parou.
@@ -94,6 +99,7 @@ export function configurarVoz(): ChamadaAqui {
           esquecerCameraRecebida(par);
           return;
         }
+        if (voz().shares.some(t => t.presenterId.toLowerCase() === par && (t.recebendoViaPar || t.semBanda))) return;
         esquecerTelaRecebida(par);
         voz().telaDoParChegou();
       },
@@ -102,6 +108,7 @@ export function configurarVoz(): ChamadaAqui {
       // O que se grava é a chamada, e ela acabou. A câmera e a tela quem para é a store.
       aoPlateia: receberPlateia,
       aoSair: () => {
+        distribuicao?.sair();
         limparPlateia();
         descartarGravacao();
       },
@@ -113,6 +120,11 @@ export function configurarVoz(): ChamadaAqui {
   voz().configurarVoz({
     entrar: async (a) => {
       const minha = ++chamada;
+      // Carregar a distribuição só na primeira chamada. Uma falha no módulo
+      // de vídeo preserva a entrada na voz e o envio direto do WebRTC.
+      if (!distribuicao) void import("./distribuicao").then(m => {
+        distribuicao ??= new m.Distribuicao(malha);
+      }).catch(() => console.warn("[tela] distribuição indisponível, usando envio direto"));
       // Voz é uma só (§15.4): a conversa direta em chamada desliga antes.
       await desligarDmVoz().catch(() => undefined);
       if (minha !== chamada) return;
@@ -211,7 +223,10 @@ export function configurarVoz(): ChamadaAqui {
     voz().aplicarFila(fila);
   });
 
-  configurarTela(malha);
+  const recalcular = configurarTela(malha, () => distribuicao);
+  useSettingsStore.subscribe((s, antes) => {
+    if (s.redeDeVideo !== antes.redeDeVideo) distribuicao?.ronda(recalcular, true);
+  });
   return { malha, som, ...configurarCamera(malha), aoMicrofone: (motivo) => voz().microfoneCaiu(motivo) };
 }
 
@@ -436,16 +451,7 @@ function configurarCamera(malha: MalhaDeVoz): Pick<ChamadaAqui, "camera" | "aoTr
 
 /* ─── As telas compartilhadas (§17.5) ────────────────────────────── */
 
-/**
- * Uma tela que começou é aberta para quem está na sala. Não a minha, que não se assiste; nem a que escolhi ocultar, se o
- * núcleo a anuncia de novo.
- */
-export function entraNaTelaAnunciada(sessionId: string, presenterKey: string): boolean {
-  const { shares, localId } = voz();
-  return presenterKey.toLowerCase() !== localId?.toLowerCase() && !shares.some((s) => s.sessionId === sessionId && s.oculto);
-}
-
-function configurarTela(malha: MalhaDeVoz): void {
+function configurarTela(malha: MalhaDeVoz, distribuicao: () => Distribuicao | undefined): () => void {
   const estrela = new EstrelaDeTela(
     {
       start: (a) => api.shareStart(a),
@@ -463,6 +469,8 @@ function configurarTela(malha: MalhaDeVoz): void {
       capturar: ({ kind, audio }) => capturarTela(opcoesDeCaptura(kind, audio)),
     },
     {
+      distribuir: (id, imagem, pedidos, som) => distribuicao()?.distribuir(id, imagem, pedidos, som) ?? pedidos,
+      aoParar: () => distribuicao()?.parar(),
       aoFalhar: (motivo) => voz().telaFalhou(motivo),
       aoEncerrarNaFonte: () => voz().stopShare(),
       aoMudarSemCaminho: (pares) => voz().telaSemCaminho(pares),
@@ -492,7 +500,12 @@ function configurarTela(malha: MalhaDeVoz): void {
       return estrela.parar();
     },
     assistir,
-    deixarDeAssistir: (sessionId) => estrela.deixarDeAssistir(sessionId),
+    deixarDeAssistir: (sessionId) => {
+      const tela = voz().shares.find(t => t.sessionId === sessionId);
+      distribuicao()?.cancelar(sessionId);
+      if (tela) esquecerTelaRecebida(tela.presenterId);
+      return estrela.deixarDeAssistir(sessionId);
+    },
     definirQualidade: (sessionId, quality) => estrela.definirQualidade(sessionId, quality).then(() => true),
     definirCaptura: (a) => estrela.definirCaptura(a),
     perfilDeCaptura: () => estrela.perfilDeCaptura(),
@@ -502,14 +515,11 @@ function configurarTela(malha: MalhaDeVoz): void {
   cliente.subscribe("share.started", (d) => {
     const { sessionId, presenterKey, channelId } = d as { sessionId: string; presenterKey: string; channelId: string };
     voz().telaComecou({ sessionId, presenterKey, channelId });
-    if (!entraNaTelaAnunciada(sessionId, presenterKey)) return;
-    void assistir(sessionId).then(({ erro }) => {
-      if (erro !== null) voz().telaFalhou(erro, sessionId);
-    });
   });
 
   cliente.subscribe("share.stopped", (d) => {
     const { sessionId, presenterKey } = d as { sessionId: string; presenterKey: string };
+    distribuicao()?.cancelar(sessionId);
     esquecerTelaRecebida(presenterKey);
     voz().telaParou(sessionId);
   });
@@ -529,4 +539,5 @@ function configurarTela(malha: MalhaDeVoz): void {
     voz().telaMediuSaude(viewers);
     estrela.aplicarSaude(sessionId, viewers);
   });
+  return () => estrela.recalcular();
 }

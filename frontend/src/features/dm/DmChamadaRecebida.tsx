@@ -59,9 +59,7 @@ function Cartao({ conversationId }: { conversationId: string }) {
   function atender(): void {
     // Atender LEVA para a conversa (emenda de 2026-09-05): a imagem, o mudo e o desligar
     // moram lá. E no Mobile o painel precisa avançar junto (emenda de 2026-09-09).
-    const ui = useUiStore.getState();
-    ui.abrirDm();
-    ui.setMobilePane("content");
+    useUiStore.getState().abrirDm("content");
     void abrirConversa(conversationId);
     // Daqui em diante quem mostra a chamada é a conversa: o cartão sai na mesma hora.
     void chamar(conversationId);

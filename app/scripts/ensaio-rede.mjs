@@ -38,9 +38,13 @@ await laboratorio('rede', async (lab) => {
   lab.passo('— cada um com cada um');
   const duplas = [[[ana, bia], [caio, eva]], [[ana, caio], [bia, eva]], [[ana, duda], [bia, caio]], [[ana, eva], [bia, duda]], [[duda, eva]]];
   for (const juntas of duplas) {
-    await Promise.all(juntas.map(async (dupla, i) => {
+    // Quem entra em Sala desloca Varanda na barra lateral. Clique primeiro
+    // no canal de baixo, com a lista da rodada anterior já recolhida.
+    await Promise.all(todos.map(p => p.naoLe(/ao vivo/i)));
+    if (juntas[1]) await entram(juntas[1], 'Varanda');
+    await entram(juntas[0]);
+    await Promise.all(juntas.map(async dupla => {
       const [a, b] = dupla;
-      await entram(dupla, ['Sala', 'Varanda'][i]);
       await lab.fato(`${onde.get(a)} com ${onde.get(b)}`, () => todosSeOuvem(dupla), { ate: 5_000 });
       lab.passo(`        por ${await pelo(a)}`);
       await saem(dupla);
@@ -128,6 +132,7 @@ await laboratorio('rede', async (lab) => {
   await bia.clica('button', 'Ligar câmera');
   await bia.clica('button', 'Compartilhar tela');
   await bia.clica('button', 'Compartilhar', { dentro: await bia.acha('dialog', 'Compartilhar tela') });
+  await ana.clica('button', /^Assistir · Tela de /);
   await lab.fato('com 1 Mbps, a câmera e a tela da Bia chegam', () => Promise.all([ve(ana, LINHA.camera, 1), ve(ana, LINHA.tela, 1)]), { ate: 12_000 });
   await espera(6_000);
   const f = await falhas(ana, 6_000);

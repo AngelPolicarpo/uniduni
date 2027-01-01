@@ -4,7 +4,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { entraNaTelaAnunciada } from "../../live/vozDaSala";
 import { useVoiceStore, type PerfilDeCaptura, type PortaDeTelaStore } from "../voiceStore";
 
 const EU = "aa".repeat(32);
@@ -15,7 +14,13 @@ const PRAZO = 10_000;
 
 const voz = () => useVoiceStore.getState();
 const tela = (sessionId: string) => voz().shares.find((s) => s.sessionId === sessionId);
-const comeca = (sessionId: string, presenterKey: string) => voz().telaComecou({ sessionId, presenterKey, channelId: CANAL.id });
+const anuncia = (sessionId: string, presenterKey: string) => voz().telaComecou({ sessionId, presenterKey, channelId: CANAL.id });
+function comeca(sessionId: string, presenterKey: string) {
+  anuncia(sessionId, presenterKey);
+  voz().alternarVideoRecebido(sessionId);
+  voz().setExpanded(false);
+  porta.assistir.mockClear();
+}
 
 let porta: { [K in keyof PortaDeTelaStore]: ReturnType<typeof vi.fn<PortaDeTelaStore[K]>> };
 beforeEach(() => {
@@ -135,19 +140,23 @@ describe("a dos outros", () => {
     expect(voz().shares.map((s) => s.oculto)).toEqual([true, false]);
     voz().telaParou("dela");
     expect(voz().shares.map((s) => s.sessionId)).toEqual(["do-caio"]);
-    // A próxima da mesma pessoa nasce visível.
-    comeca("dela-2", BIA);
-    expect(tela("dela-2")?.oculto).toBe(false);
+    // O consentimento vale só para uma transmissão.
+    anuncia("dela-2", BIA);
+    expect(tela("dela-2")?.oculto).toBe(true);
   });
 
-  it("a anunciada se abre sozinha, menos a minha e a que escolhi ocultar", () => {
-    expect(entraNaTelaAnunciada("dela", BIA)).toBe(true);
-    expect(entraNaTelaAnunciada("minha", EU)).toBe(false);
-    expect(entraNaTelaAnunciada("minha", EU.toUpperCase())).toBe(false);
-    assisto();
+  it("anunciar, repetir e até receber imagem atrasada não inscreve o ouvinte", async () => {
+    voz().setExpanded(false);
+    anuncia("dela", BIA);
+    anuncia("dela", BIA);
+    voz().telaChegou("dela");
+    await vi.advanceTimersByTimeAsync(PRAZO * 3);
+    expect(voz().expanded).toBe(false);
+    expect(tela("dela")).toMatchObject({ phase: "available", oculto: true });
+    expect(porta.assistir).not.toHaveBeenCalled();
     voz().alternarVideoRecebido("dela");
-    expect(entraNaTelaAnunciada("dela", BIA)).toBe(false);
-    expect(entraNaTelaAnunciada("dela-2", BIA)).toBe(true);
+    expect(porta.assistir).toHaveBeenCalledExactlyOnceWith("dela");
+    expect(voz().expanded).toBe(true);
   });
 
   it("a recusa de entrar aparece na tela daquela pessoa, e tentar de novo pede a dela", async () => {
@@ -168,7 +177,7 @@ describe("enquanto a imagem não vem", () => {
   it("na primeira vez é espera, e não falha: quem compartilha pode estar escolhendo", async () => {
     comeca("dela", BIA);
     await vi.advanceTimersByTimeAsync(PRAZO - 1);
-    expect(tela("dela")?.espera).toBeUndefined();
+    expect(tela("dela")?.espera).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
     expect(tela("dela")).toMatchObject({ phase: "starting", motivoDaFalha: null });
     expect(tela("dela")?.espera).toMatch(/pode estar escolhendo/);

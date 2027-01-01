@@ -53,6 +53,15 @@
       n += 1;
       g.fillStyle = `hsl(${n % 360} 70% 40%)`;
       g.fillRect(0, 0, tela.width, tela.height);
+      if (lab.rolagem) {
+        // Conteúdo sintético com detalhes finos em movimento para os ensaios de vídeo.
+        g.font = '16px monospace';
+        for (let i = 0; i < 38; i++) {
+          g.fillStyle = i % 2 ? '#eee' : '#c3d7ff';
+          const y = ((i * 20 + n * 5) % 760) - 10;
+          g.fillText(('Linha ' + i + '  •  Uniduni  ' + (i * i * 7).toString(16) + '    ').repeat(5), 0, y);
+        }
+      }
       g.fillStyle = '#fff';
       g.font = '96px sans-serif';
       g.fillText(String(n), 80 + ((n * 7) % 900), 380);

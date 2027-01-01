@@ -69,7 +69,7 @@ function ListaEspecial({ bloqueios }: { bloqueios: boolean }) {
  * duas colunas, e por isso o modal é estado de sessão (`uiStore`) e não deste componente;
  * o deep link `u/` (B64) o abre pelo mesmo caminho.
  */
-export function DmDestino({ className }: { className?: string }) {
+export function DmDestino({ className, inerte = false }: { className?: string; inerte?: boolean }) {
   const conversas = useDmStore((s) => s.conversas);
   const ativaId = useDmStore((s) => s.ativa);
   const notas = useDmStore((s) => s.notasAbertas);
@@ -115,7 +115,7 @@ export function DmDestino({ className }: { className?: string }) {
     selecionarPedidos(conversas).length === 0;
 
   return (
-    <div className={cn("flex min-h-0 min-w-0 flex-1", className)}>
+    <div inert={inerte} className={cn("flex min-h-0 min-w-0 flex-1", className)}>
       <DmNovaConversaModal
         key={contato?.peerKey ?? "manual"}
         open={nova}
@@ -125,7 +125,7 @@ export function DmDestino({ className }: { className?: string }) {
         // idempotente em `accepted`/`pending-out`, mas em `blocked` recusa e em
         // `pending-in` **aceita** — ver `DmNovaConversaModal`.
         onAbrir={(peerKey, jaExiste) => {
-          setMobilePane("content");
+          useUiStore.getState().abrirDm("content");
           void (jaExiste !== null ? abrirConversa(jaExiste) : abrirConversaCom(peerKey));
         }}
       />
@@ -138,6 +138,7 @@ export function DmDestino({ className }: { className?: string }) {
           // e não pode vazar para a próxima — o mesmo argumento do `key` do `ChannelView`.
           key={ativa.conversationId}
           conversa={ativa}
+          inerte={inerte}
           onBack={() => setMobilePane("channels")}
           className={cn(!conteudoEmFoco && "hidden tablet:flex")}
         />

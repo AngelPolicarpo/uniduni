@@ -77,6 +77,9 @@ export function useRolagemDaConversa({
   function aoRolar() {
     const node = lista.current;
     if (node === null) return;
+    // O evento de irAoFim pode chegar depois que a janela encolheu, antes
+    // do ResizeObserver. Na mesma posição ninguém rolou para cima.
+    if (noFim.current && node.scrollTop === posicao.current) return;
     noFim.current = distanciaDoFim(node) <= PERTO_DO_FIM;
     ancora.current = noFim.current ? null : linhaNoAlto(node);
     posicao.current = node.scrollTop;

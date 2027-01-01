@@ -16,8 +16,10 @@ import { cn } from "../../lib/cn";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { MusicaQuickControls } from "./MusicaQuickControls";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
+import { TelasDisponiveis } from "./TelasDisponiveis";
 import { ShareSourceModal } from "./ShareSourceModal";
 import { useLeaveVoiceGuard } from "./leaveGuard";
+import { useGradeNaTela } from "./controlesNaGrade";
 import { minhaVez } from "./minhaVez";
 import {
   selectChannel,
@@ -142,7 +144,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const semChamada = useVoiceStore((state) => state.semChamada);
   const haChamada = semChamada === null;
   const leave = useVoiceStore((state) => state.leave);
-  const expanded = useVoiceStore((state) => state.expanded);
+  const expanded = useGradeNaTela();
   const participants = useVoiceStore((state) => state.participants);
   const setExpanded = useVoiceStore((state) => state.setExpanded);
   const toggleCamera = useVoiceStore((state) => state.toggleCamera);
@@ -281,6 +283,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
             </Tooltip>
           </div>
 
+          <TelasDisponiveis compacto />
           {situacao !== null && (
             <p
               role="status"

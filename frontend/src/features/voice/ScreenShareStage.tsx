@@ -10,6 +10,7 @@ import {
   type ActiveShare,
 } from "../../store/voiceStore";
 import { useSettingsStore, volumeDaPessoa } from "../../store/settingsStore";
+import { useVisibilidade } from "../../live/distribuicao/visibilidade";
 import { telaDoApresentador, telaRecebida } from "../../live/telaStreams";
 import { ShareControls } from "./ShareControls";
 import { ShareStatusChips } from "./ShareStatusChips";
@@ -31,15 +32,7 @@ export interface ScreenShareStageProps {
 /**
  * Compartilhamento de tela (§17.5) — sub-modo do canal de voz, nunca tela irmã.
  *
- * **A topologia é estrela e só estrela** (A19/A20). Saíram desta tela, com B26: o seletor
- * de topologia (`Transmissão direta` vs `Retransmissão em árvore`), o `TreeHealthPopover`,
- * o banner "Otimizando distribuição…", o banner de reparo e o badge "Você está
- * retransmitindo para N pessoas". Todos descreviam a árvore de §17.8, que está **fora do
- * v1** — anunciá-los seria prometer um caminho que o produto não tem.
- *
- * Saiu também o selo **"Via TURN"**: §17.3 diz que tela via TURN é *recusada* no v1. Não é
- * um fallback que a UI possa mostrar, porque não é um fallback que exista.
- *
+ * A imagem direta e a cooperativa compartilham o mesmo elemento de vídeo.
  * O vídeo é real: `<video>` ligado ao `MediaStream` que a estrela entregou. Esta tela é o
  * palco — os selos estão em `ShareStatusChips`, os botões em `ShareControls`, e a fiação do
  * elemento em `screenShareHooks`.
@@ -52,6 +45,7 @@ export function ScreenShareStage({
 }: ScreenShareStageProps) {
   const findMember = useFindMember();
   const retryShare = useVoiceStore((state) => state.retryShare);
+  const alternar = useVoiceStore(s => s.alternarVideoRecebido);
   // §17.5 — ocultar é por sessão: com duas telas no canal, esconder uma não diz nada
   // sobre a outra.
   const oculto = share.oculto;
@@ -70,7 +64,9 @@ export function ScreenShareStage({
 
   const [fullscreen, setFullscreen] = useState(false);
   const [ajustesAbertos, setAjustesAbertos] = useState(false);
+  const [detalhes, mostrarDetalhes] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  useVisibilidade(videoRef, !isPresenter && !oculto ? share.sessionId : null);
 
   // §17.3 — a tela não vai pelo computador de quem só está ajudando. Quem apresenta não tem como
   // perceber sozinho: a pessoa continua na chamada, falando, e conta na audiência.
@@ -97,7 +93,7 @@ export function ScreenShareStage({
    * "Preparando…", a falha com "Tentar de novo" e o vídeo ocultado são o oposto: ali os
    * botões são o conteúdo, e escondê-los deixaria a pessoa sem saída.
    */
-  const podeSumir = exibindo && !ajustesAbertos;
+  const podeSumir = exibindo && !ajustesAbertos && !detalhes;
   const { controles, acordar, esconder, sobreControles } =
     useAutoHideControls(podeSumir);
 
@@ -149,7 +145,13 @@ export function ScreenShareStage({
           fullscreen && !controles && "cursor-none",
         )}
       >
-        {share.phase === "starting" && share.espera && (
+        {(share.semBanda || (isPresenter && share.viewerCount > 0 && share.distribuicao?.teto === 0)) && (
+          <p role="status" className="absolute z-10 max-w-[90%] rounded-lg bg-surface-app/95 px-4 py-2 text-center text-body text-text-primary">
+            Vídeo pausado para preservar o áudio. A transmissão volta quando houver banda disponível.
+          </p>
+        )}
+
+        {share.phase === "starting" && !share.semBanda && share.espera && (
           <div className="flex max-h-full flex-col items-center gap-3 overflow-y-auto p-6 text-center">
             <Monitor size={24} strokeWidth={2} aria-hidden="true" className="text-text-tertiary" />
             <p role="status" className="max-w-md text-body text-text-secondary">
@@ -161,7 +163,7 @@ export function ScreenShareStage({
           </div>
         )}
 
-        {share.phase === "starting" && !share.espera && (
+        {share.phase === "starting" && !share.semBanda && !share.espera && (
           <p role="status" className="flex items-center gap-2 p-4 text-body text-text-secondary">
             <LoaderCircle className="shrink-0 text-accent-readable motion-safe:animate-spin" size={20} aria-hidden="true" />
             Preparando compartilhamento…
@@ -228,7 +230,15 @@ export function ScreenShareStage({
           </div>
         )}
 
+        {!isPresenter && !aoVivo && (
+          <button type="button" onClick={() => alternar(share.sessionId)}
+            className="absolute bottom-3 left-3 rounded-md bg-surface-elevated px-3 py-1.5 text-meta text-text-secondary hover:text-text-primary">
+            Cancelar
+          </button>
+        )}
+
         <ShareStatusChips
+          aoAbrir={mostrarDetalhes}
           titulo={isPresenter ? "Sua tela" : `Tela de ${presenterName}`}
           tituloFixo={acompanhada}
           communityId={communityId}

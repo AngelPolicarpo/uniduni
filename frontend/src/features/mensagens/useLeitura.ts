@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useIsMobile } from "../../lib/useMediaQuery";
+import { useUiStore } from "../../store/uiStore";
+import { useGradeNaTela } from "../voice/controlesNaGrade";
 
 /** Janela atrás de outra não lê nada: o que chega aí continua não lido até a pessoa voltar. */
 export const janelaNaFrente = (): boolean => document.visibilityState === "visible" && document.hasFocus();
@@ -40,7 +43,13 @@ export function useLeitura<P>({
   /** A primeira não lida a partir dali, se já está na tela, e quando foi escrita. */
   acha: (onde: P) => { readonly id: string; readonly em: number } | "a-caminho" | undefined;
 }): { readonly primeiraNova: string | undefined; readonly lerSeNoFim: () => void } {
-  const lendo = () => pronta && noFim.current && janelaNaFrente();
+  // A conversa continua montada sob a chamada. Em janela estreita, recolher
+  // também pode devolver a pessoa à lista, com o histórico ainda oculto.
+  const grade = useGradeNaTela();
+  const mobile = useIsMobile();
+  const naLista = useUiStore((s) => s.mobilePane === "channels");
+  const visivel = pronta && !grade && !(mobile && naLista);
+  const lendo = () => visivel && noFim.current && janelaNaFrente();
   const abertaEm = useRef(Date.now());
   /** O que o divisor marca já foi lido. */
   const lido = useRef(false);
@@ -56,7 +65,7 @@ export function useLeitura<P>({
   // entre o evento e esta leitura, e num efeito comum a lista de conversas piscava a cada uma.
   useLayoutEffect(() => {
     ler.current();
-  }, [conversa, naoLidas, pronta, mensagens]);
+  }, [conversa, naoLidas, visivel, mensagens]);
   useEffect(() => {
     const aoVoltar = () => ler.current();
     window.addEventListener("focus", aoVoltar);

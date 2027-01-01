@@ -134,6 +134,10 @@ export interface PonteElectron {
   applyUpdate?(): Promise<void>;
   getAppVersion?(): Promise<string>;
   /** Controles de janela para titlebar customizada */
+  nativeWindowControls?: boolean;
+  windowIsVisible?(): boolean;
+  windowToTray?(): void;
+  windowSetCloseToTray?(ativo: boolean): void;
   windowMinimize?(): Promise<void>;
   windowMaximize?(): Promise<void>;
   windowClose?(): Promise<void>;

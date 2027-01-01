@@ -37,13 +37,6 @@ export function acaoAgoraCom(identityId: string): AcaoComPessoa | null {
   });
 }
 
-/** Troca para o destino de conversas com esta aberta — no Mobile, já no conteúdo (§16). */
-function irParaAsConversas(): void {
-  const ui = useUiStore.getState();
-  ui.abrirDm();
-  ui.setMobilePane("content");
-}
-
 /**
  * `abrir` vai direto; `pedir` e `retomar` abrem a confirmação, porque `dm.open` escreve o
  * `dm.hello` e a pessoa do outro lado recebe o pedido.
@@ -53,7 +46,7 @@ export function executarAcaoDeConversa(
   pessoa: { readonly peerKey: string; readonly communityId: string },
 ): void {
   if (acao.tipo === "abrir") {
-    irParaAsConversas();
+    useUiStore.getState().abrirDm("content");
     void abrirConversa(acao.conversationId);
     return;
   }
@@ -67,6 +60,6 @@ export function executarAcaoDeConversa(
 export async function confirmarPedidoDeConversa(peerKey: string): Promise<boolean> {
   const id = await abrirConversaCom(peerKey);
   if (id === null) return false;
-  irParaAsConversas();
+  useUiStore.getState().abrirDm("content");
   return true;
 }

@@ -124,6 +124,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -205,6 +206,8 @@ describe.each(LISTAS)("$nome", (onde) => {
   });
 
   it("a mensagem focada diz quem, quando e o quê, mesmo sem o nome à vista", () => {
+    // As datas do mesmo ano omitem o ano no nome acessível.
+    vi.setSystemTime(new Date(2026, 11, 10));
     abrir(onde, [1, 2, 3, 4]);
     expect(screen.getByRole("article", { name: "Bia, 7 dez 12:02", description: /^segunda, com https/ })).toBe(linha("m2"));
     expect(screen.getByRole("article", { name: "Ana, 7 dez 12:04", description: /^quarta/ })).toBe(linha("m4"));

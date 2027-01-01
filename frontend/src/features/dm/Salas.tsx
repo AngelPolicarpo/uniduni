@@ -103,7 +103,10 @@ export function ItemSala({ sala, ativa }: { sala: Community; ativa: boolean }) {
   }}>
     <button type="button" aria-label={"Sala privada " + sala.name} data-linha-da-lista={id} aria-current={ativa ? "true" : undefined}
       className="conversation-item"
-      onClick={() => abrirSala(sala.id)}>
+      onClick={() => {
+        useVoiceStore.getState().setExpanded(false);
+        abrirSala(sala.id);
+      }}>
       <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", emChamada ? "bg-presence-online/15 text-presence-online" : "bg-accent-muted-bg text-accent-readable")}>
         {emChamada ? <Phone size={18}/> : <UsersRound size={18}/>}
       </span>

@@ -4,7 +4,7 @@
  */
 import { laboratorio, espera } from './lab/index.mjs';
 import * as g from './lab/gestos.mjs';
-import { LINHA, confereMusica, confereVolumeDaTela, energia, ligacoes, ouve, saidas, todosSeOuvem, ve } from './lab/chamada.mjs';
+import { LINHA, confereMusica, confereVolumeDaTela, energia, ligacoes, movimento, ouve, saidas, todosSeOuvem, ve } from './lab/chamada.mjs';
 
 const COMUNIDADE = 'Vale do Código';
 
@@ -25,6 +25,34 @@ await laboratorio('voz', async (lab) => {
   await Promise.all(todos.map((p) => g.entraNaVoz(p, 'Sala')));
   await lab.fato('os quatro se ouvem', () => todosSeOuvem(todos), { ate: 8_000 });
 
+  lab.passo('— expandir a chamada nas conversas diretas');
+  await ana.clica('button', 'Recolher chamada');
+  await g.pedeConversa(ana, 'Bia');
+  await g.manda(ana, 'Oi, Bia');
+  await bia.clica('button', /^Conversas diretas/);
+  await bia.clica('button', 'Aceitar');
+  await g.mensagem(bia, 'Oi, Bia');
+  await ana.escreveEm('Mensagem para Bia', 'Um rascunho');
+  await ana.clica('button', /^Expandir chamada em Sala/);
+  await lab.fato('a chamada cobre a conversa e os quatro continuam se ouvindo', async () => {
+    const chamada = await ana.acha('region', 'Chamada em Sala');
+    await ana.acha('button', 'Sair da chamada', { dentro: chamada });
+    await ana.some('region', 'Conversa com Bia');
+    await todosSeOuvem(todos);
+  }, { ate: 3_000 });
+  await g.manda(bia, 'Oi, Ana');
+  await ana.acha('button', /^Conversas diretas, 1 mensagem não lida/);
+  await ana.clica('button', 'Recolher chamada');
+  await lab.fato('recolher devolve a conversa com o rascunho e a mensagem nova', async () => {
+    await g.mensagem(ana, 'Oi, Ana');
+    await ana.acha('button', 'Conversas diretas');
+    return ana.avalia(`document.activeElement.matches('textarea[data-compositor]') && document.activeElement.value === 'Um rascunho'`);
+  }, { ate: 2_000 });
+  await Promise.all([ana, bia].map(async (p) => {
+    await g.vaiParaComunidade(p, COMUNIDADE);
+    await p.clica('button', /^Expandir chamada em Sala/);
+  }));
+
   lab.passo('— calar-se');
   await ana.clica('button', 'Silenciar microfone');
   await lab.fato('quem se cala não manda mais nada', () => Promise.all([bia, caio, duda].map((p) => ouve(p, 2))), { ate: 2_000 });
@@ -34,7 +62,7 @@ await laboratorio('voz', async (lab) => {
   await bia.clica('button', 'Ensurdecer');
   await lab.fato('ensurdecida, nada toca no computador dela, e ela não fala', async () => {
     await bia.ate(async () => (await saidas(bia)).every((s) => s.mudo), 'tudo mudo');
-    await ouve(ana, 2);
+    await Promise.all([ouve(ana, 2), ouve(bia, 0)]);
   }, { ate: 2_500 });
   await bia.clica('button', 'Reativar áudio');
   await lab.fato('de volta, ela ouve e é ouvida', async () => {
@@ -57,15 +85,37 @@ await laboratorio('voz', async (lab) => {
   const caixa = await ana.acha('dialog', 'Compartilhar tela');
   await ana.clica('switch', 'Transmitir o áudio do sistema', { dentro: caixa });
   await ana.clica('button', 'Compartilhar', { dentro: caixa });
-  await lab.fato('a tela da Ana chega aos três, com o som dela', () => Promise.all([bia, caio, duda].map(async (p) => {
-    await ve(p, LINHA.tela, 1);
+  await lab.fato('o anúncio não transmite imagem nem áudio', () => Promise.all([bia, caio, duda].map(async p => {
+    await p.acha('button', /^Assistir · Tela de Ana/);
+    await ve(p, LINHA.tela, 0);
+    if (await energia(p, LINHA.somDaTela) > 0) throw new Error('som antes de assistir');
+  })), { ate: 8_000 });
+  const publico = [bia, caio, duda];
+  await Promise.all(publico.map(p => p.clica('button', /^Assistir · Tela de Ana/)));
+  await ana.le('1 colaborador', 15000);
+  await lab.fato('a colaboração começa sozinha e a tela da Ana chega aos três com som', () => Promise.all(publico.map(async p => {
+    await p.le('Distribuição cooperativa');
+    await movimento(p);
     await p.ate(async () => (await energia(p, LINHA.somDaTela)) > 0.01, 'o som da tela');
   })), { ate: 9_000 });
   await lab.fato('Ana ajusta o envio e Bia reforça e silencia só a tela', () => confereVolumeDaTela(ana, bia), { ate: 6_000 });
-  await bia.clica('button', 'Ocultar vídeo');
-  await lab.fato('escondida, ela não gasta internet', () => ve(bia, LINHA.tela, 0), { ate: 4_000 });
-  await bia.clica('button', 'Mostrar vídeo');
-  await lab.fato('e volta', () => ve(bia, LINHA.tela, 1), { ate: 4_000 });
+  const textos = await Promise.all(publico.map(p => p.texto()));
+  const ajudante = publico[textos.findIndex(t => t.includes('Retransmitindo para 2'))];
+  if (!ajudante) throw new Error('Nenhum espectador repassou a tela aos outros dois');
+  await ajudante.passaPor('Video', /^Tela de Ana/);
+  await ajudante.clica('button', 'Ocultar vídeo');
+  await lab.fato('ocultar a tela encerra a colaboração e os outros dois voltam a receber direto', async () => {
+    await ana.le('Transmissão direta');
+    await Promise.all(publico.map(p => ve(p, LINHA.tela, p === ajudante ? 0 : 1)));
+    await ajudante.acha('button', /^Mostrar vídeo · Tela de Ana/);
+    return await energia(ajudante, LINHA.somDaTela) === 0;
+  }, { ate: 7_000 });
+  await ajudante.clica('button', /^Mostrar vídeo · Tela de Ana/);
+  await lab.fato('mostrar a tela reativa a colaboração automaticamente', async () => {
+    await ana.le('1 colaborador');
+    await ajudante.le('Distribuição cooperativa');
+    await movimento(ajudante);
+  }, { ate: 10_000 });
   await ana.avalia('__lab.acabaCaptura()');
   await lab.fato('parada pelo sistema, some de todos', async () => {
     await Promise.all([bia, caio, duda].map((p) => ve(p, LINHA.tela, 0)));

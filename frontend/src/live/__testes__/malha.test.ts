@@ -330,6 +330,18 @@ describe("quando ninguém liga", () => {
 });
 
 describe("o microfone", () => {
+  it("poupa a cópia de quem ensurdeceu sem cortar a voz para os outros", async () => {
+    const [ana, bia, caio] = (await todos("ana", "bia", "caio")) as [Pessoa, Pessoa, Pessoa];
+    const anunciar = (deafened: boolean) =>
+      ana.malha.aplicarRoster([{ keyHex: bia.chave, deafened }, { keyHex: caio.chave }]);
+    anunciar(true);
+    await passa(500);
+    expect([ana.malha.ouvintes, bia.ouve(ana), caio.ouve(ana)]).toEqual([1, false, true]);
+    anunciar(false);
+    await passa(500);
+    expect([ana.malha.ouvintes, bia.ouve(ana), caio.ouve(ana)]).toEqual([2, true, true]);
+  });
+
   it("sem ele a chamada segue só ouvindo, com o motivo, e escolher outro conserta", async () => {
     const [ana, bia] = pessoas("ana", "bia") as [Pessoa, Pessoa];
     ana.abreMicrofone = () => Promise.reject(Object.assign(new Error("não"), { name: "NotAllowedError" }));

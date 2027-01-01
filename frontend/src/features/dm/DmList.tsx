@@ -63,8 +63,7 @@ const ACOES = "[data-acao-da-linha]";
 
 /** Abre a conversa no painel de conteúdo — no Mobile, a lista dá lugar a ela (§16). */
 function abrir(conversationId: string) {
-  if (useUiStore.getState().destino !== "dm") useUiStore.getState().abrirDm();
-  useUiStore.setState({ mobilePane: "content", dmParaEscrever: conversationId });
+  useUiStore.getState().abrirDm("content", conversationId);
   void abrirConversa(conversationId);
 }
 
@@ -509,7 +508,7 @@ function ListaFiltrada({ className }: { className?: string }) {
         {todas && !consulta && <button type="button" aria-label="Notas" data-linha-da-lista="notas" aria-current={notas && !naSala ? "true" : undefined}
           onClick={() => {
             useDmStore.setState({ ativa: null, ultima: null, detalhe: null, notasAbertas: true });
-            useUiStore.setState({ destino: "dm", mobilePane: "content", dmParaEscrever: null, rightPanel: null, searchScope: null });
+            useUiStore.getState().abrirDm("content");
           }}
           className="conversation-item mb-2">
           <span className="grid size-8 shrink-0 place-items-center rounded-md bg-surface-elevated text-text-secondary"><NotebookPen size={18} /></span>

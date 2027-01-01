@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useVoiceStore } from "./voiceStore";
 
 /**
  * Estado de sessão da interface (§4) — nada disso vive no router, porque
@@ -131,7 +132,7 @@ interface UiState {
   edicaoPedida: string | null;
   pedirEdicao: (linhaId: string | null) => void;
   channelDialog: ChannelDialog;
-  abrirDm: () => void;
+  abrirDm: (mobilePane?: MobilePane, dmParaEscrever?: string | null) => void;
   abrirNovaConversa: () => void;
   fecharNovaConversa: () => void;
   pedirConversa: (pedido: { peerKey: string; communityId: string }) => void;
@@ -189,8 +190,12 @@ export const useUiStore = create<UiState>()((set, get) => ({
   // §16 começa pela esquerda, e cair direto no conteúdo esconderia a lista recém-aberta.
   // A busca aberta na comunidade não segue para as conversas: ela não aparece lá, e
   // reaparecia ao voltar, sem ninguém ter pedido.
-  abrirDm: () =>
-    set({ destino: "dm", mobilePane: "channels", rightPanel: null, searchScope: null }),
+  abrirDm: (mobilePane = "channels", dmParaEscrever = null) => {
+    // Escolher a conversa que já estava aberta também deve trazê-la à frente.
+    const voz = useVoiceStore.getState();
+    if (voz.expanded) voz.setExpanded(false);
+    set({ destino: "dm", mobilePane, dmParaEscrever, rightPanel: null, searchScope: null });
+  },
   abrirComunidades: () => set({ destino: "comunidade" }),
 
   abrirNovaConversa: () => set({ dmNovaConversa: true }),

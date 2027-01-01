@@ -104,6 +104,14 @@ describe("a rolagem da conversa", () => {
 
   // O passo que o navegador dava sozinho parecia rolagem de quem lê: com reações e anexo chegando
   // juntos, a 1440×900 o canal parava 102px antes do fim.
+  it("um scroll atrasado no mesmo ponto não desliga o acompanhamento antes do ResizeObserver", () => {
+    render(<Conversa linhas={de(1, 20)} />);
+    document.querySelector<HTMLElement>('[data-mensagem="m20"]')!.dataset["altura"] = "720";
+    fireEvent.scroll(lista());
+    act(() => aoCrescer());
+    expect(distancia()).toBe(0);
+  });
+
   it("só a conversa posiciona a lista: a ancoragem do navegador fica desligada", () => {
     render(<Conversa linhas={[{ id: "a" }]} />);
     expect(lista().style.overflowAnchor).toBe("none");

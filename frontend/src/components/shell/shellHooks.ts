@@ -208,7 +208,9 @@ export function useRecolherVozAoNavegar() {
       : null,
   );
 
-  const alvo = chaveDoAlvo({
+  // Nas DMs a comunidade pode mudar em segundo plano. A escolha explícita de
+  // uma conversa (inclusive a que já está aberta) recolhe a grade em abrirDm.
+  const alvo = destino === "dm" ? destino : chaveDoAlvo({
     destino,
     communityId: activeCommunityId,
     channelId: activeChannelId,

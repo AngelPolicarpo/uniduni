@@ -2,6 +2,7 @@ import { Hash, Send } from "lucide-react";
 import { ColorPicker } from "../../components/ui/ColorPicker";
 import type { AmostraDeCor, EscolhaDeCor } from "../../components/ui/ColorPicker";
 import { Button } from "../../components/ui/Button";
+import { Toggle } from "../../components/ui/Toggle";
 import { HEX_DO_CATALOGO } from "../../ipc/cores";
 import { DESTAQUE_PADRAO, CONTRASTE_MINIMO_DO_DESTAQUE } from "../../lib/tema";
 import { useSettingsStore } from "../../store/settingsStore";
@@ -41,6 +42,8 @@ function destaqueDaEscolha(escolha: EscolhaDeCor): string | null {
 export function AccountAppearanceTab() {
   const corDeDestaque = useSettingsStore((s) => s.corDeDestaque);
   const setCorDeDestaque = useSettingsStore((s) => s.setCorDeDestaque);
+  const fecharNaBandeja = useSettingsStore((s) => s.fecharNaBandeja);
+  const setFecharNaBandeja = useSettingsStore((s) => s.setFecharNaBandeja);
 
   return (
     <>
@@ -79,6 +82,16 @@ export function AccountAppearanceTab() {
           </div>
         </div>
       </SettingsSection>
+      {window.electron?.windowSetCloseToTray && (
+        <SettingsSection title="Janela">
+          <Toggle
+            label="Manter na bandeja ao fechar"
+            description="O X mantém as chamadas ativas. Para encerrar, escolha “Sair do Uniduni” no menu da bandeja."
+            checked={fecharNaBandeja}
+            onChange={setFecharNaBandeja}
+          />
+        </SettingsSection>
+      )}
     </>
   );
 }

@@ -46,7 +46,8 @@ import { acharDeepLink, parseDeepLink, type DeepLink } from './deeplink';
 import { permissaoConcedida } from './permissoes';
 import { inicializarAtualizacao, definirJanelaAtualizacao } from './atualizacao';
 import { ligarMenuDeEdicao } from './menuDeEdicao';
-import { MINIMO, tamanhoInicialNaTela } from './janela';
+import { moldura, tamanhoInicialNaTela } from './janela';
+import { Bandeja } from './bandeja';
 import { ambienteDoNucleo, argumentosDoNucleo } from './ambienteDoNucleo';
 import { CAIXA_POR_COMANDO, textoDaRecusa, type RecusaDeAbertura } from './caixas';
 import {
@@ -130,13 +131,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_e, argv) => {
     const link = acharDeepLink(argv);
     if (link) handleDeepLinkRaw(link);
-    // `mainWindow` pode estar destruída e ainda não ter sido zerada por um `closed` que não
-    // rodou: durante o draining a referência sobrevive à janela, e tocá-la lança
-    // "Object has been destroyed" no processo main inteiro.
-    if (mainWindow !== null && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    bandeja?.abrir();
   });
 }
 
@@ -145,6 +140,7 @@ if (!app.requestSingleInstanceLock()) {
 
 // --- Estado -------------------------------------------------------------------------
 let mainWindow: BrowserWindow | null = null;
+let bandeja: Bandeja | null = null;
 let utility: UtilityProcess | null = null;
 
 /**
@@ -817,12 +813,11 @@ function removerContaDoDisco(id: string): void {
 }
 
 function createWindow(): void {
+  const icon = path.join(app.getAppPath(), 'assets', 'uniduni.png');
   mainWindow = new BrowserWindow({
     ...tamanhoInicialNaTela(),
-    minWidth: MINIMO.width,
-    minHeight: MINIMO.height,
-    frame: false,
-    transparent: true,
+    ...moldura(process.platform),
+    icon,
     autoHideMenuBar: true,
     backgroundColor: '#0E0F14',
     webPreferences: {
@@ -835,6 +830,7 @@ function createWindow(): void {
       additionalArguments: ['--uniduni-contas-sync'],
     },
   });
+  bandeja = new Bandeja(mainWindow, icon, () => encerrando);
   // Cada ligação da voz usa a rede que o sistema escolher na hora, e não fica presa ao endereço de uma placa. É o que a faz
   // continuar quando o Wi-Fi muda, e o que a deixa falar com o núcleo em `127.0.0.1`: o Windows não leva até ele o que sai
   // preso a outro endereço.
@@ -1002,6 +998,7 @@ function createWindow(): void {
   // A janela morre antes do processo (draining de §3.3 dura até 8 s). Sem zerar a
   // referência, todo `mainWindow !== null` adiante virava acesso a objeto destruído.
   mainWindow.on('closed', () => {
+    bandeja = null;
     mainWindow = null;
     definirJanelaAtualizacao(null);
   });
@@ -1041,10 +1038,12 @@ app.whenReady().then(() => {
   app.on('open-url', (event, url) => {
     event.preventDefault();
     handleDeepLinkRaw(url);
+    bandeja?.abrir();
   });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else bandeja?.abrir();
   });
 });
 
@@ -1066,6 +1065,7 @@ function iniciarEncerramento(motivo: string, aoTerminar?: () => void): void {
   if (encerramentoIniciado) return;
   encerramentoIniciado = true;
   encerrando = true;
+  bandeja?.destruir();
   console.log(`[main] encerrando (${motivo}) — draining de §3.3`);
   if (voicePowerSaveBlockerId !== null) {
     if (powerSaveBlocker.isStarted(voicePowerSaveBlockerId)) {
@@ -1339,6 +1339,14 @@ ipcMain.handle('contas:descartarNova', (_e, voltarPara: unknown) => {
 });
 
 // --- Controles de janela para titlebar customizada ----------------------------------
+ipcMain.on('windowToTray', evento => {
+  if (evento.sender === mainWindow?.webContents) void bandeja?.ocultar();
+});
+
+ipcMain.on('windowSetCloseToTray', (evento, ativo: unknown) => {
+  if (bandeja && evento.sender === mainWindow?.webContents) bandeja.aoFechar = ativo === true;
+});
+
 ipcMain.handle('windowMinimize', () => {
   if (mainWindow !== null && !mainWindow.isDestroyed()) {
     mainWindow.minimize();
@@ -1377,6 +1385,7 @@ ipcMain.handle('windowGetBounds', () => {
 
 ipcMain.handle('windowSetBounds', (_e, bounds: { x: number; y: number; width: number; height: number }) => {
   if (
+    process.platform !== 'win32' &&
     mainWindow !== null &&
     !mainWindow.isDestroyed() &&
     !mainWindow.isMaximized() &&
@@ -1386,8 +1395,7 @@ ipcMain.handle('windowSetBounds', (_e, bounds: { x: number; y: number; width: nu
     Number.isFinite(bounds.width) &&
     Number.isFinite(bounds.height)
   ) {
-    const minWidth = 800;
-    const minHeight = 600;
+    const [minWidth, minHeight] = mainWindow.getMinimumSize();
     const width = Math.max(minWidth, Math.round(bounds.width));
     const height = Math.max(minHeight, Math.round(bounds.height));
     mainWindow.setBounds({

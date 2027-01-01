@@ -63,11 +63,12 @@ import type { DmConversationItem } from "../../ipc/dto";
  */
 export interface DmConversationViewProps {
   conversa: DmConversationItem;
+  inerte?: boolean;
   onBack: () => void;
   className?: string;
 }
 
-export function DmConversationView({ conversa, onBack, className }: DmConversationViewProps) {
+export function DmConversationView({ conversa, onBack, className, inerte = false }: DmConversationViewProps) {
   const detalhe = useDmStore((s) => s.detalhe);
   const carregada = useDmStore((s) => s.porConversa[conversa.conversationId]);
   const digitando = useDmStore((s) => s.digitando[conversa.conversationId] ?? false);
@@ -124,13 +125,14 @@ export function DmConversationView({ conversa, onBack, className }: DmConversati
   const podeEscrever = composer.visivel && composer.habilitado;
   const escrever = useUiStore((s) => s.dmParaEscrever === conversa.conversationId);
   useEffect(() => {
+    if (inerte) return;
     if (escrever) useUiStore.setState({ dmParaEscrever: null });
     if (!escrever && abriu.current && document.activeElement !== document.body) return;
     abriu.current = true;
     if (document.querySelector("dialog[open]") || useUiStore.getState().overlay) return;
     const composerAberto = area.current?.querySelector<HTMLElement>("textarea[data-compositor]:enabled");
     (emCurso && !escrever ? area.current : (composerAberto ?? area.current))?.focus({ preventScroll: true });
-  }, [podeEscrever, emCurso, escrever]);
+  }, [podeEscrever, emCurso, escrever, inerte]);
 
   return (
     <section

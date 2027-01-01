@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { Agenda } from "../features/dm/agenda";
+import { preferenciasDeVideo, type PreferenciasDeVideo } from "../live/distribuicao/banda";
 import { persist } from "zustand/middleware";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { normalizarHex } from "../lib/cor";
@@ -176,6 +177,8 @@ interface SettingsState {
   volumePorPessoa: Record<string, Record<string, number>>;
   /** Só nesta conta e neste computador. Cada tela tem um nível separado da voz. */
   volumePorTela: Record<string, number>;
+  redeDeVideo: PreferenciasDeVideo;
+  ajustarRedeDeVideo: (patch: Partial<PreferenciasDeVideo>) => void;
   /**
    * Ajustes de áudio (Fatia do karaokê, Épico 4) — são preferência LOCAL de captura e
    * nunca atravessam o fio: aplicam-se nas constraints do `getUserMedia` e no loop de VAD.
@@ -187,6 +190,8 @@ interface SettingsState {
   sensibilidadeVoz: number;
   /** Push-to-talk: ligado, o microfone só abre com a tecla pressionada. */
   pttAtivo: boolean;
+  fecharNaBandeja: boolean;
+  setFecharNaBandeja: (ativo: boolean) => void;
   /** `KeyboardEvent.key` da tecla do push-to-talk. */
   pttTecla: string;
   notificationsEnabled: boolean;
@@ -287,6 +292,7 @@ export const PREFERENCIAS_DA_MAQUINA = [
   "sensibilidadeVoz",
   "pttAtivo",
   "pttTecla",
+  "fecharNaBandeja",
 ] as const;
 
 /**
@@ -317,6 +323,8 @@ export const useSettingsStore = create<SettingsState>()(
       processamentoVoz: true,
       sensibilidadeVoz: 55,
       pttAtivo: false,
+      fecharNaBandeja: false,
+      setFecharNaBandeja: (ativo) => set({ fecharNaBandeja: ativo }),
       pttTecla: "F2",
       cameraId: "default",
       outputId: "default",
@@ -324,6 +332,8 @@ export const useSettingsStore = create<SettingsState>()(
       outputVolume: 100,
       volumePorPessoa: {},
       volumePorTela: {},
+      redeDeVideo: preferenciasDeVideo(),
+      ajustarRedeDeVideo: (patch) => set(s => ({ redeDeVideo: preferenciasDeVideo({ ...s.redeDeVideo, ...patch }) })),
       notificationsEnabled: true,
       notificationByCommunity: {},
       dmMutedByConversation: {},
@@ -521,6 +531,10 @@ export const useSettingsStore = create<SettingsState>()(
       name: "comunidade-p2p:settings",
       version: 1,
       partialize: persistido,
+      merge: (salvo, padrao) => {
+        const dados = salvo as Partial<SettingsState> | undefined;
+        return { ...padrao, ...dados, redeDeVideo: preferenciasDeVideo(dados?.redeDeVideo) };
+      },
       // §3.6/U-35 — dispositivos, volumes, processamento de voz e push-to-talk são da MÁQUINA
       // e atravessam a troca; notificações, silêncio e nome local de contato são da conta. O
       // `conversationId` de uma DM é o mesmo nas duas pontas: duas contas deste computador

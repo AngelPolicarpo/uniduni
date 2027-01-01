@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { TriangleAlert, Wifi } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Skeleton } from "../../components/ui/Skeleton";
+import { RedeDeVideo } from "./RedeDeVideo";
 import { Toggle } from "../../components/ui/Toggle";
 import { SettingsChoice, SettingsSection, SettingsStatus } from "./SettingsLayout";
 import { useSettingsStore } from "../../store/settingsStore";
@@ -183,6 +184,8 @@ export function AccountNetworkTab() {
           </p>
         )}
       </SettingsSection>
+
+      <RedeDeVideo />
 
       {settings.ajudaNasChamadas !== null && (
         <SettingsSection title="Ajudar nas chamadas dos outros">

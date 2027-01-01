@@ -1,7 +1,28 @@
-# Recursos do Uniduni 1.9.0 para Linux e Windows
+# Recursos do Uniduni para Linux e Windows
 
 Antes de atualizar uma instalação com comunidades hospedadas por um único computador,
 leia as [instruções sobre o novo formato](notas-de-versao/v1.9.0.md).
+
+## Janela e bandeja do sistema
+
+Clique na **seta para baixo** ao lado de minimizar
+para enviar o Uniduni à bandeja. As chamadas continuam, inclusive o microfone,
+a câmera e a sua transmissão se estiverem ligados. Em **Só enquanto assisto**,
+o Uniduni suspende o repasse de telas de outras pessoas enquanto estiver oculto.
+
+Para voltar, clique no ícone da bandeja, escolha **Abrir Uniduni** no menu
+do ícone ou use o atalho do aplicativo. Para encerrar, escolha **Sair do Uniduni**.
+Se a bandeja estiver indisponível, o app oferece a opção de minimizar.
+
+Por padrão, o **X** encerra o aplicativo. Para mudar isso neste computador,
+ative **Configurações → Aparência → Janela → Manter na bandeja ao fechar**.
+O botão de minimizar continua funcionando normalmente.
+
+No Windows, com o encaixe de janelas ativado, use **Win + ←** ou **Win + →**
+para posicionar o Uniduni em uma das metades da tela. A barra usa os
+[controles nativos do Windows](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar).
+O tamanho mínimo de 420 × 300 permite acomodar a janela em
+[zonas de encaixe menores](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu).
 
 ## Conversas e favoritos
 
@@ -24,9 +45,15 @@ cópia local das mensagens e dos arquivos. Se você bloqueou a pessoa, o bloquei
 continua valendo, inclusive depois de reiniciar. O bloqueio se aplica ao contato
 direto. As salas e comunidades em comum têm moderação própria.
 
+Durante uma chamada de grupo, clique no nome da chamada no painel acima do seu
+perfil para expandi-la sobre a conversa. Em uma janela estreita, use a barra
+inferior. Clique em **Recolher chamada** para voltar à conversa com o rascunho
+intacto. Escolher uma conversa na lista também recolhe a chamada. As mensagens
+que chegam enquanto a chamada cobre a conversa ficam como não lidas.
+
 ## Salas privadas
 
-Use a versão **1.9.0** em todos os computadores da comunidade ou da sala.
+Use a versão **1.9.1** em todos os computadores para aproveitar a distribuição de tela.
 
 1. Em **Conversas → + → Criar sala privada**, digite um nome, copie o link e
    abra a sala. Cada sala comporta **10 pessoas**, incluindo quem criou.
@@ -40,6 +67,39 @@ Use a versão **1.9.0** em todos os computadores da comunidade ou da sala.
    restringir separadamente microfone e mensagens, expulsar uma pessoa ou transferir
    a liderança. Devolver a permissão de falar deixa a abertura do microfone a cargo
    do participante. A transferência invalida os convites da liderança anterior.
+
+## Assistir e compartilhar telas
+
+Nas chamadas de grupo, clique em **Assistir** ao lado do nome de quem transmite.
+Cada tela tem seu próprio botão. **Ocultar vídeo** interrompe o recebimento da
+imagem e do som daquela tela. **Mostrar vídeo** volta a pedi-los. A voz continua
+disponível. Nas chamadas individuais, o compartilhamento segue direto.
+
+Clique no contador de espectadores sobre a sua transmissão para consultar o
+upload da chamada, a banda disponível para o vídeo e como a imagem chega a cada
+pessoa. Se faltar banda, o app reduz primeiro o vídeo. Quando só houver espaço
+para o áudio, o vídeo pode pausar e voltar automaticamente.
+
+Em **Configurações → Rede → Vídeo nas chamadas em grupo**, escolha a prioridade e
+o limite de upload. O limite orienta o conjunto de câmera, tela e retransmissão.
+O áudio tem prioridade e pode ultrapassá-lo.
+
+**Ajudar a distribuir telas** vem em **Só enquanto assisto**. Enquanto o vídeo
+estiver visível, o Uniduni pode usar parte do seu upload para repassá-lo a até
+duas pessoas da chamada. Ocultar o vídeo interrompe a ajuda. A escolha fica
+salva por conta neste computador. Atualizar preserva as escolhas já salvas.
+
+Use **Limite para retransmitir** para definir quanto upload a ajuda pode usar.
+Em rede móvel ou com franquia, prefira **Poupar conexão** e selecione
+**Desativado** em **Ajudar a distribuir telas**. Para ajudar sem abrir a
+transmissão, escolha **Na chamada, mesmo sem assistir**. Nesse caso, seu
+computador repassa dados cifrados sem receber a chave para ver a imagem nem
+o som da tela. Você pode mudar de opção durante a chamada.
+
+Com pelo menos três espectadores compatíveis e um voluntário com banda, o
+aplicativo pode distribuir a tela. Se o voluntário sair, os espectadores voltam
+ao envio direto ou mudam de rota. Pode haver alguns segundos de interrupção.
+[Como testar e interpretar as medições](distribuicao-de-tela.md).
 
 ## Reverb e microfone
 

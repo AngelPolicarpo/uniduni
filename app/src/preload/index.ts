@@ -107,6 +107,9 @@ ipcRenderer.on('core-epoch', (_e, data: { epoch: number }) => {
   window.dispatchEvent(new CustomEvent('core-epoch', { detail: data }));
 });
 
+let janelaVisivel = true;
+ipcRenderer.on('window-visible', (_evento, visivel: boolean) => { janelaVisivel = visivel; });
+
 /** Buffer de retenção para abertura a frio: guarda links recebidos antes do renderer assinar. */
 const deepLinksPendentes: DeepLink[] = [];
 
@@ -194,6 +197,10 @@ contextBridge.exposeInMainWorld('electron', {
   getAppVersion: async (): Promise<string> => {
     return ipcRenderer.invoke('getAppVersion') as Promise<string>;
   },
+  nativeWindowControls: process.platform === 'win32',
+  windowIsVisible: (): boolean => janelaVisivel,
+  windowToTray: (): void => ipcRenderer.send('windowToTray'),
+  windowSetCloseToTray: (ativo: boolean): void => ipcRenderer.send('windowSetCloseToTray', ativo),
   windowMinimize: async (): Promise<void> => {
     await ipcRenderer.invoke('windowMinimize');
   },
@@ -266,6 +273,10 @@ declare global {
       downloadUpdate(): Promise<void>;
       applyUpdate(): Promise<void>;
       getAppVersion(): Promise<string>;
+      nativeWindowControls: boolean;
+      windowIsVisible(): boolean;
+      windowToTray(): void;
+      windowSetCloseToTray(ativo: boolean): void;
       windowMinimize(): Promise<void>;
       windowMaximize(): Promise<void>;
       windowClose(): Promise<void>;

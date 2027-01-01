@@ -1,22 +1,17 @@
 import { selectChannel, selectCommunity, useCommunityStore } from "../../store/communityStore";
-import { useUiStore } from "../../store/uiStore";
 import { useVoiceStore } from "../../store/voiceStore";
 
 /**
- * A grade da chamada (§9, 2.3) está cobrindo a área de conteúdo: o que a pessoa vê é a sala, e não o
- * canal de texto que continua aberto atrás. São as condições em que o `AppShell` a monta e em que
- * ela tem o que desenhar.
+ * O conteúdo pode ser uma DM, uma sala privada ou um canal de outra comunidade.
+ * Só esconda os controles compactos se a chamada tiver o que exibir por cima dele.
  */
 export function useGradeNaTela(): boolean {
-  const naComunidade = useUiStore((s) => s.destino === "comunidade");
   const channelId = useVoiceStore((s) => (s.expanded && s.localId ? s.channelId : null));
   const communityId = useVoiceStore((s) => s.communityId);
-  const desenhavel = useCommunityStore(
+  return useCommunityStore(
     (s) =>
       channelId !== null &&
       selectChannel(s, channelId) !== undefined &&
-      selectCommunity(s, communityId) !== undefined &&
-      selectCommunity(s, s.activeCommunityId) !== undefined,
+      selectCommunity(s, communityId) !== undefined,
   );
-  return naComunidade && desenhavel;
 }

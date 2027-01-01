@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { ComponentType, MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Minus, Square, X } from "lucide-react";
+import { ArrowDownToLine, Copy, Minus, Square, X } from "lucide-react";
 import { UniduniMark } from "../brand/UniduniMark";
 import { useModalDoTopo, useSobreOModal } from "../ui/camadaModal";
 import { Tooltip } from "../ui/Tooltip";
 import { cn } from "../../lib/cn";
+import { useSettingsStore } from "../../store/settingsStore";
 
 /**
  * O topo da janela, que é `frameless`: uma faixa fina na cor do rail e sem linha embaixo, para os
@@ -13,8 +14,8 @@ import { cn } from "../../lib/cn";
  * alinhada aos ícones do rail; o escudo do cofre mora no pé dele (`IndicadorDoCofre`).
  *
  * - Arrasta a janela (`.app-drag-region`), e o duplo clique maximiza ou restaura.
- * - Minimizar, maximizar e fechar. Fechar não pergunta nada: o que falta entregar sai com a
- *   janela já fechada, ou quando o app abrir de novo (§18.7).
+ * - No Windows a moldura nativa cuida dos três controles e do encaixe. Em todas as
+ *   plataformas a bandeja tem ação própria. Redirecionar o X para ela é opcional.
  *
  * Com um modal aberto, a barra aparece também por cima dele. `showModal()` cobre a janela
  * inteira e deixa o resto inerte: os botões ficavam borrados sob o véu, e clicar em Minimizar
@@ -22,9 +23,14 @@ import { cn } from "../../lib/cn";
  */
 export function TitleBar() {
   const [isMaximized, setIsMaximized] = useState(false);
+  const fecharNaBandeja = useSettingsStore(s => s.fecharNaBandeja);
 
   useEffect(() => {
-    if (!window.electron?.windowIsMaximized) return;
+    window.electron?.windowSetCloseToTray?.(fecharNaBandeja);
+  }, [fecharNaBandeja]);
+
+  useEffect(() => {
+    if (!window.electron?.windowIsMaximized || window.electron.nativeWindowControls) return;
 
     void window.electron.windowIsMaximized().then((max) => {
       setIsMaximized(Boolean(max));
@@ -76,6 +82,7 @@ function BarraSobreOModal({ modal, isMaximized }: { modal: HTMLElement; isMaximi
 }
 
 function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse?: boolean }) {
+  const nativa = window.electron?.nativeWindowControls;
   const handleDoubleClick = (event: MouseEvent) => {
     // Evita ação se o duplo clique foi em um botão interativo
     if ((event.target as HTMLElement).closest(".app-no-drag")) return;
@@ -88,7 +95,8 @@ function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse
     <header
       role={soMouse ? undefined : "banner"}
       aria-label="Barra de título"
-      onDoubleClick={handleDoubleClick}
+      onDoubleClick={nativa ? undefined : handleDoubleClick}
+      style={nativa ? { width: "env(titlebar-area-width, calc(100% - 144px))" } : undefined}
       className={cn(
         "app-drag-region flex h-7 w-full shrink-0 select-none items-center",
         // Por cima do modal só os botões: a faixa de baixo escurece com o véu, como o resto.
@@ -103,15 +111,23 @@ function Barra({ isMaximized, soMouse = false }: { isMaximized: boolean; soMouse
       )}
 
       <div className="app-no-drag ml-auto flex h-full items-center">
-        <BotaoDaJanela {...botao} rotulo="Minimizar" icone={Minus} aoClicar={() => void window.electron?.windowMinimize?.()} />
-        <BotaoDaJanela
-          {...botao}
-          rotulo={isMaximized ? "Restaurar" : "Maximizar"}
-          icone={isMaximized ? Copy : Square}
-          tamanho={12}
-          aoClicar={() => void window.electron?.windowMaximize?.()}
-        />
-        <BotaoDaJanela {...botao} rotulo="Fechar" icone={X} perigo aoClicar={() => void window.electron?.windowClose?.()} />
+        {window.electron?.windowToTray && (
+          <BotaoDaJanela {...botao} rotulo="Enviar para a bandeja" icone={ArrowDownToLine} tamanho={15}
+            aoClicar={() => window.electron?.windowToTray?.()} />
+        )}
+        {!nativa && (
+          <>
+            <BotaoDaJanela {...botao} rotulo="Minimizar" icone={Minus} aoClicar={() => void window.electron?.windowMinimize?.()} />
+            <BotaoDaJanela
+              {...botao}
+              rotulo={isMaximized ? "Restaurar" : "Maximizar"}
+              icone={isMaximized ? Copy : Square}
+              tamanho={12}
+              aoClicar={() => void window.electron?.windowMaximize?.()}
+            />
+            <BotaoDaJanela {...botao} rotulo="Fechar" icone={X} perigo aoClicar={() => void window.electron?.windowClose?.()} />
+          </>
+        )}
       </div>
     </header>
   );

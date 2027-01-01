@@ -4,6 +4,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useLeitura } from "../useLeitura";
+import { useUiStore } from "../../../store/uiStore";
 
 const ABERTA = Date.UTC(2026, 11, 7, 12);
 interface Linha {
@@ -43,6 +44,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useUiStore.setState(useUiStore.getInitialState(), true);
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -52,6 +55,16 @@ it("abre com o divisor na primeira não lida, e ler não o tira de lá", () => {
   expect(divisor).toBe("m2");
   expect(marcar).toHaveBeenCalledTimes(1);
   rerender(<Tela linhas={[antes(1), antes(2), antes(3)]} />);
+  expect(divisor).toBe("m2");
+});
+
+it("em janela estreita, a lista de conversas não lê o histórico escondido", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  useUiStore.getState().abrirDm();
+  render(<Tela linhas={[antes(1), antes(2)]} parouEm={2} />);
+  expect(marcar).not.toHaveBeenCalled();
+  act(() => useUiStore.getState().setMobilePane("content"));
+  expect(marcar).toHaveBeenCalledTimes(1);
   expect(divisor).toBe("m2");
 });
 

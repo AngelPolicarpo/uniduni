@@ -20,6 +20,7 @@ import { SearchPanel } from "../../features/search/SearchPanel";
 import { EmptyHub } from "../../features/hub/EmptyHub";
 import { JoinCommunityOverlay } from "../../features/invites/JoinCommunityOverlay";
 import { VoiceCallBar } from "../../features/voice/VoiceCallBar";
+import { useGradeNaTela } from "../../features/voice/controlesNaGrade";
 import { VoiceOverlay } from "../../features/voice/VoiceOverlay";
 import {
   selectChannel,
@@ -82,7 +83,7 @@ export function AppShell() {
 
   const localMemberId = useLocalMemberId(activeCommunityId ?? "");
   const joinVoice = useVoiceStore((state) => state.join);
-  const voiceExpanded = useVoiceStore((state) => state.expanded);
+  const voiceExpanded = useGradeNaTela();
   const inVoice = useVoiceStore((state) => state.channelId !== null);
   const voiceChannelId = useVoiceStore((state) => state.channelId);
   const setVoiceExpanded = useVoiceStore((state) => state.setExpanded);
@@ -183,58 +184,44 @@ export function AppShell() {
         onJoinVoice={handleJoinVoice}
       />
 
-      {destino === "dm" ? (
-        /*
-          U-33 — a DM ocupa os dois slots que a comunidade ocuparia: a lista de conversas
-          no lugar da lista de canais e a conversa no lugar do conteúdo. O rail continua,
-          e a barra de usuário também (ela é do shell, não da comunidade). Nenhum layout
-          novo — é a proposta de B63(a), montada com o que o shell já tem.
-        */
-        <DmDestino />
-      ) : activeCommunity ? (
-        <>
-          {/* A grade de voz (2.3) abre sobre a área de conteúdo, não no lugar
-              dela: o canal de texto continua atrás (§4, C11). */}
-          <div
-            className={cn(
-              "relative flex min-w-0 flex-1",
-              !contentPaneVisible && "hidden tablet:flex",
-            )}
-          >
-            {activeChannel ? (
-              <ChannelView
-                // O histórico e o cursor recomeçam por canal. O rascunho pertence à conta.
-                key={JSON.stringify([activeCommunity.id, activeChannel.id])}
-                community={activeCommunity}
-                channel={activeChannel}
-                onBack={() => setMobilePane("channels")}
-                // A grade abre POR CIMA deste canal (§4, C11): enquanto ela está
-                // aberta, o canal não é operável — e agora diz isso ao teclado e ao
-                // leitor de tela, não só ao olho.
-                inerte={voiceExpanded}
-                className={cn(
-                  mobilePane === "channels" && "hidden tablet:flex",
-                )}
-              />
-            ) : (
-              <SemCanalDeTexto
-                community={activeCommunity}
-                inerte={voiceExpanded}
-                className={cn(mobilePane === "channels" && "hidden tablet:flex")}
-              />
-            )}
-
-            {voiceExpanded && <VoiceOverlay />}
-          </div>
-
-          <ShellRightPanel
+      {/* A chamada cobre o conteúdo atual sem desmontar o chat nem perder o rascunho.
+          A lista ao lado continua disponível para navegar durante a chamada. */}
+      <div
+        className={cn(
+          "relative flex min-w-0 flex-1",
+          destino !== "dm" && activeCommunity && !contentPaneVisible && "hidden tablet:flex",
+        )}
+      >
+        {destino === "dm" ? (
+          <DmDestino inerte={voiceExpanded} />
+        ) : !activeCommunity ? (
+          !voiceExpanded && <EmptyHub />
+        ) : activeChannel ? (
+          <ChannelView
+            // O histórico e o cursor recomeçam por canal. O rascunho pertence à conta.
+            key={JSON.stringify([activeCommunity.id, activeChannel.id])}
             community={activeCommunity}
-            activeChannel={activeChannel}
-            activeChannelReadOnly={activeChannelReadOnly}
+            channel={activeChannel}
+            onBack={() => setMobilePane("channels")}
+            inerte={voiceExpanded}
+            className={cn(mobilePane === "channels" && "hidden tablet:flex")}
           />
-        </>
-      ) : (
-        <EmptyHub />
+        ) : (
+          <SemCanalDeTexto
+            community={activeCommunity}
+            inerte={voiceExpanded}
+            className={cn(mobilePane === "channels" && "hidden tablet:flex")}
+          />
+        )}
+        {voiceExpanded && <VoiceOverlay />}
+      </div>
+
+      {destino === "comunidade" && activeCommunity && (
+        <ShellRightPanel
+          community={activeCommunity}
+          activeChannel={activeChannel}
+          activeChannelReadOnly={activeChannelReadOnly}
+        />
       )}
 
       {searchScope !== null && activeCommunity && destino === "comunidade" && (

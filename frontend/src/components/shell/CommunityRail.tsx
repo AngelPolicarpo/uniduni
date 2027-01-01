@@ -129,7 +129,7 @@ export function CommunityRail() {
       ref={rail}
       aria-label="Comunidades e conversas"
       onKeyDown={(evento) => andarPelasSetas(evento, ITENS)}
-      className="flex min-h-0 w-18 flex-1 flex-col items-center gap-2 bg-surface-app pt-1 pb-3"
+      className="community-rail flex min-h-0 w-18 flex-1 flex-col items-center bg-surface-app"
     >
       {/*
         U-33 / B63(a) — a conversa direta no TOPO do rail, antes das comunidades: ela não
@@ -143,7 +143,7 @@ export function CommunityRail() {
         Sem barra de rolagem visível: num rail de 72px ela comeria a coluna. Roda do mouse,
         toque e setas (que rolam até o ícone focado) chegam a todas.
       */}
-      <div className="relative flex min-h-0 w-full shrink flex-col">
+      <div className="relative flex min-h-0 w-full flex-col">
         <div
           ref={lista}
           // `scroll-py-10`: o ícone trazido à vista para antes da borda que se apaga.

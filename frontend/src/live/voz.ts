@@ -10,6 +10,8 @@
  */
 import { motivoDaFalha, type MotivoDaFalha, type Servidor } from "./caminho";
 import { Par, souOIniciador, type EnvioDeTrilha, type OrigemDaTrilha, type TetoDeVideo } from "./par";
+import type { Mensagem } from "./distribuicao/canal";
+import type { Medicao } from "./distribuicao/banda";
 import { Som } from "./som";
 
 export type { Servidor } from "./caminho";
@@ -24,6 +26,7 @@ export interface NaChamada {
   readonly semSinal?: boolean;
   /** Com o microfone fechado, ou fora da vez. Ausentes, não se sabe. */
   readonly muted?: boolean;
+  readonly deafened?: boolean;
   readonly semVez?: boolean;
   /** Ausentes, não se sabe: a imagem dela é procurada do mesmo jeito. */
   readonly cameraOn?: boolean;
@@ -54,6 +57,8 @@ export interface FabricaDeMidia {
 }
 
 export interface EventosDaMalha {
+  aoDistribuir?: (peer: string, dado: Mensagem) => void;
+  aoRondar?: () => void;
   aoPlateia?: (peerHex: string, texto: string) => void;
   /** Passou do prazo e ninguém ligou. Uma vez por chamada, e a malha segue tentando. */
   aoFalhar: (motivo: MotivoDaFalha) => void;
@@ -99,7 +104,9 @@ export class MalhaDeVoz {
   readonly #som: Som;
   readonly #pares = new Map<string, Par>();
   readonly #semSinal = new Set<string>();
+  readonly #surdos = new Set<string>();
   #camera: MediaStreamTrack | null = null;
+  #tetos = new Map<string, TetoDeVideo>();
   #sessionId: string | null = null;
   #eu = "";
   #presencaPelaDirecao = false;
@@ -197,7 +204,9 @@ export class MalhaDeVoz {
     this.#ronda = null;
     for (const p of this.#pares.values()) p.fecha();
     this.#pares.clear();
+    this.#tetos.clear();
     this.#semSinal.clear();
+    this.#surdos.clear();
     // A câmera fica: quem a ligou é quem a tira, e ela já pode ter sido ligada para a chamada que vem.
     this.#som.fecha();
     this.#sessionId = null;
@@ -211,19 +220,29 @@ export class MalhaDeVoz {
     // Enquanto entro também não há sessão: o que chega é de antes da resposta, e a dela já é a mais nova.
     if (this.#sessionId === null) return;
     const agora = new Map(lista.map((p) => [p.keyHex.toLowerCase(), p]));
+    const ouvindo = !agora.get(this.#eu)?.deafened;
     agora.delete(this.#eu);
     const quantas = this.#pares.size;
     for (const [id, par] of this.#pares) {
       if (agora.has(id)) continue;
       this.#pares.delete(id);
+      this.#tetos.delete(id);
       this.#semSinal.delete(id);
+      this.#surdos.delete(id);
       par.fecha();
     }
     for (const [id, p] of agora) {
       const par = this.#pares.get(id) ?? this.#chegou(id);
       par.plateia(!!p.plateia);
       par.esperaImagem(p.cameraOn !== false || p.sharing !== false);
-      par.esperaVoz(p.muted === false && p.semVez !== true && p.semSinal !== true);
+      par.esperaVoz(ouvindo && p.muted === false && p.semVez !== true && p.semSinal !== true);
+      // A saída local continua aplicando o silêncio imediatamente. Após o anúncio
+      // do núcleo, cada remetente também poupa uma cópia da voz e da música.
+      if (this.#surdos.has(id) !== !!p.deafened) {
+        if (p.deafened) this.#surdos.add(id);
+        else this.#surdos.delete(id);
+        void par.acerta();
+      }
       if (p.semSinal === true) this.#semSinal.add(id);
       else if (this.#semSinal.delete(id)) par.acorda();
     }
@@ -238,9 +257,12 @@ export class MalhaDeVoz {
       conexao: (config) => this.#midia.conexao(config),
       caminhos: (semCaminho) => this.#porta.caminhos(id, semCaminho),
       manda: (recado) => this.#porta.signal({ peerKey: id, ...recado }),
-      voz: () => this.#som.trilha,
-      camera: () => this.#camera,
-      tetoDaCamera: () => tetoDaCamera(this.#pares.size),
+      voz: () => this.#surdos.has(id) ? null : this.#som.trilha,
+      camera: () => this.#tetos.get(id)?.maxBitrate === 0 ? null : this.#camera,
+      tetoDaCamera: () => this.#tetos.get(id) ?? tetoDaCamera(this.#pares.size),
+      ...(e.aoDistribuir && { aoDistribuir: (dado: Mensagem) => {
+        if (this.#pares.get(id) === par && !this.#semSinal.has(id)) e.aoDistribuir?.(id, dado);
+      } }),
       presencaPelaDirecao: () => this.#presencaPelaDirecao,
       precisaDosDeFora: () => this.#precisaDosDeFora,
       precisouDosDeFora: () => {
@@ -254,6 +276,39 @@ export class MalhaDeVoz {
     });
     this.#pares.set(id, par);
     return par;
+  }
+
+  ajustarCameras(tetos: Map<string, TetoDeVideo>): void {
+    const antigos = this.#tetos;
+    this.#tetos = tetos;
+    if (!this.#camera) return;
+    for (const [id, p] of this.#pares) {
+      if (JSON.stringify(antigos.get(id)) !== JSON.stringify(tetos.get(id))) void p.acerta();
+    }
+  }
+
+  get alturaDaCamera(): number | null {
+    return this.#camera ? (this.#camera.getSettings().height ?? 720) : null;
+  }
+
+  podeDistribuir(id: string): boolean {
+    return !this.#semSinal.has(id) && this.#pares.get(id)?.direto === true;
+  }
+
+  enviarDados(id: string, dado: Mensagem): boolean {
+    return !this.#semSinal.has(id) && this.#pares.get(id)?.enviarDados(dado) === true;
+  }
+
+  telaRecebida(id: string): MediaStream | undefined { return this.#pares.get(id)?.telaRecebida; }
+  get ouvintes(): number { return this.#pares.size - this.#surdos.size; }
+
+  async medirRede(): Promise<Map<string, Medicao>> {
+    const lidas = new Map<string, Medicao>();
+    await Promise.all([...this.#pares].map(async ([id, p]) => {
+      const a = await p.medirRede();
+      if (a) lidas.set(id, a);
+    }));
+    return lidas;
   }
 
   enviarPlateia(id: string, texto: string): boolean {
@@ -289,6 +344,7 @@ export class MalhaDeVoz {
   #olhaTodos(): void {
     const pares = [...this.#pares.values()];
     for (const p of pares) p.ronda();
+    this.#eventos.aoRondar?.();
     this.#ligou ||= pares.some((p) => p.ligado);
     // Sozinho na sala não há com quem ligar, e com uma ligação que seja a chamada existe: daí em
     // diante, quem não liga aparece só no quadro dela.
@@ -356,6 +412,7 @@ export class MalhaDeVoz {
   }
   async removerVideoLocal(): Promise<void> {
     this.#camera = null;
+    this.#tetos.clear();
     await Promise.all([...this.#pares.values()].map((p) => p.acerta()));
   }
   /** Uma trilha da tela, a uma pessoa. `null`: ela não está na chamada. */

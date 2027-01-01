@@ -12,6 +12,7 @@ import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore"
 import { useSettingsStore } from "../../../store/settingsStore";
 import { useVoiceStore, type ActiveShare, type PortaDeTelaStore } from "../../../store/voiceStore";
 import { ScreenShareStage } from "../ScreenShareStage";
+import { destaque } from "../../../live/distribuicao/visibilidade";
 import { VoiceCallBar } from "../VoiceCallBar";
 import { VoiceOverlay } from "../VoiceOverlay";
 import { VoicePanel } from "../VoicePanel";
@@ -75,6 +76,7 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
   function telaDaBiaChega() {
     act(() => {
       voz().telaComecou({ sessionId: "dela", presenterKey: BIA, channelId: CANAL.id });
+      voz().alternarVideoRecebido("dela");
       voz().telaChegou("dela");
     });
     expect(voz().expanded).toBe(true);
@@ -82,7 +84,7 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
 
   it("o seletor de fonte aberto no painel continua, e a escolha vale", () => {
     const apresentar = vi.fn(() => new Promise(() => undefined));
-    voz().configurarTela({ apresentar, parar: async () => undefined } as unknown as PortaDeTelaStore);
+    voz().configurarTela({ apresentar, assistir: async () => ({ erro: null }), parar: async () => undefined } as unknown as PortaDeTelaStore);
     vi.stubGlobal("electron", undefined);
     render(<VoicePanel />);
     fireEvent.click(screen.getByRole("button", { name: "Tela" }));
@@ -111,6 +113,32 @@ describe("a grade que abre sozinha não fecha o que a pessoa estava fazendo", ()
 });
 
 describe("de quem é cada tela", () => {
+  it("o anúncio não abre a grade, e só pede a transmissão que a pessoa escolheu", () => {
+    const assistir = vi.fn(async () => ({ erro: null }));
+    const deixarDeAssistir = vi.fn(async () => undefined);
+    voz().configurarTela({ assistir, deixarDeAssistir, parar: async () => undefined } as unknown as PortaDeTelaStore);
+    function Chamada() {
+      const expanded = useVoiceStore(s => s.expanded);
+      return <><VoicePanel />{expanded && <VoiceOverlay />}</>;
+    }
+    render(<Chamada />);
+    act(() => {
+      voz().telaComecou({ sessionId: "b", presenterKey: BIA, channelId: CANAL.id });
+      voz().telaComecou({ sessionId: "c", presenterKey: CAIO, channelId: CANAL.id });
+    });
+    expect(assistir).not.toHaveBeenCalled();
+    expect(voz().expanded).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Assistir · Tela de Bia" }));
+    expect(assistir).toHaveBeenCalledExactlyOnceWith("b");
+    expect(voz().expanded).toBe(true);
+    expect(screen.getByRole("button", { name: "Assistir · Tela de Caio" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    act(() => voz().telaChegou("b"));
+    expect(deixarDeAssistir).toHaveBeenCalledExactlyOnceWith("b");
+    expect(screen.queryByLabelText("Tela de Bia")).toBeNull();
+    expect(screen.getByRole("button", { name: "Assistir · Tela de Bia" })).toBeTruthy();
+  });
+
   it("cada tela tem seu volume, com a saída geral e os silenciamentos respeitados", () => {
     useSettingsStore.setState({ outputVolume: 80, volumePorPessoa: { [C]: { [BIA]: 25 } } });
     render(<>
@@ -148,8 +176,19 @@ describe("de quem é cada tela", () => {
       shares: [transmissao({ saude: [{ key: BIA, rttMs: 12, lossPct: 0, quality: "high" }] })],
     }));
     render(<VoiceOverlay />);
+    expect(screen.queryByRole("list", { name: "Conexão de quem assiste" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Detalhes da transmissão/ }));
     const lista = screen.getByRole("list", { name: "Conexão de quem assiste" });
-    expect(lista.textContent).toBe("Bia · 12 ms · 0,0% · Alta");
+    expect(lista.textContent).toContain("Bia");
+    expect(lista.textContent).toContain("12 ms · 0,0% · Alta");
+    const distribuicao = { kbps: 500, teto: 1200, atendidos: [BIA], colaboradores: [CAIO] };
+    act(() => useVoiceStore.setState({ shares: [{ ...voz().shares[0], distribuicao }] }));
+    expect(lista.textContent).toContain("Via colaborador");
+    expect(lista.textContent).not.toContain("12 ms");
+    const troca = { ...distribuicao, atendidos: [CAIO], colaboradores: [BIA] };
+    act(() => useVoiceStore.setState({ shares: [{ ...voz().shares[0], distribuicao: troca }] }));
+    expect(lista.textContent).toContain("Colaborando");
+    expect(lista.textContent).not.toContain("Via colaborador");
   });
 });
 
@@ -175,6 +214,19 @@ describe("Modo Música entre o clique e o som", () => {
     expect(screen.queryByRole("button", { name: "Música" })).toBeNull();
     expect(screen.getByRole("button", { name: "Ligando…" })).toBeTruthy();
   });
+});
+
+it("Só enquanto assisto desconsidera a tela na bandeja, mesmo com o vídeo montado", () => {
+  let visivel = true;
+  vi.stubGlobal("electron", { windowIsVisible: () => visivel });
+  render(<ScreenShareStage communityId={C} share={transmissao({ presenterId: BIA })} isPresenter={false} />);
+  const video = screen.getByLabelText("Tela de Bia");
+  Object.defineProperties(video, { clientWidth: { value: 920 }, clientHeight: { value: 520 } });
+  expect(destaque("s1")).toBe(2);
+  visivel = false;
+  expect(destaque("s1")).toBe(0);
+  visivel = true;
+  expect(destaque("s1")).toBe(2);
 });
 
 describe("quem não recebe a tela (§17.3)", () => {

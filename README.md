@@ -3,9 +3,13 @@
 O Uniduni reúne mensagens, chamadas de voz e vídeo e compartilhamento de tela em comunidades P2P.
 Nesta versão, os membros conseguem conversar mesmo quando a pessoa que criou a comunidade está offline.
 
-**Antes de atualizar para a 1.9.0**, salve o histórico e os arquivos importantes das comunidades
-com host único. Essas comunidades deixam de aparecer na nova versão. O grupo precisa atualizar,
+A [versão 1.9.1](docs/notas-de-versao/v1.9.1.md) permite distribuir o envio de vídeo entre
+espectadores, usar a bandeja do sistema e expandir chamadas nas conversas diretas.
+
+**Se você ainda usa comunidades com host único**, salve o histórico e os arquivos importantes
+antes de atualizar. Essas comunidades deixam de aparecer na série 1.9. O grupo precisa atualizar,
 criar outra comunidade e gerar novos convites. Leia as [instruções de atualização](docs/notas-de-versao/v1.9.0.md).
+As comunidades da 1.9.0 continuam funcionando na 1.9.1.
 
 ## Sumário
 
@@ -37,7 +41,7 @@ descartáveis, quais cenários o laboratório cobre e o que ainda precisa de má
 - Comunidades, canais, convites, cargos e moderação.
 - Mensagens com respostas, reações, menções, fixados, anexos e busca.
 - Conversas diretas, salas privadas de até dez pessoas, favoritos e notas locais.
-- Voz, câmera, compartilhamento de tela e karaokê.
+- Voz, câmera, [compartilhamento de tela em grupo](docs/recursos-locais-e-voz.md#assistir-e-compartilhar-telas) e karaokê.
 - Contas locais e restauração de identidade por backup.
 
 ## Instalação / quick start
@@ -92,7 +96,7 @@ npm --prefix app run smoke:pacote-linux
 ```
 
 O [guia da Microsoft Store](docs/microsoft-store.md) cobre o AppX x64, o primeiro
-envio privado e os lançamentos coordenados. A 1.9.0 tem distribuição independente pelo GitHub.
+envio privado e os lançamentos coordenados. As versões 1.9.0 e 1.9.1 têm distribuição independente pelo GitHub.
 
 ## Documentação
 

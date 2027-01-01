@@ -8,6 +8,7 @@
   },
   "files": [
     "dist/**",
+    "assets/uniduni.png",
     "!**/node_modules/*/{prebuilds,build}/**/android*",
     "!**/node_modules/*/{prebuilds,build}/**/ios*",
     "!**/node_modules/*/{prebuilds,build}/**/darwin*",

@@ -10,18 +10,23 @@ import "../../../testes/dialogoJsdom";
 import App from "../../../App";
 import { Modal } from "../../ui/Modal";
 import { TitleBar } from "../TitleBar";
+import { AccountAppearanceTab } from "../../../features/settings/AccountAppearanceTab";
+import { useSettingsStore } from "../../../store/settingsStore";
 
 const ponte = {
   windowIsMaximized: vi.fn(async () => false),
   windowMinimize: vi.fn(),
   windowMaximize: vi.fn(),
   windowClose: vi.fn(),
+  windowToTray: vi.fn(),
+  windowSetCloseToTray: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useSettingsStore.setState({ fecharNaBandeja: false });
   Object.defineProperty(window, "electron", { configurable: true, value: ponte });
 });
 afterEach(() => {
@@ -42,6 +47,8 @@ describe("com um modal aberto", () => {
     const barra = within(screen.getByRole("dialog"));
     fireEvent.click(barra.getByRole("button", { name: "Minimizar", hidden: true }));
     fireEvent.click(barra.getByRole("button", { name: "Maximizar", hidden: true }));
+    fireEvent.click(barra.getByRole("button", { name: "Enviar para a bandeja", hidden: true }));
+    expect(ponte.windowToTray).toHaveBeenCalledOnce();
     expect(ponte.windowMinimize).toHaveBeenCalledOnce();
     expect(ponte.windowMaximize).toHaveBeenCalledOnce();
     expect(fechar).not.toHaveBeenCalled();
@@ -85,6 +92,34 @@ it("a borda de cima redimensiona: as alças vêm depois da barra, e recortam o a
   const barra = screen.getByRole("banner", { name: "Barra de título" });
   const alca = container.querySelector(".cursor-ns-resize")!;
   expect(barra.compareDocumentPosition(alca) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("a seta envia à bandeja sem minimizar e o X só passa a fazer isso por escolha da pessoa", () => {
+  render(<><TitleBar /><AccountAppearanceTab /></>);
+  expect(ponte.windowSetCloseToTray).toHaveBeenLastCalledWith(false);
+  fireEvent.click(screen.getByRole("button", { name: "Enviar para a bandeja" }));
+  expect(ponte.windowToTray).toHaveBeenCalledOnce();
+  expect(ponte.windowMinimize).not.toHaveBeenCalled();
+  expect(ponte.windowClose).not.toHaveBeenCalled();
+  const opcao = screen.getByRole("switch", { name: "Manter na bandeja ao fechar" });
+  fireEvent.click(opcao);
+  expect(ponte.windowSetCloseToTray).toHaveBeenLastCalledWith(true);
+  fireEvent.click(opcao);
+  expect(ponte.windowSetCloseToTray).toHaveBeenLastCalledWith(false);
+});
+
+it("no Windows deixa a moldura e os botões com o sistema e preserva o atalho da bandeja", () => {
+  Object.defineProperty(window, "electron", {
+    configurable: true, value: { ...ponte, nativeWindowControls: true, windowSetBounds: vi.fn() },
+  });
+  const { container } = render(<App />);
+  const barra = screen.getByRole("banner", { name: "Barra de título" });
+  expect(within(barra).getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(within(barra).getByRole("button", { name: "Enviar para a bandeja" }));
+  expect(ponte.windowToTray).toHaveBeenCalledOnce();
+  expect(container.querySelector(".cursor-ns-resize")).toBeNull();
+  fireEvent.doubleClick(barra);
+  expect(ponte.windowMaximize).not.toHaveBeenCalled();
 });
 
 it("Fechar fecha na hora: não pergunta nada (§18.7)", () => {

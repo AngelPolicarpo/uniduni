@@ -18,6 +18,8 @@
  * endereços também; o que chega repetido ou velho é reconhecido pelo número da oferta.
  */
 
+import { Canal, PROTOCOLO, type Mensagem } from "./distribuicao/canal";
+import { perfilDeVideo, type Medicao } from "./distribuicao/banda";
 import {
   anotaQuemAjuda,
   caminhoEscolhido,
@@ -35,7 +37,7 @@ export type OrigemDaTrilha = "camera" | "tela";
 export interface EnvioDeTrilha {
   /** Falso quando a pessoa saiu da chamada. */
   readonly vivo: boolean;
-  definirBitrateKbps(kbps: number): Promise<void>;
+  definirBitrateKbps(kbps: number, adaptar?: boolean): Promise<void>;
   /** Desde a leitura anterior. `null` enquanto não há o que medir. */
   estatisticas(): Promise<{ rttMs: number; lossPct: number } | null>;
   encerrar(): Promise<void>;
@@ -44,6 +46,7 @@ export interface EnvioDeTrilha {
 export interface TetoDeVideo {
   readonly maxBitrate: number;
   readonly scaleResolutionDownBy?: number;
+  readonly maxFramerate?: number;
 }
 
 /** O que uma pessoa precisa do resto da chamada. */
@@ -66,6 +69,7 @@ export interface Redor {
   aoMudar(estado: RTCPeerConnectionState): void;
   aoChegarAudio(stream: MediaStream): void;
   aoPlateia?(texto: string): void;
+  aoDistribuir?(dado: Mensagem): void;
   aoChegarVideo(stream: MediaStream, trilha: MediaStreamTrack, origem: OrigemDaTrilha): void;
   aoSumirVideo(origem: OrigemDaTrilha): void;
 }
@@ -136,6 +140,7 @@ interface PedidoDeLista {
 interface Conexao {
   readonly pc: RTCPeerConnection;
   plateia?: RTCDataChannel;
+  video?: Canal;
   readonly nome: string;
   readonly nasceu: number;
   /** Passava pelo núcleo que havia antes deste. Nasce de novo assim que houver a quem dizer. */
@@ -350,9 +355,11 @@ export class Par {
       get vivo() {
         return estaVivo();
       },
-      definirBitrateKbps: async (kbps) => {
+      definirBitrateKbps: async (kbps, adaptar) => {
         if (this.#tela[qual] !== trilha || qual !== "imagem") return;
-        this.#tetoDaTela = { maxBitrate: Math.round(kbps * 1000) };
+        this.#tetoDaTela = adaptar && kbps > 0
+          ? perfilDeVideo(kbps, trilha.getSettings().height ?? 720)
+          : { maxBitrate: Math.round(kbps * 1000) };
         await this.acerta();
         await this.#c?.acertaTetos;
       },
@@ -393,7 +400,7 @@ export class Par {
     const leva = {
       voz: this.#r.voz(),
       camera: this.#r.camera(),
-      tela: vai ? this.#tela.imagem : null,
+      tela: vai && this.#tetoDaTela?.maxBitrate !== 0 ? this.#tela.imagem : null,
       somDaTela: vai ? this.#tela.som : null,
     };
     const trocas: Promise<unknown>[] = [];
@@ -446,6 +453,34 @@ export class Par {
       // Cedo demais, quase sempre: quando a conexão ligar, tenta-se de novo.
       if (c.tetos.get(linha) === texto) c.tetos.delete(linha);
     });
+  }
+
+  #conectaVideo(c: Conexao, canal: RTCDataChannel): void {
+    if (c.video || !this.#r.aoDistribuir || !canal.ordered) return canal.close();
+    c.video = new Canal(canal, dado => {
+      if (this.#c === c && (typeof dado === "string" || this.direto)) this.#r.aoDistribuir?.(dado);
+    });
+  }
+
+  /** A permissão de ajudar a conectar a voz nunca é uma permissão de distribuir telas. */
+  get direto(): boolean {
+    const c = this.#c;
+    return !!c?.video?.aberto && this.ligado && (!c.ajudam.size || c.caminho?.ajuda === null);
+  }
+
+  enviarDados(dado: Mensagem): boolean {
+    if (typeof dado !== "string" && !this.direto) return false;
+    return this.#c?.video?.enviar(dado) === true;
+  }
+
+  get telaRecebida(): MediaStream | undefined { return this.#c?.recebidos.get("tela"); }
+
+  async medirRede(): Promise<Medicao | null> {
+    const c = this.#c;
+    if (!c?.video || !this.ligado) return null;
+    const r = await c.pc.getStats().catch(() => null);
+    if (!r || this.#c !== c) return null;
+    return c.video.medir(r, this.#r.agora());
   }
 
   /** O mesmo caminho da chamada. Só quem faz as ofertas cria o canal de dados. */
@@ -552,6 +587,9 @@ export class Par {
         tela: c.pc.addTransceiver("video", { direction: video }),
         somDaTela: c.pc.addTransceiver("audio", { direction: "sendrecv" }),
       };
+      if (this.#r.aoDistribuir) {
+        try { this.#conectaVideo(c, c.pc.createDataChannel(PROTOCOLO)); } catch { /* Continua com RTP. */ }
+      }
       this.#abrePlateia(c);
       this.#tentaEm = Math.max(this.#emSeguida(), agora + PRAZO_MS);
       this.#combina(c);
@@ -587,7 +625,9 @@ export class Par {
     const { pc } = c;
     const vale = (): boolean => this.#c === c;
     pc.ondatachannel = ({ channel }) => {
-      if (this.#inicia || !this.#noPalco) channel.close();
+      if (!vale() || this.#inicia) channel.close();
+      else if (channel.label === PROTOCOLO) this.#conectaVideo(c, channel);
+      else if (!this.#noPalco) channel.close();
       else this.#recebePlateia(c, channel);
     };
     pc.onicecandidate = ({ candidate }) => {

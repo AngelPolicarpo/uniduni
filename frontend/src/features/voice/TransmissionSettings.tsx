@@ -413,8 +413,8 @@ export function TransmissionSettings({ onClose }: { onClose?: () => void }) {
         pedir e conseguir há a fonte, que aproxima ou ignora.
       */}
       <p className="px-3 pt-1 pb-2 text-meta text-text-tertiary">
-        Entregando {rotuloResolucao === "Original" ? "na resolução da fonte" : rotuloResolucao}
-        {captura.frameRate === null ? "" : ` a ${captura.frameRate} fps`}.
+        Captura {rotuloResolucao === "Original" ? "na resolução da fonte" : rotuloResolucao}
+        {captura.frameRate === null ? "" : ` a ${captura.frameRate} fps`}. A qualidade de envio se ajusta à conexão.
       </p>
     </div>
   );

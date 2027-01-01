@@ -5,8 +5,8 @@ Esta versão já reúne mensagens, arquivos, chamadas e compartilhamento no mesm
 
 ## Salas privadas e contatos
 
-A versão `1.9.0` usa a versão 2 das regras de ordenação. Uma comunidade
-precisa dos participantes na mesma versão para que os registros sejam sincronizados.
+As versões `1.9.0` e `1.9.1` usam a versão 2 das regras de ordenação. Uma comunidade
+precisa dos participantes na mesma versão dessas regras para sincronizar os registros.
 O limite de dez pessoas vale para a sala inteira, mesmo com vários convites. O
 primeiro participante ocupa uma vaga. A transferência de liderança troca a
 autoridade de moderação e a permissão de emitir convites em uma única operação.
@@ -81,6 +81,7 @@ npm --prefix frontend test
 npm --prefix app run build
 npm --prefix app run typecheck
 npm --prefix app run test:captura
+npm --prefix app run test:janela
 npm --prefix app run test:store
 ```
 
@@ -99,14 +100,15 @@ npm --prefix app run ensaio
 npm --prefix app run ensaio -- rede vida
 ```
 
-O primeiro comando executa os oito roteiros, dois de cada vez. O segundo repete apenas dois.
+O primeiro comando executa os nove roteiros, dois de cada vez. O segundo repete apenas dois.
 
 | Roteiro | Verificações |
 |---|---|
 | `comunidade` | Convites, mensagens, edição, reações, arquivos, busca e moderação |
 | `contatos` | Salas privadas, liderança, chamadas, categorias, favoritos, bloqueio e desbloqueio |
 | `direta` | Pedidos, prévia limitada, mensagens atrasadas, imagem colada com legenda, anexos, chamadas, queda do núcleo e bloqueio |
-| `voz` | Entrada simultânea, áudio, câmera, tela, saída e troca de sala |
+| `voz` | Entrada simultânea, expansão sobre uma conversa direta, rascunho e leitura ao recolher, áudio, câmera, tela sob demanda, saída e troca de sala |
+| `distribuicao` | [Upload de tela](distribuicao-de-tela.md), reprodução, colaboração voluntária, sigilo e retorno ao envio direto |
 | `karaoke` | Fila, uso do microfone, fim da vez, moderação e saída de quem conduz |
 | `recursos` | Notas locais, Ctrl+V, anexos sem legenda, mídia na conversa, cópias e visibilidade, reverb, privacidade e moderação por arraste |
 | `vida` | Reabertura, uso em repouso, quedas de processo, disco cheio, backup e cópia offline com anexo |

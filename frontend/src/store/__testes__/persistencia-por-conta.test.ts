@@ -44,6 +44,19 @@ afterEach(() => {
 });
 
 describe("stores reais — uma conta por documento", () => {
+  it("ativa a colaboração só enquanto assiste e preserva a escolha de cada conta", async () => {
+    // Perfil da versão anterior, sem a preferência de vídeo.
+    localStorage.setItem("comunidade-p2p:settings@padrao", JSON.stringify({ state: { notificationsEnabled: false }, version: 1 }));
+    const a = await abrirDocumento("padrao");
+    expect(a.settings.getState()).toMatchObject({ notificationsEnabled: false, redeDeVideo: { colaborar: "assistindo" } });
+    a.settings.getState().ajustarRedeDeVideo({ colaborar: "nunca" });
+    const b = await abrirDocumento("0123456789abcdef");
+    expect(b.settings.getState().redeDeVideo.colaborar).toBe("assistindo");
+    b.settings.getState().ajustarRedeDeVideo({ colaborar: "chamada", repasse: 2 });
+    expect((await abrirDocumento("padrao")).settings.getState().redeDeVideo.colaborar).toBe("nunca");
+    expect((await abrirDocumento("0123456789abcdef")).settings.getState().redeDeVideo).toMatchObject({ colaborar: "chamada", repasse: 2 });
+  });
+
   it("a conta B não vê o espelho de comunidades da A", async () => {
     const a = await abrirDocumento("padrao");
     a.community.setState({ joinedCommunityIds: ["c-da-ana"], activeCommunityId: "c-da-ana" });
@@ -59,6 +72,7 @@ describe("stores reais — uma conta por documento", () => {
     a.settings.setState({
       microphoneId: "mic-usb",
       pttAtivo: true,
+      fecharNaBandeja: true,
       dmNomeDoContato: { "conv-1": "Carlos" },
       notificationsEnabled: false,
     });
@@ -68,6 +82,7 @@ describe("stores reais — uma conta por documento", () => {
     expect(s.notificationsEnabled).toBe(true);
     expect(s.microphoneId).toBe("mic-usb");
     expect(s.pttAtivo).toBe(true);
+    expect(s.fecharNaBandeja).toBe(true);
   });
 
   it("o volume e o mudo são deste computador e o reverb é da conta", async () => {

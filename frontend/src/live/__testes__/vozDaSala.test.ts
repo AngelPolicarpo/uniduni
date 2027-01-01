@@ -18,6 +18,9 @@ const malha = vi.hoisted(() => ({
   sessionId: null as string | null,
   entrando: false,
   streamLocal: null as unknown,
+  pares: () => [] as string[],
+  ouvintes: 0,
+  alturaDaCamera: null,
   vozAudivel: true,
   nivelDeVoz: vi.fn<() => number | null>(),
   entrar: vi.fn<(a: { communityId: string; channelId: string; euHex: string }) => Promise<void>>(),
@@ -530,14 +533,19 @@ describe("a tela dos outros (§17.5)", () => {
   });
   afterEach(() => avisa("share.stopped", { sessionId: "dela", presenterKey: BIA }));
 
-  it("a anunciada é pedida, e a grade se abre com a imagem, e não com o anúncio", async () => {
+  it("a tela só é pedida ao clicar, inclusive com a chamada recolhida", async () => {
     anuncia();
+    chega();
+    expect(nucleo.shareJoin).not.toHaveBeenCalled();
+    expect(telaRecebida(BIA)).toBeNull();
+    expect(voz().expanded).toBe(false);
+    voz().alternarVideoRecebido("dela");
     await passa();
     expect(nucleo.shareJoin).toHaveBeenCalledExactlyOnceWith({ sessionId: "dela" });
     // Uma imagem que já vinha por esta linha conta de novo como chegada.
     expect(malha.rearmarVideo).toHaveBeenCalledExactlyOnceWith(BIA, "tela");
     expect(daBia()?.phase).toBe("starting");
-    expect(voz().expanded).toBe(false);
+    expect(voz().expanded).toBe(true);
     const imagem = fluxo();
     chega(imagem);
     expect(daBia()?.phase).toBe("live");
@@ -550,6 +558,7 @@ describe("a tela dos outros (§17.5)", () => {
   it("a minha e a que ocultei não são pedidas", async () => {
     avisa("share.started", { sessionId: "minha", presenterKey: EU, channelId: CANAL.id });
     anuncia();
+    voz().alternarVideoRecebido("dela");
     await passa();
     voz().alternarVideoRecebido("dela");
     nucleo.shareJoin.mockClear();
@@ -561,6 +570,7 @@ describe("a tela dos outros (§17.5)", () => {
   it("a que não se deixou abrir diz isso na tela daquela pessoa", async () => {
     nucleo.shareJoin.mockRejectedValueOnce(recusa("E_SESSION_GONE"));
     anuncia();
+    voz().alternarVideoRecebido("dela");
     await passa();
     expect(daBia()).toMatchObject({ phase: "failed", motivoDaFalha: "Não foi possível entrar na transmissão." });
   });
@@ -568,12 +578,14 @@ describe("a tela dos outros (§17.5)", () => {
   it("pela ajuda de outra pessoa a imagem não vem, e a espera diz por quê", async () => {
     malha.viaAjuda.mockReturnValue(true);
     anuncia();
+    voz().alternarVideoRecebido("dela");
     await passa(10_000);
     expect(daBia()?.espera).toMatch(/passa pelo computador de outra pessoa/);
   });
 
   it("a que acabou sai da tela com a imagem dela", async () => {
     anuncia();
+    voz().alternarVideoRecebido("dela");
     chega();
     avisa("share.stopped", { sessionId: "dela", presenterKey: BIA });
     expect(voz().shares).toEqual([]);

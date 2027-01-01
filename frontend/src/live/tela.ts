@@ -60,6 +60,9 @@ export interface FabricaDeCaptura {
 }
 
 export interface EventosDaTela {
+  /** Um teto de vídeo por ligação. Zero suspende só a imagem RTP. */
+  distribuir?(id: string, imagem: MediaStreamTrack, tetos: Map<string, number>, comSom: boolean): Map<string, number>;
+  aoParar?(): void;
   /** A transmissão não subiu. */
   aoFalhar(motivo: string): void;
   /** A pessoa parou pelo botão do sistema, que não passa pelo Uniduni. */
@@ -86,7 +89,8 @@ interface PedidoDeTela {
 interface Espectador {
   readonly imagem: EnvioDeTrilha;
   readonly som: EnvioDeTrilha | null;
-  qualidade: ShareQualityDto | null;
+  teto: number | null;
+  altura?: number;
 }
 
 const SEM_DECLARACAO: DeclaracaoDeCaptura = { sessionId: null, kind: "screen", sourceId: null, audio: false };
@@ -229,6 +233,7 @@ export class EstrelaDeTela {
     if (sessionId === null) return;
     if (this.#relogio !== null) clearInterval(this.#relogio);
     this.#relogio = null;
+    this.#eventos.aoParar?.();
     for (const e of this.#espectadores.values()) encerra(e);
     this.#espectadores.clear();
     if (this.#stream) encerrarEnvio(this.#stream);
@@ -246,12 +251,17 @@ export class EstrelaDeTela {
    * `share.health`: quem quer ver, e com que qualidade a tela vai a cada um. Chega inteira, e a última
    * é que vale. Quem ainda não aparece na chamada deste lado entra na próxima, dois segundos depois.
    */
+  recalcular(): void {
+    if (this.#sessionId) this.aplicarSaude(this.#sessionId, this.#audiencia);
+  }
+
   aplicarSaude(sessionId: string, viewers: readonly ShareViewerHealthDto[]): void {
     if (sessionId !== this.#sessionId) return;
     this.#audiencia = viewers;
     const imagem = this.#imagem;
     if (imagem === null) return;
-    const agora = new Map(viewers.map((v) => [v.key.toLowerCase(), v.quality]));
+    const pedidos = new Map(viewers.map(v => [v.key.toLowerCase(), SHARE_QUALITY_KBPS[v.quality]]));
+    const agora = this.#eventos.distribuir?.(sessionId, imagem, pedidos, this.comAudio) ?? pedidos;
     for (const [par, e] of this.#espectadores) {
       // Quem saiu da chamada e voltou é outra ligação: o envio de antes não leva a lugar nenhum.
       if (agora.has(par) && e.imagem.vivo) continue;
@@ -259,12 +269,14 @@ export class EstrelaDeTela {
       encerra(e);
       log(`${par.slice(0, 8)} deixou de ver`);
     }
-    for (const [par, qualidade] of agora) {
+    for (const [par, teto] of agora) {
       const e = this.#espectadores.get(par) ?? this.#serve(par, imagem);
-      if (e === null || e.qualidade === qualidade) continue;
-      e.qualidade = qualidade;
-      void e.imagem.definirBitrateKbps(SHARE_QUALITY_KBPS[qualidade]).catch(() => undefined);
-      log(`${par.slice(0, 8)} recebe em ${qualidade}`);
+      const altura = imagem.getSettings().height;
+      if (e === null || (e.teto === teto && e.altura === altura)) continue;
+      e.teto = teto;
+      e.altura = altura;
+      const ajuste = this.#eventos.distribuir ? e.imagem.definirBitrateKbps(teto, true) : e.imagem.definirBitrateKbps(teto);
+      void ajuste.catch(() => { e.teto = null; });
     }
     this.#contaSemCaminho();
   }
@@ -273,7 +285,7 @@ export class EstrelaDeTela {
     const imagem = this.#malha.enviarTrilha(par, trilha);
     if (imagem === null) return null;
     const som = this.#som === null ? null : this.#malha.enviarTrilha(par, this.#som);
-    const e: Espectador = { imagem, som, qualidade: null };
+    const e: Espectador = { imagem, som, teto: null };
     this.#espectadores.set(par, e);
     return e;
   }
@@ -292,6 +304,7 @@ export class EstrelaDeTela {
     this.#contaSemCaminho();
     const lidas = await Promise.all(
       [...this.#espectadores].map(async ([viewerKey, e]) => {
+        if (!e.teto) return [];
         const lida = await e.imagem.estatisticas().catch(() => null);
         return lida === null ? [] : [{ viewerKey, ...lida }];
       }),

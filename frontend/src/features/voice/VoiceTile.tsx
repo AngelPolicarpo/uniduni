@@ -3,6 +3,7 @@ import { AudioLines, HeadphoneOff, MicOff, MonitorUp, Signal, SignalLow, Video, 
 import type { LucideIcon } from "lucide-react";
 import { varDoToken } from "../../ipc/cores";
 import { cn } from "../../lib/cn";
+import { useVisibilidade } from "../../live/distribuicao/visibilidade";
 import { cameraLocal, cameraRecebida } from "../../live/cameraStreams";
 import { Avatar } from "../../components/ui/Avatar";
 import { Skeleton } from "../../components/ui/Skeleton";
@@ -109,6 +110,7 @@ export function VoiceTile({
   const video = participant.cameraOn && conexao === null;
   const cor = member?.avatarRgb ?? varDoToken(member?.avatarColor ?? "role-neutral");
   const videoRef = useRef<HTMLVideoElement>(null);
+  useVisibilidade(videoRef, video && !isLocal ? participant.identityId : null);
   // O aviso de que há `MediaStream` novo fora do React — ver `cameraSeq` no store.
   const cameraSeq = useVoiceStore((state) => state.cameraSeq);
   const alternarFixado = useVoiceStore((state) => state.alternarFixado);

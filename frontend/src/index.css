@@ -130,6 +130,23 @@
     border-bottom-color: color-mix(in srgb, var(--color-surface-primary) 92%, white);
   }
 
+  .community-rail {
+    @apply gap-2 pt-1 pb-3 overflow-y-auto;
+    scrollbar-width: none;
+    container: rail / size;
+  }
+
+  @media (max-height: 400px) {
+    .community-rail { @apply gap-1 pb-1; }
+  }
+
+  /* Com pouco espaço entre a barra de título e o perfil, a coluna rola inteira.
+     Assim a lista de comunidades nunca encolhe até sobrar só uma faixa do ícone. */
+  @container rail (height < 272px) {
+    .community-rail > hr { display: none; }
+    .community-rail > div { flex-shrink: 0; }
+  }
+
   .conversation-item {
     @apply relative flex min-h-14 w-full items-center gap-3 rounded-md px-2 py-2 text-left;
     @apply transition-colors duration-(--duration-fast) ease-out;

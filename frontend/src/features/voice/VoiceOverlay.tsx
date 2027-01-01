@@ -7,6 +7,7 @@ import type { PontoDeMenu } from "../../components/ui/menuDeContexto";
 import { AtalhosDaFila, ResumoDaFila } from "./FilaKaraoke";
 import { CabecalhoKaraoke, PainelKaraoke, type AbaPalco } from "./PainelKaraoke";
 import { PalcoKaraoke, type AcoesPalco } from "./PalcoKaraoke";
+import { TelasDisponiveis } from "./TelasDisponiveis";
 import { ScreenShareStage } from "./ScreenShareStage";
 import { ShareSourceModal } from "./ShareSourceModal";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
@@ -48,7 +49,7 @@ export function VoiceOverlay() {
   const stage = useVoiceStore((state) => state.stage);
   const haChamada = useVoiceStore((state) => state.semChamada === null);
   const participants = useVoiceStore((state) => state.participants);
-  const shares = useVoiceStore((state) => state.shares);
+  const shares = useVoiceStore((state) => state.shares).filter(t => !t.oculto);
   const fixadoId = useVoiceStore((state) => state.fixadoId);
   const setExpanded = useVoiceStore((state) => state.setExpanded);
   const startShare = useVoiceStore((state) => state.startShare);
@@ -245,6 +246,7 @@ export function VoiceOverlay() {
       </header>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        <TelasDisponiveis />
         <VoiceCallBanners semConexao={pessoasCom("failed")} instaveis={pessoasCom("degraded")} />
 
         {/*

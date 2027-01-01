@@ -3,6 +3,7 @@ import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
 import { useLeaveVoiceGuard } from "./leaveGuard";
+import { useGradeNaTela } from "./controlesNaGrade";
 import { selectChannel, selectCommunity, useCommunityStore, useFindMember, rotuloDoMembro } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
 import type { VoiceParticipant } from "../../domain/types";
@@ -120,7 +121,7 @@ export function VoiceCallBar() {
   const channelId = useVoiceStore((state) => state.channelId);
   const communityId = useVoiceStore((state) => state.communityId);
   const localId = useVoiceStore((state) => state.localId);
-  const expanded = useVoiceStore((state) => state.expanded);
+  const expanded = useGradeNaTela();
   const participants = useVoiceStore((state) => state.participants);
   const setExpanded = useVoiceStore((state) => state.setExpanded);
   const toggleMute = useVoiceStore((state) => state.toggleMute);
@@ -142,9 +143,10 @@ export function VoiceCallBar() {
   // Sufixo só quando a chamada é de outra comunidade — na própria, seria
   // informação redundante (§9, 2.3.1).
   const otherCommunity =
-    communityId !== activeCommunityId ? community.name : null;
+    !community.room && communityId !== activeCommunityId ? community.name : null;
 
-  const expandLabel = `Expandir chamada em ${channel.name}`;
+  const nomeDaChamada = community.room ? community.name : channel.name;
+  const expandLabel = `Expandir chamada em ${nomeDaChamada}`;
 
   return (
     <>
@@ -169,7 +171,7 @@ export function VoiceCallBar() {
             />
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-body-emphasis text-text-primary">
-                {channel.name}
+                {nomeDaChamada}
               </span>
               {otherCommunity && (
                 <span className="truncate text-meta text-text-tertiary">

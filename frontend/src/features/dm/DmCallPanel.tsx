@@ -59,8 +59,7 @@ export function DmCallPanel({ className }: { className?: string }) {
 
   function irParaAConversa(): void {
     if (conversationId === null) return;
-    abrirDm();
-    useUiStore.getState().setMobilePane("content");
+    abrirDm("content");
     void abrirConversa(conversationId);
   }
 

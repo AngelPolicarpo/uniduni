@@ -177,7 +177,7 @@ export async function membros(p) {
 
 /** Pelo menu do botão direito em cima da pessoa, no painel de membros. */
 export async function noMembro(p, nome, acao) {
-  await p.clica('button', new RegExp(`\\b${nome}$`), { botao: 'right', dentro: await membros(p) });
+  await p.clica('button', new RegExp(`\\b${nome}(?: Em uma chamada)?$`), { botao: 'right', dentro: await membros(p) });
   await p.clica('menuitem', acao);
 }
 

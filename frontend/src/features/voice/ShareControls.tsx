@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Eye, EyeOff, Maximize2, Minimize2, Settings2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { Popover } from "../../components/ui/Popover";
 import { useVoiceStore, type ActiveShare } from "../../store/voiceStore";
-import { TransmissionSettings } from "./TransmissionSettings";
 import { VolumeDaTransmissao, VolumeDoEnvio } from "./VolumeDaTransmissao";
 import type { ControleDeVolume } from "./screenShareHooks";
+
+const TransmissionSettings = lazy(async () => ({
+  default: (await import("./TransmissionSettings")).TransmissionSettings,
+}));
 
 export interface ShareControlsProps {
   share: ActiveShare;
@@ -141,7 +144,9 @@ export function ShareControls({
           placement="below"
           width={288}
         >
-          <TransmissionSettings onClose={() => abrirAjustes(null)} />
+          <Suspense fallback={<p role="status" className="p-3 text-meta text-text-secondary">Abrindo ajustes…</p>}>
+            <TransmissionSettings onClose={() => abrirAjustes(null)} />
+          </Suspense>
         </Popover>
       )}
     </>

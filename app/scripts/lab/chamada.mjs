@@ -2,6 +2,8 @@
  * O que se ouve e se vê numa chamada, medido pelo que chega a cada computador, e não pelo que a tela diz.
  */
 
+import { setTimeout as espera } from 'node:timers/promises';
+
 /** As linhas de cada ligação, na ordem em que `frontend/src/live/par.ts` as abre. */
 export const LINHA = { voz: '0', camera: '1', tela: '2', somDaTela: '3' };
 
@@ -34,6 +36,40 @@ export async function vistas(p, linha) {
 
 export function ve(p, linha, n, ms) {
   return p.ate(async () => (await vistas(p, linha)) === n, `ver ${n} na linha ${linha}`, ms);
+}
+
+/** A tela da Ana pode chegar por RTP ou pelo canal de dados. Medir o que aparece no vídeo. */
+async function amostraDaTela(p) {
+  return p.avalia(`(() => {
+    const v = document.querySelector('video[aria-label="Tela de Ana"]');
+    if (!v?.videoWidth || v.paused || !v.srcObject) return null;
+    const q = v.getVideoPlaybackQuality();
+    return { fonte: v.srcObject.id, quadros: q.totalVideoFrames - q.droppedVideoFrames };
+  })()`);
+}
+
+export async function fotos(p) {
+  return (await amostraDaTela(p))?.quadros ?? 0;
+}
+
+export async function movimento(p) {
+  let a;
+  await p.ate(async () => {
+    a = await amostraDaTela(p);
+    return a?.quadros > 0;
+  }, 'primeiro quadro em reprodução', 3500);
+  await espera(1600);
+  let b = await amostraDaTela(p);
+  // O contador recomeça ao passar da ligação direta para a cooperativa.
+  // Nesse caso, exija dois pontos de medição na nova fonte.
+  if (b && b.fonte !== a.fonte) {
+    a = b;
+    await espera(1600);
+    b = await amostraDaTela(p);
+  }
+  if (!b || a.fonte !== b.fonte || b.quadros <= a.quadros) {
+    throw new Error(`${p.nome} sem movimento contínuo (${a.quadros}, ${b?.quadros ?? 0})`);
+  }
 }
 
 /** Quanto de som, e não só de pacotes, chega em um segundo: some com o silêncio, cresce com a música. */

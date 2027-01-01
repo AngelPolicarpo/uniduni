@@ -111,7 +111,7 @@ export interface FilaDaSala {
 export type QuemEstaNaSala = Pick<VoiceRosterEntry, "keyHex"> & Partial<VoiceRosterEntry>;
 
 /** §17.5 — `starting` até haver imagem. */
-export type SharePhase = "starting" | "live" | "failed";
+export type SharePhase = "available" | "starting" | "live" | "failed";
 
 export type ShareQuality = ScreenShareSession["quality"];
 
@@ -128,6 +128,12 @@ export interface ActiveShare extends ScreenShareSession {
    * perdeu" quando o prazo estoura.
    */
   chegou?: boolean;
+  /** O que passa pela rede agora. Só o apresentador conhece o conjunto da distribuição. */
+  distribuicao?: { colaboradores: string[]; atendidos: string[]; kbps: number; teto: number };
+  recebendoViaPar?: boolean;
+  semBanda?: boolean;
+  repassando?: number;
+  pedido?: number;
   /** Só em `starting`, passado o prazo: por que ainda não há imagem. Ausente = "Preparando…". */
   espera?: string | null;
   /** Só na MINHA: quem pediu para ver e não recebe, porque a ligação passa pelo computador de outra pessoa. */
@@ -669,17 +675,27 @@ function comTela(
 
 /** Pede a imagem de outra pessoa. Quem pede espera, com prazo, e a recusa aparece naquela tela. */
 function pedirImagem(sessionId: string): void {
+  const atual = useVoiceStore.getState().shares.find((t) => t.sessionId === sessionId);
+  if (!atual) return;
+  const tentativa = (atual.pedido ?? 0) + 1;
   agendarTimeoutDeInicio(sessionId);
   useVoiceStore.setState((s) => ({
     shares: comTela(s.shares, sessionId, (t) => ({
       ...t,
       oculto: false,
+      pedido: tentativa,
+      semBanda: false,
       phase: "starting",
       espera: null,
       motivoDaFalha: null,
     })),
   }));
-  const falhou = (motivo: string): void => useVoiceStore.getState().telaFalhou(motivo, sessionId);
+  const falhou = (motivo: string): void => {
+    const s = useVoiceStore.getState();
+    if (s.shares.some(t => t.sessionId === sessionId && !t.oculto && t.pedido === tentativa && t.phase === "starting")) {
+      s.telaFalhou(motivo, sessionId);
+    }
+  };
   void portaDeTela
     ?.assistir(sessionId)
     .then(({ erro }) => {
@@ -1382,11 +1398,12 @@ export const useVoiceStore = create<VoiceState>()(
         // Quem apresenta não oculta a própria conferência.
         if (alvo === undefined || alvo === minhaTela(shares, localId)) return;
         if (alvo.oculto) {
+          if (!get().expanded) set({ expanded: true });
           pedirImagem(sessionId);
           return;
         }
         cancelarTimeoutDeInicio(sessionId);
-        set((s) => ({ shares: comTela(s.shares, sessionId, (t) => ({ ...t, oculto: true })) }));
+        set((s) => ({ shares: comTela(s.shares, sessionId, (t) => ({ ...t, oculto: true, recebendoViaPar: false, semBanda: false, espera: null })) }));
         void portaDeTela?.deixarDeAssistir(sessionId).catch(() => undefined);
       },
 
@@ -1405,8 +1422,7 @@ export const useVoiceStore = create<VoiceState>()(
           return;
         }
         if (state.shares.some((s) => s.sessionId === sessionId)) return;
-        agendarTimeoutDeInicio(sessionId);
-        // A grade não abre aqui: quem compartilha ainda está escolhendo o que mostrar, e pode desistir.
+        // Anúncio não é assinatura. O prazo e o tráfego só começam com o clique em Assistir.
         set({
           telaSeq: state.telaSeq + 1,
           shares: [
@@ -1417,12 +1433,12 @@ export const useVoiceStore = create<VoiceState>()(
               channelId,
               viewerCount: 0,
               quality: "balanced",
-              phase: "starting",
+              phase: "available",
               sourceLabel: "",
               comAudio: false,
               motivoDaFalha: null,
               saude: [],
-              oculto: false,
+              oculto: true,
             },
           ],
           participants: state.participants.map((p) =>
@@ -1439,9 +1455,9 @@ export const useVoiceStore = create<VoiceState>()(
         cancelarTimeoutDeInicio(sessionId);
         set((state) => {
           const tela = state.shares.find((s) => s.sessionId === sessionId);
-          if (tela === undefined) return {};
+          if (tela === undefined || tela.oculto) return {};
           return {
-            shares: comTela(state.shares, sessionId, (s) => ({ ...s, phase: "live", chegou: true, espera: null })),
+            shares: comTela(state.shares, sessionId, (s) => ({ ...s, phase: "live", chegou: true, semBanda: false, espera: null })),
             expanded: state.expanded || tela.chegou !== true,
           };
         });

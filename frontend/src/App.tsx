@@ -48,7 +48,7 @@ function App() {
       <div className="flex h-full w-full flex-col overflow-hidden bg-surface-app text-text-primary">
         <TitleBar />
         {/* Depois da barra: o `no-drag` das alças só recorta o arrasto que veio antes dele. */}
-        <WindowResizeHandles />
+        {!window.electron?.nativeWindowControls && <WindowResizeHandles />}
         <UpdateNotificationBanner />
         <DiscoCheioBanner />
 

@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 /** Os três controles pessoais permanecem junto ao perfil em todos os estados da chamada. */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import "../../../testes/dialogoJsdom";
 
+import { AppShell } from "../../../components/shell/AppShell";
 import { ChannelList } from "../../../components/shell/ChannelList";
 import { UserBar } from "../../../components/shell/UserBar";
 import { ESPELHO_VAZIO, useCommunityStore } from "../../../store/communityStore";
+import { useDmStore } from "../../../store/dmStore";
 import { useIdentityStore } from "../../../store/identityStore";
 import { useUiStore } from "../../../store/uiStore";
 import { useVoiceStore } from "../../../store/voiceStore";
@@ -14,10 +17,11 @@ import { VoiceOverlay } from "../VoiceOverlay";
 
 const C = "c1";
 const EU = "aa".repeat(32);
-const CANAL = { id: "ch-voz", communityId: C, name: "sala", type: "voice", categoryId: "cat1" };
+const CANAL = { id: "ch-voz", communityId: C, name: "sala", type: "voice", categoryId: "cat1", unreadCount: 0, pendingMentions: 0 };
 const TEXTO = { id: "ch-texto", communityId: C, name: "geral", type: "text", categoryId: "cat1", unreadCount: 0, pendingMentions: 0, muted: false };
 const inicial = {
   comunidade: useCommunityStore.getState(),
+  dm: useDmStore.getState(),
   voz: useVoiceStore.getState(),
   ui: useUiStore.getState(),
   identidade: useIdentityStore.getState(),
@@ -25,6 +29,7 @@ const inicial = {
 
 beforeEach(() => {
   useCommunityStore.setState(inicial.comunidade, true);
+  useDmStore.setState(inicial.dm, true);
   useVoiceStore.setState(inicial.voz, true);
   useUiStore.setState(inicial.ui, true);
   useIdentityStore.setState({
@@ -61,9 +66,8 @@ afterEach(() => {
   useIdentityStore.setState(inicial.identidade, true);
 });
 
-/** Como o `AppShell`: a grade só existe expandida, e no destino das comunidades. */
 function tela() {
-  const grade = useVoiceStore.getState().expanded && useUiStore.getState().destino === "comunidade";
+  const grade = useVoiceStore.getState().expanded;
   render(<><UserBar />{grade && <VoiceOverlay />}</>);
   return {
     microfones: screen.getAllByRole("button", { name: /(Silenciar|Ativar) microfone|Aguardando sua vez/ }).length,
@@ -111,9 +115,57 @@ it("a chamada que caiu fica sem controles na grade, e a barra os tem", () => {
   expect(tela()).toEqual({ microfones: 1, naBarra: true });
 });
 
-it("nas conversas a grade não está na tela, mesmo marcada como aberta", () => {
+it("expande sobre as conversas diretas e devolve a mesma nota e os controles ao recolher", async () => {
+  useVoiceStore.getState().setExpanded(false);
+  useUiStore.setState({ destino: "dm", mobilePane: "content" });
+  useDmStore.setState({ notasAbertas: true });
+  await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
+  const nota = screen.getByRole("textbox", { name: "Escrever nota" });
+  const expandir = () => screen.getByRole("button", { name: "Expandir chamada em sala" });
+  const chamada = () => screen.queryByRole("region", { name: "Chamada em sala" });
+  fireEvent.click(expandir());
+  expect(chamada()).toBe(document.activeElement);
+  expect(nota.closest("[inert]")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Controles da chamada" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sair da chamada" })).toBeTruthy();
+  expect(useUiStore.getState().destino).toBe("dm");
+  fireEvent.click(screen.getByRole("button", { name: "Recolher chamada" }));
+  expect(chamada()).toBeNull();
+  expect(nota.closest("[inert]")).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Escrever nota" })).toBe(nota);
+  fireEvent.click(expandir());
+  fireEvent.click(screen.getByRole("button", { name: "Notas" }));
+  expect(chamada()).toBeNull();
+  expect(expandir()).toBeTruthy();
+  expect(useVoiceStore.getState().channelId).toBe(CANAL.id);
+});
+
+it("a barra inferior expande a sala privada nas DMs usando o nome da sala", async () => {
+  const { remote } = useCommunityStore.getState();
+  const sala = { ...remote.communities[C]!, room: { leader: EU, activity: Date.now(), mutedText: [], mutedVoice: [] } };
+  useCommunityStore.setState({ remote: { ...remote, communities: { [C]: sala } } });
+  useVoiceStore.getState().setExpanded(false);
+  useUiStore.setState({ destino: "dm", mobilePane: "content" });
+  await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
+  fireEvent.click(screen.getByText("Expandir chamada em Clã Teste"));
+  const chamada = screen.getByRole("region", { name: "Chamada em Clã Teste" });
+  // Uma troca no espelho de comunidades em segundo plano não é navegação nas DMs.
+  act(() => useCommunityStore.setState({ activeCommunityId: null }));
+  expect(document.activeElement).toBe(chamada);
+  fireEvent.click(screen.getByRole("button", { name: "Sala privada Clã Teste" }));
+  expect(chamada.isConnected).toBe(false);
+  expect(screen.getByRole("region", { name: "Sala Clã Teste" })).toBeTruthy();
+  expect(useVoiceStore.getState().channelId).toBe(CANAL.id);
+});
+
+it("mantém o painel compacto se ainda faltam dados para exibir a chamada", async () => {
   useUiStore.setState({ destino: "dm" });
-  expect(tela()).toEqual({ microfones: 1, naBarra: true });
+  useVoiceStore.setState({ localId: null, expanded: true });
+  await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
+  expect(screen.getByRole("button", { name: "Sair da chamada" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Chamada em sala" })).toBeNull();
+  act(() => useVoiceStore.setState({ localId: EU }));
+  expect(screen.getByRole("region", { name: "Chamada em sala" })).toBeTruthy();
 });
 
 it("a lista destaca o que está na tela: a sala com a grade aberta, o canal de texto sem ela", () => {
