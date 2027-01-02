@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { destinoCanal, useTemRascunho } from "../../store/rascunhos";
 import { BellOff, Hash, HeadphoneOff, MicOff, MonitorUp, MoreHorizontal, PencilLine, Video, Volume2, WifiOff } from "lucide-react";
@@ -123,6 +123,11 @@ export function ChannelListItem({
   const alemDaLista = isVoice ? Math.max(0, ocupacao - participantIds.length) : 0;
   const limite = isVoice ? channel.maxParticipants : undefined;
   const inThisCall = useIsInVoiceChannel(channel.id);
+  // Ao voltar de outra lista, traga a sala e seus participantes à vista sem tirar o foco da grade.
+  const item = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    if (active && inThisCall) item.current?.scrollIntoView?.({ block: "nearest" });
+  }, [active, inThisCall]);
   const community = useCommunityStore((state) => selectCommunity(state, channel.communityId));
   // Quando a entrada não vai valer, a linha fica visível e desligada, com o motivo (§8 1.1).
   // Quem já está na chamada continua podendo trazer a grade de volta.
@@ -276,6 +281,7 @@ export function ChannelListItem({
 
   return (
     <li
+      ref={item}
       {...gesto}
       // `destinoNoPonto` mede o `li` inteiro: a sala de voz leva junto a lista de quem
       // está nela, e soltar sobre essa lista é soltar perto daquele canal.

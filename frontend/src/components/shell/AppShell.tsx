@@ -84,6 +84,14 @@ export function AppShell() {
   const localMemberId = useLocalMemberId(activeCommunityId ?? "");
   const joinVoice = useVoiceStore((state) => state.join);
   const voiceExpanded = useGradeNaTela();
+  // A lateral e suas ações seguem a chamada. Mantenha o chat coberto montado, com o
+  // rascunho e a posição de leitura, até a pessoa recolher ou escolher outro destino.
+  const origem = useVoiceStore((state) => state.origemDaGrade);
+  const retorno = voiceExpanded ? origem : null;
+  const chatEmDm = (retorno?.destino ?? destino) === "dm";
+  const chatId = retorno ? retorno.communityId : activeCommunityId;
+  const comunidadeDoChat = useCommunityStore((state) => selectCommunity(state, chatId));
+  const canalDoChat = useActiveChannel(chatId);
   const inVoice = useVoiceStore((state) => state.channelId !== null);
   const voiceChannelId = useVoiceStore((state) => state.channelId);
   const setVoiceExpanded = useVoiceStore((state) => state.setExpanded);
@@ -184,31 +192,29 @@ export function AppShell() {
         onJoinVoice={handleJoinVoice}
       />
 
-      {/* A chamada cobre o conteúdo atual sem desmontar o chat nem perder o rascunho.
-          A lista ao lado continua disponível para navegar durante a chamada. */}
       <div
         className={cn(
           "relative flex min-w-0 flex-1",
           destino !== "dm" && activeCommunity && !contentPaneVisible && "hidden tablet:flex",
         )}
       >
-        {destino === "dm" ? (
+        {chatEmDm ? (
           <DmDestino inerte={voiceExpanded} />
-        ) : !activeCommunity ? (
+        ) : !comunidadeDoChat ? (
           !voiceExpanded && <EmptyHub />
-        ) : activeChannel ? (
+        ) : canalDoChat ? (
           <ChannelView
             // O histórico e o cursor recomeçam por canal. O rascunho pertence à conta.
-            key={JSON.stringify([activeCommunity.id, activeChannel.id])}
-            community={activeCommunity}
-            channel={activeChannel}
+            key={JSON.stringify([comunidadeDoChat.id, canalDoChat.id])}
+            community={comunidadeDoChat}
+            channel={canalDoChat}
             onBack={() => setMobilePane("channels")}
             inerte={voiceExpanded}
             className={cn(mobilePane === "channels" && "hidden tablet:flex")}
           />
         ) : (
           <SemCanalDeTexto
-            community={activeCommunity}
+            community={comunidadeDoChat}
             inerte={voiceExpanded}
             className={cn(mobilePane === "channels" && "hidden tablet:flex")}
           />

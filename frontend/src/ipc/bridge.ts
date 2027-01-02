@@ -78,6 +78,8 @@ export interface PonteElectron {
    * ausente num shell anterior ou num harness: o renderer usa `padrao`.
    */
   contaAtiva?: string | null;
+  /** O Linux entrega o áudio autorizado por uma porta separada da imagem. */
+  audioPipeWire?: boolean;
   contas?: PonteDeContas;
   /** §17.2 — Previne a suspensão de energia pelo SO durante chamada ativa. */
   setVoiceActive?(active: boolean): Promise<void>;

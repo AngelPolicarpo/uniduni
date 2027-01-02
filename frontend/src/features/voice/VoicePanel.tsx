@@ -145,8 +145,8 @@ export function VoicePanel({ className }: VoicePanelProps) {
   const haChamada = semChamada === null;
   const leave = useVoiceStore((state) => state.leave);
   const expanded = useGradeNaTela();
+  const voltarParaChamada = useUiStore((state) => state.voltarParaChamada);
   const participants = useVoiceStore((state) => state.participants);
-  const setExpanded = useVoiceStore((state) => state.setExpanded);
   const toggleCamera = useVoiceStore((state) => state.toggleCamera);
   const cameraPendente = useVoiceStore((state) => state.cameraPendente);
   const erroDeCamera = useVoiceStore((state) => state.erroDeCamera);
@@ -229,7 +229,7 @@ export function VoicePanel({ className }: VoicePanelProps) {
             <Tooltip label={expandir} side="top" className="min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => setExpanded(true)}
+                onClick={voltarParaChamada}
                 aria-label={expandir}
                 className={cn(
                   "flex min-h-11 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left tablet:min-h-8",

@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { armazenamentoPorConta } from "./persistenciaPorConta";
 import { useSettingsStore } from "./settingsStore";
 import { useCommunityStore } from "./communityStore";
+import type { Destino } from "./uiStore";
 import { useToastStore } from "./toastStore";
 import { codigoDoErro } from "../ipc/frames";
 import type { Channel, MeshStatus, ScreenShareSession, VoiceParticipant } from "../domain/types";
@@ -201,6 +202,8 @@ export interface VoiceState {
   participants: VoiceParticipant[];
   /** Grade expandida (2.3) vs. só o painel (2.3.1). */
   expanded: boolean;
+  /** Chat que ficou sob a grade quando a pessoa voltou à chamada de outro lugar. */
+  origemDaGrade: { destino: Destino; communityId: string | null } | null;
   /**
    * §9, 2.3.2 — o tile fixado como principal: sai da grade e ocupa a área grande, junto das telas
    * compartilhadas se houver. É da chamada, e morre com ela.
@@ -276,6 +279,8 @@ export interface VoiceState {
   /** Só muda por um gesto explícito, inclusive em chamada direta. */
   acaoMicrofone: number;
   toggleDeafen: () => void;
+  /** Só o botão do fone conta. Abrir o microfone também pode reativar o áudio. */
+  acaoFone: number;
   /** Apertar para falar: a tecla abre o microfone, e soltá-la o fecha. */
   aplicarPTT: (pressionado: boolean) => void;
   microfoneCaiu: (motivo: string | null) => void;
@@ -302,7 +307,7 @@ export interface VoiceState {
   /** Há imagem de tela nova, ou uma se foi. */
   telaDoParChegou: () => void;
 
-  setExpanded: (expanded: boolean) => void;
+  setExpanded: (expanded: boolean, origem?: VoiceState["origemDaGrade"]) => void;
   alternarFixado: (identityId: string) => void;
 
   startShare: (a?: Partial<FonteDaTela> & { quality?: ShareQuality }) => void;
@@ -549,7 +554,7 @@ function encerrarMusicaDaVez() {
 function motivoDaMusica(erro: FalhaDaMusica | undefined): string | null {
   switch (erro) {
     case "indisponivel":
-      return "Modo Música indisponível nesta plataforma. Use Compartilhar tela com o áudio ligado.";
+      return "O sistema não consegue separar o som dos outros aplicativos da chamada.";
     case "negado":
       return "Seu cargo não tem permissão para transmitir música nesta chamada.";
     case "sem-chamada":
@@ -732,6 +737,7 @@ const IDLE = {
   semChamada: null,
   participants: [],
   expanded: false,
+  origemDaGrade: null,
   fixadoId: null,
   mudoImposto: false,
   calado: false,
@@ -979,6 +985,7 @@ export const useVoiceStore = create<VoiceState>()(
         set((s) => ({ acaoMicrofone: s.acaoMicrofone + 1 }));
       },
 
+      acaoFone: 0,
       /** Ensurdecer cala a saída de cada pessoa e, por convenção do gênero, também o próprio microfone. */
       toggleDeafen: () => {
         const eu = get().participants.find((p) => p.identityId === get().localId);
@@ -987,6 +994,7 @@ export const useVoiceStore = create<VoiceState>()(
         // "Apertar para falar" ele só abre com a tecla.
         const mudo = surdo || get().mudoAntesDeEnsurdecer || useSettingsStore.getState().pttAtivo;
         set((state) => ({
+          acaoFone: state.acaoFone + 1,
           selfDeafened: surdo,
           selfMuted: mudo,
           mudoAntesDeEnsurdecer: surdo && state.selfMuted,
@@ -1251,12 +1259,12 @@ export const useVoiceStore = create<VoiceState>()(
 
       /* ── A grade ── */
 
-      setExpanded: (expanded) => {
+      setExpanded: (expanded, origem = get().origemDaGrade) => {
         // §11 B7 — quem pediu para entrar já leu por que não entrou, e não há chamada para levar ao
         // painel. O encerramento, que chega sem ninguém pedir, espera lá até ser fechado.
         const por = get().semChamada?.por;
         if (!expanded && (por === "recusa" || por === "falha")) get().leave();
-        else set({ expanded });
+        else set({ expanded, origemDaGrade: expanded ? origem : null });
       },
 
       /** Fixar também abre a grade: recolhida, não há área grande a ocupar. */

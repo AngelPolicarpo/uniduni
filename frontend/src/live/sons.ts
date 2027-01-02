@@ -8,11 +8,13 @@ import { useVoiceStore } from "../store/voiceStore";
 import alguemEntrouMp3 from "../assets/sons/alguemEntrou.mp3";
 import alguemSaiuMp3 from "../assets/sons/alguemSaiu.mp3";
 import chamadaRecebidaMp3 from "../assets/sons/chamadaRecebida.mp3";
+import ensurdecerMp3 from "../assets/sons/ensurdecer.mp3";
 import entrarNoCanalMp3 from "../assets/sons/entrarNoCanal.mp3";
-import notificacaoMp3 from "../assets/sons/notificacao.mp3";
-import sairDoCanalMp3 from "../assets/sons/sairDoCanal.mp3";
-import microfoneMudoMp3 from "../assets/sons/microfoneMudo.mp3";
 import microfoneAtivoMp3 from "../assets/sons/microfoneAtivo.mp3";
+import microfoneMudoMp3 from "../assets/sons/microfoneMudo.mp3";
+import notificacaoMp3 from "../assets/sons/notificacao.mp3";
+import reativarAudioMp3 from "../assets/sons/reativarAudio.mp3";
+import sairDoCanalMp3 from "../assets/sons/sairDoCanal.mp3";
 
 /**
  * Os efeitos sonoros do produto.
@@ -39,6 +41,8 @@ import microfoneAtivoMp3 from "../assets/sons/microfoneAtivo.mp3";
 export type NomeDeSom =
   | "microfone-mudo"
   | "microfone-ativo"
+  | "ensurdecer"
+  | "reativar-audio"
   | "entrar-no-canal"
   | "sair-do-canal"
   | "alguem-entrou"
@@ -49,6 +53,8 @@ export type NomeDeSom =
 const ARQUIVO: Record<NomeDeSom, string> = {
   "microfone-mudo": microfoneMudoMp3,
   "microfone-ativo": microfoneAtivoMp3,
+  ensurdecer: ensurdecerMp3,
+  "reativar-audio": reativarAudioMp3,
   "entrar-no-canal": entrarNoCanalMp3,
   "sair-do-canal": sairDoCanalMp3,
   "alguem-entrou": alguemEntrouMp3,
@@ -276,10 +282,19 @@ function ensurdecido(estado: ReturnType<typeof useVoiceStore.getState>): boolean
 }
 
 function observarVoz(): () => void {
+  let ultimaConfirmacao: NomeDeSom | null = null;
+  function confirmar(som: NomeDeSom): void {
+    if (ultimaConfirmacao !== null && ultimaConfirmacao !== som) pararSom(ultimaConfirmacao);
+    tocarSom(som);
+    ultimaConfirmacao = som;
+  }
+
   return useVoiceStore.subscribe((estado, anterior) => {
-    if (estado.acaoMicrofone !== anterior.acaoMicrofone && !ensurdecido(estado)) {
-      pararSom(estado.selfMuted ? "microfone-ativo" : "microfone-mudo");
-      tocarSom(estado.selfMuted ? "microfone-mudo" : "microfone-ativo");
+    // A confirmação local do fone precisa tocar inclusive ao calar a chamada.
+    if (estado.acaoFone !== anterior.acaoFone) {
+      confirmar(estado.selfDeafened ? "ensurdecer" : "reativar-audio");
+    } else if (estado.acaoMicrofone !== anterior.acaoMicrofone && !ensurdecido(estado)) {
+      confirmar(estado.selfMuted ? "microfone-mudo" : "microfone-ativo");
     }
     if (estado.channelId !== anterior.channelId) {
       // Chamada nova (ou nenhuma): a lista desta não é a da anterior.

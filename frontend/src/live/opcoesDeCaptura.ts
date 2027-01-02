@@ -1,10 +1,8 @@
 /**
  * §17.5 — o pedido de `getDisplayMedia`, um só para a sala, a conversa direta e o Modo Música.
  *
- * O som do próprio Uniduni fica de fora (`restrictOwnAudio`): o do sistema é tudo o que o computador toca, e
- * quem assiste ouviria a própria voz de volta, com atraso. Só o Windows 11 sabe fazer isso; no Windows 10 e
- * no Linux o pedido é ignorado sem erro, e quem avisa é o seletor (`excludesOwnAudio`, em
- * `app/src/main/captura.ts`).
+ * O Windows 11 aplica restrictOwnAudio. No Linux o main concede apenas
+ * a imagem ao Chromium e entrega o áudio dos outros aplicativos pelo PipeWire.
  *
  * No Electron quem separa janela de sistema é o main (`audioDaCaptura`), que não lê `windowAudio` nem
  * `systemAudio`. As duas valem no navegador: ao mostrar uma janela, o som é o do aplicativo dela, e nunca o

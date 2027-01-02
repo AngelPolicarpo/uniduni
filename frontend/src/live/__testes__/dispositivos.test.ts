@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { acharMonitorDeSistema, capturarEscolhido, escolhaValida } from "../dispositivos";
+import { capturarEscolhido, escolhaValida } from "../dispositivos";
 
 const um = (kind: MediaDeviceKind, deviceId: string, label = deviceId, groupId = ""): MediaDeviceInfo =>
   ({ kind, deviceId, label, groupId }) as MediaDeviceInfo;
@@ -115,21 +115,5 @@ describe("o que se liga e se desliga", () => {
     d.tocarNaSaida({ sinkId: "", setSinkId } as unknown as HTMLMediaElement);
     await new Promise((r) => setTimeout(r, 0));
     expect(setSinkId).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("o monitor do sistema, onde não há outro jeito de pegar o som do computador (§17.5)", () => {
-  it("é achado pelo nome", () => {
-    expect(acharMonitorDeSistema([um("audioinput", "mic1", "Microfone USB"), um("audioinput", "mon1", "Monitor of Áudio interno")])).toBe("mon1");
-    expect(acharMonitorDeSistema([um("audioinput", "m", "MONITOR OF HDMI")])).toBe("m");
-  });
-  it("e não se inventa um: o padrão, uma saída, ou um sem nome não servem", () => {
-    const lista = [
-      um("audioinput", "default", "Monitor do sistema"),
-      um("audioinput", "", "Monitor fantasma"),
-      um("audiooutput", "out1", "Monitor de saída"),
-      um("audioinput", "mic1", ""),
-    ];
-    expect([acharMonitorDeSistema(lista), acharMonitorDeSistema([])]).toEqual([null, null]);
   });
 });

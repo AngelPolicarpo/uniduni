@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, MicVocal, Users, Volume2 } from "lucide-react";
+import { useUiStore } from "../../store/uiStore";
 import { cn } from "../../lib/cn";
 import { ProfilePopover } from "../members/ProfilePopover";
 import { MemberContextMenu } from "../members/MemberContextMenu";
@@ -51,7 +52,7 @@ export function VoiceOverlay() {
   const participants = useVoiceStore((state) => state.participants);
   const shares = useVoiceStore((state) => state.shares).filter(t => !t.oculto);
   const fixadoId = useVoiceStore((state) => state.fixadoId);
-  const setExpanded = useVoiceStore((state) => state.setExpanded);
+  const recolherChamada = useUiStore((state) => state.recolherChamada);
   const startShare = useVoiceStore((state) => state.startShare);
   const sharing = useVoiceStore(minhaTelaEmCurso);
   // §16.4 (emenda de 2026-08-28) — a fila de karaokê e suas ações.
@@ -198,7 +199,7 @@ export function VoiceOverlay() {
       <header className={cn("@container shell-header gap-2 px-4", karaoke && "max-[499px]:gap-1 max-[499px]:px-3")}>
         {haChamada && <button
           type="button"
-          onClick={() => setExpanded(false)}
+          onClick={recolherChamada}
           className={cn(
             "-ml-2 grid size-8 shrink-0 place-items-center rounded-md",
             "text-text-secondary transition-colors duration-(--duration-fast) ease-out",

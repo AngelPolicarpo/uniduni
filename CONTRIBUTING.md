@@ -3,7 +3,9 @@
 ## Ambiente local
 
 Requer Node.js ≥ 22. Não há workspace de monorepo na raiz — instale e rode cada pacote
-separadamente.
+separadamente. Para compilar o app no Linux, instale também um compilador C++20,
+`pkg-config` e os cabeçalhos do PipeWire (`libpipewire-0.3-dev` no Ubuntu,
+`libpipewire` no Arch e no CachyOS). O capturador é compilado junto com o app.
 
 ```bash
 cd core && npm install

@@ -179,7 +179,7 @@ describe("compartilhar a tela numa conversa direta escolhe a fonte", () => {
     vi.mocked(iniciarTela).mockClear();
     vi.mocked(pararTela).mockClear();
     vi.stubGlobal("electron", {
-      captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false }),
+      captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false, excludesOwnAudio: true }),
       listCaptureSources: async ({ kind }: { kind: string }) => fontes.filter((f) => f.kind === kind),
     });
     useDmStore.setState({ conversas: [conversa()], ativa: CONVERSA });

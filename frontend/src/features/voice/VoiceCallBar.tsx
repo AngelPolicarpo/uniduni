@@ -1,4 +1,5 @@
 import { Mic, MicOff, PhoneOff } from "lucide-react";
+import { useUiStore } from "../../store/uiStore";
 import { cn } from "../../lib/cn";
 import { Avatar } from "../../components/ui/Avatar";
 import { LeaveVoiceConfirm } from "./LeaveVoiceConfirm";
@@ -122,8 +123,8 @@ export function VoiceCallBar() {
   const communityId = useVoiceStore((state) => state.communityId);
   const localId = useVoiceStore((state) => state.localId);
   const expanded = useGradeNaTela();
+  const voltarParaChamada = useUiStore((state) => state.voltarParaChamada);
   const participants = useVoiceStore((state) => state.participants);
-  const setExpanded = useVoiceStore((state) => state.setExpanded);
   const toggleMute = useVoiceStore((state) => state.toggleMute);
 
   const channel = useCommunityStore((state) =>
@@ -162,7 +163,7 @@ export function VoiceCallBar() {
         >
           <button
             type="button"
-            onClick={() => setExpanded(true)}
+            onClick={voltarParaChamada}
             className="flex min-w-0 flex-1 items-center gap-3 text-left"
           >
             <ParticipantStack

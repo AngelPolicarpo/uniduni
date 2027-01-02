@@ -995,7 +995,9 @@ abre o volume da tela, com opção de silenciar e voltar a 100%. O intervalo é 
 > pelo painel abre o seletor e troca o erro pela tentativa nova. Só quem fecha a caixa do
 > sistema não vê erro. Som: "Transmitir o áudio da janela" fica desligado e manda usar Tela
 > inteira, porque o som de uma janela ainda não se separa do da máquina (`backend-v2.md` §17.5).
-> O áudio do sistema diz se leva as vozes da chamada junto: só o Windows 11 sabe tirá-las.
+> A opção de som exige isolamento confirmado. No Linux ela transmite os outros aplicativos
+> na saída padrão pelo PipeWire. No Windows 11 usa a exclusão do áudio do próprio processo.
+> Sem isolamento, o seletor oferece a imagem e explica por que o áudio fica desligado.
 
 > **Emenda de 2026-12-22 — a grade abre com a imagem, e não com o anúncio.** Quando outra pessoa
 > começa a compartilhar, ela ainda está escolhendo o quê, e pode desistir: a grade recolhida só
@@ -1096,10 +1098,14 @@ que dá defeito — **quando se cala**. Até aqui a spec falava de badge e de mu
 existia som; o que segue não inventa política nova, deriva cada gatilho de regra já escrita, e
 onde a derivação escolheu um lado a escolha está dita.
 
-**O catálogo é fechado. Seis sons, e a interface não inventa um sétimo:**
+**Catálogo de sons**
 
 | Som | Toca quando |
 |---|---|
+| **Ensurdecer** | a pessoa desliga o áudio pelo controle do fone |
+| **Reativar áudio** | a pessoa volta a ouvir pelo controle do fone ou pelo aviso da chamada direta |
+| **Silenciar microfone** | a pessoa fecha o microfone pelo botão |
+| **Ativar microfone** | a pessoa abre o microfone pelo botão, inclusive quando isso também reativa o áudio |
 | **Entrar no canal** | esta máquina entra num canal de voz (§9, 2.3) |
 | **Sair do canal** | esta máquina sai da chamada — inclusive quando o host a encerra sem motivo a mostrar |
 | **Alguém entrou** | outra pessoa aparece no roster da chamada; numa conversa direta, o par atende (§31.15) |
@@ -1107,7 +1113,11 @@ onde a derivação escolheu um lado a escolha está dita.
 | **Notificação** | chega mensagem que não é minha, num canal ou numa conversa, e um pedido de conversa nova (§31.9) |
 | **Chamada recebida** | uma conversa direta está chamando **aqui** — e este é o único que toca **em laço** |
 
-**1. Quem liga e desliga é `settings.setNotifications`, e não há interruptor de som.** O flag
+Cada comando do fone ou do microfone toca uma única confirmação local, inclusive fora de
+chamada. Um novo comando interrompe a confirmação anterior. Restaurar preferências, apertar
+para falar ou mudar o estado do outro controle como consequência do gesto não gera outro som.
+
+**1. Os avisos de mensagens seguem `settings.setNotifications`.** O flag
 global apaga o aviso inteiro; o nível por comunidade gradua badge e som juntos. É a decisão de
 `backend-v2.md` §15.4 (emenda de 2026-09-09), e a razão está lá: "avisa mas não faz som" e "não
 avisa" são a mesma escolha da pessoa em dois lugares. Não há slider de volume de aviso — o som
@@ -1502,7 +1512,8 @@ embutido sem erro visível.
 1. Área de conteúdo troca pra `#ajuda-frontend` normalmente — a chamada **não** é encerrada.
 2. O painel continua visível com “Sala de Estudos”, sair, música, câmera e tela. “Vale do Código” só aparece abaixo do canal quando Ana abre outra comunidade no passo seguinte.
 3. Ana clica noutra comunidade no rail (ex.: Ateliê Aberto) → chamada continua ativa mesmo trocando de comunidade (sessão de voz é independente da navegação).
-4. Ana clica na própria barra → expande de volta pra grade de participantes (2.3) por cima do conteúdo atual, sem perder o canal de texto por trás.
+4. Ana clica no nome da chamada. O rail seleciona **Vale do Código**, a lateral mostra os canais com **Sala de Estudos** em destaque e a grade de participantes (2.3) cobre o chat anterior. O mesmo vale quando Ana vem de uma conversa direta.
+5. **Recolher chamada** devolve o chat anterior com o rascunho. Se Ana escolher outro canal ou conversa, a grade recolhe e o destino escolhido fica aberto.
 **Estados intermediários:** voz ativa + navegando texto → voz ativa em comunidade diferente → voz expandida sobre o conteúdo.
 **Resultado final:** Ana navega livremente enquanto conversa, volta pra chamada quando quiser.
 **Exceções:** Ana clica "Sair" na barra persistente enquanto compartilha tela → confirmação ("Você está compartilhando sua tela. Sair também encerra o compartilhamento?"); sem compartilhamento ativo, sai direto sem confirmação.

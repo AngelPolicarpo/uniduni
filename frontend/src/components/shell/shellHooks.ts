@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import {
-  selectFirstTextChannelId,
+  ativarComunidade,
   useCommunityStore,
 } from "../../store/communityStore";
 import { usePendingInviteStore } from "../../store/inviteStore";
@@ -52,10 +52,6 @@ export function useActiveCommunityFallback() {
   const activeCommunityId = useCommunityStore(
     (state) => state.activeCommunityId,
   );
-  const setActiveCommunity = useCommunityStore(
-    (state) => state.setActiveCommunity,
-  );
-  const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
 
   useEffect(() => {
     if (joinedCommunityIds.length === 0) return;
@@ -67,19 +63,8 @@ export function useActiveCommunityFallback() {
     if (ui.overlay === "community-settings") ui.closeOverlay();
     ui.closeChannelDialog();
 
-    const fallbackId = joinedCommunityIds[0];
-    setActiveCommunity(fallbackId);
-    const state = useCommunityStore.getState();
-    if (!state.activeChannelByCommunity[fallbackId]) {
-      const channelId = selectFirstTextChannelId(state, fallbackId);
-      if (channelId) setActiveChannel(fallbackId, channelId);
-    }
-  }, [
-    joinedCommunityIds,
-    activeCommunityId,
-    setActiveCommunity,
-    setActiveChannel,
-  ]);
+    ativarComunidade(joinedCommunityIds[0]);
+  }, [joinedCommunityIds, activeCommunityId]);
 }
 
 function atalhoDeColar(e: KeyboardEvent) {

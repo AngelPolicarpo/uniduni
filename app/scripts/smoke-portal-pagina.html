@@ -12,21 +12,6 @@
  */
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** As opções do produto — `opcoesDeCaptura` em `live/opcoesDeCaptura.ts`. */
-function opcoes(kind, audio) {
-  if (!audio) return { video: true, audio: false };
-  return {
-    video: true,
-    audio: {
-      restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false,
-      autoGainControl: false, channelCount: 2, sampleRate: 48000,
-    },
-    ...(kind === 'window'
-      ? { windowAudio: 'window', systemAudio: 'exclude' }
-      : { windowAudio: 'exclude', systemAudio: 'include' }),
-  };
-}
-
 /** A cor do pixel central de um stream de vídeo, depois de um segundo tocando. */
 async function centro(stream) {
   const v = document.createElement('video');
@@ -54,7 +39,11 @@ async function bytesRecebidos(pc) {
 window.medir = async ({ kind, audio }) => {
   let s;
   try {
-    s = await navigator.mediaDevices.getDisplayMedia(opcoes(kind, audio));
+    s = await navigator.mediaDevices.getDisplayMedia(produto.opcoesDeCaptura(kind, audio));
+    if (s.getAudioTracks().length) throw new Error('O Electron entregou o loopback bruto');
+    if (kind === 'screen' && audio) {
+      await produto.inserirAudioIsolado(s, true);
+    }
   } catch (e) {
     return { erro: e.name };
   }
@@ -96,7 +85,15 @@ window.medir = async ({ kind, audio }) => {
     player.volume = 0;
     await player.play();
     const ctx = new AudioContext({ sampleRate: 48000 });
-    const medirNivel = (fluxo) => {
+    // Simula a voz do par saindo pelo próprio Electron. O outro aplicativo
+    // emite 1000 Hz. Os 1500 Hz do Uniduni devem sumir em ambas as pontas.
+    const voz = ctx.createOscillator();
+    voz.frequency.value = 1500;
+    const nivel = ctx.createGain();
+    nivel.gain.value = 0.2;
+    voz.connect(nivel).connect(ctx.destination);
+    voz.start();
+    const medirNivel = (fluxo, campo) => {
       const medidor = ctx.createAnalyser();
       medidor.fftSize = 8192;
       const fonte = ctx.createMediaStreamSource(fluxo);
@@ -104,16 +101,20 @@ window.medir = async ({ kind, audio }) => {
       return () => {
         const a = new Float32Array(medidor.fftSize);
         medidor.getFloatTimeDomainData(a);
+        const espectro = new Float32Array(medidor.frequencyBinCount);
+        medidor.getFloatFrequencyData(espectro);
+        out[campo] = Math.max(-120, espectro[256]);
         fonte.disconnect();
         return Math.sqrt(a.reduce((soma, x) => soma + x * x, 0) / a.length);
       };
     };
-    const capturado = medirNivel(s);
-    const recebidoDoPar = medirNivel(somRecebido);
+    const capturado = medirNivel(s, 'vozCapturada');
+    const recebidoDoPar = medirNivel(somRecebido, 'vozRecebida');
     await ctx.resume();
     await espera(4000);
     out.nivelCapturado = capturado();
     out.nivelRecebido = recebidoDoPar();
+    voz.stop();
     player.srcObject = null;
     await ctx.close();
   } else {
@@ -123,7 +124,7 @@ window.medir = async ({ kind, audio }) => {
   out.centroDoOutroLado = recebido === null ? null : await centro(recebido);
   A.close();
   B.close();
-  s.getTracks().forEach((x) => x.stop());
+  s.getTracks().forEach(produto.pararTrilha);
   return out;
 };
 </script>

@@ -1,3 +1,5 @@
+import { pararTrilha } from "./audioPipeWire";
+
 /** A voz e a saída geral continuam em 0–100. Só o áudio do sistema admite reforço. */
 export const VOLUME_MAXIMO = 300;
 
@@ -114,6 +116,6 @@ export function encerrarEnvio(captura: MediaStream): void {
   envios.delete(captura);
   for (const t of captura.getTracks()) {
     t.onended = null;
-    t.stop();
+    pararTrilha(t);
   }
 }

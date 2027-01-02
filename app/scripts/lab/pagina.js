@@ -70,24 +70,8 @@
     const relogio = setInterval(pinta, 33);
     const s = tela.captureStream(30);
     if (pedido?.audio) {
-      const ctx = new AudioContext({ sampleRate: 48000 });
-      const tom = ctx.createOscillator();
-      const saida = ctx.createMediaStreamDestination();
-      // Deixe espaço para medir o dobro do nível sem saturar a entrada.
-      const nivel = ctx.createGain();
-      nivel.gain.value = 0.36;
-      tom.frequency.value = 660;
-      tom.connect(nivel).connect(saida);
-      tom.start();
-      const [som] = saida.stream.getAudioTracks();
-      lab.estadoDoSomCapturado = () => som.readyState;
-      s.addTrack(som);
-      const encerrar = som.stop.bind(som);
-      som.stop = () => {
-        encerrar();
-        tom.stop();
-        void ctx.close();
-      };
+      // A trilha de som só é adicionada quando a porta de áudio estiver pronta.
+      lab.estadoDoSomCapturado = () => s.getAudioTracks()[0]?.readyState;
     }
     const [video] = s.getVideoTracks();
     // O nome que o sistema dá quando não tem nenhum melhor.

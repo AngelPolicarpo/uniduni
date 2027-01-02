@@ -23,12 +23,14 @@ class AudioFalso {
   readonly dataset: Record<string, string> = {};
   preload = "";
   loop = false;
+  sinkId = "";
   volume = 1;
   currentTime = 0;
   constructor(src: string) {
     this.src = src;
   }
-  setSinkId(): Promise<void> {
+  setSinkId(id: string): Promise<void> {
+    this.sinkId = id;
     return Promise.resolve();
   }
   play(): Promise<void> {
@@ -88,6 +90,7 @@ beforeEach(() => {
   AudioFalso.tocados = [];
   AudioFalso.pausados = [];
   useVoiceStore.getState().leave();
+  useVoiceStore.setState({ selfMuted: false, selfDeafened: false, mudoAntesDeEnsurdecer: false });
   useDmCallStore.getState().encerrou();
   useSettingsStore.setState({
     notificationsEnabled: true,
@@ -106,10 +109,56 @@ afterEach(() => {
 });
 
 it("o botão de microfone distingue fechar e abrir, sem tocar a cada mudança de presença", () => {
-  useVoiceStore.setState({ selfMuted: false, selfDeafened: false });
   useVoiceStore.getState().toggleMute();
   useVoiceStore.getState().toggleMute();
   expect(AudioFalso.tocados).toEqual(["microfoneMudo", "microfoneAtivo"]);
+});
+
+describe("confirmações do fone", () => {
+  it("ensurdecer e voltar a ouvir tocam uma vez cada, mesmo fora de chamada", () => {
+    const tocar = vi.spyOn(AudioFalso.prototype, "play");
+    try {
+      useSettingsStore.setState({ outputId: "fone", outputVolume: 35, notificationsEnabled: false });
+      useVoiceStore.getState().toggleDeafen();
+      expect(AudioFalso.tocados).toEqual(["ensurdecer"]);
+      expect(tocar.mock.contexts[0]).toMatchObject({ sinkId: "fone", volume: 0.35, loop: false });
+
+      useSettingsStore.setState({ outputVolume: 0 });
+      useVoiceStore.getState().toggleDeafen();
+      expect(AudioFalso.tocados).toEqual(["ensurdecer", "reativarAudio"]);
+      expect(AudioFalso.pausados).toEqual(["ensurdecer"]);
+      expect(tocar.mock.contexts[1]).toMatchObject({ sinkId: "fone", volume: 0, loop: false });
+    } finally {
+      tocar.mockRestore();
+    }
+  });
+
+  it("na chamada confirma o fone, cala os avisos de entrada e preserva o microfone já mudo", () => {
+    const voz = useVoiceStore.getState();
+    voz.join(CANAL, EU);
+    voz.aplicarRoster(roster(EU));
+    voz.toggleMute();
+    AudioFalso.tocados = [];
+    voz.toggleDeafen();
+    voz.aplicarRoster(roster(EU, OUTRA));
+    voz.toggleDeafen();
+    expect(AudioFalso.tocados).toEqual(["ensurdecer", "reativarAudio"]);
+    expect(useVoiceStore.getState().selfMuted).toBe(true);
+  });
+
+  it("abrir o microfone reativa a saída sem uma segunda confirmação", () => {
+    useVoiceStore.getState().toggleDeafen();
+    useVoiceStore.getState().toggleMute();
+    expect(useVoiceStore.getState().selfDeafened).toBe(false);
+    expect(AudioFalso.tocados).toEqual(["ensurdecer", "microfoneAtivo"]);
+    expect(AudioFalso.pausados).toEqual(["ensurdecer"]);
+  });
+
+  it("restaurar a preferência e usar o apertar para falar não acionam o som do fone", () => {
+    useVoiceStore.setState({ selfMuted: true, selfDeafened: true });
+    useVoiceStore.getState().aplicarPTT(true);
+    expect(AudioFalso.tocados).toEqual([]);
+  });
 });
 
 describe("entrar e sair de um canal de voz", () => {

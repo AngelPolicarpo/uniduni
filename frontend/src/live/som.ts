@@ -15,6 +15,7 @@
  * processador como mandar voz; calado e sem música, a trilha sai das ligações, e volta ao falar.
  */
 
+import { pararTrilha } from "./audioPipeWire";
 import { nivelDe } from "./vad";
 import { ajustarGanho, limitarVolume, protegerPicos } from "./ganho";
 import { ReverbDaSala, SEM_REVERB, type Reverb } from "./reverb";
@@ -48,7 +49,7 @@ interface Grafo {
 const encerra = (s: MediaStream | null): void => {
   for (const t of s?.getTracks() ?? []) {
     t.onended = null;
-    t.stop();
+    pararTrilha(t);
   }
 };
 

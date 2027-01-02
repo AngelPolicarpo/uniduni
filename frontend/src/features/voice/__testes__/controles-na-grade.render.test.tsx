@@ -115,12 +115,24 @@ it("a chamada que caiu fica sem controles na grade, e a barra os tem", () => {
   expect(tela()).toEqual({ microfones: 1, naBarra: true });
 });
 
-it("expande sobre as conversas diretas e devolve a mesma nota e os controles ao recolher", async () => {
+function conferirComunidadeDaChamada() {
+  expect(useUiStore.getState().destino).toBe("comunidade");
+  expect(useCommunityStore.getState().activeCommunityId).toBe(C);
+  const rail = screen.getByRole("navigation", { name: "Comunidades e conversas" });
+  expect(rail.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
+  expect(within(rail).getByRole("button", { name: /^Clã Teste/ }).getAttribute("aria-current")).toBe("true");
+  expect(screen.queryByRole("navigation", { name: "Conversas" })).toBeNull();
+  const canais = screen.getByRole("navigation", { name: "Canais" });
+  expect(canais.querySelector('[aria-current="true"]')?.getAttribute("data-linha-da-lista")).toBe(CANAL.id);
+}
+
+it("voltar da DM seleciona a comunidade da chamada e recolher devolve a mesma nota", async () => {
   useVoiceStore.getState().setExpanded(false);
   useUiStore.setState({ destino: "dm", mobilePane: "content" });
   useDmStore.setState({ notasAbertas: true });
   await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
   const nota = screen.getByRole("textbox", { name: "Escrever nota" });
+  fireEvent.change(nota, { target: { value: "Rascunho de nota" } });
   const expandir = () => screen.getByRole("button", { name: "Expandir chamada em sala" });
   const chamada = () => screen.queryByRole("region", { name: "Chamada em sala" });
   fireEvent.click(expandir());
@@ -128,15 +140,81 @@ it("expande sobre as conversas diretas e devolve a mesma nota e os controles ao 
   expect(nota.closest("[inert]")).toBeTruthy();
   expect(screen.getByRole("group", { name: "Controles da chamada" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Sair da chamada" })).toBeTruthy();
-  expect(useUiStore.getState().destino).toBe("dm");
+  conferirComunidadeDaChamada();
   fireEvent.click(screen.getByRole("button", { name: "Recolher chamada" }));
   expect(chamada()).toBeNull();
+  expect(useUiStore.getState().destino).toBe("dm");
   expect(nota.closest("[inert]")).toBeNull();
   expect(screen.getByRole("textbox", { name: "Escrever nota" })).toBe(nota);
+  expect((nota as HTMLTextAreaElement).value).toBe("Rascunho de nota");
   fireEvent.click(expandir());
-  fireEvent.click(screen.getByRole("button", { name: "Notas" }));
+  fireEvent.click(screen.getByRole("button", { name: "Conversas diretas" }));
   expect(chamada()).toBeNull();
   expect(expandir()).toBeTruthy();
+  expect(useVoiceStore.getState().channelId).toBe(CANAL.id);
+});
+
+function abrirOutraComunidade() {
+  const { remote } = useCommunityStore.getState();
+  const outra = { ...remote.communities[C]!, id: "c2", name: "Outro grupo", categoryIds: ["cat2"] };
+  const texto = { ...remote.channels[TEXTO.id]!, id: "outro-texto", name: "outro", communityId: outra.id, categoryId: "cat2" };
+  useCommunityStore.setState({
+    remote: {
+      ...remote,
+      communities: { ...remote.communities, [outra.id]: outra },
+      order: [C, outra.id],
+      categories: { ...remote.categories, cat2: { ...remote.categories.cat1!, id: "cat2", communityId: outra.id, channelIds: [texto.id] } },
+      channels: { ...remote.channels, [texto.id]: texto },
+    },
+    joinedCommunityIds: [C, outra.id],
+    activeCommunityId: outra.id,
+    activeChannelByCommunity: { [C]: TEXTO.id, [outra.id]: texto.id },
+  });
+  useVoiceStore.getState().setExpanded(false);
+}
+
+it("volta de outra comunidade sem reentrar na voz e sem trocar o texto lembrado em nenhuma das duas", async () => {
+  abrirOutraComunidade();
+  useUiStore.setState({ mobilePane: "content", rightPanel: { kind: "members" } });
+  const antes = useVoiceStore.getState();
+  const textos = useCommunityStore.getState().activeChannelByCommunity;
+  await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
+  const chat = screen.getByRole("region", { name: "Canal outro" });
+  fireEvent.click(screen.getByRole("button", { name: "Expandir chamada em sala, Clã Teste" }));
+  conferirComunidadeDaChamada();
+  expect(useUiStore.getState().rightPanel).toBeNull();
+  expect(useVoiceStore.getState().participants).toBe(antes.participants);
+  expect(useVoiceStore.getState().stage).toBe("connected");
+  expect(useCommunityStore.getState().activeChannelByCommunity).toBe(textos);
+  fireEvent.click(screen.getByRole("button", { name: "Recolher chamada" }));
+  expect(useCommunityStore.getState().activeCommunityId).toBe("c2");
+  expect(screen.getByRole("region", { name: "Canal outro" })).toBe(chat);
+});
+
+it("o anúncio de tela deixa a pessoa na outra comunidade até clicar em Assistir", async () => {
+  abrirOutraComunidade();
+  await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
+  act(() => useVoiceStore.getState().telaComecou({ channelId: CANAL.id, presenterKey: "bb".repeat(32), sessionId: "tela" }));
+  expect(useCommunityStore.getState().activeCommunityId).toBe("c2");
+  expect(useVoiceStore.getState().expanded).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: /^Assistir · Tela de/ }));
+  conferirComunidadeDaChamada();
+  fireEvent.click(screen.getByRole("button", { name: "Recolher chamada" }));
+  expect(useCommunityStore.getState().activeCommunityId).toBe("c2");
+});
+
+it("a barra inferior volta da DM à comunidade da voz e respeita o próximo clique em texto", async () => {
+  abrirOutraComunidade();
+  useUiStore.setState({ destino: "dm", mobilePane: "content" });
+  useDmStore.setState({ filtro: "favoritas" });
+  await act(async () => { render(<AppShell />, { wrapper: MemoryRouter }); });
+  fireEvent.click(screen.getByText("Expandir chamada em sala"));
+  conferirComunidadeDaChamada();
+  const canais = screen.getByRole("navigation", { name: "Canais" });
+  fireEvent.click(within(canais).getByRole("button", { name: /^geral/ }));
+  expect(screen.queryByRole("region", { name: "Chamada em sala" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Canal geral" })).toBeTruthy();
+  expect(useCommunityStore.getState().activeCommunityId).toBe(C);
   expect(useVoiceStore.getState().channelId).toBe(CANAL.id);
 });
 

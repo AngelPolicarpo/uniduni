@@ -7,6 +7,7 @@
  * motivo vem do main, por `captureOutcome`, e aqui vira a frase que a tela mostra.
  */
 
+import { inserirAudioIsolado } from "./audioPipeWire";
 import { codigoDoErro } from "../ipc/frames";
 
 /** A captura que o shell recusou, ou que falhou depois de concedida. */
@@ -28,6 +29,12 @@ export class CapturaRecusada extends Error {
 export async function capturarTela(opcoes: DisplayMediaStreamOptions): Promise<MediaStream> {
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia(opcoes);
+    // O main autoriza uma porta só para tela inteira ou Modo Música. A imagem
+    // continua útil se o dispositivo isolado falhar. Nunca pedir um monitor.
+    if (window.electron?.audioPipeWire) {
+      const pedido = !!opcoes.audio && "systemAudio" in opcoes && opcoes.systemAudio === "include";
+      await inserirAudioIsolado(stream, pedido);
+    }
     for (const trilha of stream.getAudioTracks()) trilha.contentHint = "music";
     return stream;
   } catch (e) {

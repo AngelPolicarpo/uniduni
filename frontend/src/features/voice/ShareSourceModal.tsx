@@ -178,13 +178,7 @@ export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: Sha
       .catch(() => setSuporte({ screen: false, window: false, platform: "?", systemPicker: true }));
   }, []);
 
-  /**
-   * A plataforma entrega áudio de captura? A pergunta é do main porque a resposta é do
-   * sistema: o loopback do Electron é do Windows e do Linux, e só para tela inteira. Onde
-   * não há, o controle aparece desligado e dizendo por quê — melhor que um botão que liga e
-   * não faz som.
-   */
-  const audioDisponivel = suporte === null ? false : suporte[kind];
+  const audioDisponivel = suporte?.[kind] === true && suporte.excludesOwnAudio === true;
   const audioEfetivo = audio && audioDisponivel;
 
   // Trocar de tipo troca a promessa do áudio; manter o pedido anterior ligado faria a
@@ -390,9 +384,9 @@ export function ShareSourceModal({ onSelect, onClose, comQualidade = true }: Sha
                 disabled={!audioDisponivel}
                 label={AUDIO_LABEL[kind]}
                 description={
-                  audioDisponivel
-                    ? kind === "window" ? DICA_DO_SOM_DA_JANELA : dicaDoSomDoSistema(suporte)
-                    : kind === "window" && suporte?.screen === true
+                  kind === "screen" ? dicaDoSomDoSistema(suporte)
+                    : audioDisponivel ? DICA_DO_SOM_DA_JANELA
+                    : suporte?.screen && suporte.excludesOwnAudio
                       ? "Para transmitir com som, use Tela inteira."
                       : "Indisponível neste sistema."
                 }

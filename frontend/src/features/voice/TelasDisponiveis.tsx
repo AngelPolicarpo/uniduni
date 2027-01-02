@@ -1,4 +1,5 @@
 import { MonitorPlay, Network } from "lucide-react";
+import { useUiStore } from "../../store/uiStore";
 import { cn } from "../../lib/cn";
 import { rotuloOuChave, useFindMember } from "../../store/communityStore";
 import { useVoiceStore } from "../../store/voiceStore";
@@ -8,6 +9,7 @@ export function TelasDisponiveis({ compacto = false }: { compacto?: boolean }) {
   const comunidade = useVoiceStore(s => s.communityId);
   const telas = useVoiceStore(s => s.shares).filter(t => t.oculto);
   const assistir = useVoiceStore(s => s.alternarVideoRecebido);
+  const voltarParaChamada = useUiStore((state) => state.voltarParaChamada);
   const membro = useFindMember();
   if (telas.length === 0 || !comunidade) return null;
   return (
@@ -19,7 +21,10 @@ export function TelasDisponiveis({ compacto = false }: { compacto?: boolean }) {
         const nome = rotuloOuChave(membro(comunidade, t.presenterId), t.presenterId);
         const acao = t.chegou ? "Mostrar vídeo" : "Assistir";
         return (
-          <button type="button" key={t.sessionId} onClick={() => assistir(t.sessionId)}
+          <button type="button" key={t.sessionId} onClick={() => {
+            if (compacto) voltarParaChamada();
+            assistir(t.sessionId);
+          }}
             title={t.repassando ? `Retransmitindo a tela de ${nome} para ${t.repassando}` : `${acao} · Tela de ${nome}`} aria-label={`${acao} · Tela de ${nome}`}
             className={cn("flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent-muted-bg px-3 text-meta text-accent-readable transition-colors hover:bg-accent-default/25",
               compacto ? "w-full" : "max-w-full tablet:max-w-80")}>

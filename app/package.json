@@ -8,7 +8,7 @@
   "type": "commonjs",
   "main": "dist/main/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/compilar-audio.mjs",
     "typecheck": "tsc --noEmit",
     "dev": "electron .",
     "podar": "node scripts/podar-prebuilds.mjs",

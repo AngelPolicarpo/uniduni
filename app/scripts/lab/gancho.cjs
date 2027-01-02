@@ -58,6 +58,24 @@ const respostas = () => {
 const opcoes = (args) => args[args.length - 1] ?? {};
 
 if (pasta !== undefined) {
+  // A captura de tela do laboratório é sintética. Exercite a porta e o
+  // gerador de áudio reais sem abrir o servidor de som da sessão.
+  const captura = require('../../dist/main/audioLinux.js');
+  captura.temPipeWire = () => true;
+  captura.AudioLinux.prototype.abrir = (porta) => {
+    const blocos = Array.from({ length: 5 }, (_, i) => {
+      const pcm = new Int16Array(2 * 480);
+      for (let n = 0; n < 480; n++) {
+        pcm[2 * n] = pcm[2 * n + 1] = 0.36 * 32767 * Math.sin(2 * Math.PI * 660 * (i * 480 + n) / 48000);
+      }
+      return new Uint8Array(pcm.buffer);
+    });
+    let atual = 0;
+    porta.postMessage('pronto');
+    const timer = setInterval(() => porta.postMessage(blocos[atual++ % blocos.length]), 10);
+    porta.on('close', () => clearInterval(timer));
+    porta.start();
+  };
   const daPagina = path.join(pasta, 'pagina.cjs');
   const hora = LAB_RELOGIO === undefined ? '' : `(${erra})(${Number(LAB_RELOGIO)});`;
   fs.writeFileSync(daPagina, `require('electron').contextBridge.executeInMainWorld({ func: () => {\n${hora}\n${fs.readFileSync(path.join(__dirname, 'pagina.js'), 'utf8')}\n} });`);

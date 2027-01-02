@@ -21,7 +21,7 @@ it("ignora uma lista de telas que chega depois de mudar para janelas", async () 
     kind === "screen" ? telas : Promise.resolve([fonte("window", "Editor")]),
   );
   vi.stubGlobal("electron", {
-    captureSupport: async () => ({ systemPicker: false, platform: "linux", screen: true, window: false }),
+    captureSupport: async () => ({ systemPicker: false, platform: "linux", screen: true, window: false, excludesOwnAudio: true }),
     listCaptureSources: listar,
   });
   const compartilhar = vi.fn();
@@ -55,7 +55,7 @@ it.each(["ausente", "incompleta"])("usa o navegador com a ponte do Electron %s",
 
 it("no Windows, a janela não oferece som e diz por quê; a tela inteira oferece", async () => {
   vi.stubGlobal("electron", {
-    captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false }),
+    captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false, excludesOwnAudio: true }),
     listCaptureSources: async ({ kind }: { kind: CaptureSource["kind"] }) => [fonte(kind, "Fonte")],
   });
   const compartilhar = vi.fn();
@@ -78,15 +78,16 @@ it("no Windows, a janela não oferece som e diz por quê; a tela inteira oferece
 });
 
 it.each([
-  [true, /menos as vozes da chamada/],
-  [false, /inclusive as vozes da chamada/],
-  // Shell anterior: não se sabe, e avisar a mais custa menos.
-  [undefined, /inclusive as vozes da chamada/],
+  [true, /sem o áudio do Uniduni/],
+  [false, /não consegue separar o áudio/],
+  [undefined, /não consegue separar o áudio/],
 ])("o som do sistema diz se leva as vozes da chamada (excludesOwnAudio %s)", async (excludesOwnAudio, frase) => {
   vi.stubGlobal("electron", {
     captureSupport: async () => ({ systemPicker: false, platform: "win32", screen: true, window: false, excludesOwnAudio }),
     listCaptureSources: async ({ kind }: { kind: CaptureSource["kind"] }) => [fonte(kind, "Fonte")],
   });
   render(<ShareSourceModal onSelect={vi.fn()} onClose={vi.fn()} />);
-  expect(await screen.findByText(frase)).toBeTruthy();
+  await screen.findByRole("radio", { name: "Fonte" });
+  expect(screen.getByText(frase)).toBeTruthy();
+  expect(screen.getByRole("switch", { name: /áudio do sistema/ }).hasAttribute("disabled")).toBe(!excludesOwnAudio);
 });

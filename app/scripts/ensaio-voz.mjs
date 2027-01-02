@@ -25,7 +25,17 @@ await laboratorio('voz', async (lab) => {
   await Promise.all(todos.map((p) => g.entraNaVoz(p, 'Sala')));
   await lab.fato('os quatro se ouvem', () => todosSeOuvem(todos), { ate: 8_000 });
 
-  lab.passo('— expandir a chamada nas conversas diretas');
+  async function conferirRetorno() {
+    const chamada = await ana.acha('region', 'Chamada em Sala');
+    await ana.acha('button', 'Sair da chamada', { dentro: chamada });
+    await ana.ate(() => ana.avalia(`
+      document.querySelector('nav[aria-label="Comunidades e conversas"] [aria-current="true"]')?.ariaLabel?.startsWith('${COMUNIDADE}') &&
+      document.querySelector('nav[aria-label="Canais"] [aria-current="true"]')?.textContent.includes('Sala, você está nesta chamada')
+    `), 'comunidade e sala de voz selecionadas', 2_000);
+    await todosSeOuvem(todos);
+  }
+
+  lab.passo('— voltar à comunidade da chamada a partir de uma conversa direta');
   await ana.clica('button', 'Recolher chamada');
   await g.pedeConversa(ana, 'Bia');
   await g.manda(ana, 'Oi, Bia');
@@ -34,11 +44,9 @@ await laboratorio('voz', async (lab) => {
   await g.mensagem(bia, 'Oi, Bia');
   await ana.escreveEm('Mensagem para Bia', 'Um rascunho');
   await ana.clica('button', /^Expandir chamada em Sala/);
-  await lab.fato('a chamada cobre a conversa e os quatro continuam se ouvindo', async () => {
-    const chamada = await ana.acha('region', 'Chamada em Sala');
-    await ana.acha('button', 'Sair da chamada', { dentro: chamada });
+  await lab.fato('o canal de voz fica selecionado e os quatro continuam se ouvindo', async () => {
+    await conferirRetorno();
     await ana.some('region', 'Conversa com Bia');
-    await todosSeOuvem(todos);
   }, { ate: 3_000 });
   await g.manda(bia, 'Oi, Ana');
   await ana.acha('button', /^Conversas diretas, 1 mensagem não lida/);
@@ -48,10 +56,16 @@ await laboratorio('voz', async (lab) => {
     await ana.acha('button', 'Conversas diretas');
     return ana.avalia(`document.activeElement.matches('textarea[data-compositor]') && document.activeElement.value === 'Um rascunho'`);
   }, { ate: 2_000 });
-  await Promise.all([ana, bia].map(async (p) => {
-    await g.vaiParaComunidade(p, COMUNIDADE);
-    await p.clica('button', /^Expandir chamada em Sala/);
-  }));
+  lab.passo('— voltar à chamada a partir de outra comunidade');
+  await ana.clica('button', 'Criar ou entrar numa comunidade');
+  await ana.clica('menuitem', 'Criar comunidade');
+  await ana.escreveEm('Nome', 'Ateliê');
+  await ana.clica('button', 'Criar comunidade');
+  await ana.acha('textbox', 'Conversar em #geral');
+  await ana.clica('button', /^Expandir chamada em Sala, Vale do Código/);
+  await lab.fato('o painel traz a comunidade da chamada e mantém o áudio', conferirRetorno, { ate: 3_000 });
+  await g.vaiParaComunidade(bia, COMUNIDADE);
+  await bia.clica('button', /^Expandir chamada em Sala/);
 
   lab.passo('— calar-se');
   await ana.clica('button', 'Silenciar microfone');

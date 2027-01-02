@@ -363,7 +363,7 @@ conferir(
   `a caixa ofereceu só telas (${JSON.stringify(tela?.ofertas?.trim())})`,
 );
 conferir(
-  typeof tela?.concessao?.video === 'string' && tela.concessao.video.startsWith('screen:') && tela.concessao.audio === 'loopback',
+  typeof tela?.concessao?.video === 'string' && tela.concessao.video.startsWith('screen:') && tela.concessao.audio === 'pipewire',
   `tela inteira apontada volta como TELA, e o som da máquina é concedido (${JSON.stringify(tela?.concessao)})`,
 );
 conferir(tela?.pagina?.surface === 'monitor', `a trilha se diz tela (displaySurface=${tela?.pagina?.surface})`);
@@ -379,12 +379,14 @@ conferir(
 if (pulso !== null) {
   conferir(tela?.pagina?.audioTracks === 1, `o som da máquina sobe junto (${tela?.pagina?.audioTracks} trilha de áudio)`);
   const som = tela?.pagina?.som;
-  conferir(som?.eco === false && som.ganho === false && som.ruido === false,
+  conferir(som && !som.eco && !som.ganho && !som.ruido,
     `a captura do sistema está sem o tratamento da voz (${JSON.stringify(som)})`);
   if (testarVolume) {
     for (const [modo, pagina] of [['música', marca('MUSICA')?.pagina], ['tela', tela?.pagina]]) {
       const { nivelCapturado, nivelRecebido, som } = pagina ?? {};
-      conferir(som?.ganho === false, `ganho automático desligado para ${modo}`);
+      conferir(som && !som.ganho, `ganho automático desligado para ${modo}`);
+      conferir(pagina?.vozCapturada < -70 && pagina?.vozRecebida < -60,
+        `${modo} sem retorno do Uniduni (captura ${pagina?.vozCapturada} dB, recepção ${pagina?.vozRecebida} dB)`);
       conferir(nivelCapturado > 0.078 && nivelCapturado < 0.099 && Math.abs(nivelRecebido - nivelCapturado) < 0.015,
         `${modo} via WebRTC (RMS capturado ${nivelCapturado}, recebido ${nivelRecebido})`);
     }

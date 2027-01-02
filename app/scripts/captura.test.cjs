@@ -6,7 +6,7 @@
  */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { atenderPedidoDeCaptura, audioDaCaptura, excluiOProprioSom, responderCaptura, suporteDeCaptura } = require('../dist/main/captura.js');
+const { atenderPedidoDeCaptura, audioDaCaptura, responderCaptura, suporteDeCaptura } = require('../dist/main/captura.js');
 
 const TELA = { id: 'screen:0:0', name: 'Tela inteira' };
 const JANELA = { id: 'window:42:0', name: 'Editor' };
@@ -20,6 +20,8 @@ async function pedir({
   fontes = async () => [TELA, JANELA],
   doSistema = false,
   plataforma = 'win32',
+  versao = '10.0.22631',
+  temPipeWire = true,
 }) {
   const respostas = [];
   await new Promise((resolve) => {
@@ -31,6 +33,8 @@ async function pedir({
         getSources: fontes,
         seletorDoSistema: () => doSistema,
         plataforma: () => plataforma,
+        versao: () => versao,
+        temPipeWire: () => temPipeWire,
       },
       (concessao, desfecho) => {
         respostas.push({ video: concessao.video?.id ?? null, audio: concessao.audio ?? null, desfecho });
@@ -105,25 +109,53 @@ test('janela com som pedido sobe muda no Windows: o loopback é o som da máquin
 test('o som só é oferecido para tela inteira, e o seletor fica sabendo', async () => {
   for (const plataforma of ['win32', 'linux', 'darwin']) {
     assert.equal(audioDaCaptura('window', true, plataforma), undefined);
-    const s = await suporteDeCaptura(plataforma, { XDG_SESSION_TYPE: 'x11' });
+    const s = await suporteDeCaptura(plataforma, { XDG_SESSION_TYPE: 'x11' }, undefined, '10.0.22631');
     assert.deepEqual([s.screen, s.window], [plataforma !== 'darwin', false], plataforma);
   }
 });
 
-test('só do Windows 11 em diante o som do sistema sai sem as vozes da chamada', async () => {
+test('o Electron só recebe loopback onde consegue excluir o próprio áudio', async () => {
   for (const [plataforma, versao, esperado] of [
-    ['win32', '10.0.22000', true],
-    ['win32', '10.0.26100', true],
-    ['win32', '10.0.19045', false],
-    // O Server 2022 é build 20348: o Chromium pede 22000.
-    ['win32', '10.0.20348', false],
-    ['linux', '7.3.10-1-cachyos', false],
-    ['linux', '6.1.99999', false],
-    ['darwin', '24.0.0', false],
-    ['win32', '', false],
+    ['win32', '10.0.22000', 'loopback'],
+    ['win32', '10.0.19045', undefined],
+    ['win32', '10.0.20348', undefined],
+    ['win32', '', undefined],
+    ['linux', '6.18.1', 'pipewire'],
+    ['darwin', '24.0.0', undefined],
   ]) {
-    assert.equal(excluiOProprioSom(plataforma, versao), esperado, `${plataforma} ${versao}`);
+    assert.equal(audioDaCaptura('screen', true, plataforma, versao), esperado);
+    const suporte = await suporteDeCaptura(plataforma, {}, undefined, versao);
+    assert.equal(suporte.screen, Boolean(esperado));
+    assert.equal(suporte.excludesOwnAudio, Boolean(esperado));
   }
-  const s = await suporteDeCaptura('win32', {}, undefined, '10.0.22631');
-  assert.equal(s.excludesOwnAudio, true);
+});
+
+test('Linux separa o áudio da imagem, também em Modo Música', async () => {
+  for (const mode of ['music', 'share']) {
+    const declarada = { mode, audio: true };
+    const r = await pedir({ declarada, plataforma: 'linux' });
+    assert.equal(r.audio, 'pipewire');
+    responderCaptura((v) => assert.deepEqual(v, { video: TELA }), { video: TELA, audio: r.audio });
+    for (const restricao of [{ temPipeWire: false }, { decisao: { ...CONCEDE, audio: false } }]) {
+      const semSom = await pedir({ declarada, plataforma: 'linux', ...restricao });
+      assert.equal(semSom.audio, null);
+      assert.equal(semSom.video, mode === 'music' ? null : TELA.id);
+    }
+  }
+  const suporte = await suporteDeCaptura('linux', {}, undefined, '6.18.1', false);
+  assert.equal(suporte.screen, false);
+  assert.equal(suporte.excludesOwnAudio, false);
+});
+
+test('o portal não pode ampliar a permissão de janela para som do computador', async () => {
+  const r = await pedir({ declarada: { kind: 'window', audio: true }, plataforma: 'linux', doSistema: true });
+  assert.equal(r.audio, null);
+});
+
+test('uma versão sem isolamento mantém a imagem e recusa o Modo Música', async () => {
+  for (const mode of ['music', 'share']) {
+    const r = await pedir({ declarada: { mode, audio: true }, versao: '10.0.19045' });
+    assert.equal(r.audio, null);
+    assert.equal(r.video, mode === 'music' ? null : TELA.id);
+  }
 });

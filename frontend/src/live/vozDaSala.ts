@@ -8,7 +8,7 @@ import type { Distribuicao } from "./distribuicao";
 import { CameraDaChamada, motivoDoErroDeCamera } from "./camera";
 import { esquecerCameraRecebida, guardarCameraLocal, guardarCameraRecebida } from "./cameraStreams";
 import { capturarCamera, MIDIA, SomDosOutros, type ChamadaAqui } from "./chamada";
-import { acharMonitorDeSistema } from "./dispositivos";
+import { pararTrilha } from "./audioPipeWire";
 import { desligar as desligarDmVoz } from "./dmVoz";
 import { descartarGravacao } from "./gravacao";
 import { opcoesDeCaptura } from "./opcoesDeCaptura";
@@ -323,7 +323,7 @@ class Fala {
 /* ─── Modo Música (§17.5) ────────────────────────────────────────── */
 
 function soltar(stream: MediaStream): void {
-  for (const t of stream.getTracks()) t.stop();
+  for (const t of stream.getTracks()) pararTrilha(t);
 }
 
 /** `null`: o som do computador está na chamada. */
@@ -355,7 +355,7 @@ async function ligarMusica(malha: MalhaDeVoz, aindaVale: () => boolean): Promise
 async function somDoSistema(aindaVale: () => boolean): Promise<MediaStream | FalhaDaMusica> {
   const suporte = await (window.electron?.captureSupport?.() ?? Promise.resolve(null)).catch(() => null);
   if (!aindaVale()) return "cancelada";
-  if (suporte?.screen === false) return somDoMonitor(aindaVale);
+  if (!suporte?.screen || suporte.excludesOwnAudio !== true) return "indisponivel";
   let captura: MediaStream;
   try {
     captura = await capturarTela(opcoesDeCaptura("screen", true));
@@ -367,36 +367,10 @@ async function somDoSistema(aindaVale: () => boolean): Promise<MediaStream | Fal
     return fechou || motivoDaFalhaDeCaptura(e) === null ? "cancelada" : "recusada";
   }
   // A imagem só trouxe o som.
-  for (const t of captura.getVideoTracks()) t.stop();
+  for (const t of captura.getVideoTracks()) pararTrilha(t);
   if (captura.getAudioTracks().length > 0) return captura;
   soltar(captura);
   return "sem-som";
-}
-
-/**
- * Onde o sistema não entrega o próprio som, resta uma entrada que a pessoa tenha criado para isso (um "monitor"). Quem a
- * reconhece é o nome, que só aparece depois de haver permissão para o microfone.
- */
-async function somDoMonitor(aindaVale: () => boolean): Promise<MediaStream | FalhaDaMusica> {
-  const { mediaDevices } = navigator;
-  try {
-    let lista = await mediaDevices.enumerateDevices();
-    if (!aindaVale()) return "cancelada";
-    if (lista.some((d) => d.deviceId !== "" && d.label === "")) {
-      soltar(await mediaDevices.getUserMedia({ audio: true }));
-      if (!aindaVale()) return "cancelada";
-      lista = await mediaDevices.enumerateDevices();
-      if (!aindaVale()) return "cancelada";
-    }
-    const monitor = acharMonitorDeSistema(lista);
-    if (monitor === null) return "indisponivel";
-    // O tratamento da voz estragaria a música.
-    return await mediaDevices.getUserMedia({
-      audio: { deviceId: { exact: monitor }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
-  } catch {
-    return "indisponivel";
-  }
 }
 
 /* ─── A minha câmera (§17.2) ─────────────────────────────────────── */

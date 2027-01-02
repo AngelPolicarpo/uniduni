@@ -115,7 +115,7 @@ const eletron = {
   setVoiceActive: acordado,
   declareCaptureSession: vi.fn<(a: object) => Promise<void>>(),
   captureOutcome: vi.fn<() => Promise<string | null>>(),
-  captureSupport: vi.fn<() => Promise<{ screen: boolean; systemPicker: boolean } | null>>(),
+  captureSupport: vi.fn<() => Promise<{ screen: boolean; excludesOwnAudio?: boolean; systemPicker: boolean } | null>>(),
 };
 
 vi.stubGlobal("window", { electron: eletron });
@@ -158,7 +158,7 @@ beforeEach(() => {
   acordado.mockReset().mockResolvedValue(undefined);
   eletron.declareCaptureSession.mockReset().mockResolvedValue(undefined);
   eletron.captureOutcome.mockReset().mockResolvedValue(null);
-  eletron.captureSupport.mockReset().mockResolvedValue({ screen: true, systemPicker: false });
+  eletron.captureSupport.mockReset().mockResolvedValue({ screen: true, excludesOwnAudio: true, systemPicker: false });
   captura.getDisplayMedia.mockReset().mockImplementation(async () => fluxo(trilha("video", "Tela 1"), trilha("audio")));
   captura.getUserMedia.mockReset().mockImplementation(async () => fluxo(trilha("video", "Webcam")));
   captura.enumerateDevices.mockReset().mockResolvedValue([]);
@@ -643,7 +643,7 @@ describe("o Modo Música (§17.5)", () => {
   const naoCaptura = (desfecho: string | null, systemPicker = false) => {
     captura.getDisplayMedia.mockRejectedValue(Object.assign(new Error("Error starting capture"), { name: "AbortError" }));
     eletron.captureOutcome.mockResolvedValue(desfecho);
-    eletron.captureSupport.mockResolvedValue({ screen: true, systemPicker });
+    eletron.captureSupport.mockResolvedValue({ screen: true, excludesOwnAudio: true, systemPicker });
   };
   beforeEach(() => entro());
 
@@ -684,7 +684,7 @@ describe("o Modo Música (§17.5)", () => {
     vez(EU);
     eletron.captureSupport.mockImplementationOnce(async () => {
       vez(BIA);
-      return { screen: true, systemPicker: true };
+      return { screen: true, excludesOwnAudio: true, systemPicker: true };
     });
     await voz().toggleMusica();
     expect(captura.getDisplayMedia).not.toHaveBeenCalled();
@@ -808,32 +808,13 @@ describe("o Modo Música (§17.5)", () => {
     expect(voz()).toMatchObject({ musicaAtiva: false, musicaPendente: false, musicaErro: null });
   });
 
-  describe("onde o sistema não entrega o próprio som", () => {
-    const monitor = { kind: "audioinput", deviceId: "mon", label: "Monitor of Built-in Audio" };
-    beforeEach(() => eletron.captureSupport.mockResolvedValue({ screen: false, systemPicker: false }));
-
-    it("vale a entrada que a pessoa criou para isso, sem o tratamento da voz", async () => {
-      const [permissao, som] = [trilha("audio"), trilha("audio")];
-      captura.enumerateDevices.mockResolvedValueOnce([{ ...monitor, label: "" }]).mockResolvedValue([monitor]);
-      captura.getUserMedia.mockResolvedValueOnce(fluxo(permissao)).mockResolvedValueOnce(fluxo(som));
-      await voz().toggleMusica();
-      expect(voz().musicaAtiva).toBe(true);
-      // A primeira só serviu para o sistema dizer os nomes.
-      expect(permissao.stop).toHaveBeenCalled();
-      expect(captura.getUserMedia).toHaveBeenLastCalledWith({
-        audio: { deviceId: { exact: "mon" }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
-      expect(captura.getDisplayMedia).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      ["não há nenhuma", async () => [{ kind: "audioinput", deviceId: "mic", label: "Microfone" }]],
-      ["o sistema não deixa ver", async () => Promise.reject(new Error("x"))],
-    ])("%s: o modo não existe ali, e a frase diz o que fazer", async (_o, lista) => {
-      captura.enumerateDevices.mockImplementation(lista);
-      await voz().toggleMusica();
-      expect(voz().musicaErro).toMatch(/indisponível nesta plataforma/);
-    });
+  it.each([false, undefined])("sem isolamento confirmado (%s) nunca procura um monitor ou abre o microfone", async (excludesOwnAudio) => {
+    eletron.captureSupport.mockResolvedValue({ screen: true, systemPicker: false, excludesOwnAudio });
+    const anteriores = captura.getUserMedia.mock.calls.length;
+    await voz().toggleMusica();
+    expect(voz().musicaErro).toMatch(/separar o som/);
+    expect(captura.getDisplayMedia).not.toHaveBeenCalled();
+    expect(captura.getUserMedia).toHaveBeenCalledTimes(anteriores);
   });
 });
 

@@ -7016,14 +7016,19 @@ aplicativo escolhido" transmitia tudo o que tocava ali. Agora o main só concede
 desligado, com o motivo e a saída (tela inteira). O som de janela volta quando houver como
 isolá-lo. Lido no fonte do Electron; **não medido** num Windows.
 
-**Emenda de 2026-12-22 — o som do sistema sai sem as vozes da chamada, onde dá.** "O som da
-máquina" inclui o que o próprio Uniduni toca: quem assistia ouvia a si mesmo de volta, com
-atraso. Toda captura com som, o Modo Música inclusive, passa a pedir `restrictOwnAudio`, e com
-ele o Electron troca o loopback por um que exclui o processo de áudio deste app. O Chromium 150
-só faz isso **do Windows 11 em diante**; no Windows 10 e no Linux o pedido é ignorado sem erro e
-as vozes continuam indo. `captureSupport.excludesOwnAudio` leva a diferença ao seletor, que a
-diz antes de a pessoa ligar o som. Lido no fonte do Chromium e do Electron, e o pedido foi aceito
-no Electron 43.9.1 em Linux; **não medido** num Windows.
+**Isolamento do áudio do sistema (2027-01-01).** O compartilhamento de tela e o Modo
+Música exigem uma fonte que exclua o Uniduni. No Windows 11 o Electron usa
+`restrictOwnAudio`. No Linux esse pedido deixa passar o som do próprio aplicativo,
+então o processo principal concede a imagem ao Chromium e abre uma porta de áudio
+separada, de uso único, após autorização do núcleo. A fonte precisa ser tela inteira
+tanto no pedido quanto na concessão. O seletor exige `captureSupport.excludesOwnAudio`.
+
+No Linux, `app/native/audio-pipewire.cpp` acompanha os aplicativos ligados à saída
+padrão e cria conexões de leitura apenas para reproduções externas identificadas.
+O processo exclui o Uniduni e seus filhos. O PipeWire converte o sinal para PCM
+estéreo de 48 kHz. A página transforma os blocos de 10 ms em uma trilha local para
+a mistura de voz ou o envio da tela. Fechar a porta encerra o processo e seus links.
+A troca de conta e o encerramento da janela também liberam a captura.
 
 **Emenda de 2026-09-05 — sob seletor do sistema, o tipo que vale é o CONCEDIDO.** A tabela
 acima e a regra do loopback do item 3 do Modo Música (`screen` sim, `window` nunca) são
@@ -7340,29 +7345,12 @@ de `getDisplayMedia` com `systemAudio: include`, Windows loopback); o Modo Músi
    Modo Música, porque nada dele precisa de coordenação. A resposta é um `captureToken`
    **local**, com a mesma natureza do `captureToken` de §17.4 (capacidade local, não
    segredo de rede) e prazo curto.
-2. **Concessão pelo main.** Com o token, o renderer chama `getDisplayMedia`; o
-   `setDisplayMediaRequestHandler` do main valida o token por `capture.authorize
-   {kind: 'music'}` (§15.7) e **concede automaticamente** a tela primária + áudio
-   loopback (`audio: 'loopback'`, que o Windows concede e o §17.5 já conhece). Um clique:
-   sem seletor. A trilha de **vídeo** é parada no ato; só o áudio segue. Se o loopback não
-   estiver disponível, o main **recusa nomeado** e o renderer diz "Modo Música
-   indisponível nesta plataforma" — e o mesmo vale quando o núcleo concede a captura mas
-   nega o áudio: música muda não é música. Subir captura muda é o desfecho honesto da
-   TELA (a imagem vale sem o som, §114); aqui o som é o produto, e usurpar a concessão
-   de vídeo sem áudio seria transmitir a promessa de música sem música.
-3. **Plataformas — emenda de 2026-09-03 (§119).** Windows: loopback nativo, concedido
-   pelo main sem seletor. **Linux: o loopback também existe**, e é o caminho ali também.
-   O que a documentação do Electron chama de recurso "only supported on Windows" não tem
-   `#if` de plataforma no código: o `'loopback'` devolvido pelo
-   `setDisplayMediaRequestHandler` vira o dispositivo de id `"loopback"`, e o Chromium o
-   atende no Linux abrindo **o monitor do sink padrão** por dentro (`PulseLoopbackManager`),
-   com troca de saída acompanhada durante a sessão. O "indisponível com rótulo honesto"
-   passa a valer só onde o loopback de fato não existe (macOS, fora do v1). O loopback é
-   sempre o som da MÁQUINA: no Linux ele é concedido para captura de **tela**, nunca de
-   **janela** — ali entregaria o sistema inteiro a quem pediu uma janela, que é captura a
-   mais do que a pessoa autorizou. Wayland: o portal continua sendo quem escolhe a FONTE
-   DE VÍDEO, e por isso o Modo Música ainda passa pela caixa do sistema nessas sessões
-   (§119.4); o som não vem do portal, vem do loopback.
+2. **Concessão pelo main.** O renderer chama `getDisplayMedia` com o token. O
+   `setDisplayMediaRequestHandler` valida a permissão de áudio via `capture.authorize`
+   (§15.7). No Wayland a pessoa escolhe a fonte na caixa do sistema. Quando a captura
+   chega, o Modo Música encerra a imagem imediatamente e conserva o áudio.
+3. **Plataformas.** O isolamento é o mesmo da tela inteira, descrito acima.
+   Windows 11 usa o loopback com exclusão de processo. Linux usa o PipeWire.
 4. **Transporte — a trilha entra no lugar do microfone, não ao lado dele.** O `<audio>` por
    par toca a **primeira** trilha de áudio do `MediaStream`; uma segunda trilha num mesmo
    stream não é tocada. Em vez de adicionar trilha (renegociação + receptor novo), o
@@ -7400,27 +7388,11 @@ de `getDisplayMedia` com `systemAudio: include`, Windows loopback); o Modo Músi
    microfone que aparentemente deu certo.
 
 6. **Processamento.** A trilha de sistema **não** passa por AGC/NS/EC do navegador — o
-   grafo a alimenta direto do loopback. O toggle de processamento de voz das configurações
+   grafo a alimenta com a captura isolada. O toggle de processamento de voz das configurações
    afeta só o nó do microfone.
-7. **Onde não há loopback, a fonte é o monitor de reprodução — último recurso, não o
-   caminho de uma plataforma (emenda de 2026-09-03, corrigida em §119).** A redação
-   anterior deste item dizia que o Chromium lista a fonte de MONITOR do PulseAudio/PipeWire
-   como `audioinput` comum, e apoiava o Modo Música do Linux inteiro nisso. **Isso é
-   falso**, e por decisão explícita do Chromium: `AudioManagerPulse` descarta da
-   enumeração toda fonte com `monitor_of_sink` válido — "Exclude output monitor (i.e.
-   loopback) devices" — justamente para que o som da máquina não seja capturável por trás
-   de uma permissão de microfone. O caminho existia, era exercitado por testes de unidade
-   com listas sintéticas, e **nunca poderia casar** numa máquina real. O que sobra para o
-   `/monitor/i` encontrar é uma fonte que a própria pessoa tenha criado (um
-   `module-remap-source`, que não é monitor aos olhos do Pulse e por isso aparece). O
-   caminho só entra onde o loopback não existe (o shell diz por `captureSupport`); no
-   navegador, a escolha de tela cancelada é resposta, e o monitor não entra para não
-   emendar um prompt de microfone no cancelamento. Rótulos vazios não casam: a permissão é
-   pedida pelo caminho normal e a lista é relida com nomes. A captura do monitor nasce com
-   EC/NS/AGC desligados — o processamento de voz é do mic (item 6). A integração WebRTC não
-   muda: o stream do monitor entra no mesmo grafo e sai pelo mesmo `replaceTrack`. Sem
-   monitor, o desfecho é o `indisponivel` honesto de sempre — e `ativarMusica` diz se
-   misturou de verdade, em vez de acender o ícone sobre uma transmissão que não existe.
+7. **Falha de isolamento.** Sem uma fonte isolada, a tela pode subir apenas com a
+   imagem e o Modo Música informa a indisponibilidade. A captura nunca recorre ao
+   monitor da saída nem procura uma entrada de microfone pelo nome.
 
 ### 17.6 Presença, digitando e roster
 

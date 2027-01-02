@@ -246,8 +246,8 @@ if (respondeu === null) {
     'Modo Música no Windows: tela primária + loopback, sem seletor',
   );
   conferir(
-    musica('musica-linux-concedida').video === true && musica('musica-linux-concedida').audio === 'loopback',
-    'Modo Música no Linux: tela primária + loopback, como no Windows (emenda de 2026-09-03)',
+    musica('musica-linux-concedida').video === true && musica('musica-linux-concedida').audio === 'pipewire',
+    'Modo Música no Linux usa a captura isolada do PipeWire',
   );
   conferir(
     musica('musica-darwin-sem-loopback').video === false && musica('musica-darwin-sem-loopback').audio === null,
@@ -272,16 +272,13 @@ for (const [plataforma, tipo, concedido, esperado, porque] of [
   // Emenda de 2026-12-22: o `windowAudio` do renderer não chega ao loopback do Electron.
   ['win32', 'window', true, undefined, 'janela no Windows também sobe MUDA: o loopback é o som da máquina'],
   ['win32', 'screen', false, undefined, 'som NEGADO pelo núcleo sobe a captura muda, não a derruba'],
-  // Emenda de 2026-09-03: o loopback do Electron não é só do Windows — o Linux o concede
-  // pelo monitor do sink padrão, por dentro do Chromium. Mas é o som da MÁQUINA: numa
-  // captura de `window` ele entregaria o sistema inteiro a quem pediu uma janela.
-  ['linux', 'screen', true, 'loopback', 'o loopback existe no Linux — o Modo Música vive aqui'],
+  ['linux', 'screen', true, 'pipewire', 'som do Linux separado da captura do Electron'],
   ['linux', 'window', true, undefined, 'janela no Linux sobe MUDA: loopback ali seria capturar demais'],
   ['linux', 'screen', false, undefined, 'som NEGADO pelo núcleo sobe muda também no Linux'],
   ['darwin', 'screen', true, undefined, 'sem loopback na plataforma, sobe muda — nunca outra fonte'],
 ]) {
   conferir(
-    audioDaCaptura(tipo, concedido, plataforma) === esperado,
+    audioDaCaptura(tipo, concedido, plataforma, '10.0.22631') === esperado,
     `${plataforma}/${tipo} · núcleo ${concedido ? 'concedeu' : 'negou'} → ${esperado ?? 'sem som'} · ${porque}`,
   );
 }
@@ -358,8 +355,8 @@ const portalDeuTela = await pedir({
   decisao: CONCEDE_TUDO,
 });
 conferir(
-  portalDeuTela.video === TELA.id && portalDeuTela.audio === 'loopback',
-  `declarou tela + som e a fonte veio TELA → o loopback sobe (${JSON.stringify(portalDeuTela)})`,
+  portalDeuTela.video === TELA.id && portalDeuTela.audio === 'pipewire',
+  `declarou tela + som e a fonte veio TELA → o áudio isolado é autorizado (${JSON.stringify(portalDeuTela)})`,
 );
 
 const tipoNaoAutorizado = await pedir({

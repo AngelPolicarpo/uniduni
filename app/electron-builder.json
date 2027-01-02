@@ -22,6 +22,7 @@
   ],
   "asar": true,
   "asarUnpack": [
+    "dist/main/audio-pipewire",
     "**/node_modules/better-sqlite3/**",
     "**/node_modules/sodium-native/**",
     "**/node_modules/fs-native-extensions/**"

@@ -18,19 +18,17 @@ export interface SuporteDeCaptura {
    * não se sabe, e nada é escondido. Opcional porque a ponte pode ser de um shell anterior.
    */
   systemSourceTypes?: TipoDeCaptura[] | null;
-  /**
-   * O som do sistema vai sem o do próprio Uniduni (emenda de 2026-12-22). Ausente = não se
-   * sabe, e aí se diz que vai junto: avisar a mais custa menos do que a pessoa descobrir pelos
-   * outros.
-   */
+  /** Só oferecer áudio quando a plataforma confirmar a exclusão do Uniduni. */
   excludesOwnAudio?: boolean;
 }
 
-/** O que o som do sistema leva, dito antes de alguém o ligar. */
 export function dicaDoSomDoSistema(suporte: SuporteDeCaptura | null): string {
-  return suporte?.excludesOwnAudio === true
-    ? "Tudo o que estiver tocando neste computador, menos as vozes da chamada."
-    : "Tudo o que estiver tocando neste computador, inclusive as vozes da chamada: quem assiste pode ouvir a si mesmo.";
+  if (!suporte?.screen || !suporte.excludesOwnAudio) {
+    return "Este sistema não consegue separar o áudio da chamada. Você pode compartilhar a imagem.";
+  }
+  return suporte.platform === "linux"
+    ? "Som dos outros aplicativos na saída padrão. O áudio do Uniduni fica de fora."
+    : "Som dos outros aplicativos, sem o áudio do Uniduni.";
 }
 
 /**

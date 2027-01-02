@@ -54,58 +54,23 @@ export function resolverFonte<T extends FonteCapturavel>(
 }
 
 /**
- * O áudio da captura, e o que este produto tem permissão de prometer sobre ele.
- *
- * O Electron expõe **um** botão: `audio: 'loopback'`, e ele é o som da MÁQUINA. Não existe
- * nesta API um "áudio daquela janela" que o main possa pedir.
- *
- * **Emenda de 2026-09-03 — o loopback também existe no Linux.** A documentação do Electron
- * ainda diz "currently only supported on Windows", e foi por acreditar nela que este ramo
- * negava o som fora do Windows. O código não concorda com a própria documentação: em
- * `shell/browser/electron_browser_context.cc` (Electron 43), o `'loopback'` devolvido pelo
- * `setDisplayMediaRequestHandler` vira um dispositivo de id `"loopback"` **sem nenhum
- * `#if` de plataforma** — o único condicional ali é o de `restrict_own_audio`, e o ramo
- * `#else` (Linux) segue com `kLoopbackInputDeviceId`. Do outro lado,
- * `AudioManagerPulse::MakeInputStream` (Chromium 150) reconhece esse id e abre o
- * `PulseLoopbackManager`, que captura **o monitor do sink padrão** e ainda acompanha a
- * troca de saída de áudio no meio da sessão. É o mesmo som que §17.5 item 7 tentava
- * alcançar à mão — pela porta que o Chromium mantém aberta, em vez da que ele fecha.
- *
- * **Por que só `screen`.** Não há recorte por janela nesse caminho. Conceder o loopback a uma
- * captura de `window` entregaria o sistema inteiro a quem pediu uma janela — captura a mais
- * do que a pessoa autorizou, que é pior que captura muda.
- *
- * **Emenda de 2026-12-22 — no Windows também.** Este ramo concedia o loopback a uma janela,
- * contando que o `windowAudio: 'window'` do renderer a isolasse. O pedido não chega lá: com
- * handler próprio, o mesmo `electron_browser_context.cc` (43.9.1) não lê `windowAudio` nem
- * `systemAudio` e troca o `'loopback'` por `kLoopbackInputDeviceId` seja qual for a fonte.
- * Quem marcava "só o som do aplicativo" transmitia tudo o que tocava na máquina. Janela sobe
- * muda até haver como isolar o som dela.
- *
- * Onde não há loopback (macOS, fora do v1), conceder entregaria uma sessão sem trilha de
- * áudio e uma UI dizendo que há som. Não conceder é o que deixa a tela dizer a verdade.
+ * Só a tela inteira pode receber som do sistema. No Windows 11 o pedido
+ * restrictOwnAudio seleciona o loopback com exclusão de processo. No Linux
+ * o Electron ignora a restrição e capturaria a própria chamada. A concessão
+ * pipewire abre uma porta separada, sem entregar loopback ao Chromium.
  */
+type AudioDaCaptura = 'loopback' | 'pipewire';
+
 export function audioDaCaptura(
   kind: TipoDeFonte,
   pedido: boolean,
   plataforma: NodeJS.Platform = process.platform,
-): 'loopback' | undefined {
+  versao: string = release(),
+): AudioDaCaptura | undefined {
   if (!pedido || kind !== 'screen') return undefined;
-  return plataforma === 'win32' || plataforma === 'linux' ? 'loopback' : undefined;
-}
-
-/**
- * O som do sistema sai **sem** o do próprio Uniduni? (emenda de 2026-12-22)
- *
- * O loopback leva tudo o que a máquina toca, as vozes da chamada inclusive, e quem assiste se
- * ouve de volta. O renderer pede `restrictOwnAudio`, e com ele o Electron 43.9.1 troca o
- * loopback por um que exclui o processo de áudio deste app (`electron_browser_context.cc`). O
- * Chromium 150 só sabe fazer isso do Windows 11 em diante (`IsRestrictOwnAudioSupported`, em
- * `media_switches.cc`); no Windows 10 e no Linux o pedido é ignorado **sem erro**. Por isso a
- * resposta vai à tela: quem liga o som precisa saber se as vozes vão junto.
- */
-export function excluiOProprioSom(plataforma: NodeJS.Platform, versao: string): boolean {
-  return plataforma === 'win32' && Number(versao.split('.')[2]) >= 22000;
+  if (plataforma === 'linux') return 'pipewire';
+  if (plataforma === 'win32' && Number(versao.split('.')[2]) >= 22000) return 'loopback';
+  return undefined;
 }
 
 /**
@@ -222,6 +187,7 @@ export async function suporteDeCaptura(
   env: NodeJS.ProcessEnv = process.env,
   executar?: Executar,
   versao: string = release(),
+  temPipeWire = true,
 ): Promise<{
   screen: boolean;
   window: boolean;
@@ -231,10 +197,12 @@ export async function suporteDeCaptura(
   systemSourceTypes: TipoOferecido[] | null;
 }> {
   const systemPicker = seletorDoSistema(plataforma, env);
+  const som = audioDaCaptura('screen', true, plataforma, versao);
+  const screen = som === 'loopback' || (som === 'pipewire' && temPipeWire);
   return {
-    screen: audioDaCaptura('screen', true, plataforma) !== undefined,
-    window: audioDaCaptura('window', true, plataforma) !== undefined,
-    excludesOwnAudio: excluiOProprioSom(plataforma, versao),
+    screen,
+    window: false,
+    excludesOwnAudio: screen,
     platform: plataforma,
     systemPicker,
     systemSourceTypes: systemPicker && executar !== undefined ? await tiposDoSeletorDoSistema(executar) : null,
@@ -257,7 +225,7 @@ export interface DeclaracaoDeCaptura {
   kind: TipoDeFonte;
   sourceId: string | null;
   audio: boolean;
-  /** §17.5 (emenda de 2026-08-28) — `music` é o Modo Música: sem seletor, tela + loopback. */
+  /** §17.5 (emenda de 2026-08-28) — `music` é o Modo Música: sem seletor, tela + áudio isolado. */
   mode?: 'share' | 'music';
 }
 
@@ -275,20 +243,19 @@ export interface PortasDaCaptura {
   perguntarAoNucleo(sessionId: string, kind: 'screen' | 'music', audio: boolean): Promise<DecisaoDoNucleo>;
   getSources(opts: { types: string[]; thumbnailSize?: Electron.Size }): Promise<Electron.DesktopCapturerSource[]>;
   seletorDoSistema(): boolean;
-  /**
-   * A plataforma, injetável pelo mesmo motivo que em `seletorDoSistema` e `audioDaCaptura`:
-   * o loopback só existe no Windows, e sem poder declará-lo o smoke não distingue "o núcleo
-   * negou o som" de "esta máquina não tem loopback" — os dois dariam captura muda.
-   */
   plataforma?(): NodeJS.Platform;
+  versao?(): string;
+  temPipeWire?(): boolean;
 }
 
-type Concessao = { video?: Electron.DesktopCapturerSource; audio?: 'loopback' };
+type Concessao = { video?: Electron.DesktopCapturerSource; audio?: AudioDaCaptura };
 
 /** Ao receber um objeto vazio o Electron recusa a captura e lança uma exceção.
  * A recusa sem exceção usa null, que ainda falta no tipo Streams. */
 export function responderCaptura(callback: (resposta: Electron.Streams) => void, concessao: Concessao): void {
-  callback(concessao.video === undefined ? (null as unknown as Electron.Streams) : concessao);
+  const { video, audio } = concessao;
+  if (!video) return callback(null as unknown as Electron.Streams);
+  callback(audio === 'loopback' ? { video, audio } : { video });
 }
 
 // O portal já mostrou a prévia e devolve só a fonte escolhida. Pedir outra
@@ -331,6 +298,10 @@ export function atenderPedidoDeCaptura(
   callback: (c: Concessao, desfecho: DesfechoDaCaptura) => void,
 ): void {
   const declarada = deps.declaracao();
+  const somAutorizado = (tipo: TipoDeFonte, pedido: boolean) => {
+    const som = audioDaCaptura(tipo, pedido, deps.plataforma?.(), deps.versao?.());
+    return som === 'pipewire' && deps.temPipeWire?.() === false ? undefined : som;
+  };
   // O callback do handler é de USO ÚNICO — o segundo chamamento quebra o processo com
   // "One-time callback was called more than once", e o lançamento dentro do `.catch`
   // vira rejeição não tratada (foi exatamente o relato do smoke no Linux: a recusa do
@@ -363,13 +334,6 @@ export function atenderPedidoDeCaptura(
         responder('nucleo-negou', { video: undefined });
         return;
       }
-      // **Modo Música (§17.5, emenda de 2026-08-28)** — um clique, sem seletor: a fonte
-      // é a tela primária e o que interessa é o áudio loopback. Sem loopback este ramo
-      // nega — conceder vídeo mudo seria mentir. A recusa é NOMEADA e o renderer a
-      // mostra ("Modo Música indisponível nesta plataforma"). Desde a emenda de
-      // 2026-09-03 o Windows não é mais o único lugar onde o loopback existe: o Linux
-      // entra por aqui também (ver `audioDaCaptura`), e o item 7 de §17.5 deixou de ser
-      // o caminho da plataforma para ser último recurso.
       if (declarada.mode === 'music') {
         // O Modo Música **é** som: sem áudio concedido pelo núcleo não há o que
         // transmitir — subir "mudo" aqui seria o oposto do desfecho honesto de §17.5
@@ -380,23 +344,20 @@ export function atenderPedidoDeCaptura(
           responder('musica-som-negado', {});
           return;
         }
-        // A plataforma é a INJETADA, como no ramo de tela: sem isso o smoke não
-        // distingue "o núcleo negou o som" de "esta máquina não tem loopback" — e o
-        // ramo de música ignorava o `deps.plataforma` que §115 criou para isso.
-        const somMusica = audioDaCaptura('screen', true, deps.plataforma?.() ?? process.platform);
+        const somMusica = somAutorizado('screen', true);
         if (somMusica === undefined) {
-          console.warn('[main] Modo Música sem loopback nesta plataforma — captura NEGADA (o renderer mostra a recusa nomeada)');
+          console.warn('[main] Modo Música sem captura isolada nesta plataforma — captura NEGADA (o renderer mostra a recusa nomeada)');
           responder('musica-sem-loopback', {});
           return;
         }
         const fontesMusica = await fonteDaCaptura(deps, 'screen', deps.seletorDoSistema());
         const telaPrimaria = resolverFonte(fontesMusica, null);
         if (telaPrimaria === undefined) {
-          console.warn('[main] Modo Música sem tela para ancorar o loopback — captura NEGADA');
+          console.warn('[main] Modo Música sem tela para iniciar a captura — captura NEGADA');
           responder('musica-sem-tela', {});
           return;
         }
-        console.log(`[main] Modo Música concedido · tela '${telaPrimaria.name}' · áudio loopback`);
+        console.log(`[main] Modo Música concedido · tela '${telaPrimaria.name}' · áudio ${somMusica}`);
         responder('musica-concedida', { video: telaPrimaria, audio: somMusica });
         return;
       }
@@ -481,7 +442,7 @@ export function atenderPedidoDeCaptura(
         return;
       }
       /*
-       * §17.5 — **o áudio é do tipo CONCEDIDO, não do declarado.**
+       * §17.5 — Só uma tela inteira pedida e concedida pode incluir som.
        *
        * Calcular o som pelo `tipo` declarado daria `loopback` — o som da MÁQUINA — a uma
        * captura de janela se o sistema entregasse janela onde se declarou tela, que é
@@ -503,7 +464,7 @@ export function atenderPedidoDeCaptura(
           return;
         }
       }
-      const som = audioDaCaptura(tipoEfetivo, audio, deps.plataforma?.() ?? process.platform);
+      const som = somAutorizado(tipoEfetivo, audio && tipo === 'screen');
       if (audio && som === undefined && tipoEfetivo !== tipo) {
         console.warn('[main] som pedido para tela e a escolha foi janela — a captura sobe MUDA (§17.5)');
       }

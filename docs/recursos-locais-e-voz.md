@@ -45,11 +45,14 @@ cópia local das mensagens e dos arquivos. Se você bloqueou a pessoa, o bloquei
 continua valendo, inclusive depois de reiniciar. O bloqueio se aplica ao contato
 direto. As salas e comunidades em comum têm moderação própria.
 
-Durante uma chamada de grupo, clique no nome da chamada no painel acima do seu
-perfil para expandi-la sobre a conversa. Em uma janela estreita, use a barra
-inferior. Clique em **Recolher chamada** para voltar à conversa com o rascunho
-intacto. Escolher uma conversa na lista também recolhe a chamada. As mensagens
-que chegam enquanto a chamada cobre a conversa ficam como não lidas.
+Para voltar à chamada a partir de uma conversa direta ou de outra comunidade,
+clique no nome do canal de voz acima do seu perfil. Em uma janela estreita,
+use a barra inferior. O Uniduni abre a comunidade da chamada e destaca o canal
+de voz na lista, junto aos participantes.
+
+Clique em **Recolher chamada** para retomar o chat anterior com o rascunho
+intacto. Se preferir, escolha outro canal ou conversa. As mensagens recebidas
+enquanto a chamada cobre o chat ficam como não lidas.
 
 ## Salas privadas
 
@@ -101,6 +104,18 @@ aplicativo pode distribuir a tela. Se o voluntário sair, os espectadores voltam
 ao envio direto ou mudam de rota. Pode haver alguns segundos de interrupção.
 [Como testar e interpretar as medições](distribuicao-de-tela.md).
 
+## Som do computador sem retorno
+
+O **Modo Música** e o compartilhamento de **Tela inteira** com áudio excluem as vozes,
+os sons de outras transmissões e os avisos reproduzidos pelo Uniduni. No Linux, use
+PipeWire e reproduza o aplicativo na saída padrão do sistema. Ao fechar o aplicativo,
+o áudio da chamada continua local e a captura aguarda o próximo som externo.
+
+O Windows 11 usa o isolamento de áudio do sistema. No Windows 10 e em sistemas sem
+captura isolada, a tela continua disponível sem áudio e o Modo Música fica indisponível.
+O microfone continua sob seu controle. Se usar alto-falantes, ele ainda pode captar
+o som ambiente.
+
 ## Reverb e microfone
 
 Na chamada, clique na **seta ao lado da nota musical** para ajustar o volume antes ou
@@ -114,8 +129,10 @@ silencie o microfone ao lado do seu nome. Para cantar junto, ative-o ali. Silenc
 microfone interrompe também as reflexões da voz. A fila do karaokê e a moderação
 continuam valendo para a voz e a música.
 
-O botão do microfone toca um som curto diferente ao silenciar e ao reativar. A saída respeita
-o volume e o dispositivo escolhidos. O modo ensurdecido também silencia os avisos.
+O botão do microfone tem um som para silenciar e outro para reativar. No botão do fone,
+o som desce ao **Ensurdecer** e sobe ao **Reativar áudio**. Só você ouve essas confirmações,
+com o volume e a saída escolhidos em **Dispositivos**. Enquanto o fone estiver desligado,
+as vozes, o áudio das telas e os avisos de entrada e saída da chamada ficam em silêncio.
 
 ## Karaokê
 

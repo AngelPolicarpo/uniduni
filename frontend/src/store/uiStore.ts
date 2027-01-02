@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ativarComunidade, selectChannel, selectCommunity, useCommunityStore } from "./communityStore";
 import { useVoiceStore } from "./voiceStore";
 
 /**
@@ -138,6 +139,8 @@ interface UiState {
   pedirConversa: (pedido: { peerKey: string; communityId: string }) => void;
   fecharPedidoDeConversa: () => void;
   abrirComunidades: () => void;
+  voltarParaChamada: () => void;
+  recolherChamada: () => void;
   openJoinCommunity: (source?: JoinSource) => void;
   openCreateCommunity: () => void;
   abaDaConta: AbaDaConta;
@@ -197,6 +200,44 @@ export const useUiStore = create<UiState>()((set, get) => ({
     set({ destino: "dm", mobilePane, dmParaEscrever, rightPanel: null, searchScope: null });
   },
   abrirComunidades: () => set({ destino: "comunidade" }),
+
+  // Voltar pelo painel traz a lista de canais da chamada. Eventos de mídia podem abrir
+  // a grade por conta própria e nesse caso a navegação continua onde estava.
+  voltarParaChamada: () => {
+    const voz = useVoiceStore.getState();
+    const { communityId, channelId } = voz;
+    const comunidades = useCommunityStore.getState();
+    const comunidade = selectCommunity(comunidades, communityId);
+    const { destino } = get();
+    const anterior = comunidades.activeCommunityId;
+    const jaNaComunidade = destino === "comunidade" && anterior === communityId;
+    if (
+      jaNaComunidade || voz.semChamada || !voz.localId || !channelId ||
+      !comunidade || comunidade.room || !comunidades.joinedCommunityIds.includes(comunidade.id) ||
+      selectChannel(comunidades, channelId)?.communityId !== comunidade.id
+    ) {
+      voz.setExpanded(true);
+      return;
+    }
+
+    // O destaque da voz pertence à grade. O último canal de texto fica guardado.
+    ativarComunidade(comunidade.id);
+    set({ destino: "comunidade", rightPanel: null, searchScope: null, highlightedMessageId: null });
+    voz.setExpanded(true, { destino, communityId: anterior });
+  },
+
+  // Só a seta de recolher volta ao chat de origem. Escolher outro destino descarta o retorno.
+  recolherChamada: () => {
+    const voz = useVoiceStore.getState();
+    const origem = voz.origemDaGrade;
+    voz.setExpanded(false);
+    if (!origem) return;
+    const comunidades = useCommunityStore.getState();
+    if (origem.communityId && comunidades.joinedCommunityIds.includes(origem.communityId)) {
+      comunidades.setActiveCommunity(origem.communityId);
+    }
+    set({ destino: origem.destino, rightPanel: null, searchScope: null, highlightedMessageId: null });
+  },
 
   abrirNovaConversa: () => set({ dmNovaConversa: true }),
   fecharNovaConversa: () => set({ dmNovaConversa: false }),

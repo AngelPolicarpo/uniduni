@@ -14,6 +14,7 @@
 
 import { app, BrowserWindow, Menu, MessageChannelMain, desktopCapturer, dialog, nativeTheme, session, shell, utilityProcess, ipcMain, powerSaveBlocker, type UtilityProcess } from 'electron';
 import { atenderPedidoDeCaptura, executarComPrazo, responderCaptura, seletorDoSistema, suporteDeCaptura } from './captura';
+import { AudioLinux, temPipeWire } from './audioLinux';
 import { resolverBackendDeSenha, responderCofre } from './cofre';
 import type { DeclaracaoDeCaptura, DesfechoDaCaptura } from './captura';
 import path from 'node:path';
@@ -151,6 +152,7 @@ let utility: UtilityProcess | null = null;
  * inventasse um `sessionId` receberia a recusa do núcleo, que é quem sabe o que abriu.
  */
 let sessaoDeCapturaDeclarada: string | null = null;
+const audioLinux = new AudioLinux();
 
 let capturaDeclarada: DeclaracaoDeCaptura = { kind: 'screen', sourceId: null, audio: false, mode: 'share' };
 /** Como terminou o último pedido de captura; `null` desde a declaração até ele ser atendido. */
@@ -726,6 +728,7 @@ function recarregarDocumento(): void {
  * declaração de captura. Nada disso pode atravessar a troca.
  */
 function soltarEstadoDaSessao(): void {
+  audioLinux.encerrar();
   if (voicePowerSaveBlockerId !== null) {
     if (powerSaveBlocker.isStarted(voicePowerSaveBlockerId)) powerSaveBlocker.stop(voicePowerSaveBlockerId);
     voicePowerSaveBlockerId = null;
@@ -925,7 +928,8 @@ function createWindow(): void {
      * aqui, sem teste que a alcançasse. O `smoke:captura` agora chama a MESMA função, com um
      * núcleo real do outro lado.
      */
-    (_request, callback) => {
+    (pedido, callback) => {
+      const atual = capturaDeclarada;
       atenderPedidoDeCaptura(
         {
           sessaoDeclarada: () => sessaoDeCapturaDeclarada,
@@ -933,8 +937,16 @@ function createWindow(): void {
           perguntarAoNucleo: (sessionId, kind, audio) => perguntarCapturaAoNucleo(sessionId, kind, audio),
           getSources: (opts) => desktopCapturer.getSources(opts as Parameters<typeof desktopCapturer.getSources>[0]),
           seletorDoSistema: () => seletorDoSistema(),
+          temPipeWire,
         },
         (concessao, desfecho) => {
+          // A caixa do portal pode sobreviver à troca de conta ou de pedido.
+          if (atual !== capturaDeclarada || !sessaoDeCapturaDeclarada ||
+              !pedido.frame || pedido.frame !== mainWindow?.webContents.mainFrame) {
+            responderCaptura(callback, {});
+            return;
+          }
+          audioLinux.autorizar(pedido.audioRequested && concessao.audio === 'pipewire');
           desfechoDaCaptura = desfecho;
           /*
            * §17.5/`T-41` — **a declaração vale por UMA captura.** Ela é o endereço da
@@ -998,6 +1010,7 @@ function createWindow(): void {
   // A janela morre antes do processo (draining de §3.3 dura até 8 s). Sem zerar a
   // referência, todo `mainWindow !== null` adiante virava acesso a objeto destruído.
   mainWindow.on('closed', () => {
+    audioLinux.encerrar();
     bandeja = null;
     mainWindow = null;
     definirJanelaAtualizacao(null);
@@ -1152,6 +1165,7 @@ ipcMain.handle('setVoiceActive', (_e, active: unknown) => {
  * núcleo. Quem autoriza é `capture.authorize`.
  */
 ipcMain.handle('declareCaptureSession', (_e, arg: unknown) => {
+  audioLinux.autorizar(false);
   const a = (arg ?? {}) as { sessionId?: unknown; kind?: unknown; sourceId?: unknown; audio?: unknown; mode?: unknown };
   sessaoDeCapturaDeclarada = typeof a.sessionId === 'string' && a.sessionId.length > 0 ? a.sessionId : null;
   // Declarar é o começo de outra captura: o desfecho da anterior não responde por ela.
@@ -1229,12 +1243,22 @@ ipcMain.handle('listCaptureSources', async (_e, arg: unknown) => {
 /**
  * O que ESTA plataforma faz com captura — a UI pergunta antes de desenhar o seletor.
  *
- * Três coisas, e as três mudam a tela: se há áudio para oferecer (o loopback existe no
- * Windows e no Linux, e só para tela — ver `audioDaCaptura`), de quem é a escolha da
+ * Três coisas, e as três mudam a tela: se há áudio para oferecer (captura isolada no
+ * Windows 11 e no Linux com PipeWire, e só para tela), de quem é a escolha da
  * fonte — nossa, ou do `xdg-desktop-portal` (ver `seletorDoSistema`) — e, onde ela é do
  * sistema, que tipos a caixa dele oferece (emenda de 2026-12-07, B32).
  */
-ipcMain.handle('captureSupport', () => suporteDeCaptura(process.platform, process.env, executarComPrazo));
+ipcMain.handle('captureSupport', () => suporteDeCaptura(process.platform, process.env, executarComPrazo, undefined, temPipeWire()));
+
+ipcMain.on('audio-pipewire', (evento) => {
+  const [porta] = evento.ports;
+  if (!porta) return;
+  if (evento.sender !== mainWindow?.webContents || evento.senderFrame !== evento.sender.mainFrame) {
+    porta.close();
+    return;
+  }
+  audioLinux.abrir(porta);
+});
 
 // Confirmação nativa para comandos destrutivos §15.3 — o diálogo é aqui, o token nasce no
 // núcleo (AuthTokenStore, consumo síncrono no roteador).

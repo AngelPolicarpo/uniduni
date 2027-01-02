@@ -107,7 +107,7 @@ O primeiro comando executa os nove roteiros, dois de cada vez. O segundo repete 
 | `comunidade` | Convites, mensagens, edição, reações, arquivos, busca e moderação |
 | `contatos` | Salas privadas, liderança, chamadas, categorias, favoritos, bloqueio e desbloqueio |
 | `direta` | Pedidos, prévia limitada, mensagens atrasadas, imagem colada com legenda, anexos, chamadas, queda do núcleo e bloqueio |
-| `voz` | Entrada simultânea, expansão sobre uma conversa direta, rascunho e leitura ao recolher, áudio, câmera, tela sob demanda, saída e troca de sala |
+| `voz` | Entrada simultânea, retorno à comunidade da chamada a partir de uma conversa direta ou de outra comunidade, rascunho e leitura ao recolher, áudio, câmera, tela sob demanda, saída e troca de sala |
 | `distribuicao` | [Upload de tela](distribuicao-de-tela.md), reprodução, colaboração voluntária, sigilo e retorno ao envio direto |
 | `karaoke` | Fila, uso do microfone, fim da vez, moderação e saída de quem conduz |
 | `recursos` | Notas locais, Ctrl+V, anexos sem legenda, mídia na conversa, cópias e visibilidade, reverb, privacidade e moderação por arraste |

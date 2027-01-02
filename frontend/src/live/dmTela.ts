@@ -8,6 +8,7 @@
  * O que não muda é a ordem (`T-41`): declara-se a captura ao processo principal, que pergunta ao núcleo
  * se a chamada está de pé, e só então a tela é capturada. No lugar da sessão vai a conversa.
  */
+import { pararTrilha } from "./audioPipeWire";
 import { CapturaRecusada, desistencia, motivoDaFalhaDeCaptura } from "./recusaDeCaptura";
 import { prepararEnvio, encerrarEnvio, somEnviado } from "./ganho";
 import type { EnvioDeTrilha } from "./voz";
@@ -82,7 +83,7 @@ export class TelaDaDm {
     const stream = await this.#captura.capturar({ kind, audio });
     const imagem = stream.getVideoTracks()[0];
     if (paradas !== this.#paradas || imagem === undefined) {
-      for (const t of stream.getTracks()) t.stop();
+      for (const t of stream.getTracks()) pararTrilha(t);
       throw imagem === undefined
         ? Object.assign(new Error("captura sem imagem"), { name: "NotFoundError" })
         : desistencia();

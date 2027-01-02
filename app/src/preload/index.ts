@@ -41,7 +41,7 @@ export interface CaptureSource {
 export interface CaptureSupport {
   screen: boolean;
   window: boolean;
-  /** O som do sistema vai sem as vozes da chamada (só Windows 11 — ver `main/captura.ts`). */
+  /** A captura exclui o som do próprio Uniduni. */
   excludesOwnAudio: boolean;
   platform: string;
   /**
@@ -118,7 +118,15 @@ ipcRenderer.on('deeplink', (_e, data: DeepLink) => {
   window.dispatchEvent(new CustomEvent('deeplink', { detail: data }));
 });
 
+if (process.platform === 'linux') {
+  window.addEventListener('message', (evento) => {
+    if (evento.source !== window || evento.data !== 'audio-pipewire' || evento.ports.length !== 1) return;
+    ipcRenderer.postMessage('audio-pipewire', null, [evento.ports[0]]);
+  });
+}
+
 contextBridge.exposeInMainWorld('electron', {
+  audioPipeWire: process.platform === 'linux',
   getEpoch: () => epoch,
   contaAtiva: sessaoDaConta?.conta ?? null,
   contas: {
@@ -248,6 +256,7 @@ declare global {
   interface Window {
     electron: {
       getEpoch(): number;
+      audioPipeWire: boolean;
       /** §3.6 — a conta deste documento; `null` fora do app (harness sem main). */
       contaAtiva: string | null;
       contas: {

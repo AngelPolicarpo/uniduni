@@ -731,14 +731,25 @@ export function selectFirstTextChannelId(
   return undefined;
 }
 
+/** O rail e o retorno à chamada precisam abrir o mesmo canal de texto, inclusive na primeira visita. */
+export function ativarComunidade(communityId: string): string | undefined {
+  const state = useCommunityStore.getState();
+  state.setActiveCommunity(communityId);
+  const lembrado = state.activeChannelByCommunity[communityId];
+  if (lembrado && selectChannel(state, lembrado)?.communityId === communityId) return lembrado;
+  const primeiro = selectFirstTextChannelId(state, communityId);
+  if (primeiro) state.setActiveChannel(communityId, primeiro);
+  return primeiro;
+}
+
 /**
- * Canal aberto na comunidade ativa. Se o canal lembrado não resolve mais
+ * Canal aberto na comunidade. Se o canal lembrado não resolve mais
  * (ou a comunidade nunca foi visitada), cai no primeiro canal de texto —
  * assim a área de conteúdo nunca renderiza vazia esperando um efeito.
  */
-export function useActiveChannel(): Channel | undefined {
+export function useActiveChannel(id?: string | null): Channel | undefined {
   return useCommunityStore((state) => {
-    const communityId = state.activeCommunityId;
+    const communityId = id === undefined ? state.activeCommunityId : id;
     if (!communityId) return undefined;
 
     const channelId = state.activeChannelByCommunity[communityId];

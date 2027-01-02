@@ -107,6 +107,10 @@ jobs:
         working-directory: app
         run: npm ci --ignore-scripts
 
+      - name: Cabeçalhos do PipeWire
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev
+
       - name: Build do app
         working-directory: app
         run: npm run build

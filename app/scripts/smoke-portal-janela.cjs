@@ -11,10 +11,12 @@
  * O núcleo é um dublê que concede: o que se mede aqui é o caminho do portal. A decisão do
  * núcleo sobre som e tipo é do `smoke:captura`, contra o `utilityProcess` real.
  */
-const { app, BrowserWindow, desktopCapturer } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { AudioLinux, temPipeWire } = require('../dist/main/audioLinux.js');
+const ts = require('typescript');
 const C = require(path.join(__dirname, '../dist/main/captura.js'));
 
 const arg = (nome) => (process.argv.find((a) => a.startsWith(`--${nome}=`)) ?? '').split('=')[1];
@@ -70,9 +72,19 @@ async function principal() {
     height: 360,
     backgroundColor: '#ff00ff',
     title: 'uniduni-smoke-magenta',
-    webPreferences: { contextIsolation: true },
+    webPreferences: { contextIsolation: true, preload: path.join(__dirname, '../dist/preload/index.js') },
   });
+  const linux = new AudioLinux();
+  ipcMain.on('audio-pipewire', (evento) => linux.abrir(evento.ports[0]));
+  w.on('closed', () => linux.encerrar());
   await w.loadFile(PAGINA);
+  // As opções e o leitor de PCM são os do produto.
+  const fontes = ['opcoesDeCaptura', 'audioPipeWire'].map((nome) =>
+    fs.readFileSync(path.join(__dirname, '../../frontend/src/live/', nome + '.ts'), 'utf8'));
+  const js = ts.transpileModule(fontes.join('\n'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  await w.webContents.executeJavaScript(`{ const exports = {}; ${js} window.produto = exports; void 0; }`);
   await new Promise((r) => setTimeout(r, 500));
   await swaymsg('[title="uniduni-smoke-verde"]', 'move', 'container', 'to', 'output', 'HEADLESS-2');
   await swaymsg('[title="uniduni-smoke-magenta"]', 'move', 'container', 'to', 'output', 'HEADLESS-1');
@@ -82,7 +94,7 @@ async function principal() {
   let declaracao = null;
   let pedidos = [];
   let concessao = null;
-  w.webContents.session.setDisplayMediaRequestHandler((_req, cb) => {
+  w.webContents.session.setDisplayMediaRequestHandler((pedido, cb) => {
     C.atenderPedidoDeCaptura(
       {
         sessaoDeclarada: () => 's'.repeat(64),
@@ -93,9 +105,11 @@ async function principal() {
           return desktopCapturer.getSources(o);
         },
         seletorDoSistema: () => C.seletorDoSistema(),
+        temPipeWire,
       },
       (c) => {
         concessao = { video: c.video?.id ?? null, nome: c.video?.name ?? null, audio: c.audio ?? null };
+        linux.autorizar(pedido.frame === w.webContents.mainFrame && pedido.audioRequested && c.audio === 'pipewire');
         C.responderCaptura(cb, c);
         if (concessao.video !== null && declaracao.kind === 'screen') {
           void verde.webContents.executeJavaScript('document.body.append(document.createElement("div"))');

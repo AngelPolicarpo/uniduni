@@ -176,19 +176,3 @@ export function tocarNaSaida(el: HTMLMediaElement): void {
 export function escolhaValida(guardado: string, opcoes: Dispositivo[]): string {
   return opcoes.some((o) => o.value === guardado) ? guardado : PADRAO.value;
 }
-
-/**
- * §17.5 item 7 — o último recurso do Modo Música, onde o sistema não entrega o próprio som: uma entrada que
- * a pessoa tenha criado para isso (um `module-remap-source`). O Chromium não lista os monitores do PulseAudio
- * nem do PipeWire, para que ninguém ouça o computador por trás de uma permissão de microfone.
- *
- * Só o nome decide, porque não há id estável. Sem permissão os nomes vêm vazios, e a resposta é `null`.
- */
-export function acharMonitorDeSistema(lista: readonly MediaDeviceInfo[]): string | null {
-  for (const d of lista) {
-    if (d.kind !== "audioinput") continue;
-    if (d.deviceId === "" || d.deviceId === "default") continue;
-    if (/monitor/i.test(d.label)) return d.deviceId;
-  }
-  return null;
-}

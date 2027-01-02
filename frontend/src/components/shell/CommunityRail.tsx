@@ -11,7 +11,7 @@ import { maisPertoChamando, useForaDaVista, type Lado, type LadoEscondido } from
 import { DmRailButton } from "../../features/dm/DmRailButton";
 import { useUiStore } from "../../store/uiStore";
 import {
-  selectFirstTextChannelId,
+  ativarComunidade,
   useCommunityStore,
   useJoinedCommunities,
 } from "../../store/communityStore";
@@ -77,10 +77,6 @@ export function CommunityRail() {
   const activeCommunityId = useCommunityStore(
     (state) => state.activeCommunityId,
   );
-  const setActiveCommunity = useCommunityStore(
-    (state) => state.setActiveCommunity,
-  );
-  const setActiveChannel = useCommunityStore((state) => state.setActiveChannel);
   const openJoinCommunity = useUiStore((state) => state.openJoinCommunity);
   const openCreateCommunity = useUiStore((state) => state.openCreateCommunity);
   const openCommunitySettings = useUiStore(
@@ -112,15 +108,7 @@ export function CommunityRail() {
     // Escolher uma comunidade sai do destino da DM (U-33): o rail é um seletor só, e
     // deixar os dois "ativos" ao mesmo tempo mentiria sobre o que está na tela.
     abrirComunidades();
-    setActiveCommunity(communityId);
-    const state = useCommunityStore.getState();
-    // Primeira visita cai no primeiro canal de texto da primeira categoria;
-    // visitas seguintes mantêm o último canal aberto (§4).
-    if (!state.activeChannelByCommunity[communityId]) {
-      const channelId = selectFirstTextChannelId(state, communityId);
-      if (channelId) setActiveChannel(communityId, channelId);
-    }
-    const canal = useCommunityStore.getState().activeChannelByCommunity[communityId];
+    const canal = ativarComunidade(communityId);
     if (canal) useUiStore.setState({ canalParaEscrever: canal });
   }
 
